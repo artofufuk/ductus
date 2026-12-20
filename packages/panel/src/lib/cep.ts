@@ -145,6 +145,10 @@ export async function pullSelectionFromIllustrator(
   );
 }
 
+export async function getDocumentSignatureFromIllustrator(): Promise<{ sig: string }> {
+  return evalIllustratorScript<{ sig: string }>("DuctusHost.getDocumentSignature()");
+}
+
 export async function pullArtboardsFromIllustrator(opts: {
   unitsPerEm: number;
   descender?: number;

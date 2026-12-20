@@ -51,8 +51,36 @@ function normalizeDemoProject(raw: FontProject): FontProject {
   return { ...raw, glyphs };
 }
 
+function createBlankProject(): FontProject {
+  return {
+    ...DEMO_PROJECT,
+    id: "ductus-font",
+    familyName: "My Font",
+    styleName: "Regular",
+    postscriptName: "MyFont-Regular",
+    glyphs: {
+      space: {
+        name: "space",
+        unicode: 0x0020,
+        character: " ",
+        status: "approved",
+        advanceWidth: 260,
+        contours: [],
+        anchors: [],
+        components: []
+      }
+    },
+    kerning: [],
+    kerningClasses: { left: {}, right: {} }
+  };
+}
+
 function loadInitialProject(): FontProject {
-  if (!isRunningInIllustrator() && typeof window !== "undefined") {
+  if (isRunningInIllustrator()) {
+    // Inside Adobe Illustrator, start completely blank so only glyphs drawn on artboards appear black
+    return createBlankProject();
+  }
+  if (typeof window !== "undefined") {
     try {
       const saved = window.localStorage.getItem(STORAGE_KEY);
       if (saved) {
