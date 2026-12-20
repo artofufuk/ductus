@@ -2,7 +2,7 @@ import type {
   IllustratorDocumentStatus,
   IllustratorDrawing,
   IllustratorThemeId
-} from "@glyphometry-studio/shared";
+} from "@ductus/shared";
 
 interface AdobeCepGlobal {
   evalScript: (script: string, callback?: (result: string) => void) => void;
@@ -96,7 +96,7 @@ export async function getIllustratorStatus(): Promise<IllustratorDocumentStatus>
     };
   }
   return evalIllustratorScript<IllustratorDocumentStatus>(
-    "GlyphometryHost.getStatus()"
+    "DuctusHost.getStatus()"
   );
 }
 
@@ -104,7 +104,7 @@ export async function pullSelectionFromIllustrator(
   unitsPerEm: number
 ): Promise<IllustratorDrawing> {
   return evalIllustratorScript<IllustratorDrawing>(
-    `GlyphometryHost.pullSelection(${JSON.stringify({ unitsPerEm })})`
+    `DuctusHost.pullSelection(${JSON.stringify({ unitsPerEm })})`
   );
 }
 
@@ -117,6 +117,6 @@ export async function syncGuidesInIllustrator(metrics: {
   descender: number;
 }): Promise<Record<string, number>> {
   return evalIllustratorScript<Record<string, number>>(
-    `GlyphometryHost.syncGuides(${JSON.stringify(metrics)})`
+    `DuctusHost.syncGuides(${JSON.stringify(metrics)})`
   );
 }

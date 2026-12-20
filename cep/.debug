@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ExtensionList>
-  <Extension Id="com.artofufuk.glyphometry.studio.panel">
+  <Extension Id="com.artofufuk.ductus.panel">
     <HostList>
       <Host Name="ILST" Port="8092"/>
     </HostList>

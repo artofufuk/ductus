@@ -1,4 +1,4 @@
-import type { FontProject, GlyphContour, GlyphNode } from "@glyphometry-studio/shared";
+import type { FontProject, GlyphContour, GlyphNode } from "@ductus/shared";
 
 function lineNode(x: number, y: number): GlyphNode {
   return { x, y, inX: x, inY: y, outX: x, outY: y, degree: 1 };
@@ -60,7 +60,7 @@ export const DEMO_PROJECT: FontProject = {
   versionMajor: 0,
   versionMinor: 1,
   designer: "artofufuk",
-  copyright: "Copyright (c) 2026 Glyphometry Studio",
+  copyright: "Copyright (c) 2026 Ductus",
   metrics: {
     unitsPerEm: 1000,
     ascender: 800,

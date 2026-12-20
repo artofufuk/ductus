@@ -1,6 +1,6 @@
 # Illustrator-Native Spectrum UI Kit
 
-A core requirement of **Glyphometry Studio** is that its panels look and behave like an official Adobe Illustrator workspace feature — never like a generic web page dropped into a sidebar.
+A core requirement of **Ductus** is that its panels look and behave like an official Adobe Illustrator workspace feature — never like a generic web page dropped into a sidebar.
 
 ## 1. Four-Theme Automatic Synchronization
 

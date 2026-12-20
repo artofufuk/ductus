@@ -10,16 +10,16 @@ import type {
   BridgeResponse,
   FontProject,
   GlyphData
-} from "@glyphometry-studio/shared";
+} from "@ductus/shared";
 import {
   auditGlyph,
   auditMasterCompatibility,
   compileWithFontc,
   exportProjectToUfo,
   illustratorDrawingToContours
-} from "@glyphometry-studio/font-engine";
+} from "@ductus/font-engine";
 
-const WS_PORT = Number(process.env.GLYPHOMETRY_STUDIO_WS_PORT || 47831);
+const WS_PORT = Number(process.env.DUCTUS_WS_PORT || 47831);
 
 /**
  * In-memory active FontProject managed by the studio MCP server.
@@ -123,7 +123,7 @@ function callIllustratorBridge(
     if (!illustratorSocket || illustratorSocket.readyState !== 1) {
       reject(
         new Error(
-          `Adobe Illustrator CEP panel is not connected on ws://127.0.0.1:${WS_PORT}. Open Glyphometry Studio inside Illustrator first.`
+          `Adobe Illustrator CEP panel is not connected on ws://127.0.0.1:${WS_PORT}. Open Ductus inside Illustrator first.`
         )
       );
       return;
@@ -142,14 +142,14 @@ function callIllustratorBridge(
 }
 
 const server = new McpServer({
-  name: "glyphometry-studio",
+  name: "ductus",
   version: "0.1.0"
 });
 
 // 1. Live Illustrator Status
 server.tool(
   "illustrator_status",
-  "Check whether Adobe Illustrator's Glyphometry Studio panel is connected and return active document, artboard, layers, and metric guides.",
+  "Check whether Adobe Illustrator's Ductus panel is connected and return active document, artboard, layers, and metric guides.",
   {},
   async () => {
     try {
@@ -228,7 +228,7 @@ server.tool(
 // 3. Get Project Summary
 server.tool(
   "studio_get_project",
-  "Inspect the current Glyphometry Studio font project metadata, axes, masters, glyph inventory, kerning pairs, and OpenType features.",
+  "Inspect the current Ductus font project metadata, axes, masters, glyph inventory, kerning pairs, and OpenType features.",
   {},
   async () => {
     const summary = {

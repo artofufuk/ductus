@@ -1,6 +1,6 @@
 # Complete Font Editor Specification (FontLab 8 Parity Roadmap)
 
-This document defines the complete, zero-omission functional specification for **Glyphometry Studio** inside Adobe Illustrator. Every capability found in professional desktop type editors (FontLab 8, Glyphs 3, RoboFont) is mapped to an implementation layer and an open-source dependency.
+This document defines the complete, zero-omission functional specification for **Ductus** inside Adobe Illustrator. Every capability found in professional desktop type editors (FontLab 8, Glyphs 3, RoboFont) is mapped to an implementation layer and an open-source dependency.
 
 ---
 

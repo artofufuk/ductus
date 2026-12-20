@@ -1,4 +1,4 @@
-# Unified MCP Server (`@glyphometry-studio/mcp-server`)
+# Unified MCP Server (`@ductus/mcp-server`)
 
 The MCP server exposes a single `stdio` endpoint for AI agents (Claude Opus, Antigravity, Cursor, Claude Desktop) that unifies:
 1. **Live Illustrator Document Bridge** (via local WebSocket connected to the CEP panel + ExtendScript/C++ host).
@@ -12,13 +12,13 @@ See [`examples/mcp/stdio.json`](../examples/mcp/stdio.json):
 ```json
 {
   "mcpServers": {
-    "glyphometry-studio": {
+    "ductus": {
       "command": "node",
-      "args": ["/ABSOLUTE/PATH/TO/glyphometry-studio/packages/mcp-server/dist/index.js"],
+      "args": ["/ABSOLUTE/PATH/TO/ductus/packages/mcp-server/dist/index.js"],
       "env": {
         "GLYPHOMETRY_MCP_BIN": "/ABSOLUTE/PATH/TO/glyphometry/build/glyphometry-mcp",
         "FONTC_BIN": "fontc",
-        "GLYPHOMETRY_STUDIO_WS_PORT": "47831"
+        "DUCTUS_WS_PORT": "47831"
       }
     }
   }

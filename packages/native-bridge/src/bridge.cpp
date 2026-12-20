@@ -2,7 +2,7 @@
 
 #include <cmath>
 
-namespace glyphometry_studio {
+namespace ductus {
 
 namespace {
 
@@ -61,4 +61,4 @@ double signed_contour_area(const std::vector<AnchorNode>& contour) {
   return 0.5 * sum;
 }
 
-} // namespace glyphometry_studio
+} // namespace ductus

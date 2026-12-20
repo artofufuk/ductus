@@ -1,6 +1,6 @@
-# glyphometry-studio
+# ductus
 
-**Glyphometry Studio** is an open-source, FontLab-grade font engineering plugin for **Adobe Illustrator**, built on top of [`artofufuk/glyphometry`](https://github.com/artofufuk/glyphometry) (C++20 geometry & MCP engine) and [`googlefonts/fontc`](https://github.com/googlefonts/fontc) (Rust OpenType/Variable Font compiler).
+**Ductus** is an open-source, FontLab-grade font engineering plugin for **Adobe Illustrator**, built on top of [`artofufuk/glyphometry`](https://github.com/artofufuk/glyphometry) (C++20 geometry & MCP engine) and [`googlefonts/fontc`](https://github.com/googlefonts/fontc) (Rust OpenType/Variable Font compiler).
 
 Its panels are designed with an **Adobe Illustrator–native Spectrum UI kit** that mirrors Illustrator's four interface themes (*Darkest, Medium Dark, Medium Light, Lightest*), compact inspector density, and dockable workspace workflow — so it feels like a first-party Illustrator feature.
 
@@ -41,13 +41,13 @@ npm run build
 You can inspect and develop the Illustrator-native Spectrum UI immediately without launching Illustrator — the built-in theme switcher lets you toggle all 4 Illustrator UI brightness levels live:
 
 ```sh
-npm run dev --workspace=@glyphometry-studio/panel
+npm run dev --workspace=@ductus/panel
 ```
 
 ### run the unified MCP server
 
 ```sh
-npm run build --workspace=@glyphometry-studio/mcp-server
+npm run build --workspace=@ductus/mcp-server
 node packages/mcp-server/dist/index.js
 ```
 
