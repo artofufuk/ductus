@@ -7,16 +7,17 @@ EXT_DIR="$HOME/Library/Application Support/Adobe/CEP/extensions/com.artofufuk.du
 echo "Building Ductus panel..."
 (cd "$REPO_ROOT" && npm run build --workspace=@ductus/panel)
 
-echo "Enabling Adobe CEP PlayerDebugMode (CSXS 11-13)..."
-defaults write com.adobe.CSXS.11 PlayerDebugMode 1
-defaults write com.adobe.CSXS.12 PlayerDebugMode 1
-defaults write com.adobe.CSXS.13 PlayerDebugMode 1
+echo "Enabling Adobe CEP PlayerDebugMode (CSXS 11-15)..."
+for v in 11 12 13 14 15; do
+  defaults write "com.adobe.CSXS.$v" PlayerDebugMode 1
+done
 
-echo "Installing symlinks into $EXT_DIR..."
+echo "Installing Ductus CEP bundle into $EXT_DIR..."
 rm -rf "$EXT_DIR"
-mkdir -p "$EXT_DIR"
-ln -s "$REPO_ROOT/cep/CSXS" "$EXT_DIR/CSXS"
-ln -s "$REPO_ROOT/cep/.debug" "$EXT_DIR/.debug"
-ln -s "$REPO_ROOT/packages" "$EXT_DIR/packages"
+mkdir -p "$EXT_DIR/CSXS" "$EXT_DIR/client" "$EXT_DIR/host"
+cp "$REPO_ROOT/cep/CSXS/manifest.xml" "$EXT_DIR/CSXS/manifest.xml"
+cp "$REPO_ROOT/cep/.debug" "$EXT_DIR/.debug"
+cp -R "$REPO_ROOT/packages/panel/dist/"* "$EXT_DIR/client/"
+cp "$REPO_ROOT/packages/host-jsx/src/index.jsx" "$EXT_DIR/host/index.jsx"
 
 echo "Done. Restart Adobe Illustrator and open: Window > Extensions > Ductus"

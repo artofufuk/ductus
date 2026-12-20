@@ -26,34 +26,38 @@
     <Extension Id="com.artofufuk.ductus.panel">
       <DispatchInfo>
         <Resources>
-          <MainPath>./packages/panel/dist/index.html</MainPath>
-          <ScriptPath>./packages/host-jsx/src/index.jsx</ScriptPath>
+          <MainPath>./client/index.html</MainPath>
+          <ScriptPath>./host/index.jsx</ScriptPath>
           <CEFCommandLine>
             <Parameter>--enable-nodejs</Parameter>
             <Parameter>--mixed-context</Parameter>
+            <Parameter>--allow-file-access-from-files</Parameter>
+            <Parameter>--allow-file-access</Parameter>
             <Parameter>--disable-site-isolation-trials</Parameter>
           </CEFCommandLine>
         </Resources>
         <Lifecycle>
           <AutoVisible>true</AutoVisible>
+          <Persistence>Persistent</Persistence>
         </Lifecycle>
         <UI>
           <Type>Panel</Type>
           <Menu>Ductus</Menu>
           <Geometry>
             <Size>
-              <Height>760</Height>
-              <Width>380</Width>
+              <Height>700</Height>
+              <Width>430</Width>
             </Size>
             <MinSize>
-              <Height>420</Height>
-              <Width>300</Width>
+              <Height>440</Height>
+              <Width>360</Width>
             </MinSize>
             <MaxSize>
               <Height>2000</Height>
               <Width>1400</Width>
             </MaxSize>
           </Geometry>
+          <Icons/>
         </UI>
       </DispatchInfo>
     </Extension>
