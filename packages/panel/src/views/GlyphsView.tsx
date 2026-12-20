@@ -144,21 +144,8 @@ export function GlyphsView({
                     strokeWidth="12"
                     strokeDasharray="24 22"
                   />
-                  {hasOutline ? (
+                  {hasOutline && (
                     <path d={d} fill="#111111" fillRule="nonzero" />
-                  ) : (
-                    label !== "space" && (
-                      <text
-                        x={adv / 2}
-                        y={asc}
-                        textAnchor="middle"
-                        fontSize={Math.round(project.metrics.capHeight * 1.15)}
-                        fill="#cccccc"
-                        fontFamily="-apple-system, BlinkMacSystemFont, sans-serif"
-                      >
-                        {label}
-                      </text>
-                    )
                   )}
                 </svg>
               </div>
