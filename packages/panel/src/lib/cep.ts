@@ -168,6 +168,7 @@ export async function initMegaBoardInIllustrator(opts: {
 
 export async function openOrCreateGlyphArtboardInIllustrator(opts: {
   glyphName: string;
+  glyphChar?: string;
   metrics: FontVerticalMetrics;
   layerName?: string;
   cellSizePt?: number;
