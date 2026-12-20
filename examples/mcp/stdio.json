@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "glyphometry-studio": {
+      "command": "node",
+      "args": [
+        "/ABSOLUTE/PATH/TO/glyphometry-studio/packages/mcp-server/dist/index.js"
+      ],
+      "env": {
+        "GLYPHOMETRY_MCP_BIN": "/ABSOLUTE/PATH/TO/glyphometry/build/glyphometry-mcp",
+        "FONTC_BIN": "fontc",
+        "GLYPHOMETRY_STUDIO_WS_PORT": "47831"
+      }
+    }
+  }
+}

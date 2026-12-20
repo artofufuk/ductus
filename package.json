@@ -1,0 +1,23 @@
+{
+  "name": "glyphometry-studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Open-source FontLab-grade font engineering plugin for Adobe Illustrator with native Spectrum UI, glyphometry C++20 core, fontc compiler, and unified MCP server.",
+  "workspaces": [
+    "packages/shared",
+    "packages/font-engine",
+    "packages/panel",
+    "packages/mcp-server"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@glyphometry-studio/shared && npm run build --workspace=@glyphometry-studio/font-engine && npm run build --workspace=@glyphometry-studio/mcp-server && npm run build --workspace=@glyphometry-studio/panel",
+    "dev:panel": "npm run dev --workspace=@glyphometry-studio/panel",
+    "dev:mcp": "npm run dev --workspace=@glyphometry-studio/mcp-server",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "clean": "rm -rf packages/*/dist"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "license": "MIT"
+}
