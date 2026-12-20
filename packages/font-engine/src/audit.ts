@@ -1,5 +1,6 @@
 import type { FontProject, GlyphData, QADiagnostic } from "@ductus/shared";
 import { checkCompatibility } from "./interpolation.js";
+import { findSelfIntersections } from "./intersections.js";
 import {
   contourArea,
   contourNestingDepths,
@@ -18,7 +19,8 @@ function nearlyEqual(a: number, b: number, eps = EPS): boolean {
 /**
  * Runs geometry QA checks on a single glyph:
  * NEGATIVE_ADVANCE, EMPTY_GLYPH, OPEN_CONTOUR, ZERO_LENGTH_SEGMENT,
- * MISSING_EXTREMA (true derivative-based), WRONG_WINDING, OFF_GRID.
+ * MISSING_EXTREMA (true derivative-based), WRONG_WINDING, OFF_GRID,
+ * SELF_INTERSECTION (a closed contour that crosses itself).
  */
 export function auditGlyph(glyph: GlyphData): QADiagnostic[] {
   const diagnostics: QADiagnostic[] = [];
@@ -206,6 +208,36 @@ export function auditGlyph(glyph: GlyphData): QADiagnostic[] {
     }
   });
 
+  diagnostics.push(...selfIntersectionDiagnostics(glyph));
+
+  return diagnostics;
+}
+
+function formatCoord(v: number): string {
+  return String(Math.round(v * 10) / 10);
+}
+
+function selfIntersectionDiagnostics(glyph: GlyphData): QADiagnostic[] {
+  const { intersections, truncated } = findSelfIntersections(glyph.contours);
+  const diagnostics: QADiagnostic[] = intersections.map((hit) => ({
+    code: "SELF_INTERSECTION",
+    severity: "warning",
+    glyphName: glyph.name,
+    contourIndex: hit.contourIndex,
+    nodeIndex: hit.nodeA,
+    message:
+      hit.nodeA === hit.nodeB
+        ? `Contour #${hit.contourIndex} segment #${hit.nodeA} loops over itself near (${formatCoord(hit.x)}, ${formatCoord(hit.y)}).`
+        : `Contour #${hit.contourIndex} crosses itself between segments #${hit.nodeA} and #${hit.nodeB} near (${formatCoord(hit.x)}, ${formatCoord(hit.y)}).`
+  }));
+  if (truncated) {
+    diagnostics.push({
+      code: "SELF_INTERSECTION",
+      severity: "warning",
+      glyphName: glyph.name,
+      message: `Glyph '${glyph.name}' has more self-intersections than the ${intersections.length} listed.`
+    });
+  }
   return diagnostics;
 }
 
