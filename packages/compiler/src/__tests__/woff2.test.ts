@@ -13,7 +13,7 @@ describe("WOFF2", () => {
 
   it("stores every table losslessly with null transforms", () => {
     const { bytes } = compileTTF(sampleProject(), { features: FEA });
-    const woff2 = encodeWoff2(bytes, brotli);
+    const woff2 = encodeWoff2(bytes, brotli, { transformGlyf: false });
     const view = new DataView(woff2.buffer, woff2.byteOffset, woff2.byteLength);
     assert.equal(view.getUint32(0), 0x774f4632); // 'wOF2'
     assert.equal(view.getUint32(4), 0x00010000);
@@ -50,7 +50,50 @@ describe("WOFF2", () => {
     assert.equal(offset, stream.length);
   });
 
-  it("decodes with fontTools to the same tables", needsFontTools, () => {
+  it("transforms glyf and loca: smaller, with the streams the header announces", () => {
+    const { bytes } = compileTTF(sampleProject(), { features: FEA });
+    const plain = encodeWoff2(bytes, brotli, { transformGlyf: false });
+    const woff2 = encodeWoff2(bytes, brotli);
+    assert.ok(woff2.length < plain.length, `${woff2.length} >= ${plain.length}`);
+    const view = new DataView(woff2.buffer, woff2.byteOffset, woff2.byteLength);
+    const sfnt = readSfntTables(bytes).tables.sort((a, b) => (a.tag < b.tag ? -1 : 1));
+    let at = 48;
+    const entries: { tag: string; orig: number; length: number }[] = [];
+    const base128 = () => {
+      let v = 0;
+      for (;;) {
+        const b = woff2[at++];
+        v = v * 128 + (b & 0x7f);
+        if (!(b & 0x80)) return v;
+      }
+    };
+    for (const t of sfnt) {
+      const flags = woff2[at++];
+      const transformed = (t.tag === "glyf" || t.tag === "loca") && flags >> 6 === 0;
+      const orig = base128();
+      entries.push({ tag: t.tag, orig, length: transformed ? base128() : orig });
+    }
+    const glyf = entries.find((e) => e.tag === "glyf")!;
+    const loca = entries.find((e) => e.tag === "loca")!;
+    assert.equal(loca.length, 0);
+    assert.ok(glyf.length < glyf.orig);
+    const stream = brotliDecompressSync(woff2.subarray(at, at + view.getUint32(20)));
+    let offset = 0;
+    for (const e of entries) {
+      if (e.tag === "glyf") break;
+      offset += e.length;
+    }
+    const g = new DataView(stream.buffer, stream.byteOffset + offset, glyf.length);
+    const numGlyphs = g.getUint16(4);
+    const maxp = readSfntTables(bytes).tables.find((t) => t.tag === "maxp")!.data;
+    assert.equal(numGlyphs, (maxp[4] << 8) | maxp[5]);
+    let total = 36;
+    for (let i = 0; i < 7; i++) total += g.getUint32(8 + i * 4);
+    assert.equal(total, glyf.length);
+    assert.equal(g.getUint32(8), numGlyphs * 2); // one int16 contour count per glyph
+  });
+
+  it("decodes with fontTools to the same tables and outlines", needsFontTools, () => {
     const { bytes } = compileTTF(sampleProject(), { features: FEA });
     const dir = mkdtempSync(join(tmpdir(), "ductus-woff2-"));
     try {
@@ -64,7 +107,24 @@ woff2 = TTFont(sys.argv[2])
 assert woff2.flavor == "woff2"
 assert sorted(woff2.keys()) == sorted(ttf.keys())
 for tag in ttf.reader.keys():
-    assert woff2.reader[tag] == ttf.reader[tag], tag
+    if tag not in ("glyf", "loca", "head"):
+        assert woff2.reader[tag] == ttf.reader[tag], tag
+assert woff2["head"].flags == ttf["head"].flags | (1 << 11)
+glyf_a, glyf_b = ttf["glyf"], woff2["glyf"]
+for name in ttf.getGlyphOrder():
+    a, b = glyf_a[name], glyf_b[name]
+    a.expand(glyf_a)
+    b.expand(glyf_b)
+    assert a.numberOfContours == b.numberOfContours, name
+    if a.numberOfContours == 0:
+        continue
+    assert (a.xMin, a.yMin, a.xMax, a.yMax) == (b.xMin, b.yMin, b.xMax, b.yMax), name
+    if a.isComposite():
+        assert [(c.glyphName, c.x, c.y) for c in a.components] == [(c.glyphName, c.x, c.y) for c in b.components], name
+    else:
+        assert list(a.coordinates) == list(b.coordinates), name
+        assert list(a.endPtsOfContours) == list(b.endPtsOfContours), name
+        assert [f & 1 for f in a.flags] == [f & 1 for f in b.flags], name
 print("WOFF2_OK")
 `;
       const out = execFileSync("python3", ["-c", script, join(dir, "a.ttf"), join(dir, "a.woff2")], {
