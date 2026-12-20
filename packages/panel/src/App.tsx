@@ -65,7 +65,12 @@ function StudioShell() {
   projectRef.current = project;
 
   useEffect(() => {
-    document.documentElement.setAttribute("data-ai-theme", theme);
+    const root = document.documentElement;
+    root.setAttribute("data-ai-theme", theme);
+    root.classList.remove("spectrum--darkest", "spectrum--dark", "spectrum--light");
+    if (theme === "darkest") root.classList.add("spectrum--darkest");
+    else if (theme === "medium-dark") root.classList.add("spectrum--dark");
+    else root.classList.add("spectrum--light");
   }, [theme]);
 
   useEffect(() => {
@@ -418,21 +423,35 @@ function StudioShell() {
 
   return (
     <div className="ai-shell">
-      {/* Compact Native Top Bar */}
+      {/* Official Adobe Spectrum Compact Toolbar */}
       <header className="ai-header">
         <div className="ai-header-row">
-          <div className="ai-btn-group">
-            <button className="ai-btn" onClick={handleNewProject}>
-              New
+          <div className="spectrum-ActionGroup spectrum-ActionGroup--compact spectrum-ActionGroup--sizeS">
+            <button
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
+              onClick={handleNewProject}
+            >
+              <span className="spectrum-ActionButton-label">New</span>
             </button>
-            <button className="ai-btn" onClick={() => ufoOpenRef.current?.click()}>
-              Open
+            <button
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
+              onClick={() => ufoOpenRef.current?.click()}
+            >
+              <span className="spectrum-ActionButton-label">Open</span>
             </button>
-            <button className="ai-btn" onClick={handleSaveUfo}>
-              Save
+            <button
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
+              onClick={handleSaveUfo}
+            >
+              <span className="spectrum-ActionButton-label">Save</span>
             </button>
-            <button className="ai-btn" onClick={() => openMode("opentype")}>
-              Font Info
+            <button
+              className={`spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item ${
+                activeTab === "opentype" ? "is-selected" : ""
+              }`}
+              onClick={() => openMode("opentype")}
+            >
+              <span className="spectrum-ActionButton-label">Font Info</span>
             </button>
             <input
               ref={ufoOpenRef}
@@ -446,8 +465,8 @@ function StudioShell() {
 
           <div className="ai-row">
             <select
-              className="ai-select"
-              style={{ width: 72, height: 21, fontSize: 10 }}
+              className="spectrum-Picker spectrum-Picker--sizeS ai-spectrum-select"
+              style={{ width: 96 }}
               value={project.activeMasterId}
               onChange={(e) => dispatch({ type: "SET_ACTIVE_MASTER", masterId: e.target.value })}
             >
@@ -458,7 +477,7 @@ function StudioShell() {
               ))}
             </select>
             <div className="ai-brand-diamond" title="Ductus">
-              <svg width="15" height="15" viewBox="0 0 18 18" fill="none">
+              <svg width="16" height="16" viewBox="0 0 18 18" fill="none">
                 <rect
                   x="9"
                   y="1.2"
@@ -467,7 +486,7 @@ function StudioShell() {
                   rx="1.5"
                   transform="rotate(45 9 1.2)"
                   fill="currentColor"
-                  fillOpacity="0.18"
+                  fillOpacity="0.16"
                   stroke="currentColor"
                   strokeWidth="1.2"
                 />
@@ -481,46 +500,67 @@ function StudioShell() {
         </div>
 
         <div className="ai-header-row">
-          <input
-            className="ai-input"
-            style={{ flex: 1, minWidth: 90 }}
-            placeholder="Type any character..."
-            value={charInput}
-            onChange={(e) => setCharInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleAddAndActivateChar()}
-          />
+          <div className="spectrum-Textfield spectrum-Textfield--sizeS" style={{ flex: 1, minWidth: 96 }}>
+            <input
+              className="spectrum-Textfield-input"
+              placeholder="Type any character..."
+              value={charInput}
+              onChange={(e) => setCharInput(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && handleAddAndActivateChar()}
+            />
+          </div>
           <button
-            className={`ai-btn ${charInput.trim() ? "primary" : ""}`}
+            className={`spectrum-ActionButton spectrum-ActionButton--sizeS ${
+              charInput.trim() ? "is-selected" : ""
+            }`}
             onClick={handleAddAndActivateChar}
           >
-            Add Glyph
+            <span className="spectrum-ActionButton-label">Add</span>
           </button>
-          <div className="ai-btn-group">
-            <button className="ai-btn sm" onClick={() => handleAddPresetSet("A-Z")}>
-              A-Z
+          <div className="spectrum-ActionGroup spectrum-ActionGroup--compact spectrum-ActionGroup--sizeS">
+            <button
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
+              onClick={() => handleAddPresetSet("A-Z")}
+            >
+              <span className="spectrum-ActionButton-label">A-Z</span>
             </button>
-            <button className="ai-btn sm" onClick={() => handleAddPresetSet("a-z")}>
-              a-z
+            <button
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
+              onClick={() => handleAddPresetSet("a-z")}
+            >
+              <span className="spectrum-ActionButton-label">a-z</span>
             </button>
-            <button className="ai-btn sm" onClick={() => handleAddPresetSet("0-9")}>
-              0-9
+            <button
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
+              onClick={() => handleAddPresetSet("0-9")}
+            >
+              <span className="spectrum-ActionButton-label">0-9</span>
             </button>
-            <button className="ai-btn sm" onClick={() => handleAddPresetSet("TR")}>
-              TR
+            <button
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
+              onClick={() => handleAddPresetSet("TR")}
+            >
+              <span className="spectrum-ActionButton-label">TR</span>
             </button>
           </div>
         </div>
 
         <div className="ai-header-row">
-          <div className="ai-btn-group">
-            <button className="ai-btn" onClick={handleExportTTF}>
-              Install / Export
+          <div className="spectrum-ActionGroup spectrum-ActionGroup--compact spectrum-ActionGroup--sizeS">
+            <button
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
+              onClick={handleExportTTF}
+            >
+              <span className="spectrum-ActionButton-label">Export TTF</span>
             </button>
-            <button className="ai-btn" onClick={handleSyncFromIllustrator}>
-              Sync Artboards
+            <button
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
+              onClick={handleSyncFromIllustrator}
+            >
+              <span className="spectrum-ActionButton-label">Sync</span>
             </button>
           </div>
-          <span style={{ fontSize: 10, color: "var(--ai-text-muted)" }}>
+          <span style={{ fontSize: 10.5, color: "var(--ai-text-muted)" }}>
             {state.selectedGlyphName ? `Active: ${state.selectedGlyphName}` : ""}
           </span>
         </div>
@@ -555,28 +595,34 @@ function StudioShell() {
         </div>
       </section>
 
-      {/* Metrics Bar + Advanced */}
+      {/* Metrics Bar + Official Spectrum Kerning / Advanced */}
       <div className="ai-metrics-bar">
         <div className="ai-row" style={{ gap: 7 }}>
           <span className="ai-stepper">
             Letter Space:
-            <button className="ai-step-btn" onClick={() => handleGlobalSpacing(-10)}>
+            <button
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS ai-step-btn"
+              onClick={() => handleGlobalSpacing(-10)}
+            >
               -
             </button>
-            <button className="ai-step-btn" onClick={() => handleGlobalSpacing(10)}>
+            <button
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS ai-step-btn"
+              onClick={() => handleGlobalSpacing(10)}
+            >
               +
             </button>
           </span>
           <span className="ai-stepper">
             Scale:
             <button
-              className="ai-step-btn"
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS ai-step-btn"
               onClick={() => setPreviewScale((s) => Math.max(50, s - 15))}
             >
               -
             </button>
             <button
-              className="ai-step-btn"
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS ai-step-btn"
               onClick={() => setPreviewScale((s) => Math.min(200, s + 15))}
             >
               +
@@ -584,22 +630,26 @@ function StudioShell() {
           </span>
         </div>
 
-        <div className="ai-btn-group">
+        <div className="spectrum-ActionGroup spectrum-ActionGroup--compact spectrum-ActionGroup--sizeS">
           <button
-            className={`ai-btn sm ${activeTab === "kerning" ? "primary" : ""}`}
+            className={`spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item ${
+              activeTab === "kerning" ? "is-selected" : ""
+            }`}
             onClick={() => openMode(activeTab === "kerning" ? "glyphs" : "kerning")}
           >
-            Kerning
+            <span className="spectrum-ActionButton-label">Kerning</span>
           </button>
           <button
-            className={`ai-btn sm ${advancedOpen && activeTab !== "kerning" ? "primary" : ""}`}
+            className={`spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item ${
+              advancedOpen && activeTab !== "kerning" ? "is-selected" : ""
+            }`}
             onClick={() => {
               const next = !advancedOpen;
               setAdvancedOpen(next);
               if (!next) setActiveTab("glyphs");
             }}
           >
-            Advanced
+            <span className="spectrum-ActionButton-label">Advanced</span>
           </button>
         </div>
       </div>

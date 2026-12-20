@@ -396,7 +396,10 @@ var DuctusHost = (function () {
         };
         var cellSizePt = (opts && opts.cellSizePt) || 240;
         var gapPt = Math.round(cellSizePt * 0.25);
-        var columns = 8;
+        var columns = 10;
+        // Start from the top-left corner of Illustrator's 16383x16383 pt canvas
+        var START_X = -7600;
+        var START_Y = 7600;
 
         // 1. Check if an artboard for this glyph already exists
         for (var i = 0; i < doc.artboards.length; i++) {
@@ -407,7 +410,7 @@ var DuctusHost = (function () {
           }
         }
 
-        // 2. If only the default untouched "Artboard 1" exists and is empty, reuse it
+        // 2. If only the default untouched "Artboard 1" exists and is empty, move it to top-left
         var reused = false;
         var ab;
         var abRect;
@@ -417,7 +420,7 @@ var DuctusHost = (function () {
           doc.pageItems.length === 0
         ) {
           ab = doc.artboards[0];
-          ab.artboardRect = [0, 0, cellSizePt, -cellSizePt];
+          ab.artboardRect = [START_X, START_Y, START_X + cellSizePt, START_Y - cellSizePt];
           ab.name = glyphName;
           abRect = ab.artboardRect;
           reused = true;
@@ -425,8 +428,8 @@ var DuctusHost = (function () {
           var idx = doc.artboards.length;
           var col = idx % columns;
           var row = Math.floor(idx / columns);
-          var left = col * (cellSizePt + gapPt);
-          var top = -row * (cellSizePt + gapPt);
+          var left = START_X + col * (cellSizePt + gapPt);
+          var top = START_Y - row * (cellSizePt + gapPt);
           abRect = [left, top, left + cellSizePt, top - cellSizePt];
           ab = doc.artboards.add(abRect);
           ab.name = glyphName;
@@ -462,8 +465,9 @@ var DuctusHost = (function () {
         }
         guideLayer.locked = true;
 
-        // 3b. Draw translucent reference ghost character on locked Ductus_Ghost layer
+        // 3b. Draw translucent reference ghost character centered horizontally and locked to baseline
         var ghostChar = (opts && opts.glyphChar) ? String(opts.glyphChar) : "";
+        var abCenterX = (abRect[0] + abRect[2]) / 2;
         if (ghostChar && ghostChar !== " ") {
           try {
             var ghostLayer = getOrCreateLayer(doc, "Ductus_Ghost");
@@ -478,10 +482,14 @@ var DuctusHost = (function () {
             ghostColor.blue = 140;
             tf.textRange.characterAttributes.fillColor = ghostColor;
             tf.opacity = 16;
-            // Center horizontally in artboard and sit on baseline
-            var abCenterX = (abRect[0] + abRect[2]) / 2;
-            var tfW = tf.width || (cellSizePt * 0.5);
-            tf.position = [abCenterX - tfW / 2, baselineY + capPt * 1.18];
+            // Convert to outline on ghost layer so geometricBounds align pixel-exact to baseline & center
+            var outlined = tf.createOutline();
+            var gb = outlined.geometricBounds; // [left, top, right, bottom]
+            var gW = gb[2] - gb[0];
+            var targetLeft = abCenterX - gW / 2;
+            var dx = targetLeft - gb[0];
+            var dy = baselineY - gb[3];
+            outlined.translate(dx, dy);
             ghostLayer.locked = true;
           } catch (_gErr) {
             try { getOrCreateLayer(doc, "Ductus_Ghost").locked = true; } catch (_gErr2) {}
@@ -494,9 +502,21 @@ var DuctusHost = (function () {
         drawLayer.locked = false;
         doc.activeLayer = drawLayer;
 
-        // 5. If existing contours were passed, place them on the new artboard
+        // 5. If existing contours were passed, center them horizontally on the exact same artboard center
         var contours = (opts && opts.contours) || [];
         if (contours.length > 0) {
+          var minX = 1e9;
+          var maxX = -1e9;
+          for (var c0 = 0; c0 < contours.length; c0++) {
+            var ns0 = contours[c0].nodes || [];
+            for (var n0 = 0; n0 < ns0.length; n0++) {
+              if (ns0[n0].x < minX) minX = ns0[n0].x;
+              if (ns0[n0].x > maxX) maxX = ns0[n0].x;
+            }
+          }
+          var glyphMidX = minX <= maxX ? ((minX + maxX) / 2) * scale : 0;
+          var originX = abCenterX - glyphMidX;
+
           var group = drawLayer.groupItems.add();
           group.name = "Glyph_" + glyphName;
           for (var ci = 0; ci < contours.length; ci++) {
@@ -510,9 +530,9 @@ var DuctusHost = (function () {
             for (var ni = 0; ni < nodes.length; ni++) {
               var n = nodes[ni];
               var pp = pathItem.pathPoints.add();
-              pp.anchor = [abRect[0] + n.x * scale, baselineY + n.y * scale];
-              pp.leftDirection = [abRect[0] + n.inX * scale, baselineY + n.inY * scale];
-              pp.rightDirection = [abRect[0] + n.outX * scale, baselineY + n.outY * scale];
+              pp.anchor = [originX + n.x * scale, baselineY + n.y * scale];
+              pp.leftDirection = [originX + n.inX * scale, baselineY + n.inY * scale];
+              pp.rightDirection = [originX + n.outX * scale, baselineY + n.outY * scale];
               pp.pointType = n.smooth ? PointType.SMOOTH : PointType.CORNER;
             }
           }
