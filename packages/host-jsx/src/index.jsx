@@ -206,6 +206,10 @@ var DuctusHost = (function () {
       try {
         if (app.documents.length === 0) return ok({ sig: "empty" });
         var doc = app.activeDocument;
+        // Ignore the dedicated Kerning preview document so it never overwrites the font document
+        if (String(doc.name).indexOf("Ductus_Kerning") === 0) {
+          return ok({ sig: "" });
+        }
         var parts = [doc.name, doc.artboards.length];
         var itemCount = 0;
         var sum = 0;
@@ -247,6 +251,9 @@ var DuctusHost = (function () {
       try {
         if (app.documents.length === 0) return fail("No active Illustrator document.");
         var doc = app.activeDocument;
+        if (String(doc.name).indexOf("Ductus_Kerning") === 0) {
+          return ok({ artboards: [] });
+        }
         var unitsPerEm = opts && opts.unitsPerEm ? opts.unitsPerEm : 1000;
         var descender = opts && opts.descender !== undefined ? opts.descender : -200;
 
@@ -424,11 +431,16 @@ var DuctusHost = (function () {
 
     openOrCreateGlyphArtboard: function (opts) {
       try {
-        var doc;
-        if (app.documents.length === 0) {
+        var doc = null;
+        for (var d0 = 0; d0 < app.documents.length; d0++) {
+          if (String(app.documents[d0].name).indexOf("Ductus_Kerning") !== 0) {
+            doc = app.documents[d0];
+            doc.activate();
+            break;
+          }
+        }
+        if (!doc) {
           doc = app.documents.add(DocumentColorSpace.RGB, 1000, 1000);
-        } else {
-          doc = app.activeDocument;
         }
 
         var glyphName = String((opts && opts.glyphName) || "A");
@@ -453,7 +465,7 @@ var DuctusHost = (function () {
           }
         }
 
-        // 2. Anchor the Mega Board grid to artboard 0 (or top-left of canvas on fresh blank doc)
+        // 2. Anchor the Mega Board grid to the true top-left corner of Illustrator's canvas
         var reused = false;
         var ab;
         var abRect;
@@ -463,12 +475,19 @@ var DuctusHost = (function () {
           doc.pageItems.length === 0
         ) {
           ab = doc.artboards[0];
-          // Try placing first artboard near top-left of canvas; fallback safely to (0, 0)
-          var startX = -3600;
-          var startY = 3600;
-          try {
-            ab.artboardRect = [startX, startY, startX + cellSizePt, startY - cellSizePt];
-          } catch (_boundsErr) {
+          // Probe from true top-left corner (-7950, +7950) inward so it lands right at the red-marked corner
+          var candidates = [-7950, -7800, -7400, -6800, -5600, -3600, 0];
+          var placed = false;
+          for (var ci0 = 0; ci0 < candidates.length; ci0++) {
+            var cx = candidates[ci0];
+            var cy = -cx;
+            try {
+              ab.artboardRect = [cx, cy, cx + cellSizePt, cy - cellSizePt];
+              placed = true;
+              break;
+            } catch (_boundsErr) {}
+          }
+          if (!placed) {
             ab.artboardRect = [0, 0, cellSizePt, -cellSizePt];
           }
           ab.name = glyphName;
@@ -698,54 +717,52 @@ var DuctusHost = (function () {
 
     renderKerningArtboard: function (payload) {
       try {
-        if (app.documents.length === 0) return fail("No active Illustrator document.");
-        var doc = app.activeDocument;
         var upm = (payload && payload.unitsPerEm) || 1000;
-        var descender = (payload && payload.descender !== undefined) ? payload.descender : -200;
         var items = (payload && payload.items) || [];
         var selectedIndex = (payload && payload.selectedIndex !== undefined) ? payload.selectedIndex : -1;
         var activeKernValue = (payload && payload.activeKernValue !== undefined) ? payload.activeKernValue : 0;
 
-        var boardW = 920;
-        var boardH = 300;
         var scale = 180 / upm;
+        var totalRunPt = 0;
+        for (var t0 = 0; t0 < items.length; t0++) {
+          var endX = (items[t0].x + (items[t0].advance || 600)) * scale;
+          if (endX > totalRunPt) totalRunPt = endX;
+        }
+        var boardW = Math.max(920, Math.round(totalRunPt + 140));
+        var boardH = 320;
 
-        // Find or create dedicated _Kerning artboard above the glyph grid
-        var abIdx = -1;
-        for (var i = 0; i < doc.artboards.length; i++) {
-          if (doc.artboards[i].name === "_Kerning") {
-            abIdx = i;
+        // Find or create a SEPARATE Illustrator document/window for Kerning
+        var kernDoc = null;
+        for (var di = 0; di < app.documents.length; di++) {
+          if (String(app.documents[di].name).indexOf("Ductus_Kerning") === 0) {
+            kernDoc = app.documents[di];
             break;
           }
         }
-        var abRect;
-        if (abIdx === -1) {
-          var baseRect = doc.artboards[0].artboardRect;
-          var left = baseRect[0];
-          var top = baseRect[1] + boardH + 80;
-          abRect = [left, top, left + boardW, top - boardH];
-          try {
-            var ab = doc.artboards.add(abRect);
-            ab.name = "_Kerning";
-            abIdx = doc.artboards.length - 1;
-          } catch (_eAdd) {
-            abRect = [baseRect[0], baseRect[3] - 80, baseRect[0] + boardW, baseRect[3] - 80 - boardH];
-            var ab2 = doc.artboards.add(abRect);
-            ab2.name = "_Kerning";
-            abIdx = doc.artboards.length - 1;
-          }
+        if (!kernDoc) {
+          var preset = new DocumentPreset();
+          preset.title = "Ductus_Kerning";
+          preset.width = boardW;
+          preset.height = boardH;
+          preset.colorMode = DocumentColorSpace.RGB;
+          preset.units = RulerUnits.Points;
+          kernDoc = app.documents.addDocument("Print", preset);
         } else {
-          abRect = doc.artboards[abIdx].artboardRect;
+          kernDoc.activate();
         }
-        doc.artboards.setActiveArtboardIndex(abIdx);
 
-        var layer = getOrCreateLayer(doc, "Ductus_Kerning");
+        var ab = kernDoc.artboards[0];
+        ab.name = "Kerning";
+        ab.artboardRect = [0, boardH, boardW, 0];
+        var abRect = ab.artboardRect;
+
+        var layer = getOrCreateLayer(kernDoc, "Ductus_Kerning");
         layer.locked = false;
         while (layer.pageItems.length > 0) {
           layer.pageItems[0].remove();
         }
 
-        var baselineY = abRect[3] + 75;
+        var baselineY = abRect[3] + 85;
         var startX = abRect[0] + 60;
 
         // Baseline rule
