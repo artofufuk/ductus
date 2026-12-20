@@ -47,5 +47,5 @@ The TypeScript tests (`npm test`) cover the loader, the asynchronous path used b
 Compiled fonts are validated three ways in the test suite:
 
 - fontTools reads TTF, OTF and WOFF2 output, and the built-in GSUB compiler is compared with fontTools feaLib on random feature files (tests skip when python3 with fontTools is not installed);
-- [glyphometry](https://github.com/artofufuk/glyphometry) reopens TTF and OTF output with exact rational arithmetic and checks contour direction and exact bounds (`GLYPHOMETRY_BUILD_DIR=/path/to/glyphometry/build npm test --workspace=@ductus/compiler`);
+- [glyphometry](https://github.com/artofufuk/glyphometry) reopens TTF and OTF output with exact rational arithmetic and checks contour direction and exact bounds, and its `glyphometry-layout-info` reads back every ligature and a sample of kerning pairs from GSUB and GPOS tables larger than 64 KB (`GLYPHOMETRY_BUILD_DIR=/path/to/glyphometry/build npm test --workspace=@ductus/compiler`);
 - an independent glyf and charstring decoder in the C++ tests.

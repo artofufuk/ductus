@@ -25,7 +25,7 @@ cmake -S packages/native-bridge -B packages/native-bridge/build -DCMAKE_BUILD_TY
 cmake --build packages/native-bridge/build --parallel 4
 ```
 
-tests that validate output with python fonttools skip when it is not installed. set `GLYPHOMETRY_BUILD_DIR` to a glyphometry build to also cross-check compiled fonts with glyphometry:
+tests that validate output with python fonttools skip when it is not installed. set `GLYPHOMETRY_BUILD_DIR` to a glyphometry build (with `glyphometry-glyph-info` and `glyphometry-layout-info`) to also cross-check compiled fonts with glyphometry:
 
 ```sh
 GLYPHOMETRY_BUILD_DIR=../glyphometry/build npm test --workspace=@ductus/compiler
