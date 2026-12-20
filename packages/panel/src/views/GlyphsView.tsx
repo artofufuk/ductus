@@ -16,13 +16,15 @@ interface GlyphsViewProps {
   search: string;
   selectedSlot: GlyphSlot | null;
   onActivateSlot: (slot: GlyphSlot) => void;
+  onHoverSlot?: (slot: GlyphSlot | null) => void;
 }
 
 export function GlyphsView({
   blockId,
   search,
   selectedSlot,
-  onActivateSlot
+  onActivateSlot,
+  onHoverSlot
 }: GlyphsViewProps) {
   const { state } = useStudio();
   const { project } = state;
@@ -74,7 +76,10 @@ export function GlyphsView({
 
   return (
     <div className="ai-glyph-sheet">
-      <div className="ai-glyph-sheet-grid">
+      <div
+        className="ai-glyph-sheet-grid"
+        onMouseLeave={() => onHoverSlot?.(null)}
+      >
         {slots.map((slot) => {
           const isSelected = selectedSlot?.name === slot.name;
           const existing = project.glyphs[slot.name];
@@ -104,6 +109,7 @@ export function GlyphsView({
               key={slot.name}
               className={`ai-glyph-tile ${isSelected ? "selected" : ""}`}
               onClick={() => onActivateSlot(slot)}
+              onMouseEnter={() => onHoverSlot?.(slot)}
               title={`${slot.name}${
                 slot.unicode !== null
                   ? ` (U+${slot.unicode.toString(16).toUpperCase().padStart(4, "0")})`
