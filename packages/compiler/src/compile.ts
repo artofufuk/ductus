@@ -29,12 +29,15 @@ export interface CompileOptions {
   quadraticTolerance?: number;
   includeKerning?: boolean;
   includeMarks?: boolean;
+  /** GPOS mkmk (mark-to-mark) from anchors on mark glyphs; defaults to includeMarks. */
+  includeMarkToMark?: boolean;
   removeOverlaps?: false;
   /**
    * OpenType feature source (FEA), for example from @ductus/font-engine
    * generateFeatures(). Its substitutions are compiled into GSUB; see
    * CompileReport.unsupportedFeatures for statements the built-in compiler
-   * skipped. GPOS is always built from the project's kerning and anchors.
+   * skipped. GPOS is always built from the project's kerning and anchors
+   * (kern, mark, mkmk).
    */
   features?: string;
 }
@@ -113,6 +116,7 @@ export function compileTTF(
 ): { bytes: Uint8Array; report: CompileReport } {
   const includeKerning = options?.includeKerning ?? true;
   const includeMarks = options?.includeMarks ?? true;
+  const includeMarkToMark = options?.includeMarkToMark ?? includeMarks;
   const warnings: string[] = [];
   const requestedTolerance = options?.quadraticTolerance ?? 1;
   let tolerance = requestedTolerance;
@@ -130,7 +134,8 @@ export function compileTTF(
     glyfResult.glyphs,
     glyfResult.glyphIdMap,
     includeKerning,
-    includeMarks
+    includeMarks,
+    includeMarkToMark
   );
 
   const gsubResult =
@@ -184,6 +189,7 @@ export function compileTTF(
 export interface CompileOTFOptions {
   includeKerning?: boolean;
   includeMarks?: boolean;
+  includeMarkToMark?: boolean;
   /** OpenType feature source (FEA); see CompileOptions.features. */
   features?: string;
 }
@@ -208,6 +214,7 @@ export function compileOTF(
 ): { bytes: Uint8Array; report: CompileReport } {
   const includeKerning = options?.includeKerning ?? true;
   const includeMarks = options?.includeMarks ?? true;
+  const includeMarkToMark = options?.includeMarkToMark ?? includeMarks;
   const warnings: string[] = [];
 
   const ordered = resolveOrderedGlyphs(project);
@@ -314,7 +321,14 @@ export function compileOTF(
   });
 
   const cpMap = collectCodepointMap(glyphs);
-  const otResult = buildOpenTypeTables(project, glyphs, glyphIdMap, includeKerning, includeMarks);
+  const otResult = buildOpenTypeTables(
+    project,
+    glyphs,
+    glyphIdMap,
+    includeKerning,
+    includeMarks,
+    includeMarkToMark
+  );
   const gsubResult =
     options?.features !== undefined
       ? buildGsubFromFea(options.features, glyphIdMap)
