@@ -139,7 +139,7 @@ body,
   background: var(--ai-bg-panel);
 }
 
-/* Exact Adobe Illustrator 2027 2px rectangular controls (matches Foto 3 pixel-for-pixel) */
+/* Illustrator 2px rectangular controls */
 .spectrum-ActionButton--sizeS {
   min-block-size: 22px !important;
   block-size: 22px !important;
@@ -982,7 +982,7 @@ body,
   flex-shrink: 0;
 }
 
-/* Custom Adobe Illustrator Popover Dropdown (matches Foto 1 & Foto 3) */
+/* Custom Illustrator popover dropdown */
 .ai-menu-select {
   position: relative;
   display: inline-block;
@@ -1100,7 +1100,7 @@ body,
   margin: 3px 0;
 }
 
-/* Foto 4 Compact Header, White Live Preview, Metrics Bar & 4-Column Metric Glyph Sheet */
+/* Compact header and metric glyph sheet */
 .ai-header {
   background: var(--ai-bg-panel);
   padding: 6px 8px 5px 8px;
