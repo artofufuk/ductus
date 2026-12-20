@@ -54,43 +54,33 @@ export function woff2Brotli(data: Uint8Array): Uint8Array {
 }
 
 /**
- * Compiles a static font with the built-in compiler. Substitutions come from
- * generateFeatures(); kern, mark and mkmk are built from the project's
- * kerning and anchors and follow the same feature switches. Hand-written
- * positioning code cannot be compiled from FEA here, so it is listed in
- * report.unsupportedFeatures, which makes compileAllFormats() use an
- * external compiler when one is installed.
+ * Compiles a static font with the built-in compiler. Layout rules come from
+ * generateFeatures(): kern, mark and mkmk are built from the project's kerning
+ * and anchors while they are enabled and generated automatically, and
+ * hand-written feature code (including hand-written kern) is compiled from its
+ * FEA. Statements the built-in compiler cannot compile are listed in
+ * report.unsupportedFeatures, which makes compileAllFormats() use an external
+ * compiler when one is installed.
  */
 export function compileStaticFont(
   project: FontProject,
   format: "ttf" | "otf" | "woff2"
 ): { bytes: Uint8Array; report: CompileReport } {
   const features = generateFeatures(project);
-  const enabled = (tag: string) => project.features.find((f) => f.tag === tag)?.enabled ?? true;
+  const spec = (tag: string) => project.features.find((f) => f.tag === tag);
+  const fromData = (tag: string) => (spec(tag)?.enabled ?? true) && (spec(tag)?.autoGenerate ?? true);
   const options = {
     features,
-    includeKerning: enabled("kern"),
-    includeMarks: enabled("mark"),
-    includeMarkToMark: enabled("mkmk"),
+    includeKerning: fromData("kern"),
+    includeMarks: fromData("mark"),
+    includeMarkToMark: fromData("mkmk"),
   };
-  const built =
-    format === "otf"
-      ? compileOTF(project, options)
-      : (() => {
-          const ttf = compileTTF(project, options);
-          return format === "ttf" ? ttf : { bytes: encodeWoff2(ttf.bytes, woff2Brotli), report: ttf.report };
-        })();
-  const manualPositioning = project.features.filter(
-    (f) =>
-      f.enabled &&
-      !f.autoGenerate &&
-      f.code.trim() !== "" &&
-      (["kern", "mark", "mkmk", "dist"].includes(f.tag) || /(^|[\s;{])(pos|position|enum)\s/.test(f.code))
-  );
-  for (const f of manualPositioning) {
-    built.report.unsupportedFeatures.push(`hand-written ${f.tag} feature: positioning rules (pos)`);
-  }
-  return built;
+  return format === "otf"
+    ? compileOTF(project, options)
+    : (() => {
+        const ttf = compileTTF(project, options);
+        return format === "ttf" ? ttf : { bytes: encodeWoff2(ttf.bytes, woff2Brotli), report: ttf.report };
+      })();
 }
 
 /**
