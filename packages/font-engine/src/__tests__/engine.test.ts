@@ -52,6 +52,7 @@ import {
 } from "../index.js";
 import {
   compileAllFormats,
+  compileStaticFont,
   readDesignspace,
   readUfoDirectory,
   writeUfoSources
@@ -620,6 +621,83 @@ print("FEA_OK")
   });
 });
 
+describe("compileAllFormats with the built-in compiler", () => {
+  it("writes TTF, OTF and WOFF2 without Python and reports feature statements it skipped", async () => {
+    const box = [rectCCW(50, 0, 450, 700)];
+    const project = makeBaseProject({
+      ".notdef": makeGlyph(".notdef", null, 500, box),
+      a: makeGlyph("a", 0x61, 500, box),
+      b: makeGlyph("b", 0x62, 500, box),
+      "a.alt": makeGlyph("a.alt", null, 500, box)
+    });
+    project.features = [
+      { tag: "calt", title: "Contextual", enabled: true, autoGenerate: false, code: "sub a' b by a.alt;" }
+    ];
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "ductus-builtin-"));
+    try {
+      const results = await compileAllFormats(project, dir, ["ttf", "otf", "woff2"], {
+        externalForUnsupportedFeatures: false
+      });
+      const magic: Record<string, number> = { ttf: 0x00010000, otf: 0x4f54544f, woff2: 0x774f4632 };
+      for (const fmt of ["ttf", "otf", "woff2"]) {
+        const r = results.find((x) => x.format === fmt);
+        assert.ok(r?.ok, `${fmt}: ${r?.error ?? ""}`);
+        assert.equal(r.compiler, "ductus");
+        assert.ok(
+          (r.warnings ?? []).some((w) => /skipped feature statements: .*sub a' b by a\.alt/.test(w)),
+          `${fmt} warnings: ${JSON.stringify(r.warnings)}`
+        );
+        const bytes = await fs.readFile(r.outputPath);
+        assert.equal(bytes.readUInt32BE(0), magic[fmt], fmt);
+      }
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("compileStaticFont", () => {
+  const gposLookupTypes = (font: Uint8Array): number[] => {
+    const view = new DataView(font.buffer, font.byteOffset, font.byteLength);
+    for (let i = 0; i < view.getUint16(4); i++) {
+      const rec = 12 + i * 16;
+      if (view.getUint32(rec) !== 0x47504f53) continue; // 'GPOS'
+      const gpos = view.getUint32(rec + 8);
+      const list = gpos + view.getUint16(gpos + 8);
+      return Array.from({ length: view.getUint16(list) }, (_, k) => view.getUint16(list + view.getUint16(list + 2 + k * 2)));
+    }
+    return [];
+  };
+
+  it("follows the kern, mark and mkmk switches and reports hand-written positioning", () => {
+    const box = [rectCCW(50, 0, 450, 700)];
+    const project = makeBaseProject({
+      ".notdef": makeGlyph(".notdef", null, 500, box),
+      A: makeGlyph("A", 0x41, 600, box, { anchors: [{ name: "top", x: 300, y: 720 }] }),
+      V: makeGlyph("V", 0x56, 600, box),
+      acutecomb: makeGlyph("acutecomb", 0x301, 0, box, {
+        anchors: [
+          { name: "_top", x: 0, y: 700 },
+          { name: "top", x: 0, y: 900 }
+        ]
+      })
+    });
+    project.kerning = [{ left: "A", right: "V", value: -50 }];
+    assert.deepEqual(gposLookupTypes(compileStaticFont(project, "ttf").bytes), [2, 4, 6]);
+
+    const feature = (tag: string, enabled: boolean, code = "") => ({ tag, title: tag, enabled, autoGenerate: true, code });
+    project.features = [feature("kern", false), feature("mkmk", false)];
+    assert.deepEqual(gposLookupTypes(compileStaticFont(project, "otf").bytes), [4]);
+
+    project.features = [{ tag: "kern", title: "kern", enabled: true, autoGenerate: false, code: "pos A V -80;" }];
+    const { report } = compileStaticFont(project, "ttf");
+    assert.ok(
+      report.unsupportedFeatures.some((u) => /hand-written kern feature/.test(u)),
+      JSON.stringify(report.unsupportedFeatures)
+    );
+  });
+});
+
 describe("UFO v3 + Designspace 5.0 round-trip & compileAllFormats", () => {
   it("round-trips multi-master UFO/Designspace and builds valid TTF, OTF, WOFF2, and Variable TTF", needsFontTools, async () => {
     const mReg = {
@@ -802,6 +880,12 @@ print("UFO_DS_OK")
       for (const r of results) {
         assert.equal(r.ok, true, `format ${r.format} failed: ${r.error ?? ""}`);
       }
+      // Static formats come from the built-in compiler, without Python.
+      for (const fmt of ["ttf", "otf", "woff2"]) {
+        const r = results.find((x) => x.format === fmt);
+        assert.equal(r?.compiler, "ductus", `${fmt} should use the built-in compiler`);
+        assert.deepEqual(r?.warnings ?? [], [], `${fmt} warnings`);
+      }
 
       const byFmt = Object.fromEntries(results.map((r) => [r.format, r.outputPath]));
 
@@ -820,6 +904,20 @@ assert otf.getBestCmap()[0x41] == "A"
 
 woff2 = TTFont(sys.argv[3])
 assert woff2.flavor == "woff2" and "glyf" in woff2
+assert woff2.getGlyphOrder() == ttf.getGlyphOrder()
+for tag in ("glyf", "loca", "hmtx", "cmap", "GPOS"):
+    assert woff2.reader[tag] == ttf.reader[tag], tag
+
+# Every CFF charstring decodes, and its bounds agree with hmtx left side bearings.
+from fontTools.pens.boundsPen import BoundsPen
+otf_glyphs = otf.getGlyphSet()
+for name in otf.getGlyphOrder():
+    pen = BoundsPen(otf_glyphs)
+    otf_glyphs[name].draw(pen)
+    advance, lsb = otf["hmtx"][name]
+    if pen.bounds:
+        assert int(pen.bounds[0] // 1) == lsb, (name, pen.bounds, lsb)
+assert otf.getGlyphOrder() == ttf.getGlyphOrder()
 
 vf = TTFont(sys.argv[4])
 assert "fvar" in vf and "gvar" in vf
