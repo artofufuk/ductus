@@ -132,6 +132,20 @@ int32_t dt_self_intersections(const double* nodes, int32_t node_total, const int
                               int32_t* out_ids, double* out_xy, int32_t out_capacity,
                               int32_t* out_truncated);
 
+/*
+ * Type 2 charstring (CFF outline) for one glyph: closed contours with valid
+ * coordinates, rounded to integers, as rmoveto / rlineto / rrcurveto batches
+ * (quadratic segments elevated to cubic, the closing line left implicit) and
+ * endchar. `width` is the advance width minus nominalWidthX and is written
+ * when it differs from defaultWidthX, both assumed 0. Fills `info` with the
+ * integer bounds (floor / ceil of the exact curve bounds), emitted contour and
+ * point counts and status flags. Returns the byte count or a negative error.
+ */
+int32_t dt_charstring_capacity(const int32_t* contours, int32_t contour_count);
+int32_t dt_build_charstring(const double* nodes, int32_t node_total, const int32_t* contours,
+                            int32_t contour_count, int32_t width, uint8_t* out, int32_t out_capacity,
+                            dt_glyph_info* info);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif

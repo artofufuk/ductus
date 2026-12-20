@@ -414,6 +414,135 @@ void test_self_intersections() {
   }
 }
 
+// Independent Type 2 charstring interpreter for the operators the encoder emits.
+struct Decoded2 {
+  bool ok = false;
+  int32_t width = 0;
+  bool has_width = false;
+  std::vector<std::vector<std::pair<int32_t, int32_t>>> contours;  // all points (on + control)
+};
+
+Decoded2 decode_charstring(const std::vector<uint8_t>& b) {
+  Decoded2 d;
+  std::vector<int32_t> stack;
+  int32_t x = 0, y = 0;
+  bool first = true;
+  size_t i = 0;
+  auto take_width = [&](size_t expected) {
+    if (first && stack.size() == expected + 1) {
+      d.width = stack.front();
+      d.has_width = true;
+      stack.erase(stack.begin());
+    }
+    first = false;
+  };
+  while (i < b.size()) {
+    const int32_t v = b[i++];
+    if (v >= 32 && v <= 246) {
+      stack.push_back(v - 139);
+    } else if (v >= 247 && v <= 250) {
+      stack.push_back((v - 247) * 256 + b[i++] + 108);
+    } else if (v >= 251 && v <= 254) {
+      stack.push_back(-(v - 251) * 256 - b[i++] - 108);
+    } else if (v == 28) {
+      stack.push_back(static_cast<int16_t>((b[i] << 8) | b[i + 1]));
+      i += 2;
+    } else if (v == 21) {  // rmoveto
+      take_width(2);
+      if (stack.size() != 2) return d;
+      x += stack[0];
+      y += stack[1];
+      d.contours.push_back({{x, y}});
+      stack.clear();
+    } else if (v == 5) {  // rlineto
+      if (stack.empty() || stack.size() % 2 || d.contours.empty()) return d;
+      for (size_t k = 0; k < stack.size(); k += 2) {
+        x += stack[k];
+        y += stack[k + 1];
+        d.contours.back().push_back({x, y});
+      }
+      stack.clear();
+    } else if (v == 8) {  // rrcurveto
+      if (stack.empty() || stack.size() % 6 || d.contours.empty()) return d;
+      for (size_t k = 0; k < stack.size(); k += 2) {
+        x += stack[k];
+        y += stack[k + 1];
+        d.contours.back().push_back({x, y});
+      }
+      stack.clear();
+    } else if (v == 14) {  // endchar
+      take_width(0);
+      d.ok = stack.empty() && i == b.size();
+      return d;
+    } else {
+      return d;
+    }
+    if (stack.size() > 48) return d;
+  }
+  return d;
+}
+
+void test_charstrings() {
+  auto build_cs = [](const std::vector<Contour>& cs, int32_t width, dt_glyph_info* info) {
+    Packed p = pack(cs);
+    const int32_t cap = dt_charstring_capacity(p.contours.data(), p.contour_count());
+    std::vector<uint8_t> out(static_cast<size_t>(cap) + 1, 0xee);
+    const int32_t n = dt_build_charstring(p.nodes.data(), p.node_total(), p.contours.data(), p.contour_count(), width,
+                                          out.data(), cap, info);
+    CHECK(out[static_cast<size_t>(cap)] == 0xee);
+    if (n >= 0) out.resize(static_cast<size_t>(n));
+    else out.clear();
+    return out;
+  };
+  dt_glyph_info info{};
+  auto empty = build_cs({}, 0, &info);
+  CHECK(empty.size() == 1 && empty[0] == 14 && info.contour_count == 0);
+  auto space = decode_charstring(build_cs({}, 250, &info));
+  CHECK(space.ok && space.has_width && space.width == 250);
+
+  auto box = decode_charstring(build_cs({rect(10, 20, 110, 220, true)}, 500, &info));
+  CHECK(box.ok && box.width == 500 && box.contours.size() == 1);
+  CHECK(box.contours[0].size() == 4);  // closing line is implicit
+  CHECK(info.x_min == 10 && info.y_min == 20 && info.x_max == 110 && info.y_max == 220);
+
+  auto o = decode_charstring(build_cs({ellipse(500, 400, 300, 200)}, 1000, &info));
+  CHECK(o.ok && o.contours.size() == 1 && o.contours[0].size() == 1 + 4 * 3);
+  CHECK(info.x_min == 200 && info.x_max == 800 && info.y_min == 200 && info.y_max == 600);
+
+  // Long contours split operators at the 48-argument stack limit.
+  Contour zig;
+  for (int i = 0; i < 100; ++i) zig.nodes.push_back(line(i * 10.0, (i % 2) ? 5 : 0));
+  auto z = decode_charstring(build_cs({zig}, 0, &info));
+  CHECK(z.ok && z.contours[0].size() == 100);
+
+  // Invalid contours are skipped and reported; overflowing deltas are flagged.
+  Contour bad = rect(0, 0, 10, 10, true);
+  bad.nodes[1].y = std::numeric_limits<double>::infinity();
+  auto skipped = decode_charstring(build_cs({bad, rect(0, 0, 5, 5, true)}, 0, &info));
+  CHECK(skipped.ok && skipped.contours.size() == 1);
+  CHECK((info.status & DT_GLYPH_BAD_CONTOUR_DROPPED) && info.first_bad_contour == 0);
+  build_cs({rect(-30000, 0, 30000, 10, true)}, 0, &info);
+  CHECK(info.status & DT_GLYPH_INT16_OVERFLOW);
+
+  // Randomized: every charstring decodes and stays inside its capacity.
+  std::mt19937_64 rng(7);
+  std::uniform_real_distribution<double> coord(-3000, 3000);
+  for (int iter = 0; iter < 2000; ++iter) {
+    std::vector<Contour> cs(static_cast<size_t>(rng() % 4));
+    for (auto& c : cs) {
+      c.closed = rng() % 10 != 0;
+      const int n = static_cast<int>(rng() % 40);
+      for (int k = 0; k < n; ++k) {
+        Node nd{coord(rng), coord(rng), coord(rng), coord(rng), coord(rng), coord(rng), static_cast<double>(1 + rng() % 3)};
+        c.nodes.push_back(nd);
+      }
+    }
+    std::vector<uint8_t> bytes = build_cs(cs, static_cast<int32_t>(rng() % 3000), &info);
+    CHECK(!bytes.empty());
+    CHECK(decode_charstring(bytes).ok);
+  }
+}
+
 // Randomized robustness: arbitrary contours (including NaN, huge values,
 // odd degrees and duplicate points) must never write out of bounds, and
 // every encoded glyph must decode to exactly the rings that produced it.
@@ -496,6 +625,7 @@ int main() {
   test_empty_glyph();
   test_area_and_nesting();
   test_self_intersections();
+  test_charstrings();
   test_randomized();
   std::printf("%d checks, %d failures\n", checks, failures);
   return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;

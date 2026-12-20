@@ -285,6 +285,20 @@ function transformContour(contour: GlyphContour, m: Affine): GlyphContour {
   return det < 0 ? reversePostScriptContour(transformed) : transformed;
 }
 
+/**
+ * All contours of a glyph with its components decomposed (recursively, with
+ * their transforms applied and winding kept), for outline formats without
+ * component references such as CFF.
+ */
+export function decomposedGlyphContours(
+  glyph: GlyphData,
+  glyphByName: Map<string, GlyphData>,
+  warnings: string[]
+): GlyphContour[] {
+  const identity: Affine = { xx: 1, xy: 0, yx: 0, yy: 1, dx: 0, dy: 0 };
+  return decomposeContoursRecursive(glyph, glyphByName, identity, new Set<string>([glyph.name]), warnings);
+}
+
 function decomposeContoursRecursive(
   glyph: GlyphData,
   glyphByName: Map<string, GlyphData>,
@@ -518,7 +532,7 @@ const BAD_CONTOUR_DROPPED = 1;
 const INT16_OVERFLOW = 2;
 const LIMIT_EXCEEDED = 4;
 
-function reportGlyphStatus(
+export function reportGlyphStatus(
   glyphName: string,
   status: number,
   firstBadContour: number,
