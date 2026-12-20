@@ -7,3 +7,4 @@ build/
 .env
 *.local
 packages/native-bridge/build/
+packages/native-core/cpp/build/
