@@ -21,7 +21,8 @@
   },
   "dependencies": {
     "@ductus/shared": "*",
-    "@ductus/native-core": "*"
+    "@ductus/native-core": "*",
+    "@ductus/compiler": "*"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",

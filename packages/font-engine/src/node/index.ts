@@ -3,7 +3,10 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { brotliCompressSync, constants as zlibConstants } from "node:zlib";
+import { compileOTF, compileTTF, encodeWoff2, type CompileReport } from "@ductus/compiler";
 import type { FontProject } from "@ductus/shared";
+import { generateFeatures } from "../features.js";
 import { parseDesignspace, parseUfo, serializeUfoSources } from "../ufo.js";
 
 const execFileAsync = promisify(execFile);
@@ -22,8 +25,72 @@ export interface MultiFormatExportResult {
   format: ExportFormat;
   ok: boolean;
   outputPath: string;
-  compiler: "fontc" | "fonttools" | "ufo";
+  /** "ductus" is the built-in compiler (TypeScript + C++ native core). */
+  compiler: "ductus" | "fontc" | "fonttools" | "ufo";
   error?: string;
+  /** Compiler warnings, and the reason when an external compiler was used. */
+  warnings?: string[];
+}
+
+export interface CompileAllFormatsOptions {
+  /**
+   * When the project's features use FEA syntax the built-in compiler skips
+   * (contextual substitution, named lookups, ...), use fontc / fontTools for
+   * TTF, OTF and WOFF2 if they are installed. Default true; when false, or when
+   * neither is installed, the built-in result is written with a warning.
+   */
+  externalForUnsupportedFeatures?: boolean;
+}
+
+/** Brotli as WOFF2 expects it: font mode, maximum quality. */
+export function woff2Brotli(data: Uint8Array): Uint8Array {
+  return brotliCompressSync(data, {
+    params: {
+      [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_FONT,
+      [zlibConstants.BROTLI_PARAM_QUALITY]: 11,
+      [zlibConstants.BROTLI_PARAM_SIZE_HINT]: data.length,
+    },
+  });
+}
+
+/**
+ * Compiles a static font with the built-in compiler. Substitutions come from
+ * generateFeatures(); kern, mark and mkmk are built from the project's
+ * kerning and anchors and follow the same feature switches. Hand-written
+ * positioning code cannot be compiled from FEA here, so it is listed in
+ * report.unsupportedFeatures, which makes compileAllFormats() use an
+ * external compiler when one is installed.
+ */
+export function compileStaticFont(
+  project: FontProject,
+  format: "ttf" | "otf" | "woff2"
+): { bytes: Uint8Array; report: CompileReport } {
+  const features = generateFeatures(project);
+  const enabled = (tag: string) => project.features.find((f) => f.tag === tag)?.enabled ?? true;
+  const options = {
+    features,
+    includeKerning: enabled("kern"),
+    includeMarks: enabled("mark"),
+    includeMarkToMark: enabled("mkmk"),
+  };
+  const built =
+    format === "otf"
+      ? compileOTF(project, options)
+      : (() => {
+          const ttf = compileTTF(project, options);
+          return format === "ttf" ? ttf : { bytes: encodeWoff2(ttf.bytes, woff2Brotli), report: ttf.report };
+        })();
+  const manualPositioning = project.features.filter(
+    (f) =>
+      f.enabled &&
+      !f.autoGenerate &&
+      f.code.trim() !== "" &&
+      (["kern", "mark", "mkmk", "dist"].includes(f.tag) || /(^|[\s;{])(pos|position|enum)\s/.test(f.code))
+  );
+  for (const f of manualPositioning) {
+    built.report.unsupportedFeatures.push(`hand-written ${f.tag} feature: positioning rules (pos)`);
+  }
+  return built;
 }
 
 /**
@@ -568,19 +635,22 @@ async function runFontToolsCompiler(
 
 /**
  * Multi-format font exporter supporting: "ttf", "otf", "woff2", "variable-ttf", "ufo".
- * Writes UFO v3 + .designspace first, then uses fontc if available or falls back cleanly
- * to the bundled Python fontTools compiler.
+ * Writes UFO v3 + .designspace first. TTF, OTF and WOFF2 come from the
+ * built-in compiler; variable TTF uses fontc when installed and falls back to
+ * the bundled Python fontTools compiler.
  */
 export async function compileAllFormats(
   project: FontProject,
   outputDir: string,
-  formats: ExportFormat[]
+  formats: ExportFormat[],
+  options: CompileAllFormatsOptions = {}
 ): Promise<MultiFormatExportResult[]> {
   await fs.mkdir(outputDir, { recursive: true });
   const { designspacePath, ufoDirs } = await writeUfoSources(project, outputDir);
   const defaultUfoPath = ufoDirs[0] ?? designspacePath;
   const baseName = project.postscriptName.replace(/[^A-Za-z0-9_-]/g, "_") || "Font";
   const familyBase = project.familyName.replace(/[^A-Za-z0-9_-]/g, "_") || "Font";
+  const allowExternal = options.externalForUnsupportedFeatures ?? true;
 
   const results: MultiFormatExportResult[] = [];
 
@@ -604,22 +674,67 @@ export async function compileAllFormats(
             ? path.join(outputDir, `${baseName}.woff2`)
             : path.join(outputDir, `${familyBase}-VF.ttf`);
 
-    // Try fontc first for TTF / variable-ttf
-    if (fmt === "ttf" || fmt === "variable-ttf") {
-      const fontcSource = fmt === "ttf" ? defaultUfoPath : designspacePath;
-      const fontcRes = await compileWithFontc(fontcSource, outPath);
-      if (fontcRes.ok) {
+    if (fmt === "ttf" || fmt === "otf" || fmt === "woff2") {
+      let built: { bytes: Uint8Array; report: CompileReport };
+      try {
+        built = compileStaticFont(project, fmt);
+      } catch (err: unknown) {
         results.push({
           format: fmt,
-          ok: true,
+          ok: false,
           outputPath: outPath,
-          compiler: "fontc"
+          compiler: "ductus",
+          error: err instanceof Error ? err.message : String(err)
         });
         continue;
       }
+      const warnings = [...built.report.warnings];
+      const unsupported = built.report.unsupportedFeatures;
+      if (unsupported.length > 0 && allowExternal) {
+        const reason = `Built-in compiler skipped ${unsupported.length} feature statement(s) (${unsupported[0]}${
+          unsupported.length > 1 ? ", ..." : ""
+        }); used an external compiler instead`;
+        if (fmt === "ttf") {
+          const fontcRes = await compileWithFontc(defaultUfoPath, outPath);
+          if (fontcRes.ok) {
+            results.push({ format: fmt, ok: true, outputPath: outPath, compiler: "fontc", warnings: [reason] });
+            continue;
+          }
+        }
+        const ftRes = await runFontToolsCompiler(designspacePath, defaultUfoPath, fmt, outPath);
+        if (ftRes.ok) {
+          results.push({ format: fmt, ok: true, outputPath: outPath, compiler: "fonttools", warnings: [reason] });
+          continue;
+        }
+        warnings.push(
+          `Built-in compiler skipped feature statements: ${unsupported.join("; ")} (no external compiler available)`
+        );
+      } else if (unsupported.length > 0) {
+        warnings.push(`Built-in compiler skipped feature statements: ${unsupported.join("; ")}`);
+      }
+      await fs.writeFile(outPath, built.bytes);
+      results.push({
+        format: fmt,
+        ok: true,
+        outputPath: outPath,
+        compiler: "ductus",
+        ...(warnings.length > 0 ? { warnings } : {})
+      });
+      continue;
     }
 
-    // Fallback to bundled Python fontTools compiler
+    // Variable TTF: fontc first, then the bundled Python fontTools compiler.
+    const fontcRes = await compileWithFontc(designspacePath, outPath);
+    if (fontcRes.ok) {
+      results.push({
+        format: fmt,
+        ok: true,
+        outputPath: outPath,
+        compiler: "fontc"
+      });
+      continue;
+    }
+
     const ftRes = await runFontToolsCompiler(designspacePath, defaultUfoPath, fmt, outPath);
     results.push({
       format: fmt,
