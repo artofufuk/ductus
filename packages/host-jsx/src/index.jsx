@@ -338,6 +338,129 @@ var DuctusHost = (function () {
       }
     },
 
+    openOrCreateGlyphArtboard: function (opts) {
+      try {
+        var doc;
+        if (app.documents.length === 0) {
+          doc = app.documents.add(DocumentColorSpace.RGB, 1000, 1000);
+        } else {
+          doc = app.activeDocument;
+        }
+
+        var glyphName = String((opts && opts.glyphName) || "A");
+        var metrics = (opts && opts.metrics) || {
+          unitsPerEm: 1000,
+          ascender: 800,
+          capHeight: 720,
+          xHeight: 520,
+          baseline: 0,
+          descender: -200
+        };
+        var cellSizePt = (opts && opts.cellSizePt) || 240;
+        var gapPt = Math.round(cellSizePt * 0.25);
+        var columns = 8;
+
+        // 1. Check if an artboard for this glyph already exists
+        for (var i = 0; i < doc.artboards.length; i++) {
+          if (doc.artboards[i].name === glyphName) {
+            doc.artboards.setActiveArtboardIndex(i);
+            try { app.executeMenuCommand("fitin"); } catch (_e) {}
+            return ok({ action: "focused", glyphName: glyphName, index: i });
+          }
+        }
+
+        // 2. If only the default untouched "Artboard 1" exists and is empty, reuse it
+        var reused = false;
+        var ab;
+        var abRect;
+        if (
+          doc.artboards.length === 1 &&
+          doc.artboards[0].name === "Artboard 1" &&
+          doc.pageItems.length === 0
+        ) {
+          ab = doc.artboards[0];
+          ab.artboardRect = [0, 0, cellSizePt, -cellSizePt];
+          ab.name = glyphName;
+          abRect = ab.artboardRect;
+          reused = true;
+        } else {
+          var idx = doc.artboards.length;
+          var col = idx % columns;
+          var row = Math.floor(idx / columns);
+          var left = col * (cellSizePt + gapPt);
+          var top = -row * (cellSizePt + gapPt);
+          abRect = [left, top, left + cellSizePt, top - cellSizePt];
+          ab = doc.artboards.add(abRect);
+          ab.name = glyphName;
+        }
+
+        var abIndex = doc.artboards.length - 1;
+        if (reused) abIndex = 0;
+        doc.artboards.setActiveArtboardIndex(abIndex);
+
+        // 3. Draw metric guides on locked Ductus_Metrics layer
+        var scale = cellSizePt / (metrics.unitsPerEm || 1000);
+        var guideLayer = getOrCreateLayer(doc, "Ductus_Metrics");
+        guideLayer.locked = false;
+
+        var baselineY = abRect[3] - (metrics.descender || -200) * scale;
+        var guideDefs = {
+          descender: baselineY + (metrics.descender || -200) * scale,
+          baseline: baselineY,
+          xHeight: baselineY + (metrics.xHeight || 520) * scale,
+          capHeight: baselineY + (metrics.capHeight || 720) * scale,
+          ascender: baselineY + (metrics.ascender || 800) * scale
+        };
+
+        for (var key in guideDefs) {
+          if (!guideDefs.hasOwnProperty(key)) continue;
+          var line = guideLayer.pathItems.add();
+          line.name = key;
+          line.setEntirePath([
+            [abRect[0], guideDefs[key]],
+            [abRect[2], guideDefs[key]]
+          ]);
+          line.guides = true;
+        }
+        guideLayer.locked = true;
+
+        // 4. Ensure an unlocked drawing layer is active
+        var drawLayerName = (opts && opts.layerName) ? String(opts.layerName) : "Master_Regular";
+        var drawLayer = getOrCreateLayer(doc, drawLayerName);
+        drawLayer.locked = false;
+        doc.activeLayer = drawLayer;
+
+        // 5. If existing contours were passed, place them on the new artboard
+        var contours = (opts && opts.contours) || [];
+        if (contours.length > 0) {
+          var group = drawLayer.groupItems.add();
+          group.name = "Glyph_" + glyphName;
+          for (var ci = 0; ci < contours.length; ci++) {
+            var contour = contours[ci];
+            var nodes = contour.nodes || [];
+            if (nodes.length < 2) continue;
+            var pathItem = group.pathItems.add();
+            pathItem.closed = Boolean(contour.closed);
+            pathItem.filled = true;
+            pathItem.stroked = false;
+            for (var ni = 0; ni < nodes.length; ni++) {
+              var n = nodes[ni];
+              var pp = pathItem.pathPoints.add();
+              pp.anchor = [abRect[0] + n.x * scale, baselineY + n.y * scale];
+              pp.leftDirection = [abRect[0] + n.inX * scale, baselineY + n.inY * scale];
+              pp.rightDirection = [abRect[0] + n.outX * scale, baselineY + n.outY * scale];
+              pp.pointType = n.smooth ? PointType.SMOOTH : PointType.CORNER;
+            }
+          }
+        }
+
+        try { app.executeMenuCommand("fitin"); } catch (_e2) {}
+        return ok({ action: "created", glyphName: glyphName, index: abIndex });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
     syncGuides: function (metrics) {
       try {
         if (app.documents.length === 0) return fail("No active Illustrator document.");
