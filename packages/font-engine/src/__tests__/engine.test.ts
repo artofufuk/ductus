@@ -496,6 +496,44 @@ describe("audit diagnostics", () => {
   });
 });
 
+describe("generateFeatures single substitutions", () => {
+  it("substitutes a glyph at most once per lookup and prefers an explicit .c2sc glyph", () => {
+    const box = [rectCCW(50, 0, 450, 700)];
+    const project = makeBaseProject({
+      ".notdef": makeGlyph(".notdef", null, 500, box),
+      A: makeGlyph("A", 0x41, 600, box),
+      B: makeGlyph("B", 0x42, 600, box),
+      a: makeGlyph("a", 0x61, 500, box),
+      b: makeGlyph("b", 0x62, 500, box),
+      "a.sc": makeGlyph("a.sc", null, 500, box),
+      "a.smcp": makeGlyph("a.smcp", null, 500, box),
+      "b.sc": makeGlyph("b.sc", null, 500, box),
+      "A.c2sc": makeGlyph("A.c2sc", null, 500, box)
+    });
+    const fea = generateFeatures(project);
+
+    const c2sc = /feature c2sc \{([\s\S]*?)\} c2sc;/.exec(fea);
+    assert.ok(c2sc, fea);
+    assert.match(c2sc[1], /sub A by A\.c2sc;/);
+    assert.doesNotMatch(c2sc[1], /sub A by a\./);
+    assert.match(c2sc[1], /sub B by b\.sc;/);
+
+    // Within one feature and one script or language section, no glyph is the
+    // input of two single substitutions (feaLib rejects such a file).
+    for (const block of fea.matchAll(/feature (\w+) \{([\s\S]*?)\} \1;/g)) {
+      let seen = new Set<string>();
+      for (const raw of block[2].split("\n")) {
+        const line = raw.trim();
+        if (/^(script|language) /.test(line)) seen = new Set<string>();
+        const m = /^sub (\S+) by \S+;$/.exec(line);
+        if (!m) continue;
+        assert.ok(!seen.has(m[1]), `${block[1]}: ${m[1]} substituted twice`);
+        seen.add(m[1]);
+      }
+    }
+  });
+});
+
 describe("OpenType FEA generation + fontTools.feaLib validation", () => {
   it("generates complete FEA that compiles cleanly with fontTools.feaLib", needsFontTools, async () => {
     const project = makeBaseProject({
