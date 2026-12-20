@@ -27,11 +27,7 @@ import { getActiveGlyphLayer, StudioProvider, useStudio } from "./state/projectS
 import { AiMenuSelect, type AiMenuOption } from "./components/AiMenuSelect";
 import {
   IconExport,
-  IconInfo,
   IconKerning,
-  IconNewFile,
-  IconOpenFolder,
-  IconSave,
   IconSync,
   IconTypeTool
 } from "./components/Icons";
@@ -42,8 +38,8 @@ import { ExportView } from "./views/ExportView";
 
 type DrawerTab = "kerning" | "opentype" | "export";
 
-const COMPACT_WIDTH = 430;
-const EXPANDED_WIDTH = 690;
+const COMPACT_WIDTH = 360;
+const EXPANDED_WIDTH = 620;
 
 function StudioShell() {
   const { state, dispatch } = useStudio();
@@ -52,6 +48,8 @@ function StudioShell() {
   const [theme, setTheme] = useState<IllustratorThemeId>(() => detectIllustratorTheme());
   const [blockId, setBlockId] = useState<string>("entire");
   const [drawerTab, setDrawerTab] = useState<DrawerTab | null>(null);
+  const [flyoutOpen, setFlyoutOpen] = useState(false);
+  const [showAddBar, setShowAddBar] = useState(false);
   const [anyCharInput, setAnyCharInput] = useState("");
   const [mcpConnected, setMcpConnected] = useState(false);
   const [selectedSlot, setSelectedSlot] = useState<GlyphSlot | null>({
@@ -62,6 +60,7 @@ function StudioShell() {
   });
 
   const ufoOpenRef = useRef<HTMLInputElement | null>(null);
+  const flyoutRef = useRef<HTMLDivElement | null>(null);
   const projectRef = useRef(project);
   projectRef.current = project;
 
@@ -97,18 +96,23 @@ function StudioShell() {
     });
   }, [dispatch]);
 
-  // Expand or collapse Illustrator CEP panel width to the right when Kerning / Advanced drawer opens
+  useEffect(() => {
+    if (!flyoutOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (flyoutRef.current && !flyoutRef.current.contains(e.target as Node)) {
+        setFlyoutOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [flyoutOpen]);
+
   const toggleDrawer = (tab: DrawerTab) => {
     setDrawerTab((prev) => {
       const next = prev === tab ? null : tab;
       resizeCepPanel(next ? EXPANDED_WIDTH : COMPACT_WIDTH);
       return next;
     });
-  };
-
-  const openDrawer = (tab: DrawerTab) => {
-    setDrawerTab(tab);
-    resizeCepPanel(EXPANDED_WIDTH);
   };
 
   const closeDrawer = () => {
@@ -163,8 +167,8 @@ function StudioShell() {
         type: "SET_STATUS",
         message:
           res.action === "created"
-            ? `Artboard '${slot.name}' created with ghost guide`
-            : `Focused artboard '${slot.name}'`
+            ? `Artboard '${slot.name}' created`
+            : `Artboard '${slot.name}'`
       });
     } catch (err) {
       dispatch({
@@ -198,6 +202,7 @@ function StudioShell() {
     }
 
     setAnyCharInput("");
+    setShowAddBar(false);
     const existing = project.glyphs[name];
     await handleActivateSlot({
       name,
@@ -242,12 +247,11 @@ function StudioShell() {
         project: updatedProject,
         message: `Synced ${artboards.length} artboard(s)`
       });
-      // Automatically hot-install live TTF into Adobe Fonts so Type Tool updates instantly
       const liveRes = hotInstallLiveFont(updatedProject);
       if (liveRes.ok) {
         dispatch({
           type: "SET_STATUS",
-          message: `Synced ${artboards.length} artboard(s) · Live font '${liveRes.familyName}' ready in Type Tool`
+          message: `Synced · '${liveRes.familyName}' live in Type Tool`
         });
       }
     } catch (err) {
@@ -256,6 +260,35 @@ function StudioShell() {
         message: err instanceof Error ? err.message : String(err)
       });
     }
+  };
+
+  const handleLiveTypeOnArtboard = async () => {
+    const res = hotInstallLiveFont(project);
+    if (!res.ok) {
+      dispatch({ type: "SET_STATUS", message: res.error ?? "Live font install failed." });
+      return;
+    }
+    dispatch({ type: "SET_STATUS", message: `Loading '${res.familyName}'...` });
+    window.setTimeout(async () => {
+      try {
+        const ins = await insertLiveTypeSampleInIllustrator({
+          postscriptName: res.postscriptName,
+          familyName: res.familyName,
+          text: "AVO HOT"
+        });
+        dispatch({
+          type: "SET_STATUS",
+          message: ins.foundFont
+            ? `Typing live with '${res.familyName}'`
+            : `Installed '${res.familyName}' in Adobe Fonts`
+        });
+      } catch (err) {
+        dispatch({
+          type: "SET_STATUS",
+          message: err instanceof Error ? err.message : String(err)
+        });
+      }
+    }, 900);
   };
 
   const handleNewProject = () => {
@@ -280,7 +313,7 @@ function StudioShell() {
         },
         kerning: []
       },
-      message: "Created new font project"
+      message: "New font project"
     });
   };
 
@@ -317,7 +350,7 @@ function StudioShell() {
       a.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
-    dispatch({ type: "SET_STATUS", message: `Saved UFO/Designspace (${files.size} files)` });
+    dispatch({ type: "SET_STATUS", message: `Saved UFO (${files.size} files)` });
   };
 
   const handleExportTTF = () => {
@@ -346,39 +379,6 @@ function StudioShell() {
     }
   };
 
-  const handleLiveTypeOnArtboard = async () => {
-    const res = hotInstallLiveFont(project);
-    if (!res.ok) {
-      dispatch({ type: "SET_STATUS", message: res.error ?? "Live font install failed." });
-      return;
-    }
-    dispatch({
-      type: "SET_STATUS",
-      message: `Live font '${res.familyName}' installed (${res.byteLength} bytes). Inserting Type sample...`
-    });
-    // Give Illustrator ~900ms to hot-detect the new TTF in ~/Library/Application Support/Adobe/Fonts
-    window.setTimeout(async () => {
-      try {
-        const ins = await insertLiveTypeSampleInIllustrator({
-          postscriptName: res.postscriptName,
-          familyName: res.familyName,
-          text: "AVO HOT"
-        });
-        dispatch({
-          type: "SET_STATUS",
-          message: ins.foundFont
-            ? `Typing live with '${res.familyName}' (use Type Tool T)`
-            : `Installed '${res.familyName}' in Adobe Fonts — select it in Character panel`
-        });
-      } catch (err) {
-        dispatch({
-          type: "SET_STATUS",
-          message: err instanceof Error ? err.message : String(err)
-        });
-      }
-    }, 900);
-  };
-
   const handleGlobalSpacing = (delta: number) => {
     let next = project;
     for (const g of Object.values(project.glyphs)) {
@@ -390,7 +390,11 @@ function StudioShell() {
         project.activeMasterId
       );
     }
-    dispatch({ type: "COMMIT_PROJECT", project: next });
+    dispatch({
+      type: "COMMIT_PROJECT",
+      project: next,
+      message: `Letter spacing ${delta > 0 ? `+${delta}` : delta}`
+    });
   };
 
   const showOptions: AiMenuOption[] = useMemo(
@@ -405,158 +409,148 @@ function StudioShell() {
 
   return (
     <div className="ai-split-shell">
-      {/* LEFT MAIN PANEL */}
-      <div className="ai-main-col">
-        <header className="ai-header">
-          {/* Row 1: Exact Adobe Illustrator Glyphs Show bar */}
-          <div className="ai-header-row">
-            <div className="ai-row" style={{ flex: 1, minWidth: 0 }}>
-              <span style={{ color: "#cccccc", fontSize: 11.5 }}>Show:</span>
-              <AiMenuSelect
-                value={blockId}
-                options={showOptions}
-                onChange={setBlockId}
-                width={185}
-              />
-              <span className="ai-mono" style={{ fontSize: 11.5, color: "#cccccc", marginLeft: 4 }}>
-                {selectedSlot?.unicode !== null && selectedSlot?.unicode !== undefined
-                  ? `U+${selectedSlot.unicode.toString(16).toLowerCase().padStart(4, "0")}`
-                  : selectedSlot?.name ?? ""}
-              </span>
-            </div>
-            <button
-              className="spectrum-ActionButton spectrum-ActionButton--sizeS ai-icon-only"
-              onClick={handleSyncFromIllustrator}
-              title="Sync artboards from Illustrator"
-              aria-label="Sync"
-            >
-              <IconSync />
-            </button>
+      {/* MAIN PANEL: Authentic 3-Zone Illustrator Anatomy */}
+      <div className="ai-main-col" style={{ minWidth: 320 }}>
+        {/* ZONE 1: Single-Row Top Bar (Show + Unicode + Native Flyout Menu ≡) */}
+        <header className="ai-native-topbar">
+          <div className="ai-row" style={{ flex: 1, minWidth: 0 }}>
+            <span style={{ color: "#cccccc", fontSize: 11.5 }}>Show:</span>
+            <AiMenuSelect
+              value={blockId}
+              options={showOptions}
+              onChange={setBlockId}
+              width={162}
+            />
+            <span className="ai-mono" style={{ fontSize: 11, color: "#bdbdbd" }}>
+              {selectedSlot?.unicode !== null && selectedSlot?.unicode !== undefined
+                ? `U+${selectedSlot.unicode.toString(16).toLowerCase().padStart(4, "0")}`
+                : selectedSlot?.name ?? ""}
+            </span>
           </div>
 
-          {/* Row 2: Illustrator-style Icon Action Bar + Any Character Input */}
-          <div className="ai-header-row">
-            <div className="spectrum-ActionGroup spectrum-ActionGroup--compact spectrum-ActionGroup--sizeS">
-              <button
-                className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item ai-icon-only"
-                onClick={handleNewProject}
-                title="New Font Project"
-                aria-label="New"
-              >
-                <IconNewFile />
-              </button>
-              <button
-                className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item ai-icon-only"
-                onClick={() => ufoOpenRef.current?.click()}
-                title="Open UFO Project"
-                aria-label="Open"
-              >
-                <IconOpenFolder />
-              </button>
-              <button
-                className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item ai-icon-only"
-                onClick={handleSaveUfo}
-                title="Save UFO / Designspace"
-                aria-label="Save"
-              >
-                <IconSave />
-              </button>
-              <button
-                className={`spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item ai-icon-only ${
-                  drawerTab === "opentype" ? "is-selected" : ""
-                }`}
-                onClick={() => toggleDrawer("opentype")}
-                title="Font Info & OpenType"
-                aria-label="Font Info"
-              >
-                <IconInfo />
-              </button>
-              <button
-                className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item ai-icon-only"
-                onClick={handleLiveTypeOnArtboard}
-                title="Live Type (T) - Type immediately with this font in Illustrator"
-                aria-label="Live Type"
-              >
-                <IconTypeTool />
-              </button>
-              <button
-                className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item ai-icon-only"
-                onClick={handleExportTTF}
-                title="Export TTF"
-                aria-label="Export TTF"
-              >
-                <IconExport />
-              </button>
-              <input
-                ref={ufoOpenRef}
-                type="file"
-                style={{ display: "none" }}
-                webkitdirectory=""
-                multiple
-                onChange={handleOpenUfo}
-              />
-            </div>
+          <div ref={flyoutRef} className="ai-flyout-wrap">
+            <button
+              className={`ai-flat-icon-btn ${flyoutOpen ? "is-active" : ""}`}
+              onClick={() => setFlyoutOpen((v) => !v)}
+              title="Panel Options"
+              aria-label="Panel Menu"
+            >
+              <svg width="13" height="11" viewBox="0 0 14 12" fill="currentColor">
+                <rect x="1" y="1" width="12" height="1.3" rx="0.5" />
+                <rect x="1" y="5.3" width="12" height="1.3" rx="0.5" />
+                <rect x="1" y="9.6" width="12" height="1.3" rx="0.5" />
+              </svg>
+            </button>
 
-            <div className="spectrum-Textfield spectrum-Textfield--sizeS" style={{ flex: 1, minWidth: 90 }}>
+            {flyoutOpen && (
+              <div className="ai-flyout-popover">
+                <button
+                  className="ai-flyout-item"
+                  onClick={() => {
+                    setFlyoutOpen(false);
+                    handleNewProject();
+                  }}
+                >
+                  <span>New Font Project</span>
+                </button>
+                <button
+                  className="ai-flyout-item"
+                  onClick={() => {
+                    setFlyoutOpen(false);
+                    ufoOpenRef.current?.click();
+                  }}
+                >
+                  <span>Open UFO...</span>
+                </button>
+                <button
+                  className="ai-flyout-item"
+                  onClick={() => {
+                    setFlyoutOpen(false);
+                    handleSaveUfo();
+                  }}
+                >
+                  <span>Save UFO / Designspace...</span>
+                </button>
+                <div className="ai-menu-divider" />
+                <button
+                  className="ai-flyout-item"
+                  onClick={() => {
+                    setFlyoutOpen(false);
+                    handleGlobalSpacing(10);
+                  }}
+                >
+                  <span>Increase Letter Space</span>
+                  <span className="ai-flyout-shortcut">+10</span>
+                </button>
+                <button
+                  className="ai-flyout-item"
+                  onClick={() => {
+                    setFlyoutOpen(false);
+                    handleGlobalSpacing(-10);
+                  }}
+                >
+                  <span>Decrease Letter Space</span>
+                  <span className="ai-flyout-shortcut">-10</span>
+                </button>
+                <div className="ai-menu-divider" />
+                <button
+                  className="ai-flyout-item"
+                  onClick={() => {
+                    setFlyoutOpen(false);
+                    toggleDrawer("opentype");
+                  }}
+                >
+                  <span>Font Info &amp; OpenType...</span>
+                </button>
+                <button
+                  className="ai-flyout-item"
+                  onClick={() => {
+                    setFlyoutOpen(false);
+                    toggleDrawer("export");
+                  }}
+                >
+                  <span>Export All Formats &amp; QA...</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <input
+            ref={ufoOpenRef}
+            type="file"
+            style={{ display: "none" }}
+            webkitdirectory=""
+            multiple
+            onChange={handleOpenUfo}
+          />
+        </header>
+
+        {/* Optional collapsible Add Any Unicode Character bar */}
+        {showAddBar && (
+          <div className="ai-inline-add-bar">
+            <div className="spectrum-Textfield spectrum-Textfield--sizeS" style={{ flex: 1 }}>
               <input
                 className="spectrum-Textfield-input"
-                placeholder="Any char or U+XXXX..."
+                autoFocus
+                placeholder="Type any char in the world or U+XXXX (Enter)..."
                 value={anyCharInput}
                 onChange={(e) => setAnyCharInput(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && handleAddAnyCharacter()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleAddAnyCharacter();
+                  if (e.key === "Escape") setShowAddBar(false);
+                }}
               />
             </div>
             <button
               className="spectrum-ActionButton spectrum-ActionButton--sizeS"
               onClick={handleAddAnyCharacter}
-              title="Add character artboard"
             >
-              <span className="spectrum-ActionButton-label">+</span>
+              <span className="spectrum-ActionButton-label">Add</span>
             </button>
           </div>
-        </header>
+        )}
 
-        {/* Metrics Bar + Right-Expanding Kerning / Advanced Triggers */}
-        <div className="ai-metrics-bar">
-          <div className="ai-row" style={{ gap: 7 }}>
-            <span className="ai-stepper">
-              Letter Space:
-              <button className="ai-step-btn" onClick={() => handleGlobalSpacing(-10)}>
-                -
-              </button>
-              <button className="ai-step-btn" onClick={() => handleGlobalSpacing(10)}>
-                +
-              </button>
-            </span>
-          </div>
-
-          <div className="spectrum-ActionGroup spectrum-ActionGroup--compact spectrum-ActionGroup--sizeS">
-            <button
-              className={`spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item ${
-                drawerTab === "kerning" ? "is-selected" : ""
-              }`}
-              onClick={() => toggleDrawer("kerning")}
-              title="Expand Artboard Kerning controls to the right"
-            >
-              <IconKerning size={13} />
-              <span className="spectrum-ActionButton-label" style={{ marginLeft: 4 }}>
-                Kerning {drawerTab === "kerning" ? "◀" : "▶"}
-              </span>
-            </button>
-            <button
-              className={`spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item ${
-                drawerTab && drawerTab !== "kerning" ? "is-selected" : ""
-              }`}
-              onClick={() =>
-                drawerTab && drawerTab !== "kerning" ? closeDrawer() : openDrawer("export")
-              }
-            >
-              <span className="spectrum-ActionButton-label">Advanced</span>
-            </button>
-          </div>
-        </div>
-
-        {/* 4-Column White Metric Glyph Sheet */}
+        {/* ZONE 2: Full-Height Clean Glyph Grid (85% of panel) */}
         <GlyphsView
           blockId={blockId}
           search={anyCharInput}
@@ -564,45 +558,89 @@ function StudioShell() {
           onActivateSlot={handleActivateSlot}
         />
 
-        <footer className="ai-statusbar">
-          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>
+        {/* ZONE 3: Native Illustrator Borderless Footer Toolbar (like Layers / Swatches) */}
+        <footer className="ai-native-footer">
+          <span
+            style={{
+              fontSize: 10,
+              color: "#a8a8a8",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              minWidth: 0,
+              paddingLeft: 2
+            }}
+          >
             {state.statusMessage}
           </span>
-          <span className="ai-mono" style={{ whiteSpace: "nowrap", flexShrink: 0 }}>
-            {Object.keys(project.glyphs).length} glyphs | {project.kerning.length} pairs
-          </span>
+
+          <div className="ai-row" style={{ gap: 2, flexShrink: 0, paddingRight: 10 }}>
+            <button
+              className={`ai-flat-icon-btn ${showAddBar ? "is-active" : ""}`}
+              onClick={() => setShowAddBar((v) => !v)}
+              title="Add any Unicode character (U+XXXX)"
+              aria-label="Add Character"
+            >
+              <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+                <line x1="7" y1="2.5" x2="7" y2="11.5" />
+                <line x1="2.5" y1="7" x2="11.5" y2="7" />
+              </svg>
+            </button>
+            <button
+              className="ai-flat-icon-btn"
+              onClick={handleSyncFromIllustrator}
+              title="Sync artboards from Illustrator"
+              aria-label="Sync"
+            >
+              <IconSync />
+            </button>
+            <button
+              className="ai-flat-icon-btn"
+              onClick={handleLiveTypeOnArtboard}
+              title="Live Type (T) - Type immediately with this font in Illustrator"
+              aria-label="Live Type"
+            >
+              <IconTypeTool />
+            </button>
+            <button
+              className={`ai-flat-icon-btn ${drawerTab === "kerning" ? "is-active" : ""}`}
+              onClick={() => toggleDrawer("kerning")}
+              title="Artboard Kerning"
+              aria-label="Kerning"
+            >
+              <IconKerning />
+            </button>
+            <button
+              className="ai-flat-icon-btn"
+              onClick={handleExportTTF}
+              title="Export TTF"
+              aria-label="Export TTF"
+            >
+              <IconExport />
+            </button>
+          </div>
         </footer>
       </div>
 
-      {/* RIGHT-EXPANDING SIDE DRAWER (Kerning Pad / Variable / OpenType / Export) */}
+      {/* RIGHT-EXPANDING NATIVE DRAWER (only when Kerning / OpenType / Export is toggled) */}
       {drawerTab && (
         <aside className="ai-side-drawer">
-          <div className="ai-drawer-header">
-            <div className="spectrum-ActionGroup spectrum-ActionGroup--compact spectrum-ActionGroup--sizeS">
-              {(
-                [
-                  ["kerning", "Kerning"],
-                  ["opentype", "OpenType"],
-                  ["export", "Export"]
-                ] as [DrawerTab, string][]
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  className={`spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item ${
-                    drawerTab === id ? "is-selected" : ""
-                  }`}
-                  onClick={() => setDrawerTab(id)}
-                >
-                  <span className="spectrum-ActionButton-label">{label}</span>
-                </button>
-              ))}
-            </div>
+          <div className="ai-native-topbar">
+            <span style={{ fontSize: 11, fontWeight: 600, color: "#e6e6e6" }}>
+              {drawerTab === "kerning" && "Kerning"}
+              {drawerTab === "opentype" && "Font Info & OpenType"}
+              {drawerTab === "export" && "Export & Preflight"}
+            </span>
             <button
-              className="spectrum-ActionButton spectrum-ActionButton--sizeS"
+              className="ai-flat-icon-btn"
               onClick={closeDrawer}
-              title="Collapse right panel"
+              title="Close"
+              aria-label="Close"
             >
-              <span className="spectrum-ActionButton-label">×</span>
+              <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+                <line x1="2.5" y1="2.5" x2="9.5" y2="9.5" />
+                <line x1="9.5" y1="2.5" x2="2.5" y2="9.5" />
+              </svg>
             </button>
           </div>
 

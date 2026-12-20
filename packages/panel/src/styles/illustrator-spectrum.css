@@ -625,6 +625,117 @@ body,
   background: var(--ai-bg-hover);
 }
 
+/* Authentic Adobe Illustrator Native Panel Anatomy (3 Zones: Top Show Bar + Main Grid + Borderless Footer) */
+.ai-native-topbar {
+  height: 30px;
+  padding: 0 8px;
+  background: var(--ai-bg-panel);
+  border-bottom: 1px solid var(--ai-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ai-native-footer {
+  height: 26px;
+  padding: 0 6px;
+  background: var(--ai-bg-panel);
+  border-top: 1px solid var(--ai-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+/* Native Illustrator borderless footer icon buttons (like Layers / Swatches / Symbols) */
+.ai-flat-icon-btn {
+  width: 24px;
+  height: 22px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: transparent;
+  color: #dcdcdc;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background-color 60ms linear;
+}
+
+.ai-flat-icon-btn:hover {
+  background: #464646;
+  border-color: #626262;
+  color: #ffffff;
+}
+
+.ai-flat-icon-btn:active,
+.ai-flat-icon-btn.is-active {
+  background: #363636;
+  border-color: #5a5a5a;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+  color: #ffffff;
+}
+
+.ai-inline-add-bar {
+  padding: 5px 8px;
+  background: var(--ai-bg-well);
+  border-bottom: 1px solid var(--ai-border);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+/* Flyout Menu (Upper-right native Illustrator hamburger menu) */
+.ai-flyout-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.ai-flyout-popover {
+  position: absolute;
+  top: calc(100% + 2px);
+  right: 0;
+  min-width: 190px;
+  background: #484848;
+  border: 1px solid #262626;
+  border-radius: 2px;
+  padding: 3px 0;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48);
+  z-index: 1000;
+}
+
+.ai-flyout-item {
+  width: 100%;
+  height: 22px;
+  padding: 0 12px;
+  border: none;
+  background: transparent;
+  color: #efefef;
+  font-size: 11px;
+  font-family: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.ai-flyout-item:hover {
+  background: #585858;
+}
+
+.ai-flyout-shortcut {
+  font-size: 10px;
+  color: #a8a8a8;
+}
+
 /* Split Shell: Main Panel + Right-Expanding Kerning/Advanced Drawer */
 .ai-split-shell {
   display: flex;
