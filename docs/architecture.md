@@ -21,10 +21,13 @@ ductus uses a layered architecture where adobe illustrator provides the vector d
                                    | ufo v3 + glyphometry drawing json
 +----------------------------------v------------------------------------+
 |  3. font engine and compiler layer                                    |
-|     * packages/compiler: pure typescript truetype (.ttf) compiler     |
+|     * packages/compiler: ttf, otf (cff) and woff2 compiler, gsub from |
+|       fea, gpos from kerning and anchors                              |
 |     * packages/font-engine: ufo v3 / designspace io, winding and      |
 |       extrema math, kerning resolution, opentype fea, preflight qa    |
-|     * multi-format export via fontc / fonttools (ttf, otf, woff2)     |
+|     * packages/native-core: c++20 kernels (glyf, cff, winding,        |
+|       self-intersections) as embedded wasm, typescript fallbacks      |
+|     * variable ttf via fontc / fonttools                              |
 +----------------------------------+------------------------------------+
                                    | stdio mcp + ws://127.0.0.1:47831
 +----------------------------------v------------------------------------+
@@ -37,7 +40,7 @@ ductus uses a layered architecture where adobe illustrator provides the vector d
 
 illustrator uses screen-oriented points with artboard-relative origins, while opentype uses y-up font units (typically `1000 upm` or `2048 upm`) with `y = 0` at the baseline.
 
-`packages/host-jsx/src/index.jsx` exports every artboard path in the `IllustratorDrawing` schema (`origin`, `unitsPerPoint`, `yDown: false`, `paths[].pathPoints[]`). `packages/font-engine/src/convert.ts` maps points into normalized postscript contours (counter-clockwise exteriors, clockwise holes). `@ductus/compiler` converts cubic segments to quadratic b-splines and reverses winding on truetype output.
+`packages/host-jsx/src/index.jsx` exports every artboard path in the `IllustratorDrawing` schema (`origin`, `unitsPerPoint`, `yDown: false`, `paths[].pathPoints[]`). `packages/font-engine/src/convert.ts` maps points into normalized postscript contours (counter-clockwise exteriors, clockwise holes). `@ductus/compiler` converts cubic segments to quadratic b-splines and reverses winding on truetype output, or keeps cubic segments for cff output. the conversion and encoding run in the c++ native core when it is loaded; see [native core](native-core.md).
 
 ## artboard workflow
 
