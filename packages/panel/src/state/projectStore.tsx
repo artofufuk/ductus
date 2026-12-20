@@ -1,0 +1,259 @@
+import React, { createContext, useContext, useEffect, useReducer } from "react";
+import type { FontProject, GlyphData, GlyphLayer } from "@ductus/shared";
+import { correctDirection, defaultMasterId } from "@ductus/font-engine";
+import { DEMO_PROJECT } from "../data/demoProject";
+import { isRunningInIllustrator } from "../lib/cep";
+
+const STORAGE_KEY = "ductus.project.v1";
+const MAX_HISTORY = 100;
+
+export interface SelectedNodeRef {
+  contourIndex: number;
+  nodeIndex: number;
+}
+
+export interface StudioState {
+  project: FontProject;
+  past: FontProject[];
+  future: FontProject[];
+  selectedGlyphName: string;
+  selectedNodes: SelectedNodeRef[];
+  statusMessage: string;
+}
+
+export type StudioAction =
+  | { type: "COMMIT_PROJECT"; project: FontProject; message?: string }
+  | { type: "REPLACE_PROJECT_TRANSIENT"; project: FontProject }
+  | { type: "UNDO" }
+  | { type: "REDO" }
+  | { type: "SELECT_GLYPH"; name: string }
+  | { type: "SELECT_NODES"; nodes: SelectedNodeRef[] }
+  | { type: "SET_ACTIVE_MASTER"; masterId: string }
+  | { type: "SET_STATUS"; message: string };
+
+function normalizeDemoProject(raw: FontProject): FontProject {
+  const glyphs: Record<string, GlyphData> = {};
+  for (const [name, g] of Object.entries(raw.glyphs)) {
+    const normalizedLayers: Record<string, GlyphLayer> | undefined = g.layers
+      ? Object.fromEntries(
+          Object.entries(g.layers).map(([mid, layer]) => [
+            mid,
+            { ...layer, contours: correctDirection(layer.contours) }
+          ])
+        )
+      : undefined;
+    glyphs[name] = {
+      ...g,
+      contours: correctDirection(g.contours),
+      layers: normalizedLayers
+    };
+  }
+  return { ...raw, glyphs };
+}
+
+function loadInitialProject(): FontProject {
+  if (!isRunningInIllustrator() && typeof window !== "undefined") {
+    try {
+      const saved = window.localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as FontProject;
+        if (parsed && parsed.schemaVersion === "1.0" && parsed.glyphs) {
+          return parsed;
+        }
+      }
+    } catch {
+      // Ignore corrupt local storage
+    }
+  }
+  return normalizeDemoProject(DEMO_PROJECT);
+}
+
+function reducer(state: StudioState, action: StudioAction): StudioState {
+  switch (action.type) {
+    case "COMMIT_PROJECT": {
+      const nextPast = [...state.past, state.project].slice(-MAX_HISTORY);
+      const validSelection = action.project.glyphs[state.selectedGlyphName]
+        ? state.selectedGlyphName
+        : Object.keys(action.project.glyphs)[0] ?? "";
+      return {
+        ...state,
+        project: action.project,
+        past: nextPast,
+        future: [],
+        selectedGlyphName: validSelection,
+        statusMessage: action.message ?? state.statusMessage
+      };
+    }
+    case "REPLACE_PROJECT_TRANSIENT":
+      return {
+        ...state,
+        project: action.project
+      };
+    case "UNDO": {
+      if (state.past.length === 0) return state;
+      const previous = state.past[state.past.length - 1];
+      return {
+        ...state,
+        project: previous,
+        past: state.past.slice(0, -1),
+        future: [state.project, ...state.future].slice(0, MAX_HISTORY),
+        selectedNodes: [],
+        statusMessage: "Undo"
+      };
+    }
+    case "REDO": {
+      if (state.future.length === 0) return state;
+      const next = state.future[0];
+      return {
+        ...state,
+        project: next,
+        past: [...state.past, state.project].slice(-MAX_HISTORY),
+        future: state.future.slice(1),
+        selectedNodes: [],
+        statusMessage: "Redo"
+      };
+    }
+    case "SELECT_GLYPH":
+      return {
+        ...state,
+        selectedGlyphName: action.name,
+        selectedNodes: []
+      };
+    case "SELECT_NODES":
+      return {
+        ...state,
+        selectedNodes: action.nodes
+      };
+    case "SET_ACTIVE_MASTER":
+      return {
+        ...state,
+        project: { ...state.project, activeMasterId: action.masterId },
+        selectedNodes: [],
+        statusMessage: `Active master: ${action.masterId}`
+      };
+    case "SET_STATUS":
+      return {
+        ...state,
+        statusMessage: action.message
+      };
+    default:
+      return state;
+  }
+}
+
+export function getActiveGlyphLayer(
+  project: FontProject,
+  glyph: GlyphData
+): GlyphLayer {
+  const defId = defaultMasterId(project);
+  if (project.activeMasterId === defId || !glyph.layers?.[project.activeMasterId]) {
+    return {
+      advanceWidth: glyph.advanceWidth,
+      contours: glyph.contours,
+      anchors: glyph.anchors,
+      components: glyph.components
+    };
+  }
+  return glyph.layers[project.activeMasterId];
+}
+
+export function updateActiveGlyphLayer(
+  project: FontProject,
+  glyphName: string,
+  updater: (layer: GlyphLayer) => GlyphLayer
+): FontProject {
+  const glyph = project.glyphs[glyphName];
+  if (!glyph) return project;
+  const defId = defaultMasterId(project);
+  const current = getActiveGlyphLayer(project, glyph);
+  const nextLayer = updater(current);
+
+  if (project.activeMasterId === defId) {
+    return {
+      ...project,
+      glyphs: {
+        ...project.glyphs,
+        [glyphName]: {
+          ...glyph,
+          advanceWidth: nextLayer.advanceWidth,
+          contours: nextLayer.contours,
+          anchors: nextLayer.anchors,
+          components: nextLayer.components ?? glyph.components
+        }
+      }
+    };
+  }
+
+  return {
+    ...project,
+    glyphs: {
+      ...project.glyphs,
+      [glyphName]: {
+        ...glyph,
+        layers: {
+          ...(glyph.layers ?? {}),
+          [project.activeMasterId]: nextLayer
+        }
+      }
+    }
+  };
+}
+
+const StudioContext = createContext<{
+  state: StudioState;
+  dispatch: React.Dispatch<StudioAction>;
+} | null>(null);
+
+export function StudioProvider({ children }: { children: React.ReactNode }) {
+  const [state, dispatch] = useReducer(reducer, undefined, () => {
+    const project = loadInitialProject();
+    return {
+      project,
+      past: [],
+      future: [],
+      selectedGlyphName: project.glyphs.A ? "A" : Object.keys(project.glyphs)[0] ?? "",
+      selectedNodes: [],
+      statusMessage: "Ready"
+    };
+  });
+
+  useEffect(() => {
+    if (isRunningInIllustrator()) return;
+    const id = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state.project));
+      } catch {
+        // Ignore quota errors
+      }
+    }, 500);
+    return () => window.clearTimeout(id);
+  }, [state.project]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
+        return;
+      }
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        dispatch({ type: e.shiftKey ? "REDO" : "UNDO" });
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  return (
+    <StudioContext.Provider value={{ state, dispatch }}>
+      {children}
+    </StudioContext.Provider>
+  );
+}
+
+export function useStudio() {
+  const ctx = useContext(StudioContext);
+  if (!ctx) throw new Error("useStudio must be used inside StudioProvider");
+  return ctx;
+}

@@ -72,23 +72,46 @@ export interface GlyphMetrics {
   yMax: number;
 }
 
+export interface GlyphLayer {
+  advanceWidth: number;
+  contours: GlyphContour[];
+  anchors: GlyphAnchor[];
+  components?: GlyphComponent[];
+}
+
+/**
+ * Glyph record.
+ *
+ * Outline convention: y-up, UPM units, PostScript direction
+ * (outer contours counter-clockwise, counters clockwise), same as UFO.
+ * The TrueType compiler reverses direction on output.
+ *
+ * `contours`, `anchors`, `components` and `advanceWidth` hold the outline of
+ * the default master (the master located at every axis default). Other
+ * masters live in `layers[masterId]`.
+ */
 export interface GlyphData {
   name: string;
   unicode: number | null;
+  /** Additional code points mapped to the same glyph */
+  unicodes?: number[];
   character?: string;
   status: GlyphStatus;
   advanceWidth: number;
   contours: GlyphContour[];
   anchors: GlyphAnchor[];
   components: GlyphComponent[];
+  /** Metric keys: "=H", "=O*0.95", "=|n" (opposite side of n), "=H+10" */
+  leftMetricsKey?: string;
+  rightMetricsKey?: string;
+  widthMetricsKey?: string;
+  /** Exclude from export (working or helper glyph) */
+  export?: boolean;
+  note?: string;
   /** Optional raw Illustrator drawing preserved for lossless round-trip */
   sourceDrawing?: IllustratorDrawing;
   /** Per-master layer overrides keyed by master id */
-  layers?: Record<string, {
-    advanceWidth: number;
-    contours: GlyphContour[];
-    anchors: GlyphAnchor[];
-  }>;
+  layers?: Record<string, GlyphLayer>;
 }
 
 export interface FontVerticalMetrics {
@@ -138,6 +161,18 @@ export interface OpenTypeFeatureSpec {
   code: string;
 }
 
+export interface FontInstance {
+  name: string;          // style name, e.g. "SemiBold"
+  postscriptName?: string;
+  location: Record<string, number>; // axis tag -> user value
+}
+
+/**
+ * Kerning group naming: left classes use the `@MMK_L_` or `public.kern1.`
+ * prefix, right classes use `@MMK_R_` or `public.kern2.`. Any pair side that
+ * is not a known class name is a glyph name.
+ * Resolution priority: glyph-glyph > glyph-class > class-glyph > class-class.
+ */
 export interface FontProject {
   schemaVersion: "1.0";
   id: string;
@@ -147,7 +182,17 @@ export interface FontProject {
   versionMajor: number;
   versionMinor: number;
   designer?: string;
+  designerURL?: string;
+  manufacturer?: string;
+  manufacturerURL?: string;
   copyright?: string;
+  trademark?: string;
+  license?: string;
+  licenseURL?: string;
+  vendorID?: string;
+  instances?: FontInstance[];
+  /** Explicit glyph order for export; defaults to `.notdef`, `space`, then insertion order */
+  glyphOrder?: string[];
   metrics: FontVerticalMetrics;
   axes: DesignAxis[];
   masters: FontMaster[];
@@ -170,6 +215,11 @@ export interface QADiagnostic {
     | "NEGATIVE_ADVANCE"
     | "MASTER_CONTOUR_MISMATCH"
     | "MASTER_NODE_MISMATCH"
+    | "MASTER_SEGMENT_MISMATCH"
+    | "MASTER_ANCHOR_MISMATCH"
+    | "MISSING_COMPONENT_BASE"
+    | "SELF_INTERSECTION"
+    | "OFF_GRID"
     | "EMPTY_GLYPH";
   severity: QASeverity;
   glyphName: string;
@@ -202,6 +252,10 @@ export interface BridgeRequest {
     | "illustrator.pullSelection"
     | "illustrator.pushGlyph"
     | "illustrator.syncGuides"
+    | "illustrator.pullArtboards"
+    | "illustrator.createGlyphArtboards"
+    | "panel.getProject"
+    | "panel.setProject"
     | "panel.notifyProjectUpdated";
   params?: Record<string, unknown>;
 }

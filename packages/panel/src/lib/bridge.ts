@@ -1,0 +1,135 @@
+import type { BridgeRequest, BridgeResponse, FontProject } from "@ductus/shared";
+import {
+  createGlyphArtboardsInIllustrator,
+  getIllustratorStatus,
+  pullArtboardsFromIllustrator,
+  pullSelectionFromIllustrator,
+  pushGlyphToIllustrator,
+  syncGuidesInIllustrator
+} from "./cep";
+
+export interface BridgeHandlers {
+  getProject: () => FontProject;
+  setProject: (project: FontProject) => void;
+  onStatusChange: (connected: boolean) => void;
+}
+
+/**
+ * Local WebSocket client connecting the CEP panel to @ductus/mcp-server.
+ */
+export function connectMcpBridge(
+  handlers: BridgeHandlers,
+  port = 47831
+): () => void {
+  let ws: WebSocket | null = null;
+  let closed = false;
+  let retryDelay = 1500;
+  let timer: number | null = null;
+
+  async function dispatch(req: BridgeRequest): Promise<unknown> {
+    const p = req.params ?? {};
+    switch (req.method) {
+      case "illustrator.status":
+        return getIllustratorStatus();
+      case "illustrator.pullSelection":
+        return pullSelectionFromIllustrator(
+          Number(p.unitsPerEm ?? handlers.getProject().metrics.unitsPerEm),
+          Number(p.descender ?? handlers.getProject().metrics.descender)
+        );
+      case "illustrator.pullArtboards":
+        return pullArtboardsFromIllustrator({
+          unitsPerEm: Number(p.unitsPerEm ?? handlers.getProject().metrics.unitsPerEm),
+          descender: Number(p.descender ?? handlers.getProject().metrics.descender),
+          layerName: typeof p.layerName === "string" ? p.layerName : undefined
+        });
+      case "illustrator.createGlyphArtboards":
+        return createGlyphArtboardsInIllustrator({
+          glyphs: Array.isArray(p.glyphs) ? (p.glyphs as string[]) : [],
+          metrics: handlers.getProject().metrics,
+          cellSizePt: typeof p.cellSizePt === "number" ? p.cellSizePt : 200,
+          columns: typeof p.columns === "number" ? p.columns : 8
+        });
+      case "illustrator.pushGlyph":
+        return pushGlyphToIllustrator(
+          p as Parameters<typeof pushGlyphToIllustrator>[0]
+        );
+      case "illustrator.syncGuides":
+        return syncGuidesInIllustrator(
+          (p.metrics as Parameters<typeof syncGuidesInIllustrator>[0]) ??
+            handlers.getProject().metrics
+        );
+      case "panel.getProject":
+        return handlers.getProject();
+      case "panel.setProject":
+        if (p.project && typeof p.project === "object") {
+          handlers.setProject(p.project as FontProject);
+          return { ok: true };
+        }
+        throw new Error("Missing project payload.");
+      case "panel.notifyProjectUpdated":
+        return { ok: true };
+      default:
+        throw new Error(`Unsupported bridge method: ${String(req.method)}`);
+    }
+  }
+
+  function open() {
+    if (closed) return;
+    try {
+      ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    } catch {
+      scheduleReconnect();
+      return;
+    }
+
+    ws.onopen = () => {
+      retryDelay = 1500;
+      handlers.onStatusChange(true);
+    };
+
+    ws.onmessage = async (ev) => {
+      let req: BridgeRequest;
+      try {
+        req = JSON.parse(String(ev.data)) as BridgeRequest;
+      } catch {
+        return;
+      }
+      const response: BridgeResponse = { id: req.id, ok: true };
+      try {
+        response.result = await dispatch(req);
+      } catch (err) {
+        response.ok = false;
+        response.error = err instanceof Error ? err.message : String(err);
+      }
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(response));
+      }
+    };
+
+    ws.onclose = () => {
+      handlers.onStatusChange(false);
+      scheduleReconnect();
+    };
+
+    ws.onerror = () => {
+      ws?.close();
+    };
+  }
+
+  function scheduleReconnect() {
+    if (closed) return;
+    if (timer !== null) window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      retryDelay = Math.min(retryDelay * 1.5, 10000);
+      open();
+    }, retryDelay);
+  }
+
+  open();
+
+  return () => {
+    closed = true;
+    if (timer !== null) window.clearTimeout(timer);
+    ws?.close();
+  };
+}

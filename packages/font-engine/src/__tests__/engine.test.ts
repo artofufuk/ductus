@@ -1,0 +1,820 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { describe, it } from "node:test";
+import { promisify } from "node:util";
+import type { FontProject, GlyphContour, GlyphData, GlyphNode } from "@ductus/shared";
+import {
+  addExtremes,
+  applyMetricsKeys,
+  auditGlyph,
+  auditProject,
+  buildAllComposites,
+  buildComposite,
+  checkCompatibility,
+  classOfGlyph,
+  codepointForGlyphName,
+  contourArea,
+  contoursBounds,
+  contoursToIllustratorDrawing,
+  correctDirection,
+  decomposeGlyph,
+  defaultMasterId,
+  deleteNode,
+  DIACRITIC_RECIPES,
+  flattenKerning,
+  generateFeatures,
+  getKerningValue,
+  getSidebearings,
+  glyphBounds,
+  glyphNameForCodepoint,
+  illustratorDrawingToContours,
+  instantiateProject,
+  interpolateGlyph,
+  isLeftClass,
+  isRightClass,
+  masterLayer,
+  normalizeLocation,
+  parseDesignspace,
+  parseUfo,
+  reverseContour,
+  roundContours,
+  serializeUfoSources,
+  setAdvanceWidth,
+  setGlyphClass,
+  setKerningPair,
+  setSidebearings,
+  setStartNode,
+  splitSegment,
+  transformContours
+} from "../index.js";
+import {
+  compileAllFormats,
+  readDesignspace,
+  readUfoDirectory,
+  writeUfoSources
+} from "../node/index.js";
+
+const execFileAsync = promisify(execFile);
+
+function lineNode(x: number, y: number): GlyphNode {
+  return { x, y, inX: x, inY: y, outX: x, outY: y, degree: 1 };
+}
+
+/** Creates a closed CCW rectangle [x0, x1] x [y0, y1] (PostScript outer direction). */
+function rectCCW(x0: number, y0: number, x1: number, y1: number): GlyphContour {
+  return {
+    closed: true,
+    nodes: [lineNode(x0, y0), lineNode(x1, y0), lineNode(x1, y1), lineNode(x0, y1)]
+  };
+}
+
+/** Creates a closed CW rectangle [x0, x1] x [y0, y1] (PostScript counter direction). */
+function rectCW(x0: number, y0: number, x1: number, y1: number): GlyphContour {
+  return {
+    closed: true,
+    nodes: [lineNode(x0, y0), lineNode(x0, y1), lineNode(x1, y1), lineNode(x1, y0)]
+  };
+}
+
+function makeGlyph(
+  name: string,
+  unicode: number | null,
+  advanceWidth: number,
+  contours: GlyphContour[],
+  extra?: Partial<GlyphData>
+): GlyphData {
+  return {
+    name,
+    unicode,
+    ...(unicode !== null ? { character: String.fromCodePoint(unicode) } : {}),
+    status: "draft",
+    advanceWidth,
+    contours,
+    anchors: [],
+    components: [],
+    ...extra
+  };
+}
+
+function makeBaseProject(glyphs: Record<string, GlyphData>): FontProject {
+  const metrics = {
+    unitsPerEm: 1000,
+    ascender: 800,
+    descender: -200,
+    capHeight: 700,
+    xHeight: 500,
+    baseline: 0,
+    italicAngle: 0,
+    lineGap: 0
+  };
+  return {
+    schemaVersion: "1.0",
+    id: "ductus-test",
+    familyName: "Ductus Test",
+    styleName: "Regular",
+    postscriptName: "DuctusTest-Regular",
+    versionMajor: 1,
+    versionMinor: 0,
+    metrics,
+    axes: [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }],
+    masters: [{ id: "regular", name: "Regular", location: { wght: 400 }, metrics }],
+    activeMasterId: "regular",
+    glyphs,
+    kerning: [],
+    kerningClasses: { left: {}, right: {} },
+    features: []
+  };
+}
+
+describe("outline geometry", () => {
+  it("computes signed area and corrects nested PostScript winding direction", () => {
+    const outerWrong = rectCW(0, 0, 500, 700); // CW, should become CCW
+    const holeWrong = rectCCW(100, 100, 400, 600); // CCW, should become CW
+    const islandWrong = rectCW(200, 200, 300, 500); // CW, should become CCW
+
+    assert.ok(contourArea(outerWrong) < 0);
+    assert.ok(contourArea(holeWrong) > 0);
+    assert.ok(contourArea(islandWrong) < 0);
+
+    const fixed = correctDirection([outerWrong, holeWrong, islandWrong]);
+    assert.ok(contourArea(fixed[0]) > 0, "outer contour must be CCW");
+    assert.ok(contourArea(fixed[1]) < 0, "counter must be CW");
+    assert.ok(contourArea(fixed[2]) > 0, "island inside counter must be CCW");
+    assert.equal(Math.round(contourArea(fixed[0])), 350000);
+  });
+
+  it("reverses contours cleanly and preserves exact area magnitude", () => {
+    const cubicCircle: GlyphContour = {
+      closed: true,
+      nodes: [
+        { x: 0, y: 100, inX: 0, inY: 45, outX: 0, outY: 155, degree: 3, smooth: true },
+        { x: 100, y: 200, inX: 45, inY: 200, outX: 155, outY: 200, degree: 3, smooth: true },
+        { x: 200, y: 100, inX: 200, inY: 155, outX: 200, outY: 45, degree: 3, smooth: true },
+        { x: 100, y: 0, inX: 155, inY: 0, outX: 45, outY: 0, degree: 3, smooth: true }
+      ]
+    };
+    const a1 = contourArea(cubicCircle);
+    const rev = reverseContour(cubicCircle);
+    const a2 = contourArea(rev);
+    assert.ok(Math.abs(a1 + a2) < 1e-6);
+  });
+
+  it("computes exact cubic curve bounds and splits at interior extrema", () => {
+    // Diagonal cubic bulging above y=100 and right of x=100
+    const arch: GlyphContour = {
+      closed: true,
+      nodes: [
+        { x: 0, y: 0, inX: 0, inY: 0, outX: 0, outY: 200, degree: 3 },
+        { x: 100, y: 100, inX: 200, inY: 100, outX: 100, outY: 100, degree: 1 },
+        { x: 100, y: 0, inX: 100, inY: 0, outX: 100, outY: 0, degree: 1 }
+      ]
+    };
+    const boundsBefore = contoursBounds([arch]);
+    assert.ok(boundsBefore !== null);
+    assert.ok(boundsBefore.yMax > 120, `expected yMax > 120, got ${boundsBefore.yMax}`);
+    assert.ok(boundsBefore.xMax > 120, `expected xMax > 120, got ${boundsBefore.xMax}`);
+
+    const withExtrema = addExtremes([arch]);
+    assert.ok(withExtrema[0].nodes.length > arch.nodes.length, "should insert extremum nodes");
+    const boundsAfter = contoursBounds(withExtrema);
+    assert.ok(boundsAfter !== null);
+    assert.ok(Math.abs(boundsAfter.xMax - boundsBefore.xMax) < 1e-4);
+    assert.ok(Math.abs(boundsAfter.yMax - boundsBefore.yMax) < 1e-4);
+
+    // Verify auditGlyph reports MISSING_EXTREMA before, and none after
+    const diagBefore = auditGlyph(makeGlyph("arch", null, 200, [arch]));
+    assert.ok(diagBefore.some((d) => d.code === "MISSING_EXTREMA"));
+    const diagAfter = auditGlyph(makeGlyph("arch", null, 200, withExtrema));
+    assert.equal(
+      diagAfter.filter((d) => d.code === "MISSING_EXTREMA").length,
+      0
+    );
+  });
+
+  it("supports splitSegment, deleteNode, setStartNode, roundContours, transformContours", () => {
+    const r = rectCCW(0, 0, 100, 200);
+    const split = splitSegment(r, 0, 0.5);
+    assert.equal(split.nodes.length, 5);
+    assert.equal(split.nodes[1].x, 50);
+    assert.equal(split.nodes[1].y, 0);
+
+    const deleted = deleteNode(split, 1);
+    assert.equal(deleted.nodes.length, 4);
+
+    const rotated = setStartNode(r, 2);
+    assert.equal(rotated.nodes[0].x, 100);
+    assert.equal(rotated.nodes[0].y, 200);
+
+    const scaled = transformContours([r], [1.5, 0, 0, 1.5, 10.4, 20.6]);
+    const rounded = roundContours(scaled);
+    assert.equal(rounded[0].nodes[0].x, 10);
+    assert.equal(rounded[0].nodes[0].y, 21);
+  });
+});
+
+describe("convert and glyph names", () => {
+  it("round-trips IllustratorDrawing <-> GlyphContour in PostScript direction", () => {
+    const r = rectCCW(50, 0, 450, 700);
+    const drawing = contoursToIllustratorDrawing([r], { origin: [100, 200], unitsPerPoint: 10 });
+    const back = illustratorDrawingToContours(drawing, true);
+    assert.equal(back.length, 1);
+    assert.ok(contourArea(back[0]) > 0);
+    const b = contoursBounds(back);
+    assert.deepEqual(b, { xMin: 50, yMin: 0, xMax: 450, yMax: 700 });
+  });
+
+  it("maps AGL, Turkish, BMP uniXXXX, and astral uXXXXX glyph names", () => {
+    assert.equal(glyphNameForCodepoint(0x0041), "A");
+    assert.equal(glyphNameForCodepoint(0x011e), "Gbreve");
+    assert.equal(glyphNameForCodepoint(0x0130), "Idotaccent");
+    assert.equal(glyphNameForCodepoint(0x0131), "dotlessi");
+    assert.equal(glyphNameForCodepoint(0x015e), "Scedilla");
+    assert.equal(glyphNameForCodepoint(0x1f600), "u1F600");
+    assert.equal(codepointForGlyphName("Gbreve"), 0x011e);
+    assert.equal(codepointForGlyphName("uni0259"), 0x0259);
+    assert.equal(codepointForGlyphName("u1F600"), 0x1f600);
+  });
+});
+
+describe("metrics and metrics keys", () => {
+  it("computes and updates sidebearings, resolves metric keys in dependency order, and detects cycles", () => {
+    const project = makeBaseProject({
+      H: makeGlyph("H", 0x48, 600, [rectCCW(50, 0, 550, 700)]), // lsb=50, rsb=50
+      O: makeGlyph("O", 0x4f, 680, [rectCCW(40, 0, 640, 700)]), // lsb=40, rsb=40
+      I: makeGlyph("I", 0x49, 300, [rectCCW(10, 0, 110, 700)], {
+        leftMetricsKey: "=H+10", // 60
+        rightMetricsKey: "=|H" // 50 (opposite side of H)
+      }),
+      J: makeGlyph("J", 0x4a, 300, [rectCCW(0, 0, 100, 700)], {
+        leftMetricsKey: "=I", // depends on I -> should get 60
+        rightMetricsKey: "=O*0.95" // round(38) = 38
+      }),
+      K: makeGlyph("K", 0x4b, 300, [rectCCW(0, 0, 100, 700)], {
+        leftMetricsKey: "=O-5" // 35
+      }),
+      X: makeGlyph("X", 0x58, 300, [rectCCW(0, 0, 100, 700)], {
+        leftMetricsKey: "=Y"
+      }),
+      Y: makeGlyph("Y", 0x59, 300, [rectCCW(0, 0, 100, 700)], {
+        leftMetricsKey: "=X"
+      })
+    });
+
+    assert.deepEqual(getSidebearings(project, "H"), { lsb: 50, rsb: 50, advanceWidth: 600 });
+    assert.deepEqual(glyphBounds(project, "H"), { xMin: 50, yMin: 0, xMax: 550, yMax: 700 });
+
+    const shifted = setSidebearings(project, "H", { lsb: 70, rsb: 80 });
+    assert.deepEqual(getSidebearings(shifted, "H"), { lsb: 70, rsb: 80, advanceWidth: 650 });
+
+    const widened = setAdvanceWidth(shifted, "H", 700);
+    assert.equal(getSidebearings(widened, "H").advanceWidth, 700);
+
+    const { project: updated, changed, errors } = applyMetricsKeys(project);
+    assert.deepEqual(getSidebearings(updated, "I"), { lsb: 60, rsb: 50, advanceWidth: 210 });
+    assert.deepEqual(getSidebearings(updated, "J"), { lsb: 60, rsb: 38, advanceWidth: 198 });
+    assert.equal(getSidebearings(updated, "K").lsb, 35);
+    assert.ok(changed.includes("I"));
+    assert.ok(changed.includes("J"));
+    assert.ok(changed.includes("K"));
+    assert.ok(
+      errors.some((e) => e.glyph === "X" && /cyclic/i.test(e.message)),
+      "expected cycle error for X"
+    );
+    assert.ok(
+      errors.some((e) => e.glyph === "Y" && /cyclic/i.test(e.message)),
+      "expected cycle error for Y"
+    );
+  });
+});
+
+describe("kerning priority and flattening", () => {
+  it("resolves glyph-glyph > glyph-class > class-glyph > class-class", () => {
+    let project = makeBaseProject({
+      A: makeGlyph("A", 0x41, 600, [rectCCW(50, 0, 550, 700)]),
+      Aacute: makeGlyph("Aacute", 0xc1, 600, [rectCCW(50, 0, 550, 700)]),
+      V: makeGlyph("V", 0x56, 600, [rectCCW(50, 0, 550, 700)]),
+      W: makeGlyph("W", 0x57, 700, [rectCCW(50, 0, 650, 700)])
+    });
+
+    assert.equal(isLeftClass("@MMK_L_A"), true);
+    assert.equal(isLeftClass("public.kern1.A"), true);
+    assert.equal(isRightClass("@MMK_R_V"), true);
+    assert.equal(isRightClass("public.kern2.V"), true);
+
+    project = setGlyphClass(project, "left", "@MMK_L_A", ["A", "Aacute"]);
+    project = setGlyphClass(project, "right", "@MMK_R_V", ["V", "W"]);
+    assert.equal(classOfGlyph(project, "left", "A"), "@MMK_L_A");
+
+    project = setKerningPair(project, "@MMK_L_A", "@MMK_R_V", -50);
+    project = setKerningPair(project, "@MMK_L_A", "W", -40);
+    project = setKerningPair(project, "Aacute", "@MMK_R_V", -30);
+    project = setKerningPair(project, "A", "V", -80);
+
+    assert.deepEqual(getKerningValue(project, "A", "V"), { value: -80, source: "glyph-glyph" });
+    assert.deepEqual(getKerningValue(project, "Aacute", "V"), { value: -30, source: "glyph-class" });
+    assert.deepEqual(getKerningValue(project, "Aacute", "W"), { value: -30, source: "glyph-class" });
+    assert.deepEqual(getKerningValue(project, "A", "W"), { value: -40, source: "class-glyph" });
+
+    // Remove A+V exception -> falls back to class-class (-50)
+    const removed = setKerningPair(project, "A", "V", 0);
+    assert.deepEqual(getKerningValue(removed, "A", "V"), { value: -50, source: "class-class" });
+
+    const flat = flattenKerning(project);
+    const av = flat.find((p) => p.left === "A" && p.right === "V");
+    const aw = flat.find((p) => p.left === "A" && p.right === "W");
+    assert.equal(av?.value, -80);
+    assert.equal(aw?.value, -40);
+  });
+});
+
+describe("composites and Turkish diacritics", () => {
+  it("builds composites via anchors and geometric fallback, including Turkish glyphs", () => {
+    const project = makeBaseProject({
+      G: makeGlyph("G", 0x47, 650, [rectCCW(50, 0, 600, 700)], {
+        anchors: [{ name: "top", x: 325, y: 720 }]
+      }),
+      I: makeGlyph("I", 0x49, 280, [rectCCW(60, 0, 220, 700)]), // no anchor -> geometric fallback
+      S: makeGlyph("S", 0x53, 550, [rectCCW(50, 0, 500, 700)], {
+        anchors: [{ name: "bottom", x: 275, y: 0 }]
+      }),
+      brevecomb: makeGlyph("brevecomb", 0x0306, 0, [rectCCW(0, 750, 200, 820)], {
+        anchors: [{ name: "_top", x: 100, y: 740 }]
+      }),
+      dotaccentcomb: makeGlyph("dotaccentcomb", 0x0307, 0, [rectCCW(0, 750, 80, 830)]),
+      cedillacomb: makeGlyph("cedillacomb", 0x0327, 0, [rectCCW(0, -150, 120, 0)], {
+        anchors: [{ name: "_bottom", x: 60, y: 0 }]
+      })
+    });
+
+    const gbreveRecipe = DIACRITIC_RECIPES.find((r) => r.name === "Gbreve");
+    assert.ok(gbreveRecipe, "DIACRITIC_RECIPES must include Gbreve");
+    assert.ok(DIACRITIC_RECIPES.some((r) => r.name === "Idotaccent"));
+    assert.ok(DIACRITIC_RECIPES.some((r) => r.name === "Scedilla"));
+
+    const gbreve = buildComposite(project, gbreveRecipe);
+    assert.ok(gbreve !== null);
+    assert.equal(gbreve.components.length, 2);
+    // anchor: base(325, 720) - mark(100, 740) = (225, -20)
+    assert.deepEqual(gbreve.components[1], {
+      baseGlyph: "brevecomb",
+      xOffset: 225,
+      yOffset: -20
+    });
+
+    const { project: withComps, built } = buildAllComposites(project);
+    assert.ok(built.includes("Gbreve"));
+    assert.ok(built.includes("Idotaccent"));
+    assert.ok(built.includes("Scedilla"));
+
+    const decomposed = decomposeGlyph(withComps, "Gbreve");
+    assert.equal(decomposed.length, 2);
+  });
+});
+
+describe("2-axis 4-master interpolation", () => {
+  it("interpolates bilinearly across wght x wdth and instantiates static projects", () => {
+    const mMetrics = (asc: number) => ({
+      unitsPerEm: 1000,
+      ascender: asc,
+      descender: -200,
+      capHeight: 700,
+      xHeight: 500,
+      baseline: 0,
+      italicAngle: 0,
+      lineGap: 0
+    });
+
+    // 4 masters: (400, 75), (700, 75), (400, 125), (700, 125)
+    // Glyph H width: 400 at (400,75), 500 at (700,75), 600 at (400,125), 800 at (700,125)
+    const project: FontProject = {
+      schemaVersion: "1.0",
+      id: "var-2axis",
+      familyName: "VarTwo",
+      styleName: "Condensed Regular",
+      postscriptName: "VarTwo-CondensedRegular",
+      versionMajor: 1,
+      versionMinor: 0,
+      metrics: mMetrics(800),
+      axes: [
+        { tag: "wght", name: "Weight", min: 400, default: 400, max: 700 },
+        { tag: "wdth", name: "Width", min: 75, default: 75, max: 125 }
+      ],
+      masters: [
+        { id: "m00", name: "CondReg", location: { wght: 400, wdth: 75 }, metrics: mMetrics(800) },
+        { id: "m10", name: "CondBold", location: { wght: 700, wdth: 75 }, metrics: mMetrics(820) },
+        { id: "m01", name: "ExpReg", location: { wght: 400, wdth: 125 }, metrics: mMetrics(800) },
+        { id: "m11", name: "ExpBold", location: { wght: 700, wdth: 125 }, metrics: mMetrics(840) }
+      ],
+      activeMasterId: "m00",
+      glyphs: {
+        H: makeGlyph("H", 0x48, 400, [rectCCW(40, 0, 360, 700)], {
+          anchors: [{ name: "top", x: 200, y: 700 }],
+          layers: {
+            m10: {
+              advanceWidth: 500,
+              contours: [rectCCW(40, 0, 460, 700)],
+              anchors: [{ name: "top", x: 250, y: 700 }]
+            },
+            m01: {
+              advanceWidth: 600,
+              contours: [rectCCW(60, 0, 540, 700)],
+              anchors: [{ name: "top", x: 300, y: 700 }]
+            },
+            m11: {
+              advanceWidth: 800,
+              contours: [rectCCW(60, 0, 740, 700)],
+              anchors: [{ name: "top", x: 400, y: 700 }]
+            }
+          }
+        })
+      },
+      kerning: [],
+      kerningClasses: { left: {}, right: {} },
+      features: []
+    };
+
+    assert.equal(defaultMasterId(project), "m00");
+    assert.ok(masterLayer(project, "H", "m11") !== null);
+    assert.equal(checkCompatibility(project, "H").length, 0);
+
+    const normMid = normalizeLocation({ wght: 550, wdth: 100 }, project.axes);
+    assert.deepEqual(normMid, { wght: 0.5, wdth: 0.5 });
+
+    // Center (0.5, 0.5): average of 400, 500, 600, 800 = 575
+    const center = interpolateGlyph(project, "H", { wght: 550, wdth: 100 });
+    assert.ok(center !== null);
+    assert.equal(Math.round(center.advanceWidth), 575);
+    // xMax average: (360 + 460 + 540 + 740) / 4 = 525
+    assert.equal(Math.round(center.contours[0].nodes[1].x), 525);
+    assert.equal(Math.round(center.anchors[0].x), 288);
+
+    // Static instantiation
+    const staticProj = instantiateProject(project, { wght: 550, wdth: 100 }, "Medium");
+    assert.equal(staticProj.styleName, "Medium");
+    assert.equal(staticProj.masters.length, 1);
+    assert.equal(staticProj.axes.length, 0);
+    assert.equal(staticProj.glyphs["H"].advanceWidth, 575);
+    assert.equal(staticProj.glyphs["H"].layers, undefined);
+  });
+});
+
+describe("audit diagnostics", () => {
+  it("reports open contours, wrong winding, off-grid, zero-length, negative advance, missing base", () => {
+    const badGlyph = makeGlyph(
+      "bad",
+      null,
+      -10,
+      [
+        rectCW(0.5, 0, 100, 100), // wrong winding + off-grid
+        { closed: false, nodes: [lineNode(0, 0), lineNode(0, 0)] } // open + zero-length
+      ],
+      { components: [{ baseGlyph: "missingBase", xOffset: 0, yOffset: 0 }] }
+    );
+    const project = makeBaseProject({ bad: badGlyph });
+    const diags = auditProject(project);
+    const codes = new Set(diags.map((d) => d.code));
+    assert.ok(codes.has("NEGATIVE_ADVANCE"));
+    assert.ok(codes.has("WRONG_WINDING"));
+    assert.ok(codes.has("OPEN_CONTOUR"));
+    assert.ok(codes.has("ZERO_LENGTH_SEGMENT"));
+    assert.ok(codes.has("OFF_GRID"));
+    assert.ok(codes.has("MISSING_COMPONENT_BASE"));
+  });
+});
+
+describe("OpenType FEA generation + fontTools.feaLib validation", () => {
+  it("generates complete FEA that compiles cleanly with fontTools.feaLib", async () => {
+    const project = makeBaseProject({
+      ".notdef": makeGlyph(".notdef", null, 500, [rectCCW(50, 0, 450, 700)]),
+      space: makeGlyph("space", 0x20, 250, []),
+      A: makeGlyph("A", 0x41, 600, [rectCCW(50, 0, 550, 700)], {
+        anchors: [{ name: "top", x: 300, y: 720 }]
+      }),
+      V: makeGlyph("V", 0x56, 600, [rectCCW(50, 0, 550, 700)]),
+      f: makeGlyph("f", 0x66, 350, [rectCCW(40, 0, 310, 700)]),
+      i: makeGlyph("i", 0x69, 250, [rectCCW(60, 0, 190, 500)]),
+      "i.loclTRK": makeGlyph("i.loclTRK", null, 250, [rectCCW(60, 0, 190, 500)]),
+      fi: makeGlyph("fi", 0xfb01, 550, [rectCCW(40, 0, 510, 700)]),
+      a: makeGlyph("a", 0x61, 500, [rectCCW(40, 0, 460, 500)]),
+      "a.smcp": makeGlyph("a.smcp", null, 520, [rectCCW(40, 0, 480, 540)]),
+      "a.ss01": makeGlyph("a.ss01", null, 500, [rectCCW(40, 0, 460, 500)]),
+      zero: makeGlyph("zero", 0x30, 550, [rectCCW(50, 0, 500, 700)]),
+      "zero.zero": makeGlyph("zero.zero", null, 550, [rectCCW(50, 0, 500, 700)]),
+      acutecomb: makeGlyph("acutecomb", 0x0301, 0, [rectCCW(0, 740, 120, 840)], {
+        anchors: [{ name: "_top", x: 60, y: 720 }]
+      })
+    });
+
+    project.kerningClasses = {
+      left: { "@MMK_L_A": ["A"] },
+      right: { "@MMK_R_V": ["V"] }
+    };
+    project.kerning = [
+      { left: "@MMK_L_A", right: "@MMK_R_V", value: -60 },
+      { left: "A", right: "V", value: -75 }
+    ];
+    project.features = [
+      {
+        tag: "salt",
+        title: "Stylistic Alternates",
+        enabled: true,
+        autoGenerate: false,
+        code: "sub a by a.ss01;"
+      }
+    ];
+
+    const fea = generateFeatures(project);
+    assert.ok(fea.includes("languagesystem latn TRK;"));
+    assert.ok(fea.includes("feature locl {"));
+    assert.ok(fea.includes("feature liga {"));
+    assert.ok(fea.includes("feature smcp {"));
+    assert.ok(fea.includes("feature ss01 {"));
+    assert.ok(fea.includes("feature zero {"));
+    assert.ok(fea.includes("feature mark {"));
+    assert.ok(fea.includes("feature kern {"));
+    assert.ok(fea.includes("feature salt {"));
+
+    const glyphNames = Object.keys(project.glyphs);
+    const pyCheck = `
+import sys, json
+from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.ttGlyphPen import TTGlyphPen
+from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
+
+glyphs = json.loads(sys.argv[1])
+fea_text = sys.argv[2]
+fb = FontBuilder(1000, isTTF=True)
+fb.setupGlyphOrder(glyphs)
+fb.setupCharacterMap({})
+fb.setupGlyf({g: TTGlyphPen(None).glyph() for g in glyphs})
+fb.setupHorizontalMetrics({g: (500, 0) for g in glyphs})
+fb.setupHorizontalHeader(ascent=800, descent=-200)
+fb.setupNameTable({"familyName": "T", "styleName": "R"})
+fb.setupOS2()
+fb.setupPost()
+fb.setupMaxp()
+addOpenTypeFeaturesFromString(fb.font, fea_text)
+assert "GSUB" in fb.font
+assert "GPOS" in fb.font
+print("FEA_OK")
+`;
+    const { stdout } = await execFileAsync("python3", [
+      "-c",
+      pyCheck,
+      JSON.stringify(glyphNames),
+      fea
+    ]);
+    assert.ok(stdout.includes("FEA_OK"));
+  });
+});
+
+describe("UFO v3 + Designspace 5.0 round-trip & compileAllFormats", () => {
+  it("round-trips multi-master UFO/Designspace and builds valid TTF, OTF, WOFF2, and Variable TTF", async () => {
+    const mReg = {
+      unitsPerEm: 1000,
+      ascender: 800,
+      descender: -200,
+      capHeight: 700,
+      xHeight: 500,
+      baseline: 0,
+      italicAngle: 0,
+      lineGap: 0
+    };
+    const mBold = { ...mReg, ascender: 820 };
+
+    const project: FontProject = {
+      schemaVersion: "1.0",
+      id: "ductus-vf",
+      familyName: "DuctusVF",
+      styleName: "Regular",
+      postscriptName: "DuctusVF-Regular",
+      versionMajor: 1,
+      versionMinor: 2,
+      metrics: mReg,
+      axes: [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }],
+      masters: [
+        { id: "regular", name: "Regular", location: { wght: 400 }, metrics: mReg },
+        { id: "bold", name: "Bold", location: { wght: 700 }, metrics: mBold }
+      ],
+      activeMasterId: "regular",
+      instances: [
+        { name: "Regular", location: { wght: 400 } },
+        { name: "Medium", location: { wght: 550 } },
+        { name: "Bold", location: { wght: 700 } }
+      ],
+      glyphs: {
+        ".notdef": makeGlyph(".notdef", null, 500, [rectCCW(50, 0, 450, 700)], {
+          layers: {
+            bold: {
+              advanceWidth: 540,
+              contours: [rectCCW(40, 0, 500, 700)],
+              anchors: []
+            }
+          }
+        }),
+        space: makeGlyph("space", 0x20, 260, [], {
+          layers: { bold: { advanceWidth: 280, contours: [], anchors: [] } }
+        }),
+        A: makeGlyph("A", 0x41, 600, [rectCCW(50, 0, 550, 700)], {
+          anchors: [{ name: "top", x: 300, y: 720 }],
+          leftMetricsKey: "=50",
+          layers: {
+            bold: {
+              advanceWidth: 660,
+              contours: [rectCCW(40, 0, 620, 700)],
+              anchors: [{ name: "top", x: 330, y: 720 }]
+            }
+          }
+        }),
+        V: makeGlyph("V", 0x56, 600, [rectCCW(50, 0, 550, 700)], {
+          layers: {
+            bold: {
+              advanceWidth: 660,
+              contours: [rectCCW(40, 0, 620, 700)],
+              anchors: []
+            }
+          }
+        }),
+        O: makeGlyph(
+          "O",
+          0x4f,
+          680,
+          [
+            {
+              closed: true,
+              nodes: [
+                { x: 40, y: 350, inX: 40, inY: 160, outX: 40, outY: 540, degree: 3, smooth: true },
+                { x: 340, y: 700, inX: 170, inY: 700, outX: 510, outY: 700, degree: 3, smooth: true },
+                { x: 640, y: 350, inX: 640, inY: 540, outX: 640, outY: 160, degree: 3, smooth: true },
+                { x: 340, y: 0, inX: 510, inY: 0, outX: 170, outY: 0, degree: 3, smooth: true }
+              ]
+            }
+          ],
+          {
+            layers: {
+              bold: {
+                advanceWidth: 740,
+                contours: [
+                  {
+                    closed: true,
+                    nodes: [
+                      { x: 30, y: 350, inX: 30, inY: 160, outX: 30, outY: 540, degree: 3, smooth: true },
+                      { x: 370, y: 700, inX: 180, inY: 700, outX: 560, outY: 700, degree: 3, smooth: true },
+                      { x: 710, y: 350, inX: 710, inY: 540, outX: 710, outY: 160, degree: 3, smooth: true },
+                      { x: 370, y: 0, inX: 560, inY: 0, outX: 180, outY: 0, degree: 3, smooth: true }
+                    ]
+                  }
+                ],
+                anchors: []
+              }
+            }
+          }
+        )
+      },
+      kerning: [{ left: "A", right: "V", value: -50 }],
+      kerningClasses: {
+        left: { "@MMK_L_A": ["A"] },
+        right: { "@MMK_R_V": ["V"] }
+      },
+      features: []
+    };
+
+    // 1. Pure in-memory UFO/Designspace round-trip
+    const memMap = serializeUfoSources(project);
+    const dsXml = memMap.get("DuctusVF.designspace");
+    assert.ok(dsXml, "designspace XML should be present");
+
+    const regFiles = new Map<string, string>();
+    const boldFiles = new Map<string, string>();
+    for (const [k, v] of memMap.entries()) {
+      if (k.startsWith("DuctusVF-Regular.ufo/")) regFiles.set(k.slice("DuctusVF-Regular.ufo/".length), v);
+      if (k.startsWith("DuctusVF-Bold.ufo/")) boldFiles.set(k.slice("DuctusVF-Bold.ufo/".length), v);
+    }
+
+    const singleParsed = parseUfo(regFiles);
+    assert.equal(singleParsed.familyName, "DuctusVF");
+    assert.equal(singleParsed.glyphs["A"].leftMetricsKey, "=50");
+    assert.equal(singleParsed.glyphs["O"].contours[0].nodes[0].degree, 3);
+
+    const dsParsed = parseDesignspace(
+      dsXml,
+      new Map([
+        ["DuctusVF-Regular.ufo", regFiles],
+        ["DuctusVF-Bold.ufo", boldFiles]
+      ])
+    );
+    assert.equal(dsParsed.masters.length, 2);
+    assert.equal(dsParsed.axes.length, 1);
+    assert.equal(dsParsed.glyphs["A"].layers?.["bold"]?.advanceWidth, 660);
+
+    // 2. Disk round-trip + fontTools validation + multi-format compilation
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ductus-engine-test-"));
+    try {
+      const { designspacePath, ufoDirs } = await writeUfoSources(project, tmpDir);
+      const diskUfo = await readUfoDirectory(ufoDirs[0]);
+      assert.equal(diskUfo.familyName, "DuctusVF");
+      const diskDs = await readDesignspace(designspacePath);
+      assert.equal(diskDs.masters.length, 2);
+
+      // Verify UFO & Designspace with fontTools.ufoLib and designspaceLib
+      const pyVerifyUfo = `
+import sys
+from fontTools.ufoLib import UFOReader
+from fontTools.designspaceLib import DesignSpaceDocument
+ds = DesignSpaceDocument.fromfile(sys.argv[1])
+assert len(ds.axes) == 1 and ds.axes[0].tag == "wght"
+assert len(ds.sources) == 2
+reader = UFOReader(sys.argv[2], validate=True)
+gs = reader.getGlyphSet()
+assert "A" in gs and "O" in gs
+print("UFO_DS_OK")
+`;
+      const { stdout: ufoOut } = await execFileAsync("python3", [
+        "-c",
+        pyVerifyUfo,
+        designspacePath,
+        ufoDirs[0]
+      ]);
+      assert.ok(ufoOut.includes("UFO_DS_OK"));
+
+      // Compile all 5 formats
+      const outDir = path.join(tmpDir, "out");
+      const results = await compileAllFormats(project, outDir, [
+        "ufo",
+        "ttf",
+        "otf",
+        "woff2",
+        "variable-ttf"
+      ]);
+
+      for (const r of results) {
+        assert.equal(r.ok, true, `format ${r.format} failed: ${r.error ?? ""}`);
+      }
+
+      const byFmt = Object.fromEntries(results.map((r) => [r.format, r.outputPath]));
+
+      // Verify all binary fonts with Python TTFont
+      const pyVerifyFonts = `
+import sys
+from fontTools.ttLib import TTFont
+
+ttf = TTFont(sys.argv[1])
+assert "glyf" in ttf and "cmap" in ttf and "hmtx" in ttf and "GPOS" in ttf
+assert ttf.getBestCmap()[0x41] == "A"
+
+otf = TTFont(sys.argv[2])
+assert "CFF " in otf and "cmap" in otf and "hmtx" in otf
+assert otf.getBestCmap()[0x41] == "A"
+
+woff2 = TTFont(sys.argv[3])
+assert woff2.flavor == "woff2" and "glyf" in woff2
+
+vf = TTFont(sys.argv[4])
+assert "fvar" in vf and "gvar" in vf
+assert [a.axisTag for a in vf["fvar"].axes] == ["wght"]
+print("ALL_FONTS_OK")
+`;
+      const { stdout: fontsOut } = await execFileAsync("python3", [
+        "-c",
+        pyVerifyFonts,
+        byFmt["ttf"],
+        byFmt["otf"],
+        byFmt["woff2"],
+        byFmt["variable-ttf"]
+      ]);
+      assert.ok(fontsOut.includes("ALL_FONTS_OK"));
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("pure bundle isolation", () => {
+  it("dist/index.js and all pure modules contain zero node: imports", async () => {
+    const distDir = path.resolve(import.meta.dirname, "..");
+    const pureFiles = [
+      "index.js",
+      "outline.js",
+      "components.js",
+      "metrics.js",
+      "kerning.js",
+      "interpolation.js",
+      "features.js",
+      "audit.js",
+      "ufo.js",
+      "convert.js",
+      "glyphnames.js"
+    ];
+    for (const f of pureFiles) {
+      const content = await fs.readFile(path.join(distDir, f), "utf8");
+      assert.equal(
+        /from\s+["']node:/.test(content) || /require\(["']node:/.test(content),
+        false,
+        `${f} must not import node: built-ins`
+      );
+    }
+  });
+});

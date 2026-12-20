@@ -1,4 +1,6 @@
 import type {
+  FontVerticalMetrics,
+  GlyphContour,
   IllustratorDocumentStatus,
   IllustratorDrawing,
   IllustratorThemeId
@@ -14,6 +16,12 @@ declare global {
   interface Window {
     __adobe_cep__?: AdobeCepGlobal;
   }
+}
+
+export interface PulledArtboard {
+  glyphName: string;
+  advanceWidthPt: number;
+  drawing: IllustratorDrawing;
 }
 
 export function isRunningInIllustrator(): boolean {
@@ -81,11 +89,11 @@ export async function getIllustratorStatus(): Promise<IllustratorDocumentStatus>
   if (!isRunningInIllustrator()) {
     return {
       connected: false,
-      appVersion: "Standalone Preview",
-      documentName: "DemoSans-Master.ai",
-      artboardName: "Glyph_A",
-      selectionCount: 1,
-      layers: ["Master_Regular", "Master_Bold", "Metrics_Guides"],
+      appVersion: "Standalone",
+      documentName: "KesitSans-Master.ai",
+      artboardName: "A",
+      selectionCount: 0,
+      layers: ["Master_Regular", "Master_Bold", "Ductus_Metrics"],
       guidesFound: {
         baseline: 0,
         xHeight: 520,
@@ -95,16 +103,48 @@ export async function getIllustratorStatus(): Promise<IllustratorDocumentStatus>
       }
     };
   }
-  return evalIllustratorScript<IllustratorDocumentStatus>(
-    "DuctusHost.getStatus()"
-  );
+  return evalIllustratorScript<IllustratorDocumentStatus>("DuctusHost.getStatus()");
 }
 
 export async function pullSelectionFromIllustrator(
-  unitsPerEm: number
+  unitsPerEm: number,
+  descender = -200
 ): Promise<IllustratorDrawing> {
   return evalIllustratorScript<IllustratorDrawing>(
-    `DuctusHost.pullSelection(${JSON.stringify({ unitsPerEm })})`
+    `DuctusHost.pullSelection(${JSON.stringify({ unitsPerEm, descender })})`
+  );
+}
+
+export async function pullArtboardsFromIllustrator(opts: {
+  unitsPerEm: number;
+  descender?: number;
+  layerName?: string;
+}): Promise<{ artboards: PulledArtboard[] }> {
+  return evalIllustratorScript<{ artboards: PulledArtboard[] }>(
+    `DuctusHost.pullArtboards(${JSON.stringify(opts)})`
+  );
+}
+
+export async function createGlyphArtboardsInIllustrator(opts: {
+  glyphs: string[];
+  metrics: FontVerticalMetrics;
+  cellSizePt?: number;
+  columns?: number;
+}): Promise<{ created: number }> {
+  return evalIllustratorScript<{ created: number }>(
+    `DuctusHost.createGlyphArtboards(${JSON.stringify(opts)})`
+  );
+}
+
+export async function pushGlyphToIllustrator(payload: {
+  name: string;
+  unitsPerEm: number;
+  descender?: number;
+  layerName?: string;
+  contours: GlyphContour[];
+}): Promise<{ createdContours: number; groupName: string }> {
+  return evalIllustratorScript<{ createdContours: number; groupName: string }>(
+    `DuctusHost.pushGlyph(${JSON.stringify(payload)})`
   );
 }
 
