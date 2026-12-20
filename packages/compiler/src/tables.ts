@@ -194,7 +194,8 @@ export function buildOS2Table(
   project: FontProject,
   glyfResult: GlyfBuildResult,
   cpMap: Map<number, number>,
-  hasGpos: boolean
+  hasGpos: boolean,
+  gsubMaxContext = 0
 ): Uint8Array {
   const m = project.metrics;
   const upm = m.unitsPerEm || 1000;
@@ -301,7 +302,7 @@ export function buildOS2Table(
   w.int16(Math.round(m.capHeight || 0)); // sCapHeight
   w.uint16(0); // usDefaultChar
   w.uint16(0x0020); // usBreakChar
-  w.uint16(hasGpos ? 2 : 0); // usMaxContext
+  w.uint16(Math.max(hasGpos ? 2 : 0, gsubMaxContext)); // usMaxContext
   return w.toUint8Array();
 }
 

@@ -1,6 +1,7 @@
 import type { FontProject } from "@ductus/shared";
 import { BinaryWriter, calcSearchParams, calcTableChecksum } from "./binary.js";
 import { buildGlyfLocaHmtx } from "./glyf.js";
+import { buildGsubFromFea } from "./gsub.js";
 import { buildOpenTypeTables } from "./opentype.js";
 import {
   buildCmapTable,
@@ -19,12 +20,23 @@ export interface CompileOptions {
   includeKerning?: boolean;
   includeMarks?: boolean;
   removeOverlaps?: false;
+  /**
+   * OpenType feature source (FEA), for example from @ductus/font-engine
+   * generateFeatures(). Its substitutions are compiled into GSUB; see
+   * CompileReport.unsupportedFeatures for statements the built-in compiler
+   * skipped. GPOS is always built from the project's kerning and anchors.
+   */
+  features?: string;
 }
 
 export interface CompileReport {
   glyphCount: number;
   kerningPairs: number;
   warnings: string[];
+  /** Number of GSUB lookups compiled from `features`. */
+  substitutionLookups: number;
+  /** FEA statements that were not compiled (empty when everything was). */
+  unsupportedFeatures: string[];
 }
 
 interface TableEntry {
@@ -111,13 +123,22 @@ export function compileTTF(
     includeMarks
   );
 
+  const gsubResult =
+    options?.features !== undefined
+      ? buildGsubFromFea(options.features, glyfResult.glyphIdMap)
+      : { gsub: null, unsupported: [], warnings: [], lookupCount: 0, maxContext: 0 };
+  warnings.push(...gsubResult.warnings);
+
   const timestampSeconds = Math.floor(Date.now() / 1000);
 
   const tables: TableEntry[] = [
     { tag: "head", data: buildHeadTable(project, glyfResult, timestampSeconds) },
     { tag: "hhea", data: buildHheaTable(project, glyfResult) },
     { tag: "maxp", data: buildMaxpTable(glyfResult) },
-    { tag: "OS/2", data: buildOS2Table(project, glyfResult, cpMap, otResult.gpos !== null) },
+    {
+      tag: "OS/2",
+      data: buildOS2Table(project, glyfResult, cpMap, otResult.gpos !== null, gsubResult.maxContext),
+    },
     { tag: "hmtx", data: glyfResult.hmtx },
     { tag: "cmap", data: buildCmapTable(cpMap) },
     { tag: "loca", data: glyfResult.loca },
@@ -132,6 +153,9 @@ export function compileTTF(
   if (otResult.gpos) {
     tables.push({ tag: "GPOS", data: otResult.gpos });
   }
+  if (gsubResult.gsub) {
+    tables.push({ tag: "GSUB", data: gsubResult.gsub });
+  }
 
   const bytes = assembleSfnt(tables);
 
@@ -141,6 +165,8 @@ export function compileTTF(
       glyphCount: glyfResult.glyphs.length,
       kerningPairs: otResult.kerningPairs,
       warnings,
+      substitutionLookups: gsubResult.lookupCount,
+      unsupportedFeatures: gsubResult.unsupported,
     },
   };
 }

@@ -477,7 +477,7 @@ server.tool(
 
 server.tool(
   "studio_compile_ttf",
-  "Compile the active project directly into a TrueType (.ttf) file using the built-in pure TypeScript compiler.",
+  "Compile the active project directly into a TrueType (.ttf) file with the built-in compiler (TypeScript with the C++ native core), including GSUB features generated from the project.",
   {
     outputPath: z.string().min(1),
     quadraticTolerance: z.number().positive().default(1)
@@ -489,7 +489,8 @@ server.tool(
       format: "ttf",
       quadraticTolerance,
       includeKerning: true,
-      includeMarks: true
+      includeMarks: true,
+      features: generateFeatures(activeProject)
     });
     await fs.writeFile(resolved, bytes);
     return {
