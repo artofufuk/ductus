@@ -155,6 +155,18 @@ export async function createGlyphArtboardsInIllustrator(opts: {
   );
 }
 
+export async function openOrCreateGlyphArtboardInIllustrator(opts: {
+  glyphName: string;
+  metrics: FontVerticalMetrics;
+  layerName?: string;
+  cellSizePt?: number;
+  contours?: GlyphContour[];
+}): Promise<{ action: "created" | "focused"; glyphName: string; index: number }> {
+  return evalIllustratorScript<{ action: "created" | "focused"; glyphName: string; index: number }>(
+    `DuctusHost.openOrCreateGlyphArtboard(${JSON.stringify(opts)})`
+  );
+}
+
 export async function pushGlyphToIllustrator(payload: {
   name: string;
   unitsPerEm: number;

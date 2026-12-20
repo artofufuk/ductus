@@ -1,119 +1,196 @@
 import React, { useMemo } from "react";
-import type { GlyphData } from "@ductus/shared";
-import { decomposeGlyph, glyphBounds } from "@ductus/font-engine";
+import {
+  decomposeGlyph,
+  glyphNameForCodepoint
+} from "@ductus/font-engine";
 import { getActiveGlyphLayer, useStudio } from "../state/projectStore";
 import { contoursToSvgPath } from "../lib/svgPath";
 
-interface GlyphsViewProps {
-  search: string;
-  onOpenEditor: () => void;
+export type GlyphFilter =
+  | "entire"
+  | "drawn"
+  | "basic-latin"
+  | "turkish"
+  | "numbers-punct"
+  | "ligatures";
+
+export interface GlyphSlot {
+  name: string;
+  unicode: number | null;
+  char: string;
+  drawn: boolean;
+  category: GlyphFilter[];
 }
 
-export function GlyphsView({ search, onOpenEditor }: GlyphsViewProps) {
-  const { state, dispatch } = useStudio();
-  const { project, selectedGlyphName } = state;
+const TURKISH_SLOTS: { name: string; cp: number; char: string }[] = [
+  { name: "Ccedilla", cp: 0x00c7, char: "Ç" },
+  { name: "Gbreve", cp: 0x011e, char: "Ğ" },
+  { name: "Idotaccent", cp: 0x0130, char: "İ" },
+  { name: "Odieresis", cp: 0x00d6, char: "Ö" },
+  { name: "Scedilla", cp: 0x015e, char: "Ş" },
+  { name: "Udieresis", cp: 0x00dc, char: "Ü" },
+  { name: "ccedilla", cp: 0x00e7, char: "ç" },
+  { name: "gbreve", cp: 0x011f, char: "ğ" },
+  { name: "dotlessi", cp: 0x0131, char: "ı" },
+  { name: "odieresis", cp: 0x00f6, char: "ö" },
+  { name: "scedilla", cp: 0x015f, char: "ş" },
+  { name: "udieresis", cp: 0x00fc, char: "ü" }
+];
 
-  const glyphList = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return Object.values(project.glyphs).filter((g) => {
-      if (!q) return true;
-      return (
-        g.name.toLowerCase().includes(q) ||
-        (g.character && g.character.toLowerCase().includes(q)) ||
-        (g.unicode !== null && g.unicode.toString(16).includes(q))
+const LIGATURE_SLOTS: { name: string; cp: number | null; char: string }[] = [
+  { name: "fi", cp: 0xfb01, char: "fi" },
+  { name: "fl", cp: 0xfb02, char: "fl" },
+  { name: "ff", cp: 0xfb00, char: "ff" },
+  { name: "ffi", cp: 0xfb03, char: "ffi" },
+  { name: "ffl", cp: 0xfb04, char: "ffl" }
+];
+
+function buildStandardSlots(): Omit<GlyphSlot, "drawn">[] {
+  const slots: Omit<GlyphSlot, "drawn">[] = [];
+  const seen = new Set<string>();
+
+  const push = (name: string, cp: number | null, char: string, cats: GlyphFilter[]) => {
+    if (seen.has(name)) return;
+    seen.add(name);
+    slots.push({ name, unicode: cp, char, category: ["entire", ...cats] });
+  };
+
+  // Printable ASCII (U+0021..U+007E), matching Illustrator's Glyphs panel order
+  for (let cp = 0x0021; cp <= 0x007e; cp++) {
+    const ch = String.fromCharCode(cp);
+    const name = glyphNameForCodepoint(cp);
+    const isUpper = cp >= 0x41 && cp <= 0x5a;
+    const isLower = cp >= 0x61 && cp <= 0x7a;
+    const isDigit = cp >= 0x30 && cp <= 0x39;
+    const cats: GlyphFilter[] = [];
+    if (isUpper || isLower) cats.push("basic-latin");
+    else if (isDigit) cats.push("numbers-punct");
+    else cats.push("numbers-punct");
+    push(name, cp, ch, cats);
+  }
+
+  // Turkish & common Latin Extended
+  for (const t of TURKISH_SLOTS) {
+    push(t.name, t.cp, t.char, ["turkish"]);
+  }
+
+  // Standard ligatures
+  for (const l of LIGATURE_SLOTS) {
+    push(l.name, l.cp, l.char, ["ligatures"]);
+  }
+
+  return slots;
+}
+
+const STANDARD_SLOTS = buildStandardSlots();
+
+interface GlyphsViewProps {
+  filter: GlyphFilter;
+  cellSize: number;
+  selectedSlot: GlyphSlot | null;
+  onSelectSlot: (slot: GlyphSlot) => void;
+  onOpenSlotArtboard: (slot: GlyphSlot) => void;
+}
+
+export function GlyphsView({
+  filter,
+  cellSize,
+  selectedSlot,
+  onSelectSlot,
+  onOpenSlotArtboard
+}: GlyphsViewProps) {
+  const { state } = useStudio();
+  const { project } = state;
+
+  const slots = useMemo<GlyphSlot[]>(() => {
+    const list: GlyphSlot[] = [];
+    const seen = new Set<string>();
+
+    for (const base of STANDARD_SLOTS) {
+      const existing = project.glyphs[base.name];
+      const drawn = Boolean(
+        existing && (existing.contours.length > 0 || existing.components.length > 0)
       );
-    });
-  }, [project.glyphs, search]);
+      seen.add(base.name);
+      if (filter === "drawn" && !drawn) continue;
+      if (filter !== "drawn" && !base.category.includes(filter)) continue;
+      list.push({ ...base, drawn });
+    }
+
+    // Append any custom glyphs in the project not in the standard table
+    for (const g of Object.values(project.glyphs)) {
+      if (seen.has(g.name) || g.name === "space") continue;
+      const drawn = g.contours.length > 0 || g.components.length > 0;
+      if (filter === "drawn" && !drawn) continue;
+      if (filter !== "entire" && filter !== "drawn") continue;
+      list.push({
+        name: g.name,
+        unicode: g.unicode,
+        char: g.character ?? g.name,
+        drawn,
+        category: ["entire"]
+      });
+    }
+
+    return list;
+  }, [project.glyphs, filter]);
 
   const upm = project.metrics.unitsPerEm;
   const asc = project.metrics.ascender;
 
   return (
-    <div className="ai-glyph-sheet">
-      <div className="ai-glyph-sheet-grid">
-        {glyphList.map((g: GlyphData) => {
-          const layer = getActiveGlyphLayer(project, g);
-          const resolved = decomposeGlyph(project, g.name, project.activeMasterId);
-          const bounds = glyphBounds(project, g.name, project.activeMasterId);
-          const d = contoursToSvgPath(resolved, asc);
-          const adv = Math.max(layer.advanceWidth, 240);
-          // Generous breathing room inside each white tile (matches native specimen cards)
-          const padX = Math.max(260, Math.round((1380 - adv) / 2));
-          const padTop = 300;
-          const padBottom = 260;
-          const vbW = adv + padX * 2;
-          const vbH = upm + padTop + padBottom;
+    <div className="ai-matrix-wrap">
+      <div
+        className="ai-matrix-grid"
+        style={{
+          gridTemplateColumns: `repeat(auto-fill, minmax(${cellSize}px, 1fr))`
+        }}
+      >
+        {slots.map((slot) => {
+          const isSelected = selectedSlot?.name === slot.name;
+          const existing = project.glyphs[slot.name];
 
-          const label = g.character === " " ? "space" : g.character ?? g.name;
-          const tag =
-            g.name.includes("_")
-              ? "liga"
-              : g.components.length > 0
-                ? "comp"
-                : g.name.includes(".")
-                  ? g.name.split(".").slice(1).join(".")
-                  : "";
+          let svgPath = "";
+          let vbW = 760;
+          if (slot.drawn && existing) {
+            const layer = getActiveGlyphLayer(project, existing);
+            const resolved = decomposeGlyph(project, existing.name, project.activeMasterId);
+            svgPath = contoursToSvgPath(resolved, asc);
+            vbW = Math.max(layer.advanceWidth + 240, 820);
+          }
 
           return (
             <div
-              key={g.name}
-              className={`ai-glyph-tile ${g.name === selectedGlyphName ? "selected" : ""}`}
-              onClick={() => dispatch({ type: "SELECT_GLYPH", name: g.name })}
-              onDoubleClick={() => {
-                dispatch({ type: "SELECT_GLYPH", name: g.name });
-                onOpenEditor();
-              }}
-              title={`${g.name} | Adv: ${layer.advanceWidth}${
-                bounds ? ` | LSB: ${Math.round(bounds.xMin)}` : ""
-              }`}
+              key={slot.name}
+              className={`ai-matrix-cell ${isSelected ? "selected" : ""}`}
+              style={{ height: cellSize }}
+              onClick={() => onSelectSlot(slot)}
+              onDoubleClick={() => onOpenSlotArtboard(slot)}
+              title={`${slot.name}${
+                slot.unicode !== null
+                  ? ` (U+${slot.unicode.toString(16).toUpperCase().padStart(4, "0")})`
+                  : ""
+              } - Double-click to open artboard in Illustrator`}
             >
-              <div className="ai-glyph-tile-stage">
+              {slot.drawn && svgPath ? (
                 <svg
-                  viewBox={`${-padX} ${-padTop} ${vbW} ${vbH}`}
-                  width="100%"
-                  height="100%"
+                  viewBox={`-120 -120 ${vbW} ${upm + 260}`}
+                  width={cellSize - 6}
+                  height={cellSize - 6}
                   preserveAspectRatio="xMidYMid meet"
                 >
-                  {/* Full-height left & right advance dashed guides */}
-                  <line
-                    x1={0}
-                    y1={-padTop}
-                    x2={0}
-                    y2={upm + padBottom}
-                    stroke="var(--ai-card-guide)"
-                    strokeWidth="12"
-                    strokeDasharray="24 22"
-                  />
-                  <line
-                    x1={adv}
-                    y1={-padTop}
-                    x2={adv}
-                    y2={upm + padBottom}
-                    stroke="var(--ai-card-guide)"
-                    strokeWidth="12"
-                    strokeDasharray="24 22"
-                  />
-                  {/* Subtle baseline dashed guide between sidebearings */}
-                  <line
-                    x1={0}
-                    y1={asc}
-                    x2={adv}
-                    y2={asc}
-                    stroke="var(--ai-card-guide)"
-                    strokeWidth="12"
-                    strokeDasharray="24 22"
-                  />
-                  {/* Crisp black glyph outline */}
-                  {d && <path d={d} fill="var(--ai-card-ink)" fillRule="nonzero" />}
+                  <path d={svgPath} fill="var(--ai-cell-ink)" fillRule="nonzero" />
                 </svg>
-              </div>
-              <div className="ai-glyph-tile-foot">
-                <span style={{ width: 20 }} />
-                <span className="ai-glyph-tile-char">{label}</span>
-                <span className="ai-glyph-tile-tag" style={{ width: 20, textAlign: "right" }}>
-                  {tag}
+              ) : (
+                <span
+                  className="ai-matrix-ghost"
+                  style={{ fontSize: Math.max(11, Math.round(cellSize * 0.52)) }}
+                >
+                  {slot.char}
                 </span>
-              </div>
+              )}
+
+              {slot.drawn && <span className="ai-matrix-corner" />}
             </div>
           );
         })}
