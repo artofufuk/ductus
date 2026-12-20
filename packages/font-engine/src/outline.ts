@@ -1,4 +1,5 @@
 import type { GlyphContour, GlyphNode } from "@ductus/shared";
+import { nestingDepths as nestingDepthsNative } from "@ductus/native-core";
 
 /** 2D affine matrix [a, b, c, d, e, f]: x' = a*x + c*y + e, y' = b*x + d*y + f */
 export type Matrix = [number, number, number, number, number, number];
@@ -266,15 +267,16 @@ export function pointInPolygon(px: number, py: number, poly: [number, number][])
 }
 
 /**
- * Computes nesting depth for each contour in a glyph.
- * Even depth = outer (should be CCW, area > 0); odd depth = counter (should be CW, area < 0).
+ * TypeScript reference for nesting depths and signed areas; the native core
+ * (packages/native-core/cpp/src/geometry.cpp) mirrors it operation by operation.
  */
-export function contourNestingDepths(contours: GlyphContour[]): number[] {
+function nestingTS(contours: GlyphContour[]): { depths: number[]; areas: number[] } {
   const polys = contours.map((c) => (c.closed && c.nodes.length >= 2 ? flattenContour(c, 16) : []));
-  const areas = contours.map((c) => Math.abs(contourArea(c)));
+  const signedAreas = contours.map((c) => contourArea(c));
+  const areas = signedAreas.map((a) => Math.abs(a));
   const boxes = contours.map((c) => contoursBounds([c]));
 
-  return contours.map((c, i) => {
+  const depths = contours.map((c, i) => {
     if (!c.closed || polys[i].length < 2) return 0;
     // Use first point of flattened polygon as test point
     const [px, py] = polys[i][0];
@@ -292,6 +294,26 @@ export function contourNestingDepths(contours: GlyphContour[]): number[] {
     }
     return depth;
   });
+  return { depths, areas: signedAreas };
+}
+
+/** Nesting depths and signed areas, from the native core when it is loaded. */
+function nesting(contours: GlyphContour[]): { depths: ArrayLike<number>; areas: ArrayLike<number> } {
+  if (contours.length === 0) return { depths: [], areas: [] };
+  return nestingDepthsNative(contours, 16) ?? nestingTS(contours);
+}
+
+/**
+ * Computes nesting depth for each contour in a glyph.
+ * Even depth = outer (should be CCW, area > 0); odd depth = counter (should be CW, area < 0).
+ */
+export function contourNestingDepths(contours: GlyphContour[]): number[] {
+  return Array.from(nesting(contours).depths);
+}
+
+/** @internal TypeScript reference of contourNestingDepths(), for differential tests. */
+export function contourNestingDepthsTS(contours: GlyphContour[]): number[] {
+  return nestingTS(contours).depths;
 }
 
 /**
@@ -299,10 +321,10 @@ export function contourNestingDepths(contours: GlyphContour[]): number[] {
  * (even nesting depth = CCW / positive area, odd depth = CW / negative area).
  */
 export function correctDirection(contours: GlyphContour[]): GlyphContour[] {
-  const depths = contourNestingDepths(contours);
+  const { depths, areas } = nesting(contours);
   return contours.map((contour, i) => {
     if (!contour.closed || contour.nodes.length < 2) return cloneContour(contour);
-    const area = contourArea(contour);
+    const area = areas[i];
     if (Math.abs(area) < EPS) return cloneContour(contour);
     const shouldBeCCW = depths[i] % 2 === 0;
     const isCCW = area > 0;
