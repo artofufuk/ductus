@@ -905,8 +905,17 @@ assert otf.getBestCmap()[0x41] == "A"
 woff2 = TTFont(sys.argv[3])
 assert woff2.flavor == "woff2" and "glyf" in woff2
 assert woff2.getGlyphOrder() == ttf.getGlyphOrder()
-for tag in ("glyf", "loca", "hmtx", "cmap", "GPOS"):
-    assert woff2.reader[tag] == ttf.reader[tag], tag
+for tag in ttf.reader.keys():
+    if tag not in ("glyf", "loca", "head"):
+        assert woff2.reader[tag] == ttf.reader[tag], tag
+# glyf is stored transformed: the rebuilt table may be laid out differently,
+# but every outline is the same.
+for name in ttf.getGlyphOrder():
+    a, b = ttf["glyf"][name], woff2["glyf"][name]
+    assert a.numberOfContours == b.numberOfContours, name
+    if a.numberOfContours > 0:
+        assert list(a.coordinates) == list(b.coordinates), name
+        assert [f & 1 for f in a.flags] == [f & 1 for f in b.flags], name
 
 # Every CFF charstring decodes, and its bounds agree with hmtx left side bearings.
 from fontTools.pens.boundsPen import BoundsPen
