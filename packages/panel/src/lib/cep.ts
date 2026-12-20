@@ -10,6 +10,7 @@ interface AdobeCepGlobal {
   evalScript: (script: string, callback?: (result: string) => void) => void;
   getHostEnvironment: () => string;
   addEventListener: (type: string, listener: () => void) => void;
+  resizeContent?: (width: number, height: number) => void;
 }
 
 declare global {
@@ -26,6 +27,16 @@ export interface PulledArtboard {
 
 export function isRunningInIllustrator(): boolean {
   return typeof window !== "undefined" && Boolean(window.__adobe_cep__);
+}
+
+export function resizeCepPanel(width: number, height?: number): void {
+  if (!isRunningInIllustrator()) return;
+  try {
+    const h = height ?? window.innerHeight ?? 680;
+    window.__adobe_cep__?.resizeContent?.(Math.round(width), Math.round(h));
+  } catch {
+    // Ignore if host locks docked panel width
+  }
 }
 
 export function detectIllustratorTheme(): IllustratorThemeId {

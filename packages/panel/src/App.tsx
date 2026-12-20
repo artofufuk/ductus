@@ -1,9 +1,15 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { IllustratorThemeId } from "@ductus/shared";
+import { compileTTF } from "@ductus/compiler";
 import {
   codepointForGlyphName,
+  decomposeGlyph,
+  getKerningValue,
   glyphNameForCodepoint,
-  illustratorDrawingToContours
+  illustratorDrawingToContours,
+  parseUfo,
+  serializeUfoSources,
+  setAdvanceWidth
 } from "@ductus/font-engine";
 import {
   detectIllustratorTheme,
@@ -11,28 +17,37 @@ import {
   isRunningInIllustrator,
   openOrCreateGlyphArtboardInIllustrator,
   pullArtboardsFromIllustrator,
+  resizeCepPanel,
   subscribeThemeChanges
 } from "./lib/cep";
 import { connectMcpBridge } from "./lib/bridge";
+import { contoursToSvgPath } from "./lib/svgPath";
 import { UNICODE_BLOCKS } from "./data/unicodeBlocks";
+import { DEMO_PROJECT } from "./data/demoProject";
 import { getActiveGlyphLayer, StudioProvider, useStudio } from "./state/projectStore";
+import { AiMenuSelect, type AiMenuOption } from "./components/AiMenuSelect";
 import { GlyphsView, type GlyphSlot } from "./views/GlyphsView";
 import { KerningView } from "./views/KerningView";
 import { MastersView } from "./views/MastersView";
 import { FeaturesView } from "./views/FeaturesView";
 import { ExportView } from "./views/ExportView";
 
-type PanelMode = "glyphs" | "kerning" | "masters" | "opentype" | "export";
+type DrawerTab = "kerning" | "masters" | "opentype" | "export";
+
+const COMPACT_WIDTH = 430;
+const EXPANDED_WIDTH = 820;
 
 function StudioShell() {
   const { state, dispatch } = useStudio();
   const { project } = state;
 
   const [theme, setTheme] = useState<IllustratorThemeId>(() => detectIllustratorTheme());
-  const [mode, setMode] = useState<PanelMode>("glyphs");
-  const [blockId, setBlockId] = useState<string>("basic-latin");
+  const [blockId, setBlockId] = useState<string>("drawn");
+  const [drawerTab, setDrawerTab] = useState<DrawerTab | null>(null);
   const [anyCharInput, setAnyCharInput] = useState("");
-  const [cellSize, setCellSize] = useState<number>(30);
+  const [previewText, setPreviewText] = useState("AVO HOT İNO");
+  const [letterSpace, setLetterSpace] = useState(0);
+  const [previewScale, setPreviewScale] = useState(100);
   const [mcpConnected, setMcpConnected] = useState(false);
   const [selectedSlot, setSelectedSlot] = useState<GlyphSlot | null>({
     name: "A",
@@ -41,6 +56,7 @@ function StudioShell() {
     drawn: true
   });
 
+  const ufoOpenRef = useRef<HTMLInputElement | null>(null);
   const projectRef = useRef(project);
   projectRef.current = project;
 
@@ -76,6 +92,63 @@ function StudioShell() {
     });
   }, [dispatch]);
 
+  // Expand or collapse Illustrator CEP panel width to the right when Kerning / Advanced drawer opens
+  const toggleDrawer = (tab: DrawerTab) => {
+    setDrawerTab((prev) => {
+      const next = prev === tab ? null : tab;
+      resizeCepPanel(next ? EXPANDED_WIDTH : COMPACT_WIDTH);
+      return next;
+    });
+  };
+
+  const openDrawer = (tab: DrawerTab) => {
+    setDrawerTab(tab);
+    resizeCepPanel(EXPANDED_WIDTH);
+  };
+
+  const closeDrawer = () => {
+    setDrawerTab(null);
+    resizeCepPanel(COMPACT_WIDTH);
+  };
+
+  const livePreview = useMemo(() => {
+    const charMap = new Map<string, string>();
+    for (const g of Object.values(project.glyphs)) {
+      if (g.character) charMap.set(g.character, g.name);
+      if (g.unicode !== null) charMap.set(String.fromCodePoint(g.unicode), g.name);
+    }
+
+    const items: { x: number; d: string }[] = [];
+    let cursor = 0;
+    let prev: string | null = null;
+
+    for (const ch of Array.from(previewText)) {
+      const cp = ch.codePointAt(0);
+      const name =
+        charMap.get(ch) ??
+        (cp !== undefined && project.glyphs[glyphNameForCodepoint(cp)]
+          ? glyphNameForCodepoint(cp)
+          : null);
+
+      if (prev && name) {
+        cursor += getKerningValue(project, prev, name).value;
+      }
+
+      if (name && project.glyphs[name]) {
+        const layer = getActiveGlyphLayer(project, project.glyphs[name]);
+        const contours = decomposeGlyph(project, name, project.activeMasterId);
+        const d = contoursToSvgPath(contours, project.metrics.ascender);
+        items.push({ x: cursor, d });
+        cursor += layer.advanceWidth + letterSpace;
+      } else {
+        cursor += Math.round(project.metrics.unitsPerEm * 0.28) + letterSpace;
+      }
+      prev = name;
+    }
+
+    return { items, width: Math.max(cursor + 60, 1000) };
+  }, [previewText, project, letterSpace]);
+
   const handleActivateSlot = async (slot: GlyphSlot) => {
     setSelectedSlot(slot);
     const existing = project.glyphs[slot.name];
@@ -106,7 +179,7 @@ function StudioShell() {
     dispatch({ type: "SELECT_GLYPH", name: slot.name });
 
     if (!isRunningInIllustrator()) {
-      dispatch({ type: "SET_STATUS", message: `Selected ${slot.name}` });
+      dispatch({ type: "SET_STATUS", message: `Selected '${slot.name}'` });
       return;
     }
 
@@ -134,7 +207,6 @@ function StudioShell() {
     }
   };
 
-  // Supports ANY Unicode character in the world (single char, emoji, CJK, Arabic, U+XXXX, or glyph name)
   const handleAddAnyCharacter = async () => {
     const raw = anyCharInput.trim();
     if (!raw) return;
@@ -210,59 +282,189 @@ function StudioShell() {
     }
   };
 
-  const unicodeLabel =
-    selectedSlot?.unicode !== null && selectedSlot?.unicode !== undefined
-      ? `U+${selectedSlot.unicode.toString(16).toUpperCase().padStart(4, "0")}`
-      : selectedSlot?.name ?? "";
+  const handleNewProject = () => {
+    dispatch({
+      type: "COMMIT_PROJECT",
+      project: {
+        ...DEMO_PROJECT,
+        id: `font-${Date.now()}`,
+        familyName: "Untitled Sans",
+        postscriptName: "UntitledSans-Regular",
+        glyphs: {
+          space: {
+            name: "space",
+            unicode: 0x0020,
+            character: " ",
+            status: "approved",
+            advanceWidth: 260,
+            contours: [],
+            anchors: [],
+            components: []
+          }
+        },
+        kerning: []
+      },
+      message: "Created new font project"
+    });
+  };
+
+  const handleOpenUfo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+    const map = new Map<string, string>();
+    for (const file of Array.from(fileList)) {
+      const rel = file.webkitRelativePath;
+      const idx = rel.indexOf("/");
+      map.set(idx >= 0 ? rel.slice(idx + 1) : rel, await file.text());
+    }
+    try {
+      const imported = parseUfo(map);
+      dispatch({
+        type: "COMMIT_PROJECT",
+        project: imported,
+        message: `Opened ${imported.familyName}`
+      });
+    } catch (err) {
+      dispatch({ type: "SET_STATUS", message: err instanceof Error ? err.message : String(err) });
+    }
+  };
+
+  const handleSaveUfo = () => {
+    const files = serializeUfoSources(project);
+    const ds = Array.from(files.entries()).find(([k]) => k.endsWith(".designspace"));
+    if (ds) {
+      const blob = new Blob([ds[1]], { type: "application/xml" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = ds[0];
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    dispatch({ type: "SET_STATUS", message: `Saved UFO/Designspace (${files.size} files)` });
+  };
+
+  const handleExportTTF = () => {
+    try {
+      const { bytes, report } = compileTTF(project, {
+        format: "ttf",
+        quadraticTolerance: 1,
+        includeKerning: true,
+        includeMarks: true
+      });
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      const blob = new Blob([copy], { type: "font/ttf" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${project.postscriptName}.ttf`;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      dispatch({
+        type: "SET_STATUS",
+        message: `Exported ${project.postscriptName}.ttf (${report.glyphCount} glyphs)`
+      });
+    } catch (err) {
+      dispatch({ type: "SET_STATUS", message: err instanceof Error ? err.message : String(err) });
+    }
+  };
+
+  const handleGlobalSpacing = (delta: number) => {
+    setLetterSpace((v) => v + delta);
+    let next = project;
+    for (const g of Object.values(project.glyphs)) {
+      const layer = getActiveGlyphLayer(project, g);
+      next = setAdvanceWidth(
+        next,
+        g.name,
+        Math.max(0, layer.advanceWidth + delta),
+        project.activeMasterId
+      );
+    }
+    dispatch({ type: "COMMIT_PROJECT", project: next });
+  };
+
+  const showOptions: AiMenuOption[] = useMemo(
+    () =>
+      UNICODE_BLOCKS.map((b, idx) => ({
+        value: b.id,
+        label: b.label,
+        dividerBefore: idx === 1 || idx === 6 || idx === 18
+      })),
+    []
+  );
+
+  const masterOptions: AiMenuOption[] = useMemo(
+    () => project.masters.map((m) => ({ value: m.id, label: m.name })),
+    [project.masters]
+  );
 
   return (
-    <div className="ai-shell">
-      {/* Native Illustrator Glyphs Header */}
-      <header className="ai-glyphs-header">
-        <div className="ai-glyphs-row">
-          {mode === "glyphs" ? (
-            <>
-              <div className="ai-row" style={{ flex: 1, minWidth: 0 }}>
-                <span style={{ color: "var(--ai-text-muted)" }}>Show:</span>
-                <select
-                  className="spectrum-Picker spectrum-Picker--sizeS ai-spectrum-select"
-                  style={{ flex: 1, minWidth: 0 }}
-                  value={blockId}
-                  onChange={(e) => setBlockId(e.target.value)}
-                >
-                  {UNICODE_BLOCKS.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <span className="ai-unicode-readout ai-mono">{unicodeLabel}</span>
-            </>
-          ) : (
-            <>
-              <span style={{ fontWeight: 600 }}>
-                {mode === "kerning" && "Kerning Pad"}
-                {mode === "masters" && "Variable Masters"}
-                {mode === "opentype" && "OpenType & Font Info"}
-                {mode === "export" && "Export & Proof"}
-              </span>
+    <div className="ai-split-shell">
+      {/* LEFT MAIN PANEL (Foto 4 layout) */}
+      <div className="ai-main-col">
+        <header className="ai-header">
+          {/* Row 1: New | Open | Save | Font Info + Master Picker */}
+          <div className="ai-header-row">
+            <div className="spectrum-ActionGroup spectrum-ActionGroup--compact spectrum-ActionGroup--sizeS">
               <button
-                className="spectrum-ActionButton spectrum-ActionButton--sizeS"
-                onClick={() => setMode("glyphs")}
+                className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
+                onClick={handleNewProject}
               >
-                <span className="spectrum-ActionButton-label">&lt; Glyphs</span>
+                <span className="spectrum-ActionButton-label">New</span>
               </button>
-            </>
-          )}
-        </div>
+              <button
+                className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
+                onClick={() => ufoOpenRef.current?.click()}
+              >
+                <span className="spectrum-ActionButton-label">Open</span>
+              </button>
+              <button
+                className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
+                onClick={handleSaveUfo}
+              >
+                <span className="spectrum-ActionButton-label">Save</span>
+              </button>
+              <button
+                className={`spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item ${
+                  drawerTab === "opentype" ? "is-selected" : ""
+                }`}
+                onClick={() => toggleDrawer("opentype")}
+              >
+                <span className="spectrum-ActionButton-label">Font Info</span>
+              </button>
+              <input
+                ref={ufoOpenRef}
+                type="file"
+                style={{ display: "none" }}
+                webkitdirectory=""
+                multiple
+                onChange={handleOpenUfo}
+              />
+            </div>
 
-        {mode === "glyphs" && (
-          <div className="ai-glyphs-row">
-            <div className="spectrum-Textfield spectrum-Textfield--sizeS" style={{ flex: 1 }}>
+            <AiMenuSelect
+              value={project.activeMasterId}
+              options={masterOptions}
+              onChange={(val) => dispatch({ type: "SET_ACTIVE_MASTER", masterId: val })}
+              width={96}
+              align="right"
+            />
+          </div>
+
+          {/* Row 2: Native Illustrator Show Popover + Any Char Input */}
+          <div className="ai-header-row">
+            <AiMenuSelect
+              value={blockId}
+              options={showOptions}
+              onChange={setBlockId}
+              width={168}
+            />
+            <div className="spectrum-Textfield spectrum-Textfield--sizeS" style={{ flex: 1, minWidth: 90 }}>
               <input
                 className="spectrum-Textfield-input"
-                placeholder="Any char in the world or U+XXXX (Enter)..."
+                placeholder="Any char or U+XXXX..."
                 value={anyCharInput}
                 onChange={(e) => setAnyCharInput(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && handleAddAnyCharacter()}
@@ -271,105 +473,200 @@ function StudioShell() {
             <button
               className="spectrum-ActionButton spectrum-ActionButton--sizeS"
               onClick={handleAddAnyCharacter}
-              title="Open artboard for any Unicode character"
             >
               <span className="spectrum-ActionButton-label">Add</span>
             </button>
-            <button
-              className="spectrum-ActionButton spectrum-ActionButton--sizeS"
-              onClick={handleSyncFromIllustrator}
-              title="Sync drawn artboards from Illustrator"
+          </div>
+
+          {/* Row 3: Export | Sync | Active Glyph */}
+          <div className="ai-header-row">
+            <div className="spectrum-ActionGroup spectrum-ActionGroup--compact spectrum-ActionGroup--sizeS">
+              <button
+                className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
+                onClick={handleExportTTF}
+              >
+                <span className="spectrum-ActionButton-label">Export TTF</span>
+              </button>
+              <button
+                className={`spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item ${
+                  drawerTab === "export" ? "is-selected" : ""
+                }`}
+                onClick={() => toggleDrawer("export")}
+              >
+                <span className="spectrum-ActionButton-label">All Formats</span>
+              </button>
+              <button
+                className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
+                onClick={handleSyncFromIllustrator}
+              >
+                <span className="spectrum-ActionButton-label">Sync</span>
+              </button>
+            </div>
+            <span className="ai-mono" style={{ fontSize: 10, color: "var(--ai-text-muted)" }}>
+              {selectedSlot?.unicode !== null && selectedSlot?.unicode !== undefined
+                ? `U+${selectedSlot.unicode.toString(16).toUpperCase().padStart(4, "0")}`
+                : selectedSlot?.name ?? ""}
+            </span>
+          </div>
+        </header>
+
+        {/* White Live Preview Strip */}
+        <section className="ai-live-preview">
+          <div className="ai-live-preview-stage">
+            <svg
+              className="ai-live-preview-svg"
+              viewBox={`-20 -120 ${Math.round(Math.max(livePreview.width, 2200) * (100 / previewScale))} ${
+                project.metrics.unitsPerEm + 340
+              }`}
+              preserveAspectRatio="xMinYMid meet"
             >
-              <span className="spectrum-ActionButton-label">Sync</span>
+              {livePreview.items.map((item, idx) => (
+                <g key={idx} transform={`translate(${item.x}, 0)`}>
+                  {item.d && <path d={item.d} fill="#111111" fillRule="nonzero" />}
+                </g>
+              ))}
+            </svg>
+            <input
+              className="ai-live-preview-overlay-input"
+              value={previewText}
+              onChange={(e) => setPreviewText(e.target.value)}
+              aria-label="Live preview text"
+            />
+          </div>
+          <div className="ai-live-preview-footer">
+            <span style={{ color: "#aaaaaa" }}>Click to type preview</span>
+            <span>Live Preview</span>
+          </div>
+        </section>
+
+        {/* Metrics Bar + Right-Expanding Kerning / Advanced Triggers */}
+        <div className="ai-metrics-bar">
+          <div className="ai-row" style={{ gap: 7 }}>
+            <span className="ai-stepper">
+              Letter Space:
+              <button className="ai-step-btn" onClick={() => handleGlobalSpacing(-10)}>
+                -
+              </button>
+              <button className="ai-step-btn" onClick={() => handleGlobalSpacing(10)}>
+                +
+              </button>
+            </span>
+            <span className="ai-stepper">
+              Scale:
+              <button
+                className="ai-step-btn"
+                onClick={() => setPreviewScale((s) => Math.max(50, s - 15))}
+              >
+                -
+              </button>
+              <button
+                className="ai-step-btn"
+                onClick={() => setPreviewScale((s) => Math.min(200, s + 15))}
+              >
+                +
+              </button>
+            </span>
+          </div>
+
+          <div className="spectrum-ActionGroup spectrum-ActionGroup--compact spectrum-ActionGroup--sizeS">
+            <button
+              className={`spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item ${
+                drawerTab === "kerning" ? "is-selected" : ""
+              }`}
+              onClick={() => toggleDrawer("kerning")}
+              title="Expand Kerning Pad to the right"
+            >
+              <span className="spectrum-ActionButton-label">
+                Kerning {drawerTab === "kerning" ? "◀" : "▶"}
+              </span>
+            </button>
+            <button
+              className={`spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item ${
+                drawerTab && drawerTab !== "kerning" ? "is-selected" : ""
+              }`}
+              onClick={() =>
+                drawerTab && drawerTab !== "kerning" ? closeDrawer() : openDrawer("masters")
+              }
+            >
+              <span className="spectrum-ActionButton-label">Advanced</span>
             </button>
           </div>
-        )}
-      </header>
+        </div>
 
-      {/* Main Content */}
-      {mode === "glyphs" ? (
+        {/* 4-Column White Metric Glyph Sheet */}
         <GlyphsView
           blockId={blockId}
-          cellSize={cellSize}
+          search={anyCharInput}
           selectedSlot={selectedSlot}
           onActivateSlot={handleActivateSlot}
         />
-      ) : (
-        <main className="ai-main">
-          {mode === "kerning" && <KerningView />}
-          {mode === "masters" && <MastersView />}
-          {mode === "opentype" && <FeaturesView />}
-          {mode === "export" && (
-            <ExportView
-              mcpConnected={mcpConnected}
-              onSelectGlyph={(name) => {
-                const g = project.glyphs[name];
-                if (g) {
-                  handleActivateSlot({
-                    name: g.name,
-                    unicode: g.unicode,
-                    char: g.character ?? g.name,
-                    drawn: g.contours.length > 0
-                  });
-                }
-                setMode("glyphs");
-              }}
-            />
-          )}
-        </main>
+
+        <footer className="ai-statusbar">
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>
+            {state.statusMessage}
+          </span>
+          <span className="ai-mono" style={{ whiteSpace: "nowrap", flexShrink: 0 }}>
+            {Object.keys(project.glyphs).length} glyphs | {project.kerning.length} pairs
+          </span>
+        </footer>
+      </div>
+
+      {/* RIGHT-EXPANDING SIDE DRAWER (Kerning Pad / Variable / OpenType / Export) */}
+      {drawerTab && (
+        <aside className="ai-side-drawer">
+          <div className="ai-drawer-header">
+            <div className="spectrum-ActionGroup spectrum-ActionGroup--compact spectrum-ActionGroup--sizeS">
+              {(
+                [
+                  ["kerning", "Kerning"],
+                  ["masters", "Variable"],
+                  ["opentype", "OpenType"],
+                  ["export", "Export"]
+                ] as [DrawerTab, string][]
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  className={`spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item ${
+                    drawerTab === id ? "is-selected" : ""
+                  }`}
+                  onClick={() => setDrawerTab(id)}
+                >
+                  <span className="spectrum-ActionButton-label">{label}</span>
+                </button>
+              ))}
+            </div>
+            <button
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS"
+              onClick={closeDrawer}
+              title="Collapse right panel"
+            >
+              <span className="spectrum-ActionButton-label">×</span>
+            </button>
+          </div>
+
+          <div className="ai-main" style={{ borderTop: "none", borderBottom: "none" }}>
+            {drawerTab === "kerning" && <KerningView />}
+            {drawerTab === "masters" && <MastersView />}
+            {drawerTab === "opentype" && <FeaturesView />}
+            {drawerTab === "export" && (
+              <ExportView
+                mcpConnected={mcpConnected}
+                onSelectGlyph={(name) => {
+                  const g = project.glyphs[name];
+                  if (g) {
+                    handleActivateSlot({
+                      name: g.name,
+                      unicode: g.unicode,
+                      char: g.character ?? g.name,
+                      drawn: g.contours.length > 0
+                    });
+                  }
+                }}
+              />
+            )}
+          </div>
+        </aside>
       )}
-
-      {/* Native Illustrator Bottom Bar */}
-      <footer className="ai-glyphs-footer">
-        <div className="ai-footer-selects">
-          <select
-            className="spectrum-Picker spectrum-Picker--sizeS ai-spectrum-select"
-            style={{ flex: 1.35 }}
-            value={mode}
-            onChange={(e) => setMode(e.target.value as PanelMode)}
-          >
-            <option value="glyphs">{project.familyName} (Glyphs)</option>
-            <option value="kerning">Kerning Pad</option>
-            <option value="masters">Variable Masters</option>
-            <option value="opentype">OpenType &amp; Info</option>
-            <option value="export">Export &amp; Proof</option>
-          </select>
-
-          <select
-            className="spectrum-Picker spectrum-Picker--sizeS ai-spectrum-select"
-            style={{ flex: 0.9 }}
-            value={project.activeMasterId}
-            onChange={(e) => dispatch({ type: "SET_ACTIVE_MASTER", masterId: e.target.value })}
-          >
-            {project.masters.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="ai-zoom-btns">
-          <button
-            className="ai-icon-btn"
-            onClick={() => setCellSize((s) => Math.max(24, s - 4))}
-            title="Zoom out"
-          >
-            <svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor">
-              <path d="M2 9.5 L6 4.5 L10 9.5 Z" />
-            </svg>
-          </button>
-          <button
-            className="ai-icon-btn"
-            onClick={() => setCellSize((s) => Math.min(58, s + 4))}
-            title="Zoom in"
-          >
-            <svg width="15" height="13" viewBox="0 0 16 14" fill="currentColor">
-              <path d="M1 11.5 L6.5 4 L10 8.5 L12 6 L15 11.5 Z" />
-            </svg>
-          </button>
-        </div>
-      </footer>
     </div>
   );
 }
