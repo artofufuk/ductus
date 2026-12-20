@@ -171,6 +171,13 @@ body,
   color: #ffffff !important;
 }
 
+.spectrum-ActionButton--sizeS.ai-icon-only {
+  padding-inline: 0 !important;
+  inline-size: 26px !important;
+  min-inline-size: 26px !important;
+  justify-content: center !important;
+}
+
 .spectrum-ActionGroup--compact .spectrum-ActionGroup-item {
   border-radius: 0 !important;
   margin-inline-start: -1px !important;
