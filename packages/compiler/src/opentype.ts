@@ -472,12 +472,21 @@ function buildMarkBasePosSubtable(
   return w.toUint8Array();
 }
 
-function buildMarkSubtables(glyphs: CompiledGlyphInfo[]): Uint8Array[] {
+/**
+ * MarkBasePos subtables (`toMarks` false) or MarkMarkPos subtables (`toMarks`
+ * true) from anchors, as generateFeatures() writes the mark and mkmk
+ * features: an anchor named `_x` makes a glyph a mark of class x; an anchor
+ * `x` on a glyph without `_` anchors is a base attachment point, and on a mark
+ * glyph it is where other marks of class x attach. Both lookup types share one
+ * subtable layout.
+ */
+function buildMarkSubtables(glyphs: CompiledGlyphInfo[], toMarks = false): Uint8Array[] {
   const markAnchorsByClass = new Map<string, Map<number, GlyphAnchor>>();
   const baseAnchorsByClass = new Map<string, Map<number, GlyphAnchor>>();
 
   for (const g of glyphs) {
     if (!g.glyph.anchors || g.glyph.anchors.length === 0) continue;
+    const isMark = g.glyph.anchors.some((a) => a.name.startsWith("_"));
     for (const a of g.glyph.anchors) {
       if (a.name.startsWith("_")) {
         const clsName = a.name.slice(1);
@@ -489,6 +498,7 @@ function buildMarkSubtables(glyphs: CompiledGlyphInfo[]): Uint8Array[] {
         }
         m.set(g.gid, a);
       } else {
+        if (isMark !== toMarks) continue;
         let b = baseAnchorsByClass.get(a.name);
         if (!b) {
           b = new Map<number, GlyphAnchor>();
@@ -665,9 +675,10 @@ export function buildOpenTypeTables(
   glyphs: CompiledGlyphInfo[],
   glyphIdMap: Map<string, number>,
   includeKerning: boolean,
-  includeMarks: boolean
+  includeMarks: boolean,
+  includeMarkToMark = includeMarks
 ): OpenTypeTablesResult {
-  const gdef = includeMarks ? buildGdefTable(glyphs) : null;
+  const gdef = includeMarks || includeMarkToMark ? buildGdefTable(glyphs) : null;
 
   const lookups: LayoutLookup[] = [];
   const features: { tag: string; lookupIndices: number[] }[] = [];
@@ -689,6 +700,15 @@ export function buildOpenTypeTables(
       const lookupIdx = lookups.length;
       lookups.push({ type: 4, flag: 0, subtables: markSubtables }); // MarkBasePos
       features.push({ tag: "mark", lookupIndices: [lookupIdx] });
+    }
+  }
+
+  if (includeMarkToMark) {
+    const mkmkSubtables = buildMarkSubtables(glyphs, true);
+    if (mkmkSubtables.length > 0) {
+      const lookupIdx = lookups.length;
+      lookups.push({ type: 6, flag: 0, subtables: mkmkSubtables }); // MarkMarkPos
+      features.push({ tag: "mkmk", lookupIndices: [lookupIdx] });
     }
   }
 
