@@ -12,6 +12,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@ductus/compiler": "*",
     "@ductus/font-engine": "*",
     "@ductus/shared": "*",
     "@modelcontextprotocol/sdk": "^1.12.0",

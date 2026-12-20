@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
@@ -12,18 +13,31 @@ import type {
   GlyphData
 } from "@ductus/shared";
 import {
+  addExtremes,
+  applyMetricsKeys,
   auditGlyph,
-  auditMasterCompatibility,
-  compileWithFontc,
-  exportProjectToUfo,
-  illustratorDrawingToContours
+  auditProject,
+  buildAllComposites,
+  checkCompatibility,
+  correctDirection,
+  generateFeatures,
+  illustratorDrawingToContours,
+  instantiateProject,
+  interpolateGlyph,
+  setGlyphClass,
+  setKerningPair,
+  setSidebearings
 } from "@ductus/font-engine";
+import {
+  compileAllFormats,
+  compileWithFontc,
+  readUfoDirectory,
+  writeUfoSources
+} from "@ductus/font-engine/node";
+import { compileTTF } from "@ductus/compiler";
 
 const WS_PORT = Number(process.env.DUCTUS_WS_PORT || 47831);
 
-/**
- * In-memory active FontProject managed by the studio MCP server.
- */
 let activeProject: FontProject = {
   schemaVersion: "1.0",
   id: "untitled-typeface",
@@ -76,9 +90,6 @@ let activeProject: FontProject = {
   ]
 };
 
-/**
- * Local WebSocket bridge to the live Adobe Illustrator CEP panel.
- */
 let illustratorSocket: WebSocket | null = null;
 const pendingBridgeCalls = new Map<
   string,
@@ -123,7 +134,7 @@ function callIllustratorBridge(
     if (!illustratorSocket || illustratorSocket.readyState !== 1) {
       reject(
         new Error(
-          `Adobe Illustrator CEP panel is not connected on ws://127.0.0.1:${WS_PORT}. Open Ductus inside Illustrator first.`
+          `Adobe Illustrator CEP panel is not connected on ws://127.0.0.1:${WS_PORT}.`
         )
       );
       return;
@@ -146,7 +157,6 @@ const server = new McpServer({
   version: "0.1.0"
 });
 
-// 1. Live Illustrator Status
 server.tool(
   "illustrator_status",
   "Check whether Adobe Illustrator's Ductus panel is connected and return active document, artboard, layers, and metric guides.",
@@ -178,10 +188,9 @@ server.tool(
   }
 );
 
-// 2. Pull Selection from Illustrator
 server.tool(
   "illustrator_pull_selection",
-  "Extract selected vector paths from Adobe Illustrator as glyphometry-compatible pathPoints, normalize to UPM, and store into a glyph in the active project.",
+  "Extract selected vector paths from Adobe Illustrator, normalize to UPM in PostScript direction, and store into a glyph.",
   {
     glyphName: z.string().min(1),
     unicode: z.number().int().min(0).max(0x10ffff).nullable().optional(),
@@ -189,7 +198,8 @@ server.tool(
   },
   async ({ glyphName, unicode, advanceWidth }) => {
     const drawing = (await callIllustratorBridge("illustrator.pullSelection", {
-      unitsPerEm: activeProject.metrics.unitsPerEm
+      unitsPerEm: activeProject.metrics.unitsPerEm,
+      descender: activeProject.metrics.descender
     })) as Parameters<typeof illustratorDrawingToContours>[0];
 
     const contours = illustratorDrawingToContours(drawing, true);
@@ -210,11 +220,29 @@ server.tool(
       content: [
         {
           type: "text",
+          text: JSON.stringify({ glyphName, contours: contours.length, diagnostics }, null, 2)
+        }
+      ]
+    };
+  }
+);
+
+server.tool(
+  "studio_open_ufo",
+  "Load a UFO v3 directory into the active Ductus project.",
+  {
+    ufoDir: z.string().min(1)
+  },
+  async ({ ufoDir }) => {
+    activeProject = await readUfoDirectory(path.resolve(ufoDir));
+    return {
+      content: [
+        {
+          type: "text",
           text: JSON.stringify(
             {
-              glyphName,
-              contours: contours.length,
-              diagnostics
+              familyName: activeProject.familyName,
+              glyphCount: Object.keys(activeProject.glyphs).length
             },
             null,
             2
@@ -225,10 +253,9 @@ server.tool(
   }
 );
 
-// 3. Get Project Summary
 server.tool(
   "studio_get_project",
-  "Inspect the current Ductus font project metadata, axes, masters, glyph inventory, kerning pairs, and OpenType features.",
+  "Inspect the current Ductus project metadata, axes, masters, glyph inventory, kerning pairs, and OpenType features.",
   {},
   async () => {
     const summary = {
@@ -256,51 +283,127 @@ server.tool(
   }
 );
 
-// 4. Audit Glyph Geometry & Master Compatibility
 server.tool(
-  "studio_audit_glyph",
-  "Run geometric QA (open contours, zero-length segments, missing extrema, negative advance) and Variable Font master compatibility checks on a glyph.",
+  "studio_audit_project",
+  "Run full geometric QA and master compatibility checks across the entire project or a single glyph.",
   {
-    glyphName: z.string().min(1)
+    glyphName: z.string().optional()
   },
   async ({ glyphName }) => {
-    const glyph = activeProject.glyphs[glyphName];
-    if (!glyph) {
+    if (glyphName) {
+      const glyph = activeProject.glyphs[glyphName];
+      if (!glyph) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: `Glyph '${glyphName}' not found.` }]
+        };
+      }
+      const diagnostics = [
+        ...auditGlyph(glyph),
+        ...checkCompatibility(activeProject, glyphName)
+      ];
       return {
-        isError: true,
-        content: [{ type: "text", text: `Glyph '${glyphName}' not found in active project.` }]
+        content: [{ type: "text", text: JSON.stringify({ glyphName, diagnostics }, null, 2) }]
       };
     }
-    const diagnostics = [
-      ...auditGlyph(glyph),
-      ...auditMasterCompatibility(activeProject, glyphName)
-    ];
+    const diagnostics = auditProject(activeProject);
     return {
-      content: [{ type: "text", text: JSON.stringify({ glyphName, diagnostics }, null, 2) }]
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({ count: diagnostics.length, diagnostics }, null, 2)
+        }
+      ]
     };
   }
 );
 
-// 5. Set Kerning Pair / Class
+server.tool(
+  "studio_fix_outline",
+  "Normalize contour direction (PostScript winding) and insert missing cubic extrema on a glyph.",
+  {
+    glyphName: z.string().min(1)
+  },
+  async ({ glyphName }) => {
+    const g = activeProject.glyphs[glyphName];
+    if (!g) {
+      return { isError: true, content: [{ type: "text", text: `Glyph '${glyphName}' not found.` }] };
+    }
+    const fixedContours = addExtremes(correctDirection(g.contours));
+    activeProject = {
+      ...activeProject,
+      glyphs: {
+        ...activeProject.glyphs,
+        [glyphName]: { ...g, contours: fixedContours }
+      }
+    };
+    return {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(
+            { glyphName, contours: fixedContours.length, diagnostics: auditGlyph(activeProject.glyphs[glyphName]) },
+            null,
+            2
+          )
+        }
+      ]
+    };
+  }
+);
+
+server.tool(
+  "studio_set_metrics",
+  "Update glyph sidebearings (LSB / RSB) or apply metrics keys across the project.",
+  {
+    glyphName: z.string().optional(),
+    lsb: z.number().int().optional(),
+    rsb: z.number().int().optional(),
+    applyKeys: z.boolean().default(false)
+  },
+  async ({ glyphName, lsb, rsb, applyKeys }) => {
+    if (glyphName && (lsb !== undefined || rsb !== undefined)) {
+      activeProject = setSidebearings(activeProject, glyphName, { lsb, rsb });
+    }
+    if (applyKeys) {
+      const res = applyMetricsKeys(activeProject, glyphName ? [glyphName] : undefined);
+      activeProject = res.project;
+      return { content: [{ type: "text", text: JSON.stringify({ changed: res.changed, errors: res.errors }, null, 2) }] };
+    }
+    return { content: [{ type: "text", text: JSON.stringify({ status: "updated" }) }] };
+  }
+);
+
+server.tool(
+  "studio_build_composites",
+  "Automatically build accented and composite glyphs (Latin-1 + Latin Extended-A including Turkish) using anchor attachment.",
+  {
+    overwrite: z.boolean().default(false)
+  },
+  async ({ overwrite }) => {
+    const res = buildAllComposites(activeProject, { overwrite });
+    activeProject = res.project;
+    return {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({ built: res.built, skipped: res.skipped }, null, 2)
+        }
+      ]
+    };
+  }
+);
+
 server.tool(
   "studio_set_kerning",
-  "Add, update, or remove (value = 0) a horizontal kerning pair or kerning class pair (e.g. @MMK_L_A + @MMK_R_V).",
+  "Add, update, or remove (value = 0) a horizontal kerning pair or kerning class pair, or define a kerning class.",
   {
     left: z.string().min(1),
     right: z.string().min(1),
     value: z.number().int().min(-4000).max(4000)
   },
   async ({ left, right, value }) => {
-    const idx = activeProject.kerning.findIndex(
-      (k) => k.left === left && k.right === right
-    );
-    if (value === 0) {
-      if (idx >= 0) activeProject.kerning.splice(idx, 1);
-    } else if (idx >= 0) {
-      activeProject.kerning[idx].value = value;
-    } else {
-      activeProject.kerning.push({ left, right, value });
-    }
+    activeProject = setKerningPair(activeProject, left, right, value);
     return {
       content: [
         {
@@ -316,61 +419,118 @@ server.tool(
   }
 );
 
-// 6. Update OpenType FEA Feature
 server.tool(
-  "studio_set_opentype_features",
-  "Create or update an OpenType Adobe FEA feature block (e.g. liga, kern, smcp, locl, ss01, mark).",
+  "studio_set_kerning_class",
+  "Create or update a left or right kerning class.",
   {
-    tag: z.string().regex(/^[A-Za-z0-9]{4}$/),
-    title: z.string().min(1).default("Custom Feature"),
-    code: z.string(),
-    enabled: z.boolean().default(true)
+    side: z.enum(["left", "right"]),
+    className: z.string().min(1),
+    glyphNames: z.array(z.string().min(1))
   },
-  async ({ tag, title, code, enabled }) => {
-    const existing = activeProject.features.find((f) => f.tag === tag);
-    if (existing) {
-      existing.title = title;
-      existing.code = code;
-      existing.enabled = enabled;
-    } else {
-      activeProject.features.push({
-        tag,
-        title,
-        code,
-        enabled,
-        autoGenerate: false
-      });
-    }
-    return {
-      content: [{ type: "text", text: JSON.stringify({ tag, enabled, status: "updated" }) }]
-    };
+  async ({ side, className, glyphNames }) => {
+    activeProject = setGlyphClass(activeProject, side, className, glyphNames);
+    return { content: [{ type: "text", text: JSON.stringify({ side, className, count: glyphNames.length }) }] };
   }
 );
 
-// 7. Export UFO v3 + Designspace
+server.tool(
+  "studio_generate_features",
+  "Generate complete Adobe FEA feature code from project kerning, anchors, and glyph names.",
+  {},
+  async () => {
+    return { content: [{ type: "text", text: generateFeatures(activeProject) }] };
+  }
+);
+
+server.tool(
+  "studio_interpolate",
+  "Interpolate a glyph at a variable axis location or instantiate a static project.",
+  {
+    location: z.record(z.number()),
+    glyphName: z.string().optional(),
+    instantiateStyleName: z.string().optional()
+  },
+  async ({ location, glyphName, instantiateStyleName }) => {
+    if (instantiateStyleName) {
+      activeProject = instantiateProject(activeProject, location, instantiateStyleName);
+      return { content: [{ type: "text", text: JSON.stringify({ instantiated: instantiateStyleName }) }] };
+    }
+    if (!glyphName) {
+      return { isError: true, content: [{ type: "text", text: "Provide glyphName or instantiateStyleName." }] };
+    }
+    const layer = interpolateGlyph(activeProject, glyphName, location);
+    return { content: [{ type: "text", text: JSON.stringify({ glyphName, location, layer }, null, 2) }] };
+  }
+);
+
 server.tool(
   "studio_export_ufo",
-  "Export the active project as a Git-friendly UFO v3 directory plus a .designspace manifest.",
+  "Export the active project as UFO v3 master directories plus a .designspace manifest.",
   {
     outputDir: z.string().min(1)
   },
   async ({ outputDir }) => {
-    const res = await exportProjectToUfo(activeProject, path.resolve(outputDir));
+    const res = await writeUfoSources(activeProject, path.resolve(outputDir));
     return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
   }
 );
 
-// 8. Compile Production Font with fontc
 server.tool(
-  "studio_compile_font",
-  "Export UFO v3 + .designspace and compile a production OTF/TTF/Variable Font using Google Fonts' Rust `fontc` compiler.",
+  "studio_compile_ttf",
+  "Compile the active project directly into a TrueType (.ttf) file using the built-in pure TypeScript compiler.",
+  {
+    outputPath: z.string().min(1),
+    quadraticTolerance: z.number().positive().default(1)
+  },
+  async ({ outputPath, quadraticTolerance }) => {
+    const resolved = path.resolve(outputPath);
+    await fs.mkdir(path.dirname(resolved), { recursive: true });
+    const { bytes, report } = compileTTF(activeProject, {
+      format: "ttf",
+      quadraticTolerance,
+      includeKerning: true,
+      includeMarks: true
+    });
+    await fs.writeFile(resolved, bytes);
+    return {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({ outputPath: resolved, byteLength: bytes.byteLength, report }, null, 2)
+        }
+      ]
+    };
+  }
+);
+
+server.tool(
+  "studio_compile_all",
+  "Export all requested font formats (ttf, otf, woff2, variable-ttf, ufo) into outputDir.",
+  {
+    outputDir: z.string().min(1),
+    formats: z
+      .array(z.enum(["ttf", "otf", "woff2", "variable-ttf", "ufo"]))
+      .default(["ttf", "otf", "woff2", "variable-ttf", "ufo"])
+  },
+  async ({ outputDir, formats }) => {
+    const result = await compileAllFormats(activeProject, path.resolve(outputDir), formats);
+    return {
+      isError: result.some((r) => !r.ok),
+      content: [{ type: "text", text: JSON.stringify(result, null, 2) }]
+    };
+  }
+);
+
+server.tool(
+  "studio_compile_fontc",
+  "Export UFO v3 + .designspace and compile via fontc.",
   {
     outputDir: z.string().min(1),
     outputFileName: z.string().default("output.ttf")
   },
   async ({ outputDir, outputFileName }) => {
     const resolvedDir = path.resolve(outputDir);
-    const { designspacePath } = await exportProjectToUfo(activeProject, resolvedDir);
+    const { designspacePath } = await writeUfoSources(activeProject, resolvedDir);
     const outFont = path.join(resolvedDir, outputFileName);
     const result = await compileWithFontc(designspacePath, outFont);
     return {

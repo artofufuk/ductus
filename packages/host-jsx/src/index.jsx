@@ -1,9 +1,10 @@
 /**
  * Ductus: Adobe Illustrator ExtendScript (ES3) Host Bridge
  *
- * Extracts vector geometry in the exact `drawing` schema accepted by
- * artofufuk/glyphometry (`origin`, `unitsPerPoint`, `yDown`, `paths[].pathPoints[]`),
- * manages metric guide layers, and writes UPM glyph contours back to Illustrator.
+ * Extracts vector geometry in the exact drawing schema accepted by
+ * artofufuk/glyphometry (origin, unitsPerPoint, yDown, paths[].pathPoints[]),
+ * manages metric guide layers, batch-imports named glyph artboards, creates
+ * glyph artboard grids, and writes UPM glyph contours back to Illustrator.
  */
 
 var DuctusHost = (function () {
@@ -16,7 +17,15 @@ var DuctusHost = (function () {
     if (t === "number") return isFinite(val) ? String(val) : "null";
     if (t === "boolean") return val ? "true" : "false";
     if (t === "string") {
-      return '"' + val.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\r/g, "\\r") + '"';
+      return (
+        '"' +
+        val
+          .replace(/\\/g, "\\\\")
+          .replace(/"/g, '\\"')
+          .replace(/\n/g, "\\n")
+          .replace(/\r/g, "\\r") +
+        '"'
+      );
     }
     if (val instanceof Array) {
       var arr = [];
@@ -41,7 +50,7 @@ var DuctusHost = (function () {
   }
 
   function collectPathItems(item, out) {
-    if (!item || item.guides || item.clipping) return;
+    if (!item || item.guides || item.clipping || item.hidden) return;
     if (item.typename === "PathItem") {
       if (item.pathPoints && item.pathPoints.length >= 2) {
         out.push(item);
@@ -57,19 +66,59 @@ var DuctusHost = (function () {
     }
   }
 
-  function findBaselineGuideY(doc) {
+  function pathItemToData(item) {
+    var pts = [];
+    for (var k = 0; k < item.pathPoints.length; k++) {
+      var pt = item.pathPoints[k];
+      pts.push({
+        anchor: [pt.anchor[0], pt.anchor[1]],
+        leftDirection: [pt.leftDirection[0], pt.leftDirection[1]],
+        rightDirection: [pt.rightDirection[0], pt.rightDirection[1]],
+        pointType: pt.pointType === PointType.SMOOTH ? "smooth" : "corner"
+      });
+    }
+    return {
+      closed: Boolean(item.closed),
+      pathPoints: pts
+    };
+  }
+
+  function rectsIntersect(a, b) {
+    // Illustrator bounds: [left, top, right, bottom] where top > bottom
+    return !(a[2] < b[0] || a[0] > b[2] || a[3] > b[1] || a[1] < b[3]);
+  }
+
+  function findBaselineGuideY(doc, artboardRect) {
     var guides = {};
     for (var i = 0; i < doc.pathItems.length; i++) {
       var p = doc.pathItems[i];
-      if (!p.guides) continue;
+      if (!p.guides || p.pathPoints.length < 1) continue;
+      if (artboardRect && !rectsIntersect(p.geometricBounds, artboardRect)) {
+        continue;
+      }
       var name = (p.name || "").toLowerCase();
-      if (name === "baseline" || name === "xheight" || name === "capheight" || name === "ascender" || name === "descender") {
-        if (p.pathPoints.length >= 1) {
-          guides[name] = p.pathPoints[0].anchor[1];
-        }
+      if (
+        name === "baseline" ||
+        name === "xheight" ||
+        name === "capheight" ||
+        name === "ascender" ||
+        name === "descender"
+      ) {
+        guides[name] = p.pathPoints[0].anchor[1];
       }
     }
     return guides;
+  }
+
+  function getOrCreateLayer(doc, layerName) {
+    for (var i = 0; i < doc.layers.length; i++) {
+      if (doc.layers[i].name === layerName) {
+        return doc.layers[i];
+      }
+    }
+    var layer = doc.layers.add();
+    layer.name = layerName;
+    return layer;
   }
 
   return {
@@ -87,7 +136,7 @@ var DuctusHost = (function () {
         var doc = app.activeDocument;
         var abIndex = doc.artboards.getActiveArtboardIndex();
         var ab = doc.artboards[abIndex];
-        var abRect = ab.artboardRect; // [left, top, right, bottom]
+        var abRect = ab.artboardRect;
         var layerNames = [];
         for (var i = 0; i < doc.layers.length; i++) {
           layerNames.push(doc.layers[i].name);
@@ -100,7 +149,7 @@ var DuctusHost = (function () {
           artboardBounds: [abRect[0], abRect[1], abRect[2], abRect[3]],
           selectionCount: doc.selection ? doc.selection.length : 0,
           layers: layerNames,
-          guidesFound: findBaselineGuideY(doc)
+          guidesFound: findBaselineGuideY(doc, abRect)
         });
       } catch (e) {
         return fail(e);
@@ -115,15 +164,19 @@ var DuctusHost = (function () {
           return fail("Select one or more vector paths in Illustrator first.");
         }
 
-        var unitsPerEm = (opts && opts.unitsPerEm) ? opts.unitsPerEm : 1000;
+        var unitsPerEm = opts && opts.unitsPerEm ? opts.unitsPerEm : 1000;
+        var descender = opts && opts.descender !== undefined ? opts.descender : -200;
         var ab = doc.artboards[doc.artboards.getActiveArtboardIndex()];
-        var abRect = ab.artboardRect; // [left, top, right, bottom]
+        var abRect = ab.artboardRect;
         var abHeightPt = Math.abs(abRect[1] - abRect[3]);
         var unitsPerPoint = abHeightPt > 0 ? unitsPerEm / abHeightPt : 1;
 
-        var guides = findBaselineGuideY(doc);
+        var guides = findBaselineGuideY(doc, abRect);
         var originX = abRect[0];
-        var originY = (guides.baseline !== undefined) ? guides.baseline : abRect[3];
+        var originY =
+          guides.baseline !== undefined
+            ? guides.baseline
+            : abRect[3] - descender / unitsPerPoint;
 
         var pathItems = [];
         for (var i = 0; i < doc.selection.length; i++) {
@@ -135,24 +188,9 @@ var DuctusHost = (function () {
 
         var paths = [];
         for (var pIdx = 0; pIdx < pathItems.length; pIdx++) {
-          var item = pathItems[pIdx];
-          var pts = [];
-          for (var k = 0; k < item.pathPoints.length; k++) {
-            var pt = item.pathPoints[k];
-            pts.push({
-              anchor: [pt.anchor[0], pt.anchor[1]],
-              leftDirection: [pt.leftDirection[0], pt.leftDirection[1]],
-              rightDirection: [pt.rightDirection[0], pt.rightDirection[1]],
-              pointType: pt.pointType === PointType.SMOOTH ? "smooth" : "corner"
-            });
-          }
-          paths.push({
-            closed: Boolean(item.closed),
-            pathPoints: pts
-          });
+          paths.push(pathItemToData(pathItems[pIdx]));
         }
 
-        // Illustrator coordinates are y-up in document space (yDown: false)
         return ok({
           origin: [originX, originY],
           unitsPerPoint: unitsPerPoint,
@@ -164,33 +202,157 @@ var DuctusHost = (function () {
       }
     },
 
+    pullArtboards: function (opts) {
+      try {
+        if (app.documents.length === 0) return fail("No active Illustrator document.");
+        var doc = app.activeDocument;
+        var unitsPerEm = opts && opts.unitsPerEm ? opts.unitsPerEm : 1000;
+        var descender = opts && opts.descender !== undefined ? opts.descender : -200;
+        var layerFilter = opts && opts.layerName ? String(opts.layerName) : "";
+
+        // Gather eligible top-level page items from visible unlocked layers
+        var candidatePaths = [];
+        for (var li = 0; li < doc.layers.length; li++) {
+          var layer = doc.layers[li];
+          if (!layer.visible || layer.locked) continue;
+          if (layer.name === "Ductus_Metrics") continue;
+          if (layerFilter && layer.name !== layerFilter) continue;
+          for (var pi = 0; pi < layer.pageItems.length; pi++) {
+            collectPathItems(layer.pageItems[pi], candidatePaths);
+          }
+        }
+
+        var results = [];
+        for (var ai = 0; ai < doc.artboards.length; ai++) {
+          var ab = doc.artboards[ai];
+          var name = String(ab.name || "").replace(/^\s+|\s+$/g, "");
+          if (!name || name.indexOf("Artboard ") === 0) continue;
+
+          var abRect = ab.artboardRect; // [left, top, right, bottom]
+          var abWidthPt = Math.abs(abRect[2] - abRect[0]);
+          var abHeightPt = Math.abs(abRect[1] - abRect[3]);
+          var unitsPerPoint = abHeightPt > 0 ? unitsPerEm / abHeightPt : 1;
+
+          var guides = findBaselineGuideY(doc, abRect);
+          var originX = abRect[0];
+          var originY =
+            guides.baseline !== undefined
+              ? guides.baseline
+              : abRect[3] - descender / unitsPerPoint;
+
+          var paths = [];
+          for (var ci = 0; ci < candidatePaths.length; ci++) {
+            var item = candidatePaths[ci];
+            if (rectsIntersect(item.geometricBounds, abRect)) {
+              paths.push(pathItemToData(item));
+            }
+          }
+
+          results.push({
+            glyphName: name,
+            advanceWidthPt: abWidthPt,
+            drawing: {
+              origin: [originX, originY],
+              unitsPerPoint: unitsPerPoint,
+              yDown: false,
+              paths: paths
+            }
+          });
+        }
+
+        return ok({ artboards: results });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    createGlyphArtboards: function (opts) {
+      try {
+        if (app.documents.length === 0) return fail("No active Illustrator document.");
+        var doc = app.activeDocument;
+        var glyphs = (opts && opts.glyphs) || [];
+        if (glyphs.length === 0) return fail("No glyph names provided.");
+
+        var metrics = (opts && opts.metrics) || {
+          unitsPerEm: 1000,
+          ascender: 800,
+          capHeight: 720,
+          xHeight: 520,
+          baseline: 0,
+          descender: -200
+        };
+        var cellSizePt = (opts && opts.cellSizePt) || 200;
+        var columns = (opts && opts.columns) || 8;
+        var gapPt = Math.round(cellSizePt * 0.25);
+        var scale = cellSizePt / (metrics.unitsPerEm || 1000);
+
+        var guideLayer = getOrCreateLayer(doc, "Ductus_Metrics");
+        guideLayer.locked = false;
+
+        var existingNames = {};
+        for (var ei = 0; ei < doc.artboards.length; ei++) {
+          existingNames[doc.artboards[ei].name] = true;
+        }
+
+        var created = 0;
+        for (var i = 0; i < glyphs.length; i++) {
+          var gName = String(glyphs[i]);
+          if (existingNames[gName]) continue;
+
+          var col = i % columns;
+          var row = Math.floor(i / columns);
+          var left = col * (cellSizePt + gapPt);
+          var top = -row * (cellSizePt + gapPt);
+          var right = left + cellSizePt;
+          var bottom = top - cellSizePt;
+
+          var ab = doc.artboards.add([left, top, right, bottom]);
+          ab.name = gName;
+
+          var baselineY = bottom - (metrics.descender || -200) * scale;
+          var guideDefs = {
+            descender: baselineY + (metrics.descender || -200) * scale,
+            baseline: baselineY,
+            xHeight: baselineY + (metrics.xHeight || 520) * scale,
+            capHeight: baselineY + (metrics.capHeight || 720) * scale,
+            ascender: baselineY + (metrics.ascender || 800) * scale
+          };
+
+          for (var key in guideDefs) {
+            if (!guideDefs.hasOwnProperty(key)) continue;
+            var line = guideLayer.pathItems.add();
+            line.name = key;
+            line.setEntirePath([
+              [left, guideDefs[key]],
+              [right, guideDefs[key]]
+            ]);
+            line.guides = true;
+          }
+          created++;
+        }
+
+        guideLayer.locked = true;
+        return ok({ created: created });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
     syncGuides: function (metrics) {
       try {
         if (app.documents.length === 0) return fail("No active Illustrator document.");
         var doc = app.activeDocument;
         var ab = doc.artboards[doc.artboards.getActiveArtboardIndex()];
-        var abRect = ab.artboardRect; // [left, top, right, bottom]
+        var abRect = ab.artboardRect;
         var left = abRect[0];
         var right = abRect[2];
         var bottom = abRect[3];
         var abHeightPt = Math.abs(abRect[1] - abRect[3]);
         var scale = abHeightPt / (metrics.unitsPerEm || 1000);
 
-        var layerName = "Ductus_Metrics";
-        var guideLayer = null;
-        for (var i = 0; i < doc.layers.length; i++) {
-          if (doc.layers[i].name === layerName) {
-            guideLayer = doc.layers[i];
-            break;
-          }
-        }
-        if (!guideLayer) {
-          guideLayer = doc.layers.add();
-          guideLayer.name = layerName;
-        }
+        var guideLayer = getOrCreateLayer(doc, "Ductus_Metrics");
         guideLayer.locked = false;
 
-        // Clear existing metric guides on this layer
         while (guideLayer.pathItems.length > 0) {
           guideLayer.pathItems[0].remove();
         }
@@ -208,10 +370,14 @@ var DuctusHost = (function () {
           if (!defs.hasOwnProperty(key)) continue;
           var line = guideLayer.pathItems.add();
           line.name = key;
-          line.setEntirePath([[left - 40, defs[key]], [right + 40, defs[key]]]);
+          line.setEntirePath([
+            [left - 40, defs[key]],
+            [right + 40, defs[key]]
+          ]);
           line.guides = true;
         }
 
+        guideLayer.locked = true;
         return ok(defs);
       } catch (e) {
         return fail(e);
@@ -226,13 +392,21 @@ var DuctusHost = (function () {
         var abRect = ab.artboardRect;
         var abHeightPt = Math.abs(abRect[1] - abRect[3]);
         var upm = payload.unitsPerEm || 1000;
+        var descender = payload.descender !== undefined ? payload.descender : -200;
         var scale = abHeightPt / upm;
 
-        var guides = findBaselineGuideY(doc);
+        var guides = findBaselineGuideY(doc, abRect);
         var originX = abRect[0];
-        var originY = (guides.baseline !== undefined) ? guides.baseline : abRect[3];
+        var originY =
+          guides.baseline !== undefined ? guides.baseline : abRect[3] - descender * scale;
 
-        var group = doc.activeLayer.groupItems.add();
+        var targetLayer = doc.activeLayer;
+        if (payload.layerName) {
+          targetLayer = getOrCreateLayer(doc, String(payload.layerName));
+          targetLayer.locked = false;
+        }
+
+        var group = targetLayer.groupItems.add();
         group.name = "Glyph_" + (payload.name || "Untitled");
 
         var contours = payload.contours || [];
