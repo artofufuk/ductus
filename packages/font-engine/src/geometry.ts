@@ -5,7 +5,7 @@ import type {
   GlyphNode,
   IllustratorDrawing,
   QADiagnostic
-} from "@glyphometry-studio/shared";
+} from "@ductus/shared";
 
 function nearlyEqual(a: number, b: number, eps = 1e-4): boolean {
   return Math.abs(a - b) <= eps;

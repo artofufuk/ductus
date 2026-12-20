@@ -1,4 +1,4 @@
-import type { GlyphContour } from "@glyphometry-studio/shared";
+import type { GlyphContour } from "@ductus/shared";
 
 /**
  * Converts normalized UPM contours (y-up) into an SVG path string (y-down)

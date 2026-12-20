@@ -1,10 +1,10 @@
 {
-  "name": "@glyphometry-studio/mcp-server",
+  "name": "@ductus/mcp-server",
   "version": "0.1.0",
   "type": "module",
   "main": "./dist/index.js",
   "bin": {
-    "glyphometry-studio-mcp": "./dist/index.js"
+    "ductus-mcp": "./dist/index.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -12,8 +12,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@glyphometry-studio/font-engine": "*",
-    "@glyphometry-studio/shared": "*",
+    "@ductus/font-engine": "*",
+    "@ductus/shared": "*",
     "@modelcontextprotocol/sdk": "^1.12.0",
     "ws": "^8.18.1",
     "zod": "^3.24.2"

@@ -1,12 +1,12 @@
 /**
- * Glyphometry Studio — Adobe Illustrator ExtendScript (ES3) Host Bridge
+ * Ductus — Adobe Illustrator ExtendScript (ES3) Host Bridge
  *
  * Extracts vector geometry in the exact `drawing` schema accepted by
  * artofufuk/glyphometry (`origin`, `unitsPerPoint`, `yDown`, `paths[].pathPoints[]`),
  * manages metric guide layers, and writes UPM glyph contours back to Illustrator.
  */
 
-var GlyphometryHost = (function () {
+var DuctusHost = (function () {
   function stringify(val) {
     if (typeof JSON !== "undefined" && JSON.stringify) {
       return JSON.stringify(val);
@@ -176,7 +176,7 @@ var GlyphometryHost = (function () {
         var abHeightPt = Math.abs(abRect[1] - abRect[3]);
         var scale = abHeightPt / (metrics.unitsPerEm || 1000);
 
-        var layerName = "Glyphometry_Metrics";
+        var layerName = "Ductus_Metrics";
         var guideLayer = null;
         for (var i = 0; i < doc.layers.length; i++) {
           if (doc.layers[i].name === layerName) {

@@ -1,6 +1,6 @@
 # AGENTS.md — Development Guide for AI Agents (Opus / Antigravity)
 
-Welcome! This repository (`glyphometry-studio`) is structured specifically so AI coding agents can incrementally build it to full FontLab 8 parity without architectural drift.
+Welcome! This repository (`ductus`) is structured specifically so AI coding agents can incrementally build it to full FontLab 8 parity without architectural drift.
 
 ## Golden Rules
 

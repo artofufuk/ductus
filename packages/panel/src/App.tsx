@@ -4,7 +4,7 @@ import type {
   GlyphData,
   IllustratorDocumentStatus,
   IllustratorThemeId
-} from "@glyphometry-studio/shared";
+} from "@ductus/shared";
 import { DEMO_PROJECT } from "./data/demoProject";
 import {
   detectIllustratorTheme,
@@ -67,7 +67,7 @@ export function App() {
     layers: [],
     guidesFound: {}
   });
-  const [statusMessage, setStatusMessage] = useState("Ready · glyphometry-studio");
+  const [statusMessage, setStatusMessage] = useState("Ready · ductus");
 
   useEffect(() => {
     document.documentElement.setAttribute("data-ai-theme", theme);
@@ -161,7 +161,7 @@ export function App() {
       {/* Native-style Illustrator Top Bar */}
       <header className="ai-topbar">
         <div className="ai-topbar-title">
-          <span>Glyphometry Studio</span>
+          <span>Ductus</span>
           <span className="ai-badge ai-mono">
             {project.familyName} · {project.metrics.unitsPerEm}
           </span>
@@ -686,7 +686,7 @@ export function App() {
                 <div style={{ color: "var(--ai-text-muted)" }}>
                   AI agents (Opus / Antigravity / Claude) can inspect outlines, pull Illustrator
                   paths, edit kerning classes, and run checked exports via{" "}
-                  <span className="ai-mono">@glyphometry-studio/mcp-server</span>.
+                  <span className="ai-mono">@ductus/mcp-server</span>.
                 </div>
               </div>
             </>

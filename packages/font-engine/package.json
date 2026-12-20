@@ -1,5 +1,5 @@
 {
-  "name": "@glyphometry-studio/font-engine",
+  "name": "@ductus/font-engine",
   "version": "0.1.0",
   "type": "module",
   "main": "./dist/index.js",
@@ -15,7 +15,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@glyphometry-studio/shared": "*"
+    "@ductus/shared": "*"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",

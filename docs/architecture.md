@@ -1,6 +1,6 @@
 # System Architecture
 
-Glyphometry Studio uses a **hybrid four-layer architecture** so that Adobe Illustrator acts as the tactile vector drawing surface while heavy font engineering runs natively in C++20 and Rust.
+Ductus uses a **hybrid four-layer architecture** so that Adobe Illustrator acts as the tactile vector drawing surface while heavy font engineering runs natively in C++20 and Rust.
 
 ```text
 +-----------------------------------------------------------------------+

@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace glyphometry_studio {
+namespace ductus {
 
 struct Point2D {
   double x = 0.0;
@@ -42,4 +42,4 @@ std::vector<AnchorNode> normalize_illustrator_contour(
  */
 double signed_contour_area(const std::vector<AnchorNode>& contour);
 
-} // namespace glyphometry_studio
+} // namespace ductus

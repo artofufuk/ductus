@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { FontProject, GlyphData } from "@glyphometry-studio/shared";
+import type { FontProject, GlyphData } from "@ductus/shared";
 
 function xmlEscape(s: string): string {
   return s
@@ -99,7 +99,7 @@ export async function exportProjectToUfo(
 <plist version="1.0">
 <dict>
   <key>creator</key>
-  <string>com.artofufuk.glyphometry.studio</string>
+  <string>com.artofufuk.ductus</string>
   <key>formatVersion</key>
   <integer>3</integer>
 </dict>

@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ExtensionManifest Version="11.0"
-  ExtensionBundleId="com.artofufuk.glyphometry.studio"
+  ExtensionBundleId="com.artofufuk.ductus"
   ExtensionBundleVersion="0.1.0"
-  ExtensionBundleName="Glyphometry Studio"
+  ExtensionBundleName="Ductus"
   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 
   <ExtensionList>
-    <Extension Id="com.artofufuk.glyphometry.studio.panel" Version="0.1.0"/>
+    <Extension Id="com.artofufuk.ductus.panel" Version="0.1.0"/>
   </ExtensionList>
 
   <ExecutionEnvironment>
@@ -23,7 +23,7 @@
   </ExecutionEnvironment>
 
   <DispatchInfoList>
-    <Extension Id="com.artofufuk.glyphometry.studio.panel">
+    <Extension Id="com.artofufuk.ductus.panel">
       <DispatchInfo>
         <Resources>
           <MainPath>./packages/panel/dist/index.html</MainPath>
@@ -39,7 +39,7 @@
         </Lifecycle>
         <UI>
           <Type>Panel</Type>
-          <Menu>Glyphometry Studio</Menu>
+          <Menu>Ductus</Menu>
           <Geometry>
             <Size>
               <Height>760</Height>
