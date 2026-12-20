@@ -736,6 +736,80 @@ body,
   color: #a8a8a8;
 }
 
+/* Native Illustrator Properties-Style Drawer Sections & Form Grid */
+.ai-prop-section {
+  padding: 9px 10px;
+  border-bottom: 1px solid #404040;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ai-prop-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  color: #dcdcdc;
+  letter-spacing: 0;
+}
+
+.ai-prop-row {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.ai-prop-label {
+  font-size: 11px;
+  color: #b8b8b8;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.ai-prop-tabs {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 10px;
+  height: 28px;
+  border-bottom: 1px solid #3c3c3c;
+  background: var(--ai-bg-panel);
+  flex-shrink: 0;
+}
+
+.ai-prop-tab {
+  height: 28px;
+  padding: 0 2px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: #a8a8a8;
+  font-size: 11px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.ai-prop-tab:hover {
+  color: #e4e4e4;
+}
+
+.ai-prop-tab.is-active {
+  color: #ffffff;
+  border-bottom-color: #53a4f5;
+}
+
+.ai-empty-note {
+  padding: 16px 10px;
+  text-align: center;
+  font-size: 10.5px;
+  color: #969696;
+  line-height: 1.45;
+}
+
 /* Split Shell: Main Panel + Right-Expanding Kerning/Advanced Drawer */
 .ai-split-shell {
   display: flex;
