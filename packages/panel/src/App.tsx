@@ -28,11 +28,10 @@ import { getActiveGlyphLayer, StudioProvider, useStudio } from "./state/projectS
 import { AiMenuSelect, type AiMenuOption } from "./components/AiMenuSelect";
 import { GlyphsView, type GlyphSlot } from "./views/GlyphsView";
 import { KerningView } from "./views/KerningView";
-import { MastersView } from "./views/MastersView";
 import { FeaturesView } from "./views/FeaturesView";
 import { ExportView } from "./views/ExportView";
 
-type DrawerTab = "kerning" | "masters" | "opentype" | "export";
+type DrawerTab = "kerning" | "opentype" | "export";
 
 const COMPACT_WIDTH = 430;
 const EXPANDED_WIDTH = 820;
@@ -42,7 +41,7 @@ function StudioShell() {
   const { project } = state;
 
   const [theme, setTheme] = useState<IllustratorThemeId>(() => detectIllustratorTheme());
-  const [blockId, setBlockId] = useState<string>("drawn");
+  const [blockId, setBlockId] = useState<string>("entire");
   const [drawerTab, setDrawerTab] = useState<DrawerTab | null>(null);
   const [anyCharInput, setAnyCharInput] = useState("");
   const [previewText, setPreviewText] = useState("AVO HOT İNO");
@@ -390,22 +389,41 @@ function StudioShell() {
       UNICODE_BLOCKS.map((b, idx) => ({
         value: b.id,
         label: b.label,
-        dividerBefore: idx === 1 || idx === 6 || idx === 18
+        dividerBefore: idx === 2 || idx === 7 || idx === 19
       })),
     []
   );
 
-  const masterOptions: AiMenuOption[] = useMemo(
-    () => project.masters.map((m) => ({ value: m.id, label: m.name })),
-    [project.masters]
-  );
-
   return (
     <div className="ai-split-shell">
-      {/* LEFT MAIN PANEL (Foto 4 layout) */}
+      {/* LEFT MAIN PANEL */}
       <div className="ai-main-col">
         <header className="ai-header">
-          {/* Row 1: New | Open | Save | Font Info + Master Picker */}
+          {/* Row 1: Exact Adobe Illustrator Glyphs Show bar (matches Foto 3) */}
+          <div className="ai-header-row">
+            <div className="ai-row" style={{ flex: 1, minWidth: 0 }}>
+              <span style={{ color: "#cccccc", fontSize: 11.5 }}>Show:</span>
+              <AiMenuSelect
+                value={blockId}
+                options={showOptions}
+                onChange={setBlockId}
+                width={185}
+              />
+              <span className="ai-mono" style={{ fontSize: 11.5, color: "#cccccc", marginLeft: 4 }}>
+                {selectedSlot?.unicode !== null && selectedSlot?.unicode !== undefined
+                  ? `U+${selectedSlot.unicode.toString(16).toLowerCase().padStart(4, "0")}`
+                  : selectedSlot?.name ?? ""}
+              </span>
+            </div>
+            <button
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS"
+              onClick={handleSyncFromIllustrator}
+            >
+              <span className="spectrum-ActionButton-label">Sync</span>
+            </button>
+          </div>
+
+          {/* Row 2: New | Open | Save | Font Info | Export TTF | All */}
           <div className="ai-header-row">
             <div className="spectrum-ActionGroup spectrum-ActionGroup--compact spectrum-ActionGroup--sizeS">
               <button
@@ -434,6 +452,12 @@ function StudioShell() {
               >
                 <span className="spectrum-ActionButton-label">Font Info</span>
               </button>
+              <button
+                className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
+                onClick={handleExportTTF}
+              >
+                <span className="spectrum-ActionButton-label">Export TTF</span>
+              </button>
               <input
                 ref={ufoOpenRef}
                 type="file"
@@ -443,28 +467,14 @@ function StudioShell() {
                 onChange={handleOpenUfo}
               />
             </div>
-
-            <AiMenuSelect
-              value={project.activeMasterId}
-              options={masterOptions}
-              onChange={(val) => dispatch({ type: "SET_ACTIVE_MASTER", masterId: val })}
-              width={96}
-              align="right"
-            />
           </div>
 
-          {/* Row 2: Native Illustrator Show Popover + Any Char Input */}
+          {/* Row 3: Add Any Character in the World or U+XXXX */}
           <div className="ai-header-row">
-            <AiMenuSelect
-              value={blockId}
-              options={showOptions}
-              onChange={setBlockId}
-              width={168}
-            />
             <div className="spectrum-Textfield spectrum-Textfield--sizeS" style={{ flex: 1, minWidth: 90 }}>
               <input
                 className="spectrum-Textfield-input"
-                placeholder="Any char or U+XXXX..."
+                placeholder="Any character in the world or U+XXXX..."
                 value={anyCharInput}
                 onChange={(e) => setAnyCharInput(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && handleAddAnyCharacter()}
@@ -476,37 +486,6 @@ function StudioShell() {
             >
               <span className="spectrum-ActionButton-label">Add</span>
             </button>
-          </div>
-
-          {/* Row 3: Export | Sync | Active Glyph */}
-          <div className="ai-header-row">
-            <div className="spectrum-ActionGroup spectrum-ActionGroup--compact spectrum-ActionGroup--sizeS">
-              <button
-                className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
-                onClick={handleExportTTF}
-              >
-                <span className="spectrum-ActionButton-label">Export TTF</span>
-              </button>
-              <button
-                className={`spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item ${
-                  drawerTab === "export" ? "is-selected" : ""
-                }`}
-                onClick={() => toggleDrawer("export")}
-              >
-                <span className="spectrum-ActionButton-label">All Formats</span>
-              </button>
-              <button
-                className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
-                onClick={handleSyncFromIllustrator}
-              >
-                <span className="spectrum-ActionButton-label">Sync</span>
-              </button>
-            </div>
-            <span className="ai-mono" style={{ fontSize: 10, color: "var(--ai-text-muted)" }}>
-              {selectedSlot?.unicode !== null && selectedSlot?.unicode !== undefined
-                ? `U+${selectedSlot.unicode.toString(16).toUpperCase().padStart(4, "0")}`
-                : selectedSlot?.name ?? ""}
-            </span>
           </div>
         </header>
 
@@ -585,7 +564,7 @@ function StudioShell() {
                 drawerTab && drawerTab !== "kerning" ? "is-selected" : ""
               }`}
               onClick={() =>
-                drawerTab && drawerTab !== "kerning" ? closeDrawer() : openDrawer("masters")
+                drawerTab && drawerTab !== "kerning" ? closeDrawer() : openDrawer("export")
               }
             >
               <span className="spectrum-ActionButton-label">Advanced</span>
@@ -619,7 +598,6 @@ function StudioShell() {
               {(
                 [
                   ["kerning", "Kerning"],
-                  ["masters", "Variable"],
                   ["opentype", "OpenType"],
                   ["export", "Export"]
                 ] as [DrawerTab, string][]
@@ -646,7 +624,6 @@ function StudioShell() {
 
           <div className="ai-main" style={{ borderTop: "none", borderBottom: "none" }}>
             {drawerTab === "kerning" && <KerningView />}
-            {drawerTab === "masters" && <MastersView />}
             {drawerTab === "opentype" && <FeaturesView />}
             {drawerTab === "export" && (
               <ExportView

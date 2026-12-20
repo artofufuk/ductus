@@ -139,26 +139,50 @@ body,
   background: var(--ai-bg-panel);
 }
 
-/* Override @spectrum-css dark tokens so buttons/inputs match Illustrator's exact grey, not pure black */
+/* Exact Adobe Illustrator 2027 2px rectangular controls (matches Foto 3 pixel-for-pixel) */
 .spectrum-ActionButton--sizeS {
   min-block-size: 22px !important;
   block-size: 22px !important;
   padding-inline: 8px !important;
   font-size: 11px !important;
-  border-radius: 4px !important;
-  background-color: var(--ai-bg-control) !important;
-  border-color: var(--ai-border-control) !important;
-  color: var(--ai-text) !important;
+  font-weight: 500 !important;
+  border-radius: 2px !important;
+  background-color: #454545 !important;
+  border: 1px solid #686868 !important;
+  color: #e8e8e8 !important;
+  transition: background-color 60ms linear, border-color 60ms linear !important;
 }
 
 .spectrum-ActionButton--sizeS:hover {
-  background-color: var(--ai-bg-hover) !important;
+  background-color: #4f4f4f !important;
+  border-color: #787878 !important;
+}
+
+.spectrum-ActionButton--sizeS:active {
+  background-color: #363636 !important;
+  border-color: #5a5a5a !important;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35) !important;
 }
 
 .spectrum-ActionButton--sizeS.is-selected {
-  background-color: var(--ai-bg-active) !important;
-  border-color: var(--ai-text-muted) !important;
+  background-color: #343434 !important;
+  border-color: #5e5e5e !important;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4) !important;
   color: #ffffff !important;
+}
+
+.spectrum-ActionGroup--compact .spectrum-ActionGroup-item {
+  border-radius: 0 !important;
+  margin-inline-start: -1px !important;
+}
+.spectrum-ActionGroup--compact .spectrum-ActionGroup-item:first-child {
+  margin-inline-start: 0 !important;
+  border-start-start-radius: 2px !important;
+  border-end-start-radius: 2px !important;
+}
+.spectrum-ActionGroup--compact .spectrum-ActionGroup-item:last-child {
+  border-start-end-radius: 2px !important;
+  border-end-end-radius: 2px !important;
 }
 
 .spectrum-Textfield--sizeS .spectrum-Textfield-input {
@@ -166,14 +190,19 @@ body,
   min-block-size: 22px !important;
   font-size: 11px !important;
   padding-inline: 7px !important;
-  border-radius: 4px !important;
-  background-color: var(--ai-bg-control) !important;
-  border-color: var(--ai-border-control) !important;
-  color: var(--ai-text) !important;
+  border-radius: 2px !important;
+  background-color: #424242 !important;
+  border: 1px solid #686868 !important;
+  color: #ececec !important;
+}
+
+.spectrum-Textfield--sizeS .spectrum-Textfield-input:focus {
+  border-color: #53a4f5 !important;
+  box-shadow: 0 0 0 1px rgba(83, 164, 245, 0.35) !important;
 }
 
 .spectrum-Textfield--sizeS .spectrum-Textfield-input::placeholder {
-  color: var(--ai-text-subtle) !important;
+  color: #969696 !important;
 }
 
 .ai-spectrum-select {
@@ -513,8 +542,8 @@ body,
 
 .ai-kern-dark-proof {
   flex: 1;
-  background: #0d0d0d;
-  color: #ffffff;
+  background: #ffffff;
+  color: #111111;
   padding: 10px;
   overflow-y: auto;
   display: flex;
@@ -643,11 +672,12 @@ body,
   width: 100%;
   height: 22px;
   padding: 0 7px 0 8px;
-  border-radius: 4px;
-  border: 1px solid var(--ai-border-control);
-  background: var(--ai-bg-control);
-  color: var(--ai-text);
-  font-size: 11px;
+  border-radius: 2px;
+  border: 1px solid #686868;
+  background: #454545;
+  color: #ececec;
+  font-size: 11.5px;
+  font-weight: 500;
   font-family: inherit;
   display: flex;
   align-items: center;
@@ -655,11 +685,19 @@ body,
   gap: 6px;
   cursor: pointer;
   outline: none;
+  transition: background-color 60ms linear, border-color 60ms linear;
 }
 
-.ai-menu-trigger:hover,
+.ai-menu-trigger:hover {
+  background: #4f4f4f;
+  border-color: #787878;
+}
+
+.ai-menu-trigger:active,
 .ai-menu-trigger.is-open {
-  background: var(--ai-bg-hover);
+  background: #363636;
+  border-color: #5a5a5a;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
 .ai-menu-trigger-label {

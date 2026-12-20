@@ -6,6 +6,20 @@ export interface UnicodeBlockDef {
 }
 
 export const UNICODE_BLOCKS: UnicodeBlockDef[] = [
+  {
+    id: "entire",
+    label: "Entire Font",
+    ranges: [
+      [0x0041, 0x005a],
+      [0x0061, 0x007a],
+      [0x0030, 0x0039],
+      [0x0021, 0x002f],
+      [0x003a, 0x0040],
+      [0x005b, 0x0060],
+      [0x007b, 0x007e],
+      [0xfb00, 0xfb04]
+    ]
+  },
   { id: "drawn", label: "Drawn in Font" },
   { id: "basic-latin", label: "Basic Latin (A-Z, a-z, 0-9)", ranges: [[0x0021, 0x007e]] },
   {
