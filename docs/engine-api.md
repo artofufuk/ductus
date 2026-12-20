@@ -128,7 +128,7 @@ export function compileTTF(project: FontProject, options?: CompileOptions): { by
 export function compileOTF(project: FontProject, options?: { includeKerning?: boolean; includeMarks?: boolean; includeMarkToMark?: boolean; features?: string }): { bytes: Uint8Array; report: CompileReport }; // CFF outlines, components decomposed
 export function cubicToQuadratic(contour: GlyphContour, tolerance: number): GlyphContour; // degree 3 segments become chains of degree 2
 export function buildGsubFromFea(fea: string, glyphIds: Map<string, number>): { gsub: Uint8Array | null; unsupported: string[]; warnings: string[]; lookupCount: number; maxContext: number };
-export function encodeWoff2(font: Uint8Array, compress: (data: Uint8Array) => Uint8Array): Uint8Array; // null transforms, caller supplies Brotli
+export function encodeWoff2(font: Uint8Array, compress: (data: Uint8Array) => Uint8Array, options?: { transformGlyf?: boolean }): Uint8Array; // glyf transform for TrueType (default), null transform otherwise; caller supplies Brotli
 export function readSfntTables(font: Uint8Array): { flavor: number; tables: { tag: string; data: Uint8Array }[] };
 ```
 
