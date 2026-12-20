@@ -19,11 +19,11 @@ interface DisplayPair {
 
 function TrashIcon() {
   return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <path
-        d="M3.5 4.5h9M6 4.5V3.2c0-.4.3-.7.7-.7h2.6c.4 0 .7.3.7.7v1.3M4.7 4.5l.6 8.3c0 .4.4.7.8.7h3.8c.4 0 .8-.3.8-.7l.6-8.3M6.8 7v4.2M9.2 7v4.2"
+        d="M3.2 4.3h9.6M5.8 4.3V3c0-.4.3-.7.7-.7h3c.4 0 .7.3.7.7v1.3M4.5 4.3l.6 8.7c0 .4.4.7.8.7h4.2c.4 0 .8-.3.8-.7l.6-8.7M6.7 6.8v4.5M9.3 6.8v4.5"
         stroke="currentColor"
-        strokeWidth="1.2"
+        strokeWidth="1.35"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
