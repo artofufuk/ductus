@@ -16,7 +16,7 @@ export function KerningView() {
 
   const selectedChar =
     project.glyphs[selectedGlyphName]?.character ??
-    (selectedGlyphName.length === 1 ? selectedGlyphName : "V");
+    (selectedGlyphName.length === 1 ? selectedGlyphName : "A");
 
   const [proofText, setProofText] = useState(`HH${selectedChar}AHH`);
   const [selectedPairIdx, setSelectedPairIdx] = useState<number>(3);
@@ -94,10 +94,9 @@ export function KerningView() {
     return getKerningValue(project, activeLeft, activeRight).value;
   }, [project, activeLeft, activeRight]);
 
-  // Live render directly onto the Illustrator _Kerning artboard with kerning guides
   const pushToArtboard = async () => {
     if (!isRunningInIllustrator()) {
-      dispatch({ type: "SET_STATUS", message: "Kerning artboard renders live in Illustrator." });
+      dispatch({ type: "SET_STATUS", message: "Opens in separate Ductus_Kerning document" });
       return;
     }
     try {
@@ -112,7 +111,7 @@ export function KerningView() {
           contours: it.contours
         }))
       });
-      dispatch({ type: "SET_STATUS", message: "Updated _Kerning artboard with kerning guides" });
+      dispatch({ type: "SET_STATUS", message: "Updated Ductus_Kerning window" });
     } catch (err) {
       dispatch({
         type: "SET_STATUS",
@@ -125,19 +124,19 @@ export function KerningView() {
     if (!isRunningInIllustrator()) return;
     const t = window.setTimeout(() => {
       pushToArtboard();
-    }, 120);
+    }, 150);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [proofText, selectedPairIdx, activeKern]);
 
-  const adjustActivePair = (delta: number) => {
+  const setActivePairValue = (nextValue: number) => {
     if (!activeLeft || !activeRight) return;
     const leftKey = classOfGlyph(project, "left", activeLeft) ?? activeLeft;
     const rightKey = classOfGlyph(project, "right", activeRight) ?? activeRight;
     dispatch({
       type: "COMMIT_PROJECT",
-      project: setKerningPair(project, leftKey, rightKey, activeKern + delta),
-      message: `Kern ${leftKey}/${rightKey}: ${activeKern + delta}`
+      project: setKerningPair(project, leftKey, rightKey, nextValue),
+      message: `Kerning ${leftKey} / ${rightKey}: ${nextValue}`
     });
   };
 
@@ -160,79 +159,113 @@ export function KerningView() {
     dispatch({
       type: "COMMIT_PROJECT",
       project: setGlyphClass(project, newClassSide, newClassName.trim(), members),
-      message: `Updated ${newClassName.trim()}`
+      message: `Saved ${newClassName.trim()}`
     });
   };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      {/* Live Artboard Kerning Controls */}
-      <div className="ai-section">
-        <div className="ai-section-header">
-          <span>Artboard Kerning</span>
+      {/* Clean Illustrator Properties-Style Kerning Controls */}
+      <div className="ai-prop-section">
+        <div className="ai-prop-title">
+          <span>Kerning Window</span>
           <button
             className="spectrum-ActionButton spectrum-ActionButton--sizeS"
             onClick={pushToArtboard}
           >
-            <span className="spectrum-ActionButton-label">Focus</span>
+            <span className="spectrum-ActionButton-label">Open</span>
           </button>
         </div>
 
-        <div className="spectrum-Textfield spectrum-Textfield--sizeS" style={{ width: "100%", marginBottom: 6 }}>
-          <input
-            className="spectrum-Textfield-input ai-mono"
-            value={proofText}
-            onChange={(e) => setProofText(e.target.value)}
-            placeholder="Artboard kerning text..."
-          />
+        <div className="ai-prop-row">
+          <span className="ai-prop-label">Preview</span>
+          <div className="spectrum-Textfield spectrum-Textfield--sizeS" style={{ width: "100%" }}>
+            <input
+              className="spectrum-Textfield-input ai-mono"
+              value={proofText}
+              onChange={(e) => setProofText(e.target.value)}
+            />
+          </div>
         </div>
 
-        {activeLeft && activeRight && (
+        <div className="ai-prop-row">
+          <span className="ai-prop-label">Pair</span>
           <div className="ai-row" style={{ justifyContent: "space-between" }}>
-            <span className="ai-mono" style={{ fontSize: 11 }}>
-              {activeLeft} / {activeRight}: <strong>{activeKern}</strong>
+            <span className="ai-mono" style={{ fontSize: 11, color: "#e8e8e8" }}>
+              {activeLeft ?? "-"} / {activeRight ?? "-"}
             </span>
-            <div className="ai-row" style={{ gap: 2 }}>
-              <button className="ai-step-btn" onClick={() => adjustActivePair(-10)} title="-10">
-                «
-              </button>
-              <button className="ai-step-btn" onClick={() => adjustActivePair(-1)} title="-1">
-                -
-              </button>
-              <button className="ai-step-btn" onClick={() => adjustActivePair(1)} title="+1">
-                +
-              </button>
-              <button className="ai-step-btn" onClick={() => adjustActivePair(10)} title="+10">
-                »
-              </button>
+            <div className="spectrum-Textfield spectrum-Textfield--sizeS" style={{ width: 64 }}>
+              <input
+                type="number"
+                step={5}
+                className="spectrum-Textfield-input ai-mono"
+                style={{ textAlign: "right" }}
+                value={activeKern}
+                onChange={(e) => setActivePairValue(Number(e.target.value))}
+                disabled={!activeLeft || !activeRight}
+              />
             </div>
           </div>
-        )}
+        </div>
+
+        <div className="ai-prop-row">
+          <span className="ai-prop-label">Nudge</span>
+          <div className="spectrum-ActionGroup spectrum-ActionGroup--compact spectrum-ActionGroup--sizeS" style={{ width: "100%" }}>
+            <button
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
+              style={{ flex: 1 }}
+              onClick={() => setActivePairValue(activeKern - 10)}
+              disabled={!activeLeft || !activeRight}
+            >
+              <span className="spectrum-ActionButton-label">-10</span>
+            </button>
+            <button
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
+              style={{ flex: 1 }}
+              onClick={() => setActivePairValue(activeKern - 1)}
+              disabled={!activeLeft || !activeRight}
+            >
+              <span className="spectrum-ActionButton-label">-1</span>
+            </button>
+            <button
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
+              style={{ flex: 1 }}
+              onClick={() => setActivePairValue(activeKern + 1)}
+              disabled={!activeLeft || !activeRight}
+            >
+              <span className="spectrum-ActionButton-label">+1</span>
+            </button>
+            <button
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
+              style={{ flex: 1 }}
+              onClick={() => setActivePairValue(activeKern + 10)}
+              disabled={!activeLeft || !activeRight}
+            >
+              <span className="spectrum-ActionButton-label">+10</span>
+            </button>
+          </div>
+        </div>
       </div>
 
-      {/* Pairs / Groups Switcher */}
-      <div className="ai-kern-tabs">
+      {/* Native Underline Tab Bar (Pairs / Classes) */}
+      <div className="ai-prop-tabs">
         <button
-          className={`spectrum-ActionButton spectrum-ActionButton--sizeS ${
-            tab === "pairs" ? "is-selected" : ""
-          }`}
+          className={`ai-prop-tab ${tab === "pairs" ? "is-active" : ""}`}
           onClick={() => setTab("pairs")}
         >
-          <span className="spectrum-ActionButton-label">Pairs ({project.kerning.length})</span>
+          Pairs ({project.kerning.length})
         </button>
         <button
-          className={`spectrum-ActionButton spectrum-ActionButton--sizeS ${
-            tab === "groups" ? "is-selected" : ""
-          }`}
+          className={`ai-prop-tab ${tab === "groups" ? "is-active" : ""}`}
           onClick={() => setTab("groups")}
         >
-          <span className="spectrum-ActionButton-label">Groups</span>
+          Classes
         </button>
       </div>
 
       {tab === "pairs" ? (
         <>
-          <div style={{ padding: "0 6px 5px 6px" }}>
+          <div style={{ padding: "8px 10px 4px 10px" }}>
             <div className="spectrum-Textfield spectrum-Textfield--sizeS" style={{ width: "100%" }}>
               <input
                 className="spectrum-Textfield-input"
@@ -242,91 +275,110 @@ export function KerningView() {
               />
             </div>
           </div>
-          <div className="ai-kern-list">
-            {filteredPairs.map((pair) => (
-              <div
-                key={`${pair.left}|${pair.right}`}
-                className="ai-kern-row"
-                onClick={() => {
-                  const l = shortLabel(pair.left);
-                  const r = shortLabel(pair.right);
-                  setProofText(`HH${l}${r}HH`);
-                  setSelectedPairIdx(3);
-                }}
-              >
-                <div className="ai-kern-chip ai-mono" title={pair.left}>
-                  {shortLabel(pair.left)}
-                </div>
-                <div className="ai-kern-chip ai-mono" title={pair.right}>
-                  {shortLabel(pair.right)}
-                </div>
-                <input
-                  type="number"
-                  step={5}
-                  className="ai-input ai-mono"
-                  style={{ height: 20, padding: "0 3px", textAlign: "center", fontSize: 10 }}
-                  value={pair.value}
-                  onChange={(e) =>
-                    dispatch({
-                      type: "COMMIT_PROJECT",
-                      project: setKerningPair(
-                        project,
-                        pair.left,
-                        pair.right,
-                        Number(e.target.value)
-                      )
-                    })
-                  }
-                />
-                <button
-                  className="ai-step-btn"
-                  title="Delete pair"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    dispatch({
-                      type: "COMMIT_PROJECT",
-                      project: setKerningPair(project, pair.left, pair.right, 0)
-                    });
+
+          {filteredPairs.length === 0 ? (
+            <div className="ai-empty-note">
+              No kerning pairs yet.
+              <br />
+              Adjust a pair above to add one.
+            </div>
+          ) : (
+            <div className="ai-kern-list" style={{ padding: "4px 10px" }}>
+              {filteredPairs.map((pair) => (
+                <div
+                  key={`${pair.left}|${pair.right}`}
+                  className="ai-kern-row"
+                  onClick={() => {
+                    const l = shortLabel(pair.left);
+                    const r = shortLabel(pair.right);
+                    setProofText(`HH${l}${r}HH`);
+                    setSelectedPairIdx(3);
                   }}
                 >
-                  x
-                </button>
-              </div>
-            ))}
-          </div>
+                  <div className="ai-kern-chip ai-mono" title={pair.left}>
+                    {shortLabel(pair.left)}
+                  </div>
+                  <div className="ai-kern-chip ai-mono" title={pair.right}>
+                    {shortLabel(pair.right)}
+                  </div>
+                  <input
+                    type="number"
+                    step={5}
+                    className="ai-input ai-mono"
+                    style={{ height: 20, padding: "0 4px", textAlign: "right", fontSize: 10 }}
+                    value={pair.value}
+                    onChange={(e) =>
+                      dispatch({
+                        type: "COMMIT_PROJECT",
+                        project: setKerningPair(
+                          project,
+                          pair.left,
+                          pair.right,
+                          Number(e.target.value)
+                        )
+                      })
+                    }
+                  />
+                  <button
+                    className="ai-flat-icon-btn"
+                    style={{ width: 18, height: 20 }}
+                    title="Remove pair"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      dispatch({
+                        type: "COMMIT_PROJECT",
+                        project: setKerningPair(project, pair.left, pair.right, 0)
+                      });
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </>
       ) : (
-        <div style={{ padding: 8, display: "flex", flexDirection: "column", gap: 6 }}>
-          <select
-            className="ai-select"
-            value={newClassSide}
-            onChange={(e) => setNewClassSide(e.target.value as "left" | "right")}
-          >
-            <option value="left">Left Group</option>
-            <option value="right">Right Group</option>
-          </select>
-          <input
-            className="ai-input ai-mono"
-            value={newClassName}
-            onChange={(e) => setNewClassName(e.target.value)}
-            placeholder="@MMK_L_A"
-          />
-          <input
-            className="ai-input ai-mono"
-            value={newClassMembers}
-            onChange={(e) => setNewClassMembers(e.target.value)}
-            placeholder="A, Aacute"
-          />
-          <button
-            className="spectrum-ActionButton spectrum-ActionButton--sizeS"
-            onClick={handleSaveClass}
-          >
-            <span className="spectrum-ActionButton-label">Save Group</span>
-          </button>
-          <div className="ai-mono" style={{ fontSize: 10, color: "var(--ai-text-muted)" }}>
-            L: {Object.keys(project.kerningClasses.left).map(shortLabel).join(", ")}
-            <br />
-            R: {Object.keys(project.kerningClasses.right).map(shortLabel).join(", ")}
+        <div className="ai-prop-section" style={{ borderBottom: "none" }}>
+          <div className="ai-prop-row">
+            <span className="ai-prop-label">Side</span>
+            <select
+              className="ai-spectrum-select"
+              value={newClassSide}
+              onChange={(e) => setNewClassSide(e.target.value as "left" | "right")}
+            >
+              <option value="left">Left</option>
+              <option value="right">Right</option>
+            </select>
+          </div>
+          <div className="ai-prop-row">
+            <span className="ai-prop-label">Name</span>
+            <div className="spectrum-Textfield spectrum-Textfield--sizeS" style={{ width: "100%" }}>
+              <input
+                className="spectrum-Textfield-input ai-mono"
+                value={newClassName}
+                onChange={(e) => setNewClassName(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="ai-prop-row">
+            <span className="ai-prop-label">Glyphs</span>
+            <div className="spectrum-Textfield spectrum-Textfield--sizeS" style={{ width: "100%" }}>
+              <input
+                className="spectrum-Textfield-input ai-mono"
+                value={newClassMembers}
+                onChange={(e) => setNewClassMembers(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="ai-prop-row">
+            <span />
+            <button
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS"
+              onClick={handleSaveClass}
+            >
+              <span className="spectrum-ActionButton-label">Save Class</span>
+            </button>
           </div>
         </div>
       )}

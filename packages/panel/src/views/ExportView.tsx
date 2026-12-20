@@ -8,17 +8,20 @@ interface ExportViewProps {
   onSelectGlyph: (name: string) => void;
 }
 
-export function ExportView({ mcpConnected, onSelectGlyph }: ExportViewProps) {
+export function ExportView({ onSelectGlyph }: ExportViewProps) {
   const { state, dispatch } = useStudio();
   const { project } = state;
 
   const [loadedFontFamily, setLoadedFontFamily] = useState<string | null>(null);
   const [compileSummary, setCompileSummary] = useState<string | null>(null);
-  const [proofText, setProofText] = useState("AVATAR TO HOT İSTANBUL");
-  const [ufoFilesCount, setUfoFilesCount] = useState<number | null>(null);
+  const [proofText, setProofText] = useState("AVO HOT");
   const ufoInputRef = useRef<HTMLInputElement | null>(null);
 
-  const diagnostics = useMemo(() => auditProject(project), [project]);
+  // Only show actionable errors & warnings (filter out noisy EMPTY_GLYPH info on undrawn slots)
+  const diagnostics = useMemo(
+    () => auditProject(project).filter((d) => d.code !== "EMPTY_GLYPH"),
+    [project]
+  );
   const errorCount = diagnostics.filter((d) => d.severity === "error").length;
   const warnCount = diagnostics.filter((d) => d.severity === "warning").length;
 
@@ -41,19 +44,13 @@ export function ExportView({ mcpConnected, onSelectGlyph }: ExportViewProps) {
       });
       const copy = new Uint8Array(bytes.byteLength);
       copy.set(bytes);
-      const blob = new Blob([copy], { type: "font/ttf" });
-      triggerDownload(blob, `${project.postscriptName}.ttf`);
-      setCompileSummary(
-        `Compiled ${report.glyphCount} glyphs, ${report.kerningPairs} kerning pairs (${bytes.byteLength} bytes).`
-      );
-      dispatch({
-        type: "SET_STATUS",
-        message: `Exported ${project.postscriptName}.ttf (${bytes.byteLength} bytes)`
-      });
+      triggerDownload(new Blob([copy], { type: "font/ttf" }), `${project.postscriptName}.ttf`);
+      setCompileSummary(`${report.glyphCount} glyphs · ${bytes.byteLength} bytes`);
+      dispatch({ type: "SET_STATUS", message: `Exported ${project.postscriptName}.ttf` });
     } catch (err) {
       dispatch({
         type: "SET_STATUS",
-        message: `TTF compile failed: ${err instanceof Error ? err.message : String(err)}`
+        message: err instanceof Error ? err.message : String(err)
       });
     }
   };
@@ -66,40 +63,29 @@ export function ExportView({ mcpConnected, onSelectGlyph }: ExportViewProps) {
         includeKerning: true,
         includeMarks: true
       });
-      const family = `DuctusLive_${Date.now()}`;
+      const family = `DuctusProof_${Date.now()}`;
       const copy = new Uint8Array(bytes.byteLength);
       copy.set(bytes);
       const face = new FontFace(family, copy.buffer);
       await face.load();
       document.fonts.add(face);
       setLoadedFontFamily(family);
-      setCompileSummary(
-        `Live FontFace loaded: ${report.glyphCount} glyphs, ${report.kerningPairs} kerning pairs (${bytes.byteLength} bytes).`
-      );
-      dispatch({
-        type: "SET_STATUS",
-        message: `Loaded live TTF preview (${bytes.byteLength} bytes)`
-      });
+      setCompileSummary(`Loaded ${report.glyphCount} glyphs (${bytes.byteLength} B)`);
     } catch (err) {
       dispatch({
         type: "SET_STATUS",
-        message: `FontFace load failed: ${err instanceof Error ? err.message : String(err)}`
+        message: err instanceof Error ? err.message : String(err)
       });
     }
   };
 
   const handleExportUfoDesignspace = () => {
     const files = serializeUfoSources(project);
-    setUfoFilesCount(files.size);
     const dsEntry = Array.from(files.entries()).find(([k]) => k.endsWith(".designspace"));
     if (dsEntry) {
-      const blob = new Blob([dsEntry[1]], { type: "application/xml" });
-      triggerDownload(blob, dsEntry[0]);
+      triggerDownload(new Blob([dsEntry[1]], { type: "application/xml" }), dsEntry[0]);
     }
-    dispatch({
-      type: "SET_STATUS",
-      message: `Prepared UFO v3 + designspace (${files.size} files).`
-    });
+    setCompileSummary(`UFO v3 + designspace (${files.size} files)`);
   };
 
   const handleOpenUfoDirectory = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -109,86 +95,99 @@ export function ExportView({ mcpConnected, onSelectGlyph }: ExportViewProps) {
     for (const file of Array.from(fileList)) {
       const rel = file.webkitRelativePath;
       const idx = rel.indexOf("/");
-      const key = idx >= 0 ? rel.slice(idx + 1) : rel;
-      map.set(key, await file.text());
+      map.set(idx >= 0 ? rel.slice(idx + 1) : rel, await file.text());
     }
     try {
       const imported = parseUfo(map);
       dispatch({
         type: "COMMIT_PROJECT",
         project: imported,
-        message: `Opened UFO '${imported.familyName}' (${Object.keys(imported.glyphs).length} glyphs).`
+        message: `Opened ${imported.familyName}`
       });
     } catch (err) {
       dispatch({
         type: "SET_STATUS",
-        message: `Failed to parse UFO: ${err instanceof Error ? err.message : String(err)}`
+        message: err instanceof Error ? err.message : String(err)
       });
     }
   };
 
   return (
-    <>
-      <div className="ai-section">
-        <div className="ai-section-header">
-          <span>Export & Live Proof</span>
-          <span className="ai-badge">
-            <span className={`ai-dot ${mcpConnected ? "ok" : "warn"}`} />
-            MCP {mcpConnected ? "Connected" : "Offline"}
-          </span>
+    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+      <div className="ai-prop-section">
+        <div className="ai-prop-title">
+          <span>Output</span>
+          {compileSummary && (
+            <span className="ai-mono" style={{ fontSize: 10, color: "#a8a8a8", fontWeight: 400 }}>
+              {compileSummary}
+            </span>
+          )}
         </div>
 
-        <div className="ai-row" style={{ flexWrap: "wrap", marginBottom: 8 }}>
-          <button className="ai-btn primary" onClick={handleCompileAndDownloadTTF}>
-            Export TTF
+        <div className="ai-grid-2">
+          <button
+            className="spectrum-ActionButton spectrum-ActionButton--sizeS"
+            style={{ width: "100%", justifyContent: "center" }}
+            onClick={handleCompileAndDownloadTTF}
+          >
+            <span className="spectrum-ActionButton-label">Export TTF</span>
           </button>
-          <button className="ai-btn" onClick={handleLiveFontFaceTest}>
-            Test Live Font
+          <button
+            className="spectrum-ActionButton spectrum-ActionButton--sizeS"
+            style={{ width: "100%", justifyContent: "center" }}
+            onClick={handleExportUfoDesignspace}
+          >
+            <span className="spectrum-ActionButton-label">Save UFO</span>
           </button>
-          <button className="ai-btn" onClick={handleExportUfoDesignspace}>
-            Export UFO / Designspace
+          <button
+            className="spectrum-ActionButton spectrum-ActionButton--sizeS"
+            style={{ width: "100%", justifyContent: "center" }}
+            onClick={() => ufoInputRef.current?.click()}
+          >
+            <span className="spectrum-ActionButton-label">Open UFO</span>
           </button>
-          <button className="ai-btn" onClick={() => ufoInputRef.current?.click()}>
-            Open UFO
+          <button
+            className="spectrum-ActionButton spectrum-ActionButton--sizeS"
+            style={{ width: "100%", justifyContent: "center" }}
+            onClick={handleLiveFontFaceTest}
+          >
+            <span className="spectrum-ActionButton-label">Live Proof</span>
           </button>
-          <input
-            ref={ufoInputRef}
-            type="file"
-            style={{ display: "none" }}
-            webkitdirectory=""
-            multiple
-            onChange={handleOpenUfoDirectory}
-          />
         </div>
 
-        {compileSummary && (
-          <div className="ai-mono" style={{ fontSize: 10, color: "var(--ai-success)", marginBottom: 6 }}>
-            {compileSummary}
-          </div>
-        )}
-        {ufoFilesCount !== null && (
-          <div className="ai-mono" style={{ fontSize: 10, color: "var(--ai-text-muted)", marginBottom: 6 }}>
-            UFO v3 source package ready ({ufoFilesCount} files). Use MCP studio_compile_all for OTF, WOFF2, and Variable TTF.
-          </div>
-        )}
+        <input
+          ref={ufoInputRef}
+          type="file"
+          style={{ display: "none" }}
+          webkitdirectory=""
+          multiple
+          onChange={handleOpenUfoDirectory}
+        />
 
         {loadedFontFamily && (
-          <div style={{ marginTop: 8 }}>
-            <input
-              className="ai-input"
-              value={proofText}
-              onChange={(e) => setProofText(e.target.value)}
-              style={{ marginBottom: 6 }}
-            />
-            <div className="ai-canvas-box" style={{ padding: 10 }}>
-              {[14, 24, 38, 54].map((sz) => (
+          <div style={{ display: "flex", flexDirection: "column", gap: 5, marginTop: 4 }}>
+            <div className="spectrum-Textfield spectrum-Textfield--sizeS" style={{ width: "100%" }}>
+              <input
+                className="spectrum-Textfield-input"
+                value={proofText}
+                onChange={(e) => setProofText(e.target.value)}
+              />
+            </div>
+            <div
+              style={{
+                background: "#ffffff",
+                color: "#111111",
+                borderRadius: 2,
+                padding: "8px 10px"
+              }}
+            >
+              {[16, 28, 42].map((sz) => (
                 <div
                   key={sz}
                   style={{
                     fontFamily: `"${loadedFontFamily}", sans-serif`,
                     fontSize: sz,
                     lineHeight: 1.2,
-                    fontKerning: "normal",
                     whiteSpace: "nowrap",
                     overflow: "hidden"
                   }}
@@ -201,38 +200,37 @@ export function ExportView({ mcpConnected, onSelectGlyph }: ExportViewProps) {
         )}
       </div>
 
-      {/* Preflight QA */}
-      <div className="ai-section">
-        <div className="ai-section-header">
-          <span>Preflight QA</span>
-          <span className="ai-badge ai-mono">
-            {errorCount} err | {warnCount} warn
+      <div className="ai-prop-section" style={{ flex: 1, borderBottom: "none", overflowY: "auto" }}>
+        <div className="ai-prop-title">
+          <span>Preflight</span>
+          <span className="ai-mono" style={{ fontSize: 10, color: "#a8a8a8", fontWeight: 400 }}>
+            {errorCount} err · {warnCount} warn
           </span>
         </div>
+
         {diagnostics.length === 0 ? (
-          <div style={{ color: "var(--ai-success)" }}>All preflight checks passed.</div>
+          <div className="ai-empty-note">All drawn outlines pass preflight.</div>
         ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 4, maxHeight: 200, overflowY: "auto" }}>
-            {diagnostics.slice(0, 40).map((d, idx) => (
+          <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+            {diagnostics.slice(0, 30).map((d, idx) => (
               <div
                 key={`${d.glyphName}-${d.code}-${idx}`}
                 className="ai-row"
-                style={{ cursor: "pointer" }}
+                style={{ cursor: "pointer", alignItems: "flex-start" }}
                 onClick={() => onSelectGlyph(d.glyphName)}
               >
                 <span
-                  className={`ai-dot ${
-                    d.severity === "error" ? "err" : d.severity === "warning" ? "warn" : "ok"
-                  }`}
+                  className={`ai-dot ${d.severity === "error" ? "err" : "warn"}`}
+                  style={{ marginTop: 4 }}
                 />
-                <span className="ai-mono" style={{ fontSize: 10 }}>
-                  <strong>{d.glyphName}</strong> {d.code}: {d.message}
+                <span style={{ fontSize: 10.5, color: "#d4d4d4", lineHeight: 1.35 }}>
+                  <strong>{d.glyphName}</strong> {d.message}
                 </span>
               </div>
             ))}
           </div>
         )}
       </div>
-    </>
+    </div>
   );
 }
