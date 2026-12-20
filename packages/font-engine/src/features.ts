@@ -168,9 +168,23 @@ export function generateFeatures(project: FontProject): string {
 
   // Helper to emit a feature block
   const emitBlock = (tag: string, bodyLines: string[]) => {
-    if (bodyLines.length === 0) return;
+    // A glyph may be substituted only once per lookup (feaLib rejects the
+    // whole feature file otherwise): keep the first single substitution.
+    let substituted = new Set<string>();
+    const body = bodyLines.filter((bl) => {
+      if (/^(script|language) /.test(bl)) {
+        substituted = new Set<string>(); // a new script or language starts a new lookup
+        return true;
+      }
+      const m = /^sub (\S+) by \S+;$/.exec(bl);
+      if (!m) return true;
+      if (substituted.has(m[1])) return false;
+      substituted.add(m[1]);
+      return true;
+    });
+    if (body.length === 0) return;
     lines.push(`feature ${tag} {`);
-    for (const bl of bodyLines) {
+    for (const bl of body) {
       lines.push(`  ${bl}`);
     }
     lines.push(`} ${tag};`);
@@ -269,28 +283,29 @@ export function generateFeatures(project: FontProject): string {
     emitBlock("smcp", body);
   }
 
-  // 10. c2sc
+  // 10. c2sc: an explicit `X.c2sc` glyph wins over the lowercase small cap
   if (isFeatureEnabled(project, "c2sc") && isFeatureAuto(project, "c2sc")) {
-    const body: string[] = [];
+    const targets = new Map<string, string>();
     for (const g of exportedGlyphs) {
       if (g.endsWith(".c2sc")) {
         const base = g.slice(0, -5);
-        if (exportedGlyphs.has(base)) {
-          body.push(`sub ${base} by ${g};`);
-        }
-      } else if (/^[A-Z]$/.test(g)) {
-        const lower = g.toLowerCase();
-        const sc = exportedGlyphs.has(`${lower}.smcp`)
-          ? `${lower}.smcp`
-          : exportedGlyphs.has(`${lower}.sc`)
-            ? `${lower}.sc`
-            : null;
-        if (sc) {
-          body.push(`sub ${g} by ${sc};`);
-        }
+        if (exportedGlyphs.has(base)) targets.set(base, g);
       }
     }
-    emitBlock("c2sc", body);
+    for (const g of exportedGlyphs) {
+      if (!/^[A-Z]$/.test(g) || targets.has(g)) continue;
+      const lower = g.toLowerCase();
+      const sc = exportedGlyphs.has(`${lower}.smcp`)
+        ? `${lower}.smcp`
+        : exportedGlyphs.has(`${lower}.sc`)
+          ? `${lower}.sc`
+          : null;
+      if (sc) targets.set(g, sc);
+    }
+    emitBlock(
+      "c2sc",
+      [...targets.entries()].map(([base, target]) => `sub ${base} by ${target};`)
+    );
   }
 
   // 11. case
