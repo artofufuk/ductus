@@ -23,6 +23,7 @@
  * new lookup starts whenever the lookup type, script or language changes.
  */
 import { BinaryWriter } from "./binary.js";
+import { assembleLayoutTable, splitBySize, u16, type LayoutLookup } from "./layout.js";
 
 export interface GsubBuildResult {
   /** Encoded GSUB table, or null when no substitution was compiled. */
@@ -152,6 +153,9 @@ interface Lookup {
 }
 
 const POSITIONING_FEATURES = new Set(["kern", "mark", "mkmk", "dist"]);
+
+/** Most ligatures one rule with classes in its components may expand to. */
+const MAX_LIGATURE_EXPANSION = 10000;
 
 /**
  * Compiles the substitution rules of `fea` into a GSUB table for a font whose
@@ -298,6 +302,9 @@ export function buildGsubFromFea(fea: string, glyphIds: Map<string, number>): Gs
           unsupported.push(describe(rule));
           continue;
         }
+        // `required` makes the feature the language's required feature, which this
+        // compiler does not write: the lookups still apply, and the flag is reported.
+        if (flags.includes("required")) unsupported.push(describe(rule));
         setLanguage(tag4(t[1].text), !flags.includes("exclude_dflt"));
         continue;
       }
@@ -374,6 +381,16 @@ export function buildGsubFromFea(fea: string, glyphIds: Map<string, number>): Gs
         }
         const lig = gid(output[0], rule);
         if (lig === null) continue;
+        // Classes in the components multiply; refuse an expansion no font needs
+        // rather than build millions of ligatures.
+        const expansion = input.reduce((n, options) => n * options.length, 1);
+        if (expansion > MAX_LIGATURE_EXPANSION) {
+          unsupported.push(describe(rule));
+          warnings.push(
+            `GSUB ${describe(rule)} expands to ${expansion} ligatures (limit ${MAX_LIGATURE_EXPANSION}); rule not compiled`
+          );
+          continue;
+        }
         // Expand classes in the components (cartesian product).
         let sequences: { ids: number[]; names: string[] }[] = [{ ids: [], names: [] }];
         let valid = true;
@@ -422,7 +439,7 @@ function encodeCoverage(glyphs: number[]): Uint8Array {
   }
   if (ranges.length * 6 < sorted.length * 2) {
     const w = new BinaryWriter(4 + ranges.length * 6);
-    w.uint16(2).uint16(ranges.length);
+    w.uint16(2).uint16(u16(ranges.length, "Coverage range count"));
     let index = 0;
     for (const [s, e] of ranges) {
       w.uint16(s).uint16(e).uint16(index);
@@ -431,13 +448,12 @@ function encodeCoverage(glyphs: number[]): Uint8Array {
     return w.toUint8Array();
   }
   const w = new BinaryWriter(4 + sorted.length * 2);
-  w.uint16(1).uint16(sorted.length);
+  w.uint16(1).uint16(u16(sorted.length, "Coverage glyph count"));
   for (const g of sorted) w.uint16(g);
   return w.toUint8Array();
 }
 
-function encodeSingle(lk: Lookup): Uint8Array {
-  const pairs = [...lk.rules.values()].map((r) => [r.input[0], r.output] as [number, number]).sort((a, b) => a[0] - b[0]);
+function encodeSinglePairs(pairs: [number, number][]): Uint8Array {
   const coverage = encodeCoverage(pairs.map((p) => p[0]));
   const delta = pairs.length > 0 ? (pairs[0][1] - pairs[0][0]) & 0xffff : 0;
   const uniform = pairs.every(([a, b]) => ((b - a) & 0xffff) === delta);
@@ -449,34 +465,34 @@ function encodeSingle(lk: Lookup): Uint8Array {
   }
   const headerSize = 6 + pairs.length * 2;
   const w = new BinaryWriter(headerSize + coverage.length);
-  w.uint16(2).uint16(headerSize).uint16(pairs.length);
+  w.uint16(2).uint16(u16(headerSize, "SingleSubst coverage offset")).uint16(pairs.length);
   for (const [, b] of pairs) w.uint16(b);
   w.bytes(coverage);
   return w.toUint8Array();
 }
 
-function encodeLigature(lk: Lookup): Uint8Array {
-  const sets = new Map<number, { rest: number[]; lig: number }[]>();
-  for (const r of lk.rules.values()) {
-    const set = sets.get(r.input[0]) ?? [];
-    set.push({ rest: r.input.slice(1), lig: r.output });
-    sets.set(r.input[0], set);
-  }
-  const firsts = [...sets.keys()].sort((a, b) => a - b);
+/** Single substitution subtables, split so that every offset fits 16 bits. */
+function encodeSingle(lk: Lookup): Uint8Array[] {
+  const pairs = [...lk.rules.values()].map((r) => [r.input[0], r.output] as [number, number]).sort((a, b) => a[0] - b[0]);
+  // Per glyph at most a substitute and a coverage entry.
+  return splitBySize(pairs, () => 4, 10).map(encodeSinglePairs);
+}
+
+function encodeLigatureSets(firsts: number[], sets: Map<number, { rest: number[]; lig: number }[]>): Uint8Array {
   const setTables = firsts.map((first) => {
     // Longer ligatures first, so that "f f i" wins over "f f".
     const ligs = (sets.get(first) ?? []).slice().sort((a, b) => b.rest.length - a.rest.length);
     const ligTables = ligs.map((l) => {
       const w = new BinaryWriter(4 + l.rest.length * 2);
-      w.uint16(l.lig).uint16(l.rest.length + 1);
+      w.uint16(l.lig).uint16(u16(l.rest.length + 1, "ligature component count"));
       for (const g of l.rest) w.uint16(g);
       return w.toUint8Array();
     });
     let off = 2 + ligTables.length * 2;
     const w = new BinaryWriter(off + ligTables.reduce((s, t) => s + t.length, 0));
-    w.uint16(ligTables.length);
+    w.uint16(u16(ligTables.length, "LigatureSet count"));
     for (const t of ligTables) {
-      w.uint16(off);
+      w.uint16(u16(off, "Ligature offset"));
       off += t.length;
     }
     for (const t of ligTables) w.bytes(t);
@@ -488,7 +504,7 @@ function encodeLigature(lk: Lookup): Uint8Array {
   const w = new BinaryWriter(off + setTables.reduce((s, t) => s + t.length, 0));
   w.uint16(1).uint16(headerSize).uint16(setTables.length);
   for (const t of setTables) {
-    w.uint16(off);
+    w.uint16(u16(off, "LigatureSet offset"));
     off += t.length;
   }
   w.bytes(coverage);
@@ -496,17 +512,18 @@ function encodeLigature(lk: Lookup): Uint8Array {
   return w.toUint8Array();
 }
 
-/** Writes a header followed by Offset16 entries for `items` and the items themselves. */
-function encodeOffsets(header: (w: BinaryWriter) => void, headerSize: number, items: Uint8Array[]): Uint8Array {
-  let off = headerSize + items.length * 2;
-  const w = new BinaryWriter(off + items.reduce((s, t) => s + t.length, 0));
-  header(w);
-  for (const t of items) {
-    w.uint16(off);
-    off += t.length;
+/** Ligature substitution subtables, split by first glyph so that every offset fits 16 bits. */
+function encodeLigature(lk: Lookup): Uint8Array[] {
+  const sets = new Map<number, { rest: number[]; lig: number }[]>();
+  for (const r of lk.rules.values()) {
+    const set = sets.get(r.input[0]) ?? [];
+    set.push({ rest: r.input.slice(1), lig: r.output });
+    sets.set(r.input[0], set);
   }
-  for (const t of items) w.bytes(t);
-  return w.toUint8Array();
+  const firsts = [...sets.keys()].sort((a, b) => a - b);
+  // Per first glyph: an offset, a coverage entry and its LigatureSet.
+  const setSize = (first: number) => 2 + sets.get(first)!.reduce((n, l) => n + 6 + l.rest.length * 2, 0);
+  return splitBySize(firsts, (first) => 4 + setSize(first), 10).map((group) => encodeLigatureSets(group, sets));
 }
 
 function encodeGsub(lookups: Lookup[], featureMap: Map<string, Map<LangSysKey, number[]>>): Uint8Array {
@@ -593,17 +610,11 @@ function encodeGsub(lookups: Lookup[], featureMap: Map<string, Map<LangSysKey, n
   }
   for (const t of featureTables) featureList.bytes(t);
 
-  const lookupTables = lookups.map((lk) => {
+  const layoutLookups: LayoutLookup[] = lookups.map((lk) => {
     const isLigature = [...lk.rules.values()].some((r) => r.input.length > 1);
-    const sub = isLigature ? encodeLigature(lk) : encodeSingle(lk);
-    return encodeOffsets((w) => w.uint16(isLigature ? 4 : 1).uint16(0).uint16(1), 6, [sub]);
+    return isLigature
+      ? { type: 4, flag: 0, subtables: encodeLigature(lk) }
+      : { type: 1, flag: 0, subtables: encodeSingle(lk) };
   });
-  const lookupList = encodeOffsets((w) => w.uint16(lookupTables.length), 2, lookupTables);
-
-  const sl = scriptList.toUint8Array();
-  const fl = featureList.toUint8Array();
-  const w = new BinaryWriter(10 + sl.length + fl.length + lookupList.length);
-  w.uint16(1).uint16(0).uint16(10).uint16(10 + sl.length).uint16(10 + sl.length + fl.length);
-  w.bytes(sl).bytes(fl).bytes(lookupList);
-  return w.toUint8Array();
+  return assembleLayoutTable(scriptList.toUint8Array(), featureList.toUint8Array(), layoutLookups, 7);
 }

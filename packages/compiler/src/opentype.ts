@@ -1,6 +1,7 @@
 import type { FontProject, GlyphAnchor } from "@ductus/shared";
 import { BinaryWriter } from "./binary.js";
 import type { CompiledGlyphInfo } from "./glyf.js";
+import { assembleLayoutTable, splitBySize, u16, type LayoutLookup } from "./layout.js";
 
 export interface OpenTypeTablesResult {
   gdef: Uint8Array | null;
@@ -11,7 +12,7 @@ export interface OpenTypeTablesResult {
 function buildCoverageFormat1(sortedGids: number[]): Uint8Array {
   const w = new BinaryWriter(4 + sortedGids.length * 2);
   w.uint16(1); // coverageFormat = 1
-  w.uint16(sortedGids.length);
+  w.uint16(u16(sortedGids.length, "Coverage glyph count"));
   for (const gid of sortedGids) {
     w.uint16(gid);
   }
@@ -41,7 +42,7 @@ function buildClassDefFormat2(entries: Map<number, number>): Uint8Array {
 
   const w = new BinaryWriter(4 + ranges.length * 6);
   w.uint16(2); // classFormat = 2
-  w.uint16(ranges.length);
+  w.uint16(u16(ranges.length, "ClassDef range count"));
   for (const r of ranges) {
     w.uint16(r.start);
     w.uint16(r.end);
@@ -105,94 +106,116 @@ function buildGdefTable(glyphs: CompiledGlyphInfo[]): Uint8Array | null {
   return w.toUint8Array();
 }
 
-function buildPairPosFormat1(
-  pairsByFirst: Map<number, { g2: number; value: number }[]>
-): Uint8Array | null {
-  if (pairsByFirst.size === 0) return null;
+/**
+ * PairPos format 1 (glyph pairs), split into as many subtables as needed to
+ * keep every offset within 16 bits. Subtables of a PairPos lookup are tried
+ * in order until one has the pair, so the split does not change the result.
+ */
+function buildPairPosFormat1(pairsByFirst: Map<number, { g2: number; value: number }[]>): Uint8Array[] {
+  if (pairsByFirst.size === 0) return [];
 
-  const firstGids = Array.from(pairsByFirst.keys()).sort((a, b) => a - b);
-  const coverage = buildCoverageFormat1(firstGids);
+  const sets = Array.from(pairsByFirst.keys())
+    .sort((a, b) => a - b)
+    .map((g1) => {
+      const list = pairsByFirst.get(g1)!.slice().sort((a, b) => a.g2 - b.g2);
+      const ps = new BinaryWriter(2 + list.length * 4);
+      ps.uint16(u16(list.length, "PairSet pair count"));
+      for (const item of list) {
+        ps.uint16(item.g2);
+        ps.int16(item.value);
+      }
+      return { g1, data: ps.toUint8Array() };
+    });
 
-  const pairSets: Uint8Array[] = [];
-  for (const g1 of firstGids) {
-    const list = pairsByFirst.get(g1)!.slice().sort((a, b) => a.g2 - b.g2);
-    const ps = new BinaryWriter(2 + list.length * 4);
-    ps.uint16(list.length);
-    for (const item of list) {
-      ps.uint16(item.g2);
-      ps.int16(item.value);
+  // Per first glyph: an offset, a coverage entry and its PairSet.
+  return splitBySize(sets, (set) => 4 + set.data.length, 14).map((group) => {
+    const coverage = buildCoverageFormat1(group.map((set) => set.g1));
+    const headerSize = 10 + group.length * 2;
+    let nextOffset = headerSize + coverage.length;
+    const w = new BinaryWriter(nextOffset + group.reduce((n, set) => n + set.data.length, 0));
+    w.uint16(1); // posFormat = 1
+    w.uint16(headerSize); // coverageOffset
+    w.uint16(0x0004); // valueFormat1 = X_ADVANCE
+    w.uint16(0x0000); // valueFormat2 = none
+    w.uint16(group.length);
+    for (const set of group) {
+      w.uint16(u16(nextOffset, "PairSet offset"));
+      nextOffset += set.data.length;
     }
-    pairSets.push(ps.toUint8Array());
-  }
-
-  const headerSize = 10 + firstGids.length * 2;
-  const coverageOffset = headerSize;
-  let nextOffset = coverageOffset + coverage.length;
-
-  const pairSetOffsets: number[] = [];
-  for (const ps of pairSets) {
-    pairSetOffsets.push(nextOffset);
-    nextOffset += ps.length;
-  }
-
-  const w = new BinaryWriter(nextOffset);
-  w.uint16(1); // posFormat = 1
-  w.uint16(coverageOffset);
-  w.uint16(0x0004); // valueFormat1 = X_ADVANCE
-  w.uint16(0x0000); // valueFormat2 = none
-  w.uint16(firstGids.length);
-  for (const off of pairSetOffsets) {
-    w.uint16(off);
-  }
-  w.bytes(coverage);
-  for (const ps of pairSets) {
-    w.bytes(ps);
-  }
-  return w.toUint8Array();
+    w.bytes(coverage);
+    for (const set of group) w.bytes(set.data);
+    return w.toUint8Array();
+  });
 }
 
+/**
+ * PairPos format 2 (class pairs). Large class matrices are split by rows of
+ * the first class definition: each subtable covers the glyphs of some left
+ * classes, renumbered from 1, against every right class.
+ */
 function buildPairPosFormat2(
   classDef1Map: Map<number, number>,
   classDef2Map: Map<number, number>,
   class1Count: number,
   class2Count: number,
   matrix: number[][]
-): Uint8Array | null {
+): Uint8Array[] {
   if (classDef1Map.size === 0 || class1Count <= 1 || class2Count <= 1) {
-    return null;
+    return [];
   }
 
-  const covGids = Array.from(classDef1Map.keys()).sort((a, b) => a - b);
-  const coverage = buildCoverageFormat1(covGids);
-  const classDef1 = buildClassDefFormat2(classDef1Map);
+  const glyphsByClass1 = new Map<number, number[]>();
+  for (const [gid, cls] of classDef1Map) {
+    if (cls <= 0) continue;
+    const list = glyphsByClass1.get(cls) ?? [];
+    list.push(gid);
+    glyphsByClass1.set(cls, list);
+  }
+  const rows = Array.from(glyphsByClass1.keys()).sort((a, b) => a - b);
   const classDef2 = buildClassDefFormat2(classDef2Map);
+  const rowBytes = class2Count * 2;
 
-  const matrixBytes = class1Count * class2Count * 2;
-  const headerSize = 16;
-  const coverageOffset = headerSize + matrixBytes;
-  const classDef1Offset = coverageOffset + coverage.length;
-  const classDef2Offset = classDef1Offset + classDef1.length;
+  // Per left class: its matrix row, and a coverage entry plus a ClassDef range
+  // for each of its glyphs. ClassDef2 goes last, so only its start must fit.
+  const groups = splitBySize(rows, (row) => rowBytes + glyphsByClass1.get(row)!.length * 8, 16 + 8 + rowBytes);
+  return groups.map((group) => {
+    const local = new Map<number, number>();
+    group.forEach((row, i) => {
+      for (const gid of glyphsByClass1.get(row)!) local.set(gid, i + 1);
+    });
+    const coverage = buildCoverageFormat1(Array.from(local.keys()).sort((a, b) => a - b));
+    const classDef1 = buildClassDefFormat2(local);
+    const localClass1Count = group.length + 1;
 
-  const w = new BinaryWriter(classDef2Offset + classDef2.length);
-  w.uint16(2); // posFormat = 2
-  w.uint16(coverageOffset);
-  w.uint16(0x0004); // valueFormat1 = X_ADVANCE
-  w.uint16(0x0000); // valueFormat2 = none
-  w.uint16(classDef1Offset);
-  w.uint16(classDef2Offset);
-  w.uint16(class1Count);
-  w.uint16(class2Count);
+    const matrixBytes = localClass1Count * rowBytes;
+    const headerSize = 16;
+    const coverageOffset = headerSize + matrixBytes;
+    const classDef1Offset = coverageOffset + coverage.length;
+    const classDef2Offset = classDef1Offset + classDef1.length;
 
-  for (let c1 = 0; c1 < class1Count; c1++) {
-    for (let c2 = 0; c2 < class2Count; c2++) {
-      w.int16(matrix[c1][c2]);
+    const w = new BinaryWriter(classDef2Offset + classDef2.length);
+    w.uint16(2); // posFormat = 2
+    w.uint16(u16(coverageOffset, "PairPos coverage offset"));
+    w.uint16(0x0004); // valueFormat1 = X_ADVANCE
+    w.uint16(0x0000); // valueFormat2 = none
+    w.uint16(u16(classDef1Offset, "PairPos ClassDef1 offset"));
+    w.uint16(u16(classDef2Offset, "PairPos ClassDef2 offset"));
+    w.uint16(u16(localClass1Count, "class1Count"));
+    w.uint16(u16(class2Count, "class2Count"));
+
+    // Row 0 (glyphs covered but in no left class) does not occur: all zeros.
+    for (let c2 = 0; c2 < class2Count; c2++) w.int16(0);
+    for (const row of group) {
+      for (let c2 = 0; c2 < class2Count; c2++) {
+        w.int16(matrix[row][c2]);
+      }
     }
-  }
 
-  w.bytes(coverage);
-  w.bytes(classDef1);
-  w.bytes(classDef2);
-  return w.toUint8Array();
+    w.bytes(coverage);
+    w.bytes(classDef1);
+    w.bytes(classDef2);
+    return w.toUint8Array();
+  });
 }
 
 function buildKernSubtables(
@@ -371,18 +394,11 @@ function buildKernSubtables(
     format1PairCount++;
   }
 
-  const subtables: Uint8Array[] = [];
-  const fmt1 = buildPairPosFormat1(pairsByFirst);
-  if (fmt1) subtables.push(fmt1);
-
-  const fmt2 = buildPairPosFormat2(
-    classDef1Map,
-    classDef2Map,
-    class1Count,
-    class2Count,
-    matrix
-  );
-  if (fmt2) subtables.push(fmt2);
+  // Glyph pairs first: they are exceptions to the class kerning that follows.
+  const subtables: Uint8Array[] = [
+    ...buildPairPosFormat1(pairsByFirst),
+    ...buildPairPosFormat2(classDef1Map, classDef2Map, class1Count, class2Count, matrix),
+  ];
 
   return {
     subtables,
@@ -406,12 +422,12 @@ function buildMarkBasePosSubtable(
   const markHeaderSize = 2 + markEntries.length * 4;
   const markAnchorsWriter = new BinaryWriter(markEntries.length * 6);
   const markArrayWriter = new BinaryWriter(markHeaderSize + markEntries.length * 6);
-  markArrayWriter.uint16(markEntries.length);
+  markArrayWriter.uint16(u16(markEntries.length, "MarkArray count"));
   for (const m of markEntries) {
     const anchorOff = markHeaderSize + markAnchorsWriter.length;
     markAnchorsWriter.bytes(buildAnchorFormat1(m.anchor.x, m.anchor.y));
     markArrayWriter.uint16(m.classIdx);
-    markArrayWriter.uint16(anchorOff);
+    markArrayWriter.uint16(u16(anchorOff, "mark anchor offset"));
   }
   markArrayWriter.bytes(markAnchorsWriter.toUint8Array());
   const markArray = markArrayWriter.toUint8Array();
@@ -420,14 +436,14 @@ function buildMarkBasePosSubtable(
   const baseHeaderSize = 2 + baseEntries.length * markClassCount * 2;
   const baseAnchorsWriter = new BinaryWriter(baseEntries.length * markClassCount * 6);
   const baseArrayWriter = new BinaryWriter(baseHeaderSize + baseEntries.length * markClassCount * 6);
-  baseArrayWriter.uint16(baseEntries.length);
+  baseArrayWriter.uint16(u16(baseEntries.length, "BaseArray count"));
   for (const b of baseEntries) {
     for (let c = 0; c < markClassCount; c++) {
       const anc = b.anchorsByClass[c];
       if (anc) {
         const anchorOff = baseHeaderSize + baseAnchorsWriter.length;
         baseAnchorsWriter.bytes(buildAnchorFormat1(anc.x, anc.y));
-        baseArrayWriter.uint16(anchorOff);
+        baseArrayWriter.uint16(u16(anchorOff, "base anchor offset"));
       } else {
         baseArrayWriter.uint16(0);
       }
@@ -445,10 +461,10 @@ function buildMarkBasePosSubtable(
   const w = new BinaryWriter(baseArrayOffset + baseArray.length);
   w.uint16(1); // posFormat = 1
   w.uint16(markCoverageOffset);
-  w.uint16(baseCoverageOffset);
+  w.uint16(u16(baseCoverageOffset, "base coverage offset"));
   w.uint16(markClassCount);
-  w.uint16(markArrayOffset);
-  w.uint16(baseArrayOffset);
+  w.uint16(u16(markArrayOffset, "MarkArray offset"));
+  w.uint16(u16(baseArrayOffset, "BaseArray offset"));
   w.bytes(markCoverage);
   w.bytes(baseCoverage);
   w.bytes(markArray);
@@ -542,7 +558,14 @@ function buildMarkSubtables(glyphs: CompiledGlyphInfo[]): Uint8Array[] {
       anchorsByClass: group.map((cls) => baseAnchorsByClass.get(cls)!.get(gid) ?? null),
     }));
 
-    subtables.push(buildMarkBasePosSubtable(group, markEntries, baseEntries));
+    // A subtable holds every mark of the group but only as many bases as fit
+    // 16-bit offsets; a base missing from one subtable is found in the next.
+    const markBytes = 6 + markEntries.length * 12;
+    const perBase = (b: (typeof baseEntries)[number]) =>
+      2 + group.length * 2 + b.anchorsByClass.filter((a) => a !== null).length * 6;
+    for (const bases of splitBySize(baseEntries, perBase, 12 + markBytes + 6)) {
+      subtables.push(buildMarkBasePosSubtable(group, markEntries, bases));
+    }
   }
 
   return subtables;
@@ -637,48 +660,6 @@ function buildFeatureList(features: { tag: string; lookupIndices: number[] }[]):
   return w.toUint8Array();
 }
 
-function buildLookup(lookupType: number, lookupFlag: number, subtables: Uint8Array[]): Uint8Array {
-  const headerSize = 6 + subtables.length * 2;
-  let offset = headerSize;
-  const offsets: number[] = [];
-  for (const st of subtables) {
-    offsets.push(offset);
-    offset += st.length;
-  }
-
-  const w = new BinaryWriter(offset);
-  w.uint16(lookupType);
-  w.uint16(lookupFlag);
-  w.uint16(subtables.length);
-  for (const off of offsets) {
-    w.uint16(off);
-  }
-  for (const st of subtables) {
-    w.bytes(st);
-  }
-  return w.toUint8Array();
-}
-
-function buildLookupList(lookups: Uint8Array[]): Uint8Array {
-  const headerSize = 2 + lookups.length * 2;
-  let offset = headerSize;
-  const offsets: number[] = [];
-  for (const lk of lookups) {
-    offsets.push(offset);
-    offset += lk.length;
-  }
-
-  const w = new BinaryWriter(offset);
-  w.uint16(lookups.length);
-  for (const off of offsets) {
-    w.uint16(off);
-  }
-  for (const lk of lookups) {
-    w.bytes(lk);
-  }
-  return w.toUint8Array();
-}
-
 export function buildOpenTypeTables(
   project: FontProject,
   glyphs: CompiledGlyphInfo[],
@@ -688,7 +669,7 @@ export function buildOpenTypeTables(
 ): OpenTypeTablesResult {
   const gdef = includeMarks ? buildGdefTable(glyphs) : null;
 
-  const lookups: Uint8Array[] = [];
+  const lookups: LayoutLookup[] = [];
   const features: { tag: string; lookupIndices: number[] }[] = [];
   let kerningPairs = 0;
 
@@ -697,7 +678,7 @@ export function buildOpenTypeTables(
     kerningPairs = kern.pairCount;
     if (kern.subtables.length > 0) {
       const lookupIdx = lookups.length;
-      lookups.push(buildLookup(2, 0, kern.subtables)); // LookupType 2 = PairPos
+      lookups.push({ type: 2, flag: 0, subtables: kern.subtables }); // PairPos
       features.push({ tag: "kern", lookupIndices: [lookupIdx] });
     }
   }
@@ -706,7 +687,7 @@ export function buildOpenTypeTables(
     const markSubtables = buildMarkSubtables(glyphs);
     if (markSubtables.length > 0) {
       const lookupIdx = lookups.length;
-      lookups.push(buildLookup(4, 0, markSubtables)); // LookupType 4 = MarkBasePos
+      lookups.push({ type: 4, flag: 0, subtables: markSubtables }); // MarkBasePos
       features.push({ tag: "mark", lookupIndices: [lookupIdx] });
     }
   }
@@ -718,26 +699,9 @@ export function buildOpenTypeTables(
   const featureIndices = features.map((_, idx) => idx);
   const scriptList = buildScriptList(featureIndices);
   const featureList = buildFeatureList(features);
-  const lookupList = buildLookupList(lookups);
-
-  const headerSize = 10;
-  const scriptListOffset = headerSize;
-  const featureListOffset = scriptListOffset + scriptList.length;
-  const lookupListOffset = featureListOffset + featureList.length;
-
-  const w = new BinaryWriter(lookupListOffset + lookupList.length);
-  w.uint16(1); // majorVersion
-  w.uint16(0); // minorVersion
-  w.uint16(scriptListOffset);
-  w.uint16(featureListOffset);
-  w.uint16(lookupListOffset);
-  w.bytes(scriptList);
-  w.bytes(featureList);
-  w.bytes(lookupList);
-
   return {
     gdef,
-    gpos: w.toUint8Array(),
+    gpos: assembleLayoutTable(scriptList, featureList, lookups, 9),
     kerningPairs,
   };
 }
