@@ -462,6 +462,32 @@ var DuctusHost = (function () {
         }
         guideLayer.locked = true;
 
+        // 3b. Draw translucent reference ghost character on locked Ductus_Ghost layer
+        var ghostChar = (opts && opts.glyphChar) ? String(opts.glyphChar) : "";
+        if (ghostChar && ghostChar !== " ") {
+          try {
+            var ghostLayer = getOrCreateLayer(doc, "Ductus_Ghost");
+            ghostLayer.locked = false;
+            var tf = ghostLayer.textFrames.add();
+            tf.contents = ghostChar;
+            var capPt = (metrics.capHeight || 720) * scale;
+            tf.textRange.characterAttributes.size = Math.round(capPt * 1.38);
+            var ghostColor = new RGBColor();
+            ghostColor.red = 140;
+            ghostColor.green = 140;
+            ghostColor.blue = 140;
+            tf.textRange.characterAttributes.fillColor = ghostColor;
+            tf.opacity = 16;
+            // Center horizontally in artboard and sit on baseline
+            var abCenterX = (abRect[0] + abRect[2]) / 2;
+            var tfW = tf.width || (cellSizePt * 0.5);
+            tf.position = [abCenterX - tfW / 2, baselineY + capPt * 1.18];
+            ghostLayer.locked = true;
+          } catch (_gErr) {
+            try { getOrCreateLayer(doc, "Ductus_Ghost").locked = true; } catch (_gErr2) {}
+          }
+        }
+
         // 4. Ensure an unlocked drawing layer is active
         var drawLayerName = (opts && opts.layerName) ? String(opts.layerName) : "Master_Regular";
         var drawLayer = getOrCreateLayer(doc, drawLayerName);

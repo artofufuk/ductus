@@ -18,10 +18,25 @@ const DARK_PROOF_LINES = [
 
 export function KerningView() {
   const { state, dispatch } = useStudio();
-  const { project } = state;
+  const { project, selectedGlyphName } = state;
 
-  const [padText, setPadText] = useState("HHAVAHH");
+  const selectedChar =
+    project.glyphs[selectedGlyphName]?.character ??
+    (selectedGlyphName.length === 1 ? selectedGlyphName : "V");
+
+  const [padText, setPadText] = useState(`HH${selectedChar}AHH`);
   const [selectedPairIdx, setSelectedPairIdx] = useState<number>(3);
+
+  // Sync Kerning Pad automatically when user clicks a glyph in the main grid
+  useEffect(() => {
+    const ch =
+      project.glyphs[selectedGlyphName]?.character ??
+      (selectedGlyphName.length === 1 ? selectedGlyphName : "");
+    if (ch && ch !== " ") {
+      setPadText(`HH${ch}AHH`);
+      setSelectedPairIdx(3);
+    }
+  }, [selectedGlyphName, project.glyphs]);
   const [rightTab, setRightTab] = useState<"pairs" | "groups">("pairs");
   const [pairFilter, setPairFilter] = useState("");
   const [letterSpace, setLetterSpace] = useState(0);

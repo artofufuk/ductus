@@ -449,6 +449,231 @@ body,
   border-bottom: 1px solid var(--ai-border);
 }
 
+/* Top Compact Native Toolbar */
+.ai-header {
+  background: var(--ai-bg-panel);
+  padding: 6px 8px 5px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.ai-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.ai-btn-group {
+  display: inline-flex;
+  align-items: center;
+}
+
+.ai-btn-group .ai-btn {
+  border-radius: 0;
+  margin-left: -1px;
+}
+
+.ai-btn-group .ai-btn:first-child {
+  margin-left: 0;
+  border-top-left-radius: 2px;
+  border-bottom-left-radius: 2px;
+}
+
+.ai-btn-group .ai-btn:last-child {
+  border-top-right-radius: 2px;
+  border-bottom-right-radius: 2px;
+}
+
+.ai-brand-diamond {
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ai-text);
+  opacity: 0.9;
+  flex-shrink: 0;
+}
+
+/* White Live Preview Bar */
+.ai-live-preview {
+  background: #ffffff;
+  color: #111111;
+  border-top: 1px solid var(--ai-border);
+  border-bottom: 1px solid var(--ai-border);
+  padding: 10px 10px 4px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 76px;
+  flex-shrink: 0;
+  cursor: text;
+}
+
+.ai-live-preview-stage {
+  position: relative;
+  width: 100%;
+  height: 44px;
+  overflow: hidden;
+}
+
+.ai-live-preview-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.ai-live-preview-overlay-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: text;
+  user-select: text;
+}
+
+.ai-live-preview-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 9.5px;
+  color: #9a9a9a;
+  margin-top: 4px;
+}
+
+/* Metrics Control Bar */
+.ai-metrics-bar {
+  background: var(--ai-bg-panel);
+  border-bottom: 1px solid var(--ai-border);
+  padding: 5px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.ai-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 10px;
+  color: var(--ai-text-muted);
+}
+
+.ai-subtabs {
+  background: var(--ai-bg-well);
+  border-bottom: 1px solid var(--ai-border);
+  padding: 4px 8px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+
+.ai-subtab {
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ai-text-muted);
+  font-size: 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ai-subtab:hover {
+  background: var(--ai-bg-hover);
+  color: var(--ai-text);
+}
+
+.ai-subtab.active {
+  background: var(--ai-bg-panel);
+  border-color: var(--ai-border);
+  color: var(--ai-text);
+}
+
+/* 4-Column Borderless White Metric Glyph Sheet */
+.ai-glyph-sheet {
+  flex: 1;
+  background: #f1f1f1;
+  padding: 6px;
+  overflow-y: auto;
+}
+
+.ai-glyph-sheet-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.ai-glyph-tile {
+  display: flex;
+  flex-direction: column;
+  cursor: pointer;
+}
+
+.ai-glyph-tile-stage {
+  background: #ffffff;
+  aspect-ratio: 1 / 1.05;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+}
+
+.ai-glyph-tile:hover .ai-glyph-tile-stage {
+  border-color: #cccccc;
+}
+
+.ai-glyph-tile.selected .ai-glyph-tile-stage {
+  border-color: #6f6f6f;
+  box-shadow: inset 0 0 0 1px #6f6f6f;
+}
+
+.ai-glyph-tile-foot {
+  height: 17px;
+  padding: 2px 3px 0 3px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  color: #666666;
+}
+
+.ai-glyph-tile-char {
+  font-weight: 500;
+  color: #444444;
+}
+
+.ai-glyph-tile-tag {
+  font-size: 9px;
+  color: #888888;
+}
+
+.ai-statusbar {
+  height: 19px;
+  background: var(--ai-bg-well);
+  border-top: 1px solid var(--ai-border);
+  padding: 0 18px 0 7px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 9.5px;
+  color: var(--ai-text-muted);
+  flex-shrink: 0;
+}
+
 /* Split Kerning Pad (White Pad + Dark Proof + Right Pairs/Groups List) */
 .ai-kern-layout {
   display: flex;
