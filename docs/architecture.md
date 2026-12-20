@@ -1,43 +1,47 @@
-# system architecture
+# architecture
 
-Ductus uses a four-layer hybrid architecture: Adobe Illustrator handles vector drawing while font geometry, UFO serialization, and OpenType compilation run in native C++20 and Rust tooling.
+ductus uses a layered architecture where adobe illustrator provides the vector drawing surface while font geometry, truetype compilation, ufo serialization, and multi-format builds run in modular typescript, python/rust, and c++20 packages.
 
 ```text
 +-----------------------------------------------------------------------+
-|  1. UI Layer: Adobe Illustrator CEP Panel (packages/panel)            |
-|     React 19 + TypeScript + Illustrator Spectrum CSS                  |
-|     * 4-theme sync (Darkest / Medium Dark / Medium Light / Lightest)  |
-|     * Glyphs Grid, Bezier Inspector, Metrics/Kerning, Variable, FEA   |
-|     * Local WebSocket client <-> Unified MCP Server                   |
+|  1. ui layer: illustrator cep panel (packages/panel)                  |
+|     react 19 + typescript + illustrator spectrum css                  |
+|     * 3-zone native panel (show bar, glyph sheet, icon footer)        |
+|     * right-expanding drawers (kerning, font info / fea, export)      |
+|     * live adobe fonts hot-install and localhost websocket client     |
 +----------------------------------+------------------------------------+
-                                   | CSInterface.evalScript / IPC
+                                   | csinterface.evalscript / ipc
 +----------------------------------v------------------------------------+
-|  2. Host Bridge Layer                                                 |
-|     * Phase 1: packages/host-jsx (ExtendScript DOM: pathPoints,       |
-|       guides, layers, artboards, swatches)                            |
-|     * Phase 2: packages/native-bridge (C++20 Illustrator SDK +        |
-|       glyphometry C11 gm_anchor_t for low-latency live sync)          |
+|  2. host bridge layer                                                 |
+|     * packages/host-jsx (extendscript dom: artboards, pathpoints,     |
+|       metric guides, ghost outlines, separate Ductus_Kerning doc)     |
+|     * packages/native-bridge (c++20 cmake library + glyphometry       |
+|       c11 gm_anchor_t interchange)                                    |
 +----------------------------------+------------------------------------+
-                                   | UFO v3 + Glyphometry Drawing JSON
+                                   | ufo v3 + glyphometry drawing json
 +----------------------------------v------------------------------------+
-|  3. Font Engine & Compiler Layer (packages/font-engine)               |
-|     * Illustrator pt <-> UPM (1000/2048) coordinate transform         |
-|     * Winding order, extrema, self-intersection & master QA           |
-|     * UFO v3 (.ufo / .glif) & .designspace reader/writer              |
-|     * Subprocess runners: glyphometry-mcp, fontc, ttfautohint         |
+|  3. font engine and compiler layer                                    |
+|     * packages/compiler: pure typescript truetype (.ttf) compiler     |
+|     * packages/font-engine: ufo v3 / designspace io, winding and      |
+|       extrema math, kerning resolution, opentype fea, preflight qa    |
+|     * multi-format export via fontc / fonttools (ttf, otf, woff2)     |
 +----------------------------------+------------------------------------+
-                                   | stdio JSON-RPC / WebSocket
+                                   | stdio mcp + ws://127.0.0.1:47831
 +----------------------------------v------------------------------------+
-|  4. Local MCP Server (packages/mcp-server)                            |
-|     * Exposes Illustrator live document tools (pull/push selection,   |
-|       sync guides, inspect layers)                                    |
-|     * Integrates with glyphometry-mcp geometry tools                  |
+|  4. automation layer: local mcp server (packages/mcp-server)          |
+|     * exposes live illustrator document and font-engine operations    |
 +-----------------------------------------------------------------------+
 ```
 
-## design rationale
+## coordinate conversion
 
-1. **Native Illustrator integration:** Public third-party UXP APIs are not available for Illustrator. CEP paired with Spectrum CSS tokens and host skin synchronization (`appSkinInfo`) provides native-matching panels across Illustrator 24.0+.
-2. **Direct path compatibility with `glyphometry`:** `artofufuk/glyphometry` natively accepts Illustrator's `pathPoints` structure (`anchor`, `leftDirection`, `rightDirection`, `closed`, `origin`, `unitsPerPoint`, `yDown`) alongside C11 `gm_anchor_t` arrays.
-3. **Standalone native compilation:** Bundling `glyphometry` (C++20) and `fontc` (Rust) compiles OTF, TTF, and variable fonts without requiring end users to manage a Python environment.
-4. **Version-controlled sources:** Projects serialize to UFO v3 and `.designspace`, keeping per-glyph XML diffs readable in Git.
+illustrator uses screen-oriented points with artboard-relative origins, while opentype uses y-up font units (typically `1000 upm` or `2048 upm`) with `y = 0` at the baseline.
+
+`packages/host-jsx/src/index.jsx` exports every artboard path in the `IllustratorDrawing` schema (`origin`, `unitsPerPoint`, `yDown: false`, `paths[].pathPoints[]`). `packages/font-engine/src/convert.ts` maps points into normalized postscript contours (counter-clockwise exteriors, clockwise holes). `@ductus/compiler` converts cubic segments to quadratic b-splines and reverses winding on truetype output.
+
+## artboard workflow
+
+- clicking any slot in the glyph sheet creates or focuses a named artboard starting from the top-left of the active illustrator canvas.
+- locked `Ductus_Metrics` guides mark ascender, cap height, x-height, baseline, descender, and sidebearings; a locked `Ductus_Ghost` reference outline sits centered on the baseline.
+- `getDocumentSignature` polls artboard geometry hashes to keep the glyph sheet in sync with edits on unlocked layers.
+- kerning renders into a separate `Ductus_Kerning` illustrator tab so proofing never clutters the font document.
