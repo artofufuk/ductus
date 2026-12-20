@@ -7,6 +7,17 @@ import { join } from "node:path";
 import type { FontProject, GlyphContour, GlyphData, GlyphNode } from "@ductus/shared";
 import { compileTTF, cubicToQuadratic } from "../index.js";
 
+function hasPythonFontTools(): boolean {
+  try {
+    execFileSync("python3", ["-c", "import fontTools"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+/** Tests that validate output with python3 + fontTools skip when it is not installed. */
+const needsFontTools = hasPythonFontTools() ? {} : { skip: "python3 with fontTools is not installed" };
+
 function rectContour(x0: number, y0: number, x1: number, y1: number, ccw = true): GlyphContour {
   const pts: [number, number][] = ccw
     ? [
@@ -178,7 +189,7 @@ describe("cubicToQuadratic", () => {
 });
 
 describe("compileTTF", () => {
-  it("compiles a full font and validates all tables with fontTools.ttLib.TTFont", () => {
+  it("compiles a full font and validates all tables with fontTools.ttLib.TTFont", needsFontTools, () => {
     const glyphs: Record<string, GlyphData> = {
       A: {
         name: "A",
@@ -475,7 +486,7 @@ print(json.dumps({"ok": True, "tables": sorted(rt_font.keys())}))
     }
   });
 
-  it("skips GDEF and GPOS cleanly when no anchors or kerning exist", () => {
+  it("skips GDEF and GPOS cleanly when no anchors or kerning exist", needsFontTools, () => {
     const project = makeBaseProject({
       H: {
         name: "H",
