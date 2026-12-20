@@ -14,12 +14,14 @@ import {
 import {
   detectIllustratorTheme,
   initMegaBoardInIllustrator,
+  insertLiveTypeSampleInIllustrator,
   isRunningInIllustrator,
   openOrCreateGlyphArtboardInIllustrator,
   pullArtboardsFromIllustrator,
   resizeCepPanel,
   subscribeThemeChanges
 } from "./lib/cep";
+import { hotInstallLiveFont } from "./lib/liveFont";
 import { connectMcpBridge } from "./lib/bridge";
 import { contoursToSvgPath } from "./lib/svgPath";
 import { UNICODE_BLOCKS } from "./data/unicodeBlocks";
@@ -34,7 +36,7 @@ import { ExportView } from "./views/ExportView";
 type DrawerTab = "kerning" | "opentype" | "export";
 
 const COMPACT_WIDTH = 430;
-const EXPANDED_WIDTH = 820;
+const EXPANDED_WIDTH = 690;
 
 function StudioShell() {
   const { state, dispatch } = useStudio();
@@ -268,11 +270,20 @@ function StudioShell() {
           sourceDrawing: ab.drawing
         };
       }
+      const updatedProject = { ...project, glyphs: nextGlyphs };
       dispatch({
         type: "COMMIT_PROJECT",
-        project: { ...project, glyphs: nextGlyphs },
+        project: updatedProject,
         message: `Synced ${artboards.length} artboard(s)`
       });
+      // Automatically hot-install live TTF into Adobe Fonts so Type Tool updates instantly
+      const liveRes = hotInstallLiveFont(updatedProject);
+      if (liveRes.ok) {
+        dispatch({
+          type: "SET_STATUS",
+          message: `Synced ${artboards.length} artboard(s) · Live font '${liveRes.familyName}' ready in Type Tool`
+        });
+      }
     } catch (err) {
       dispatch({
         type: "SET_STATUS",
@@ -369,6 +380,39 @@ function StudioShell() {
     }
   };
 
+  const handleLiveTypeOnArtboard = async () => {
+    const res = hotInstallLiveFont(project);
+    if (!res.ok) {
+      dispatch({ type: "SET_STATUS", message: res.error ?? "Live font install failed." });
+      return;
+    }
+    dispatch({
+      type: "SET_STATUS",
+      message: `Live font '${res.familyName}' installed (${res.byteLength} bytes). Inserting Type sample...`
+    });
+    // Give Illustrator ~900ms to hot-detect the new TTF in ~/Library/Application Support/Adobe/Fonts
+    window.setTimeout(async () => {
+      try {
+        const ins = await insertLiveTypeSampleInIllustrator({
+          postscriptName: res.postscriptName,
+          familyName: res.familyName,
+          text: previewText || "AVO HOT"
+        });
+        dispatch({
+          type: "SET_STATUS",
+          message: ins.foundFont
+            ? `Typing live with '${res.familyName}' (use Type Tool T)`
+            : `Installed '${res.familyName}' in Adobe Fonts — select it in Character panel`
+        });
+      } catch (err) {
+        dispatch({
+          type: "SET_STATUS",
+          message: err instanceof Error ? err.message : String(err)
+        });
+      }
+    }, 900);
+  };
+
   const handleGlobalSpacing = (delta: number) => {
     setLetterSpace((v) => v + delta);
     let next = project;
@@ -454,9 +498,16 @@ function StudioShell() {
               </button>
               <button
                 className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
+                onClick={handleLiveTypeOnArtboard}
+                title="Hot-install live font into Illustrator Type Tool (T) without exporting"
+              >
+                <span className="spectrum-ActionButton-label">Live Type (T)</span>
+              </button>
+              <button
+                className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
                 onClick={handleExportTTF}
               >
-                <span className="spectrum-ActionButton-label">Export TTF</span>
+                <span className="spectrum-ActionButton-label">Export</span>
               </button>
               <input
                 ref={ufoOpenRef}
