@@ -669,7 +669,7 @@ describe("compileStaticFont", () => {
     return [];
   };
 
-  it("follows the kern, mark and mkmk switches and reports hand-written positioning", () => {
+  it("follows the kern, mark and mkmk switches and compiles hand-written positioning", () => {
     const box = [rectCCW(50, 0, 450, 700)];
     const project = makeBaseProject({
       ".notdef": makeGlyph(".notdef", null, 500, box),
@@ -689,11 +689,20 @@ describe("compileStaticFont", () => {
     project.features = [feature("kern", false), feature("mkmk", false)];
     assert.deepEqual(gposLookupTypes(compileStaticFont(project, "otf").bytes), [4]);
 
+    // A hand-written kern replaces the kerning data: mark, mkmk, then its pair lookup.
     project.features = [{ tag: "kern", title: "kern", enabled: true, autoGenerate: false, code: "pos A V -80;" }];
-    const { report } = compileStaticFont(project, "ttf");
-    assert.ok(
-      report.unsupportedFeatures.some((u) => /hand-written kern feature/.test(u)),
-      JSON.stringify(report.unsupportedFeatures)
+    for (const format of ["ttf", "otf"] as const) {
+      const { bytes, report } = compileStaticFont(project, format);
+      assert.deepEqual(report.unsupportedFeatures, []);
+      assert.equal(report.positioningLookups, 1);
+      assert.deepEqual(gposLookupTypes(bytes), [4, 6, 2]);
+    }
+
+    // Positioning the compiler cannot build is still reported.
+    project.features = [{ tag: "dist", title: "dist", enabled: true, autoGenerate: false, code: "pos A' V 10;" }];
+    assert.deepEqual(
+      compileStaticFont(project, "ttf").report.unsupportedFeatures.map((u) => u.replace(/^line \d+: /, "")),
+      ["pos A' V 10;"]
     );
   });
 });
