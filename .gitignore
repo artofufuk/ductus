@@ -1,0 +1,9 @@
+node_modules/
+dist/
+build/
+*.zxp
+*.log
+.DS_Store
+.env
+*.local
+packages/native-bridge/build/

@@ -1,0 +1,214 @@
+export type Point2D = [number, number];
+
+/**
+ * Exact Illustrator pathPoint representation — directly compatible with
+ * artofufuk/glyphometry's `build_font` / `open_design` drawing schema.
+ */
+export interface IllustratorPathPoint {
+  anchor: Point2D;
+  leftDirection: Point2D;
+  rightDirection: Point2D;
+  pointType?: "smooth" | "corner";
+}
+
+export interface IllustratorPath {
+  closed: boolean;
+  reverse?: boolean;
+  pathPoints: IllustratorPathPoint[];
+}
+
+export interface IllustratorDrawing {
+  origin: Point2D;
+  unitsPerPoint: number;
+  yDown: boolean;
+  paths: IllustratorPath[];
+}
+
+/**
+ * Normalized UPM glyph contour node (cubic Bézier / line / quadratic).
+ * Matches glyphometry C11 `gm_anchor_t` semantics.
+ */
+export interface GlyphNode {
+  x: number;
+  y: number;
+  inX: number;
+  inY: number;
+  outX: number;
+  outY: number;
+  degree: 1 | 2 | 3;
+  smooth?: boolean;
+}
+
+export interface GlyphContour {
+  closed: boolean;
+  nodes: GlyphNode[];
+}
+
+export interface GlyphAnchor {
+  name: string;
+  x: number;
+  y: number;
+}
+
+export interface GlyphComponent {
+  baseGlyph: string;
+  xOffset: number;
+  yOffset: number;
+  xScale?: number;
+  yScale?: number;
+  xyScale?: number;
+  yxScale?: number;
+}
+
+export type GlyphStatus = "draft" | "review" | "approved" | "issue";
+
+export interface GlyphMetrics {
+  advanceWidth: number;
+  lsb: number;
+  rsb: number;
+  xMin: number;
+  yMin: number;
+  xMax: number;
+  yMax: number;
+}
+
+export interface GlyphData {
+  name: string;
+  unicode: number | null;
+  character?: string;
+  status: GlyphStatus;
+  advanceWidth: number;
+  contours: GlyphContour[];
+  anchors: GlyphAnchor[];
+  components: GlyphComponent[];
+  /** Optional raw Illustrator drawing preserved for lossless round-trip */
+  sourceDrawing?: IllustratorDrawing;
+  /** Per-master layer overrides keyed by master id */
+  layers?: Record<string, {
+    advanceWidth: number;
+    contours: GlyphContour[];
+    anchors: GlyphAnchor[];
+  }>;
+}
+
+export interface FontVerticalMetrics {
+  unitsPerEm: number;
+  ascender: number;
+  descender: number;
+  capHeight: number;
+  xHeight: number;
+  baseline: number;
+  italicAngle: number;
+  lineGap: number;
+}
+
+export interface DesignAxis {
+  tag: string;       // e.g. "wght", "wdth", "opsz", "slnt"
+  name: string;      // e.g. "Weight"
+  min: number;
+  default: number;
+  max: number;
+}
+
+export interface FontMaster {
+  id: string;
+  name: string;
+  illustratorLayerName?: string;
+  location: Record<string, number>; // e.g. { wght: 400 }
+  metrics: FontVerticalMetrics;
+}
+
+export interface KerningPair {
+  left: string;   // glyph name or @MMK_L_class
+  right: string;  // glyph name or @MMK_R_class
+  value: number;  // horizontal adjustment in UPM
+  exception?: boolean;
+}
+
+export interface KerningClasses {
+  left: Record<string, string[]>;  // e.g. { "@MMK_L_A": ["A", "Aacute", "Agrave"] }
+  right: Record<string, string[]>;
+}
+
+export interface OpenTypeFeatureSpec {
+  tag: string;
+  title: string;
+  enabled: boolean;
+  autoGenerate: boolean;
+  code: string;
+}
+
+export interface FontProject {
+  schemaVersion: "1.0";
+  id: string;
+  familyName: string;
+  styleName: string;
+  postscriptName: string;
+  versionMajor: number;
+  versionMinor: number;
+  designer?: string;
+  copyright?: string;
+  metrics: FontVerticalMetrics;
+  axes: DesignAxis[];
+  masters: FontMaster[];
+  activeMasterId: string;
+  glyphs: Record<string, GlyphData>;
+  kerning: KerningPair[];
+  kerningClasses: KerningClasses;
+  features: OpenTypeFeatureSpec[];
+  rawFeaHeader?: string;
+}
+
+export type QASeverity = "error" | "warning" | "info";
+
+export interface QADiagnostic {
+  code:
+    | "OPEN_CONTOUR"
+    | "WRONG_WINDING"
+    | "MISSING_EXTREMA"
+    | "ZERO_LENGTH_SEGMENT"
+    | "NEGATIVE_ADVANCE"
+    | "MASTER_CONTOUR_MISMATCH"
+    | "MASTER_NODE_MISMATCH"
+    | "EMPTY_GLYPH";
+  severity: QASeverity;
+  glyphName: string;
+  contourIndex?: number;
+  nodeIndex?: number;
+  message: string;
+}
+
+export type IllustratorThemeId =
+  | "darkest"
+  | "medium-dark"
+  | "medium-light"
+  | "lightest";
+
+export interface IllustratorDocumentStatus {
+  connected: boolean;
+  appVersion?: string;
+  documentName?: string;
+  artboardName?: string;
+  artboardBounds?: [number, number, number, number];
+  selectionCount: number;
+  layers: string[];
+  guidesFound: Record<string, number>;
+}
+
+export interface BridgeRequest {
+  id: string;
+  method:
+    | "illustrator.status"
+    | "illustrator.pullSelection"
+    | "illustrator.pushGlyph"
+    | "illustrator.syncGuides"
+    | "panel.notifyProjectUpdated";
+  params?: Record<string, unknown>;
+}
+
+export interface BridgeResponse {
+  id: string;
+  ok: boolean;
+  result?: unknown;
+  error?: string;
+}

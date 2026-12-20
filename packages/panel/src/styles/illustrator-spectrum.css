@@ -1,0 +1,451 @@
+/* ==========================================================================
+   Adobe Illustrator Native Spectrum UI Kit (4-Theme Token System)
+   Matches Illustrator CC 2020–2026 Preferences -> User Interface -> Brightness
+   ========================================================================== */
+
+:root,
+[data-ai-theme="darkest"] {
+  --ai-bg-panel: #262626;
+  --ai-bg-well: #1d1d1d;
+  --ai-bg-elevated: #2f2f2f;
+  --ai-bg-input: #1a1a1a;
+  --ai-bg-hover: #353535;
+  --ai-bg-active: #3f3f3f;
+  --ai-border: #3a3a3a;
+  --ai-border-strong: #4c4c4c;
+  --ai-text: #e3e3e3;
+  --ai-text-muted: #9e9e9e;
+  --ai-text-subtle: #767676;
+  --ai-accent: #2680eb;
+  --ai-accent-hover: #378ef0;
+  --ai-accent-muted: rgba(38, 128, 235, 0.18);
+  --ai-success: #2d9d78;
+  --ai-warning: #e68619;
+  --ai-error: #e34850;
+  --ai-canvas-bg: #181818;
+  --ai-guide: rgba(38, 128, 235, 0.55);
+  --ai-guide-muted: rgba(158, 158, 158, 0.28);
+  --ai-handle: #378ef0;
+}
+
+[data-ai-theme="medium-dark"] {
+  --ai-bg-panel: #383838;
+  --ai-bg-well: #2e2e2e;
+  --ai-bg-elevated: #424242;
+  --ai-bg-input: #292929;
+  --ai-bg-hover: #4a4a4a;
+  --ai-bg-active: #545454;
+  --ai-border: #4d4d4d;
+  --ai-border-strong: #5e5e5e;
+  --ai-text: #e6e6e6;
+  --ai-text-muted: #b0b0b0;
+  --ai-text-subtle: #8a8a8a;
+  --ai-accent: #2680eb;
+  --ai-accent-hover: #378ef0;
+  --ai-accent-muted: rgba(38, 128, 235, 0.2);
+  --ai-success: #33ab84;
+  --ai-warning: #f29423;
+  --ai-error: #ec5b62;
+  --ai-canvas-bg: #262626;
+  --ai-guide: rgba(55, 142, 240, 0.6);
+  --ai-guide-muted: rgba(176, 176, 176, 0.3);
+  --ai-handle: #4b9cf5;
+}
+
+[data-ai-theme="medium-light"] {
+  --ai-bg-panel: #b8b8b8;
+  --ai-bg-well: #a8a8a8;
+  --ai-bg-elevated: #c4c4c4;
+  --ai-bg-input: #d2d2d2;
+  --ai-bg-hover: #ababab;
+  --ai-bg-active: #9d9d9d;
+  --ai-border: #949494;
+  --ai-border-strong: #7d7d7d;
+  --ai-text: #1c1c1c;
+  --ai-text-muted: #424242;
+  --ai-text-subtle: #595959;
+  --ai-accent: #1473e6;
+  --ai-accent-hover: #0d66d0;
+  --ai-accent-muted: rgba(20, 115, 230, 0.16);
+  --ai-success: #12805c;
+  --ai-warning: #cb6f10;
+  --ai-error: #c9252d;
+  --ai-canvas-bg: #d9d9d9;
+  --ai-guide: rgba(20, 115, 230, 0.65);
+  --ai-guide-muted: rgba(66, 66, 66, 0.3);
+  --ai-handle: #1473e6;
+}
+
+[data-ai-theme="lightest"] {
+  --ai-bg-panel: #f0f0f0;
+  --ai-bg-well: #e3e3e3;
+  --ai-bg-elevated: #fafafa;
+  --ai-bg-input: #ffffff;
+  --ai-bg-hover: #e5e5e5;
+  --ai-bg-active: #d9d9d9;
+  --ai-border: #d0d0d0;
+  --ai-border-strong: #b8b8b8;
+  --ai-text: #222222;
+  --ai-text-muted: #5c5c5c;
+  --ai-text-subtle: #7a7a7a;
+  --ai-accent: #1473e6;
+  --ai-accent-hover: #0d66d0;
+  --ai-accent-muted: rgba(20, 115, 230, 0.12);
+  --ai-success: #12805c;
+  --ai-warning: #cb6f10;
+  --ai-error: #c9252d;
+  --ai-canvas-bg: #ffffff;
+  --ai-guide: rgba(20, 115, 230, 0.6);
+  --ai-guide-muted: rgba(92, 92, 92, 0.26);
+  --ai-handle: #1473e6;
+}
+
+* {
+  box-sizing: border-box;
+  user-select: none;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  width: 100%;
+  background: var(--ai-bg-panel);
+  color: var(--ai-text);
+  font-family: "Adobe Clean", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 11px;
+  line-height: 1.35;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+.ai-mono {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+}
+
+/* Top Native Panel Header */
+.ai-topbar {
+  height: 28px;
+  background: var(--ai-bg-well);
+  border-bottom: 1px solid var(--ai-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ai-topbar-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.ai-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 2px;
+  font-size: 10px;
+  background: var(--ai-bg-elevated);
+  border: 1px solid var(--ai-border);
+  color: var(--ai-text-muted);
+}
+
+.ai-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ai-text-subtle);
+}
+.ai-dot.ok { background: var(--ai-success); }
+.ai-dot.warn { background: var(--ai-warning); }
+.ai-dot.err { background: var(--ai-error); }
+
+/* Workspace body: Left compact Illustrator tool rail + Main Panel */
+.ai-workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.ai-rail {
+  width: 34px;
+  background: var(--ai-bg-well);
+  border-right: 1px solid var(--ai-border);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 4px 0;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.ai-rail-btn {
+  width: 26px;
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ai-text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ai-rail-btn:hover {
+  background: var(--ai-bg-hover);
+  color: var(--ai-text);
+}
+
+.ai-rail-btn.active {
+  background: var(--ai-accent-muted);
+  border-color: var(--ai-accent);
+  color: var(--ai-text);
+}
+
+.ai-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* Section blocks */
+.ai-section {
+  border-bottom: 1px solid var(--ai-border);
+  padding: 8px 10px;
+}
+
+.ai-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ai-text-muted);
+}
+
+/* Controls */
+.ai-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ai-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.ai-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.ai-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ai-field label {
+  font-size: 10px;
+  color: var(--ai-text-muted);
+}
+
+.ai-input,
+.ai-select,
+.ai-textarea {
+  width: 100%;
+  background: var(--ai-bg-input);
+  border: 1px solid var(--ai-border);
+  border-radius: 3px;
+  color: var(--ai-text);
+  font-size: 11px;
+  outline: none;
+}
+
+.ai-input,
+.ai-select {
+  height: 22px;
+  padding: 0 6px;
+}
+
+.ai-textarea {
+  padding: 6px;
+  resize: vertical;
+  user-select: text;
+}
+
+.ai-input:focus,
+.ai-select:focus,
+.ai-textarea:focus {
+  border-color: var(--ai-accent);
+}
+
+.ai-btn {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 3px;
+  border: 1px solid var(--ai-border-strong);
+  background: var(--ai-bg-elevated);
+  color: var(--ai-text);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.ai-btn:hover {
+  background: var(--ai-bg-hover);
+}
+
+.ai-btn.primary {
+  background: var(--ai-accent);
+  border-color: var(--ai-accent);
+  color: #ffffff;
+}
+
+.ai-btn.primary:hover {
+  background: var(--ai-accent-hover);
+}
+
+.ai-btn.sm {
+  height: 20px;
+  padding: 0 6px;
+  font-size: 10px;
+}
+
+/* Glyph Grid */
+.ai-glyph-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+  gap: 4px;
+}
+
+.ai-glyph-cell {
+  background: var(--ai-bg-well);
+  border: 1px solid var(--ai-border);
+  border-radius: 3px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+  position: relative;
+}
+
+.ai-glyph-cell:hover {
+  border-color: var(--ai-border-strong);
+  background: var(--ai-bg-elevated);
+}
+
+.ai-glyph-cell.selected {
+  border-color: var(--ai-accent);
+  background: var(--ai-accent-muted);
+}
+
+.ai-glyph-cell-head {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 9px;
+  color: var(--ai-text-muted);
+}
+
+.ai-glyph-cell-foot {
+  width: 100%;
+  text-align: center;
+  font-size: 9px;
+  color: var(--ai-text-subtle);
+  margin-top: 2px;
+}
+
+/* Outline Inspector Canvas */
+.ai-canvas-box {
+  background: var(--ai-canvas-bg);
+  border: 1px solid var(--ai-border);
+  border-radius: 3px;
+  width: 100%;
+  overflow: hidden;
+}
+
+/* Table */
+.ai-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.ai-table th {
+  text-align: left;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ai-text-muted);
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--ai-border);
+}
+
+.ai-table td {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--ai-border);
+}
+
+/* Footer status bar */
+.ai-statusbar {
+  height: 22px;
+  background: var(--ai-bg-well);
+  border-top: 1px solid var(--ai-border);
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--ai-text-muted);
+  flex-shrink: 0;
+}
+
+/* Scrollbar matching Illustrator */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: var(--ai-bg-well);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--ai-border-strong);
+  border-radius: 4px;
+}
