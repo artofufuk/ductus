@@ -447,9 +447,9 @@ function StudioShell() {
     <div className="ai-shell">
       {/* Compact Native Illustrator Toolbar */}
       <header className="ai-header">
-        {/* Row 1: File & Project actions + Ductus monogram */}
+        {/* Row 1: Segmented File & Project bar + Master & Diamond Monogram */}
         <div className="ai-header-row">
-          <div className="ai-toolbar-group">
+          <div className="ai-btn-group">
             <button className="ai-btn" onClick={handleNewProject}>
               New
             </button>
@@ -475,7 +475,7 @@ function StudioShell() {
           <div className="ai-toolbar-group">
             <select
               className="ai-select"
-              style={{ width: 76, height: 22, fontSize: 10 }}
+              style={{ width: 72, height: 21, fontSize: 10 }}
               value={project.activeMasterId}
               onChange={(e) => dispatch({ type: "SET_ACTIVE_MASTER", masterId: e.target.value })}
               title="Active Master"
@@ -489,21 +489,35 @@ function StudioShell() {
             {!isRunningInIllustrator() && (
               <select
                 className="ai-select"
-                style={{ width: 78, height: 22, fontSize: 10 }}
+                style={{ width: 74, height: 21, fontSize: 10 }}
                 value={theme}
                 onChange={(e) => setTheme(e.target.value as IllustratorThemeId)}
                 title="Illustrator Brightness"
               >
-                <option value="darkest">Darkest</option>
                 <option value="medium-dark">Med Dark</option>
+                <option value="darkest">Darkest</option>
                 <option value="medium-light">Med Light</option>
                 <option value="lightest">Lightest</option>
               </select>
             )}
-            <div className="ai-brand-mark" title="Ductus Font Studio">
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7">
-                <path d="M3.5 2.5 H8 C11.2 2.5 13 4.8 13 8 C13 11.2 11.2 13.5 8 13.5 H3.5 Z" />
-                <circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none" />
+            <div className="ai-brand-diamond" title="Ductus">
+              <svg width="16" height="16" viewBox="0 0 18 18" fill="none">
+                <rect
+                  x="9"
+                  y="1.2"
+                  width="11"
+                  height="11"
+                  rx="1.5"
+                  transform="rotate(45 9 1.2)"
+                  fill="currentColor"
+                  fillOpacity="0.18"
+                  stroke="currentColor"
+                  strokeWidth="1.2"
+                />
+                <path
+                  d="M7 5.8 H9.4 C11 5.8 11.9 7.1 11.9 9 C11.9 10.9 11 12.2 9.4 12.2 H7 Z"
+                  fill="currentColor"
+                />
               </svg>
             </div>
           </div>
@@ -514,39 +528,44 @@ function StudioShell() {
           <input
             className="ai-input"
             style={{ flex: 1, minWidth: 80 }}
-            placeholder="Type any character..."
+            placeholder="Type any character"
             value={charInput}
             onChange={(e) => setCharInput(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && handleCreateGlyph()}
           />
-          <button className="ai-btn primary" onClick={handleCreateGlyph}>
+          <button
+            className={`ai-btn ${charInput.trim() ? "primary" : ""}`}
+            onClick={handleCreateGlyph}
+          >
             Create Glyph
           </button>
-          <button className="ai-btn sm" onClick={() => handleCreatePresetSet("A-Z")}>
-            A-Z
-          </button>
-          <button className="ai-btn sm" onClick={() => handleCreatePresetSet("a-z")}>
-            a-z
-          </button>
-          <button className="ai-btn sm" onClick={() => handleCreatePresetSet("0-9")}>
-            0-9
-          </button>
-          <button className="ai-btn sm" onClick={() => handleCreatePresetSet("TR")} title="Add Turkish character set">
-            TR
-          </button>
-          <button className="ai-btn sm" onClick={handleBatchPullArtboards} title="Pull named glyph artboards">
-            Batch
-          </button>
+          <div className="ai-btn-group">
+            <button className="ai-btn sm" onClick={() => handleCreatePresetSet("A-Z")}>
+              A-Z
+            </button>
+            <button className="ai-btn sm" onClick={() => handleCreatePresetSet("a-z")}>
+              a-z
+            </button>
+            <button className="ai-btn sm" onClick={() => handleCreatePresetSet("0-9")}>
+              0-9
+            </button>
+            <button className="ai-btn sm" onClick={() => handleCreatePresetSet("TR")} title="Turkish glyphs">
+              TR
+            </button>
+            <button className="ai-btn sm" onClick={handleBatchPullArtboards} title="Pull named glyph artboards">
+              Batch
+            </button>
+          </div>
         </div>
 
-        {/* Row 3: Export / Install / Guides / Connection status */}
+        {/* Row 3: Export / Guides / Artboards + understated status text */}
         <div className="ai-header-row">
-          <div className="ai-toolbar-group">
+          <div className="ai-btn-group">
             <button className="ai-btn" onClick={handleQuickExportTTF}>
-              Export TTF
+              Export
             </button>
             <button className="ai-btn" onClick={() => openAdvancedTab("export")}>
-              Export All
+              Install
             </button>
             <button className="ai-btn" onClick={handleSyncGuides}>
               Guides
@@ -556,50 +575,38 @@ function StudioShell() {
             </button>
           </div>
 
-          <div className="ai-toolbar-group">
-            <span className="ai-badge" title="Adobe Illustrator Host">
-              <span className={`ai-dot ${hostStatus.connected ? "ok" : "warn"}`} />
-              {hostStatus.connected ? "ILST" : "Preview"}
-            </span>
-            <span className="ai-badge" title="Local MCP Server">
-              <span className={`ai-dot ${mcpConnected ? "ok" : "warn"}`} />
-              MCP
-            </span>
-          </div>
+          <span className="ai-status-text">
+            <span>{hostStatus.connected ? "ILST" : "Preview"}</span>
+            <span>{mcpConnected ? "MCP" : ""}</span>
+          </span>
         </div>
       </header>
 
       {/* High-Contrast White Live Preview Strip */}
       <section className="ai-live-preview">
-        <svg
-          className="ai-live-preview-svg"
-          viewBox={`-20 -60 ${Math.round(livePreview.width * (100 / previewScale))} ${
-            project.metrics.unitsPerEm + 140
-          }`}
-          preserveAspectRatio="xMinYMid meet"
-        >
-          {livePreview.items.map((item, idx) => (
-            <g key={idx} transform={`translate(${item.x}, 0)`}>
-              {item.d && <path d={item.d} fill="#111111" fillRule="nonzero" />}
-            </g>
-          ))}
-        </svg>
-        <div className="ai-live-preview-footer">
+        <div className="ai-live-preview-stage">
+          <svg
+            className="ai-live-preview-svg"
+            viewBox={`-20 -120 ${Math.round(Math.max(livePreview.width, 2200) * (100 / previewScale))} ${
+              project.metrics.unitsPerEm + 340
+            }`}
+            preserveAspectRatio="xMinYMid meet"
+          >
+            {livePreview.items.map((item, idx) => (
+              <g key={idx} transform={`translate(${item.x}, 0)`}>
+                {item.d && <path d={item.d} fill="#111111" fillRule="nonzero" />}
+              </g>
+            ))}
+          </svg>
           <input
-            className="ai-mono"
-            style={{
-              border: "none",
-              outline: "none",
-              background: "transparent",
-              color: "#555555",
-              fontSize: 10,
-              flex: 1,
-              userSelect: "text"
-            }}
+            className="ai-live-preview-overlay-input"
             value={previewText}
             onChange={(e) => setPreviewText(e.target.value)}
-            placeholder="Type live preview text..."
+            aria-label="Live preview text"
           />
+        </div>
+        <div className="ai-live-preview-footer">
+          <span style={{ color: "#aaaaaa" }}>Click to type preview</span>
           <span>Live Preview</span>
         </div>
       </section>
