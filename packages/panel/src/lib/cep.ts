@@ -214,3 +214,25 @@ export async function syncGuidesInIllustrator(metrics: {
     `DuctusHost.syncGuides(${JSON.stringify(metrics)})`
   );
 }
+
+export async function renderKerningOnArtboard(payload: {
+  unitsPerEm: number;
+  descender: number;
+  selectedIndex: number;
+  activeKernValue: number;
+  items: { x: number; advance: number; contours: GlyphContour[] }[];
+}): Promise<{ rendered: number; artboard: string }> {
+  return evalIllustratorScript<{ rendered: number; artboard: string }>(
+    `DuctusHost.renderKerningArtboard(${JSON.stringify(payload)})`
+  );
+}
+
+export async function insertLiveTypeSampleInIllustrator(payload: {
+  postscriptName: string;
+  familyName: string;
+  text: string;
+}): Promise<{ foundFont: boolean; fontName: string | null }> {
+  return evalIllustratorScript<{ foundFont: boolean; fontName: string | null }>(
+    `DuctusHost.insertLiveTypeSample(${JSON.stringify(payload)})`
+  );
+}

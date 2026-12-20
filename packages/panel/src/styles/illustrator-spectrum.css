@@ -639,7 +639,7 @@ body,
 }
 
 .ai-side-drawer {
-  width: 390px;
+  width: 256px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -872,7 +872,7 @@ body,
 
 .ai-glyph-sheet-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 4px;
 }
 

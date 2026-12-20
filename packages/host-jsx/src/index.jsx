@@ -648,6 +648,179 @@ var DuctusHost = (function () {
       } catch (e) {
         return fail(e);
       }
+    },
+
+    renderKerningArtboard: function (payload) {
+      try {
+        if (app.documents.length === 0) return fail("No active Illustrator document.");
+        var doc = app.activeDocument;
+        var upm = (payload && payload.unitsPerEm) || 1000;
+        var descender = (payload && payload.descender !== undefined) ? payload.descender : -200;
+        var items = (payload && payload.items) || [];
+        var selectedIndex = (payload && payload.selectedIndex !== undefined) ? payload.selectedIndex : -1;
+        var activeKernValue = (payload && payload.activeKernValue !== undefined) ? payload.activeKernValue : 0;
+
+        var boardW = 920;
+        var boardH = 300;
+        var scale = 180 / upm;
+
+        // Find or create dedicated _Kerning artboard above the glyph grid
+        var abIdx = -1;
+        for (var i = 0; i < doc.artboards.length; i++) {
+          if (doc.artboards[i].name === "_Kerning") {
+            abIdx = i;
+            break;
+          }
+        }
+        var abRect;
+        if (abIdx === -1) {
+          var baseRect = doc.artboards[0].artboardRect;
+          var left = baseRect[0];
+          var top = baseRect[1] + boardH + 80;
+          abRect = [left, top, left + boardW, top - boardH];
+          try {
+            var ab = doc.artboards.add(abRect);
+            ab.name = "_Kerning";
+            abIdx = doc.artboards.length - 1;
+          } catch (_eAdd) {
+            abRect = [baseRect[0], baseRect[3] - 80, baseRect[0] + boardW, baseRect[3] - 80 - boardH];
+            var ab2 = doc.artboards.add(abRect);
+            ab2.name = "_Kerning";
+            abIdx = doc.artboards.length - 1;
+          }
+        } else {
+          abRect = doc.artboards[abIdx].artboardRect;
+        }
+        doc.artboards.setActiveArtboardIndex(abIdx);
+
+        var layer = getOrCreateLayer(doc, "Ductus_Kerning");
+        layer.locked = false;
+        while (layer.pageItems.length > 0) {
+          layer.pageItems[0].remove();
+        }
+
+        var baselineY = abRect[3] + 75;
+        var startX = abRect[0] + 60;
+
+        // Baseline rule
+        var baseLine = layer.pathItems.add();
+        baseLine.setEntirePath([[abRect[0] + 20, baselineY], [abRect[2] - 20, baselineY]]);
+        baseLine.filled = false;
+        baseLine.stroked = true;
+        baseLine.strokeWidth = 0.75;
+        var cyan = new RGBColor();
+        cyan.red = 75; cyan.green = 156; cyan.blue = 245;
+        baseLine.strokeColor = cyan;
+
+        var black = new RGBColor();
+        black.red = 18; black.green = 18; black.blue = 18;
+        var pink = new RGBColor();
+        pink.red = 230; pink.green = 90; pink.blue = 80;
+
+        for (var k = 0; k < items.length; k++) {
+          var it = items[k];
+          var gx = startX + it.x * scale;
+          var advPt = (it.advance || 600) * scale;
+
+          // Subtle vertical advance guide line
+          var vLine = layer.pathItems.add();
+          vLine.setEntirePath([[gx, abRect[1] - 24], [gx, abRect[3] + 24]]);
+          vLine.filled = false;
+          vLine.stroked = true;
+          vLine.strokeWidth = 0.5;
+          vLine.strokeColor = cyan;
+          vLine.opacity = 35;
+
+          // Active kerning pair band + numeric label directly on the artboard
+          if (k === selectedIndex) {
+            var bandW = Math.max(Math.abs(activeKernValue) * scale, 10);
+            var band = layer.pathItems.rectangle(abRect[1] - 30, gx - bandW / 2, bandW, boardH - 60);
+            band.stroked = false;
+            band.filled = true;
+            band.fillColor = pink;
+            band.opacity = 24;
+
+            var lbl = layer.textFrames.add();
+            lbl.contents = String(activeKernValue);
+            lbl.textRange.characterAttributes.size = 13;
+            lbl.textRange.characterAttributes.fillColor = pink;
+            lbl.position = [gx - 10, baselineY - 18];
+          }
+
+          // Draw glyph contours
+          var contours = it.contours || [];
+          if (contours.length > 0) {
+            var grp = layer.groupItems.add();
+            for (var ci = 0; ci < contours.length; ci++) {
+              var nodes = contours[ci].nodes || [];
+              if (nodes.length < 2) continue;
+              var pi = grp.pathItems.add();
+              pi.closed = Boolean(contours[ci].closed);
+              pi.filled = true;
+              pi.fillColor = black;
+              pi.stroked = false;
+              for (var ni = 0; ni < nodes.length; ni++) {
+                var n = nodes[ni];
+                var pp = pi.pathPoints.add();
+                pp.anchor = [gx + n.x * scale, baselineY + n.y * scale];
+                pp.leftDirection = [gx + n.inX * scale, baselineY + n.inY * scale];
+                pp.rightDirection = [gx + n.outX * scale, baselineY + n.outY * scale];
+                pp.pointType = n.smooth ? PointType.SMOOTH : PointType.CORNER;
+              }
+            }
+          }
+        }
+
+        try { app.executeMenuCommand("fitin"); } catch (_f) {}
+        return ok({ rendered: items.length, artboard: "_Kerning" });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    insertLiveTypeSample: function (payload) {
+      try {
+        if (app.documents.length === 0) return fail("No active Illustrator document.");
+        var doc = app.activeDocument;
+        var psName = String((payload && payload.postscriptName) || "");
+        var familyName = String((payload && payload.familyName) || "");
+        var sampleText = String((payload && payload.text) || "AVO HOT");
+
+        var matchedFont = null;
+        try {
+          matchedFont = app.textFonts.getByName(psName);
+        } catch (_e1) {
+          for (var i = 0; i < app.textFonts.length; i++) {
+            var f = app.textFonts[i];
+            if (f.name === psName || f.family === familyName) {
+              matchedFont = f;
+              break;
+            }
+          }
+        }
+
+        var ab = doc.artboards[doc.artboards.getActiveArtboardIndex()];
+        var r = ab.artboardRect;
+        var layer = getOrCreateLayer(doc, "Ductus_LiveType");
+        layer.locked = false;
+        doc.activeLayer = layer;
+
+        var tf = layer.textFrames.add();
+        tf.contents = sampleText;
+        tf.textRange.characterAttributes.size = 48;
+        if (matchedFont) {
+          tf.textRange.characterAttributes.textFont = matchedFont;
+        }
+        tf.position = [r[0] + 24, r[1] - 48];
+        doc.selection = [tf];
+
+        return ok({
+          foundFont: Boolean(matchedFont),
+          fontName: matchedFont ? matchedFont.name : null
+        });
+      } catch (e) {
+        return fail(e);
+      }
     }
   };
 })();
