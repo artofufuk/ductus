@@ -1,6 +1,6 @@
 # engine API contract
 
-Binding interface between `@ductus/font-engine`, `@ductus/compiler`, `@ductus/panel`, and `@ductus/mcp-server`. All types come from `@ductus/shared`.
+Binding interface between `@ductus/font-engine`, `@ductus/compiler`, `@ductus/native-core`, `@ductus/panel`, and `@ductus/mcp-server`. All types come from `@ductus/shared`.
 
 ## conventions
 
@@ -15,7 +15,7 @@ Binding interface between `@ductus/font-engine`, `@ductus/compiler`, `@ductus/pa
 ## @ductus/font-engine (pure)
 
 ```ts
-// outline.ts
+// outline.ts (nesting depth and signed areas come from the native core when it is loaded)
 export type Matrix = [number, number, number, number, number, number]; // a b c d e f
 export function contourArea(contour: GlyphContour): number;            // signed, curve-aware; > 0 counter-clockwise
 export function reverseContour(contour: GlyphContour): GlyphContour;
@@ -62,7 +62,13 @@ export function instantiateProject(project: FontProject, location: Record<string
 // features.ts
 export function generateFeatures(project: FontProject): string; // complete Adobe FEA: classes, kern, mark, mkmk, liga, dlig, smcp, c2sc, ssXX, locl TRK/AZE, frac, case, tnum, onum, sups, subs, ordn, zero, plus manual features (autoGenerate=false)
 
-// audit.ts
+// intersections.ts (native core with an identical TypeScript fallback)
+export function findSelfIntersections(contours: GlyphContour[], steps?: number, limit?: number): {
+  intersections: { contourIndex: number; nodeA: number; nodeB: number; x: number; y: number }[]; // one per node pair, at most `limit` (32)
+  truncated: boolean;
+};
+
+// audit.ts (adds SELF_INTERSECTION warnings for contours that cross themselves)
 export function auditGlyph(glyph: GlyphData): QADiagnostic[];
 export function auditProject(project: FontProject): QADiagnostic[];
 
@@ -87,21 +93,60 @@ export async function writeUfoSources(project: FontProject, outputDir: string): 
 export async function readUfoDirectory(ufoDir: string): Promise<FontProject>;
 export async function readDesignspace(designspacePath: string): Promise<FontProject>;
 export async function compileWithFontc(designspacePath: string, outputFontPath: string, fontcBin?: string): Promise<CompileResult>;
+export function compileStaticFont(project: FontProject, format: "ttf" | "otf" | "woff2"): { bytes: Uint8Array; report: CompileReport }; // built-in, features from generateFeatures(); kern/mark/mkmk follow the feature switches; hand-written pos rules are reported as unsupported
+export function woff2Brotli(data: Uint8Array): Uint8Array; // node:zlib Brotli in font mode, for encodeWoff2
+export async function compileAllFormats(
+  project: FontProject,
+  outputDir: string,
+  formats: ("ttf" | "otf" | "woff2" | "variable-ttf" | "ufo")[],
+  options?: { externalForUnsupportedFeatures?: boolean } // default true
+): Promise<{ format: string; ok: boolean; outputPath: string; compiler: "ductus" | "fontc" | "fonttools" | "ufo"; error?: string; warnings?: string[] }[]>;
 ```
+
+`compileAllFormats` builds TTF, OTF and WOFF2 with the built-in compiler, so no Python or Rust tool is needed for static fonts. When the features use FEA syntax the built-in GSUB compiler skips, it uses fontc or fontTools for those formats if they are installed, and otherwise writes the built-in font with a warning. Variable TTF still uses fontc, then fontTools.
 
 ## @ductus/compiler (pure)
 
 ```ts
 export interface CompileOptions {
   format?: "ttf";               // built-in path produces TrueType outlines
-  quadraticTolerance?: number;  // font units, default 1
+  quadraticTolerance?: number;  // font units, default 1; non-finite or <= 0 falls back to 1 with a warning
   includeKerning?: boolean;     // default true, GPOS kern (PairPos format 1 + 2)
   includeMarks?: boolean;       // default true, GPOS mark from anchors
+  includeMarkToMark?: boolean;  // default includeMarks, GPOS mkmk from anchors on mark glyphs
   removeOverlaps?: false;
+  features?: string;            // FEA source; its substitutions are compiled into GSUB
 }
-export interface CompileReport { glyphCount: number; kerningPairs: number; warnings: string[] }
+export interface CompileReport {
+  glyphCount: number;
+  kerningPairs: number;
+  warnings: string[];            // invalid coordinates, int16 overflow, TrueType limits, GSUB problems
+  substitutionLookups: number;   // GSUB lookups compiled from `features`
+  unsupportedFeatures: string[]; // FEA statements the built-in compiler skipped ("line N: ...")
+}
 export function compileTTF(project: FontProject, options?: CompileOptions): { bytes: Uint8Array; report: CompileReport };
+export function compileOTF(project: FontProject, options?: { includeKerning?: boolean; includeMarks?: boolean; includeMarkToMark?: boolean; features?: string }): { bytes: Uint8Array; report: CompileReport }; // CFF outlines, components decomposed
 export function cubicToQuadratic(contour: GlyphContour, tolerance: number): GlyphContour; // degree 3 segments become chains of degree 2
+export function buildGsubFromFea(fea: string, glyphIds: Map<string, number>): { gsub: Uint8Array | null; unsupported: string[]; warnings: string[]; lookupCount: number; maxContext: number };
+export function encodeWoff2(font: Uint8Array, compress: (data: Uint8Array) => Uint8Array): Uint8Array; // null transforms, caller supplies Brotli
+export function readSfntTables(font: Uint8Array): { flavor: number; tables: { tag: string; data: Uint8Array }[] };
 ```
+
+GPOS and GSUB of any size stay valid: subtables are split, and lookups move behind Extension lookups (32-bit offsets) when 16-bit offsets would not reach. The GSUB compiler covers `languagesystem`, glyph classes, feature blocks with `script` and `language` (`include_dflt`, `exclude_dflt`), single substitution (including class to class) and ligature substitution (classes allowed in components), with the lookup and language-system semantics of fontTools feaLib. Positioning in `kern`, `mark`, `mkmk` and `dist` is skipped because GPOS comes from the project data. Contextual, multiple and alternate substitution, named lookups, `lookupflag`, glyph ranges, `table` blocks and `include` are reported in `unsupportedFeatures`, quoted as written with their line number.
+
+## @ductus/native-core
+
+```ts
+export function buildSimpleGlyph(contours: GlyphContour[], tolerance: number): SimpleGlyphResult | null; // glyf record + bbox + status
+export function buildCharstring(contours: GlyphContour[], width: number): CharstringResult | null;      // CFF Type 2 charstring
+export function nestingDepths(contours: GlyphContour[], steps?: number): { depths: Int32Array; areas: Float64Array } | null;
+export function selfIntersections(contours: GlyphContour[], steps?: number, limit?: number): { hits: SelfIntersection[]; truncated: boolean } | null;
+export function initNativeCore(): Promise<boolean>;      // asynchronous load (browser main thread)
+export function preloadNativeCore(): void;               // synchronous where allowed, otherwise background
+export function nativeCoreStatus(): { state: "idle" | "loading" | "ready" | "failed" | "disabled"; error?: string };
+export function setNativeCoreEnabled(enabled: boolean | undefined): void; // also DUCTUS_NATIVE=0
+```
+
+Every function returns `null` when the module is not loaded or a call fails; the compiler and the font engine then use their TypeScript implementation, which gives the same result. See [native core](native-core.md).
 
 The compiler builds the default master. To compile another location the caller first runs `instantiateProject` from the font engine.
