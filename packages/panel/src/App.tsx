@@ -6,6 +6,7 @@ import {
 } from "@ductus/font-engine";
 import {
   detectIllustratorTheme,
+  initMegaBoardInIllustrator,
   isRunningInIllustrator,
   openOrCreateGlyphArtboardInIllustrator,
   pullArtboardsFromIllustrator,
@@ -46,7 +47,17 @@ function StudioShell() {
   }, [theme]);
 
   useEffect(() => {
-    return subscribeThemeChanges(setTheme);
+    const unsub = subscribeThemeChanges(setTheme);
+    if (isRunningInIllustrator()) {
+      const activeMaster = projectRef.current.masters.find(
+        (m) => m.id === projectRef.current.activeMasterId
+      );
+      initMegaBoardInIllustrator({
+        familyName: projectRef.current.familyName,
+        layerName: activeMaster?.illustratorLayerName
+      }).catch(() => {});
+    }
+    return unsub;
   }, []);
 
   useEffect(() => {
@@ -206,13 +217,9 @@ function StudioShell() {
         </div>
 
         <div className="ai-glyphs-topbar-right">
-          {mode === "glyphs" && selectedSlot && (
-            <button
-              className="ai-btn sm"
-              onClick={() => handleOpenSlotArtboard(selectedSlot)}
-              title="Create or focus artboard for selected glyph in Illustrator"
-            >
-              + Artboard
+          {mode !== "glyphs" && (
+            <button className="ai-btn sm" onClick={() => setMode("glyphs")}>
+              &lt; Glyphs
             </button>
           )}
           <button

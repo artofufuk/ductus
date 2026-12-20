@@ -155,6 +155,17 @@ export async function createGlyphArtboardsInIllustrator(opts: {
   );
 }
 
+export async function initMegaBoardInIllustrator(opts: {
+  familyName: string;
+  layerName?: string;
+}): Promise<{ createdDoc: boolean; documentName: string; artboardCount: number }> {
+  return evalIllustratorScript<{
+    createdDoc: boolean;
+    documentName: string;
+    artboardCount: number;
+  }>(`DuctusHost.initMegaBoard(${JSON.stringify(opts)})`);
+}
+
 export async function openOrCreateGlyphArtboardInIllustrator(opts: {
   glyphName: string;
   metrics: FontVerticalMetrics;
