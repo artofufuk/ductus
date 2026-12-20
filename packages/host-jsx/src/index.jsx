@@ -202,21 +202,67 @@ var DuctusHost = (function () {
       }
     },
 
+    getDocumentSignature: function () {
+      try {
+        if (app.documents.length === 0) return ok({ sig: "empty" });
+        var doc = app.activeDocument;
+        var parts = [doc.name, doc.artboards.length];
+        var itemCount = 0;
+        var sum = 0;
+        for (var li = 0; li < doc.layers.length; li++) {
+          var layer = doc.layers[li];
+          if (!layer.visible || layer.locked) continue;
+          if (
+            layer.name === "Ductus_Metrics" ||
+            layer.name === "Ductus_Ghost" ||
+            layer.name === "Ductus_Kerning" ||
+            layer.name === "Ductus_LiveType"
+          ) {
+            continue;
+          }
+          var items = [];
+          for (var pi = 0; pi < layer.pageItems.length; pi++) {
+            collectPathItems(layer.pageItems[pi], items);
+          }
+          itemCount += items.length;
+          for (var k = 0; k < items.length; k++) {
+            var it = items[k];
+            var gb = it.geometricBounds;
+            sum +=
+              Math.round(gb[0] * 10) +
+              Math.round(gb[1] * 10) +
+              Math.round(gb[2] * 10) +
+              Math.round(gb[3] * 10) +
+              it.pathPoints.length * 31;
+          }
+        }
+        parts.push(itemCount, sum);
+        return ok({ sig: parts.join("|") });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
     pullArtboards: function (opts) {
       try {
         if (app.documents.length === 0) return fail("No active Illustrator document.");
         var doc = app.activeDocument;
         var unitsPerEm = opts && opts.unitsPerEm ? opts.unitsPerEm : 1000;
         var descender = opts && opts.descender !== undefined ? opts.descender : -200;
-        var layerFilter = opts && opts.layerName ? String(opts.layerName) : "";
 
-        // Gather eligible top-level page items from visible unlocked layers
+        // Collect vector paths from ALL visible, unlocked drawing layers (ignoring Ductus system layers)
         var candidatePaths = [];
         for (var li = 0; li < doc.layers.length; li++) {
           var layer = doc.layers[li];
           if (!layer.visible || layer.locked) continue;
-          if (layer.name === "Ductus_Metrics") continue;
-          if (layerFilter && layer.name !== layerFilter) continue;
+          if (
+            layer.name === "Ductus_Metrics" ||
+            layer.name === "Ductus_Ghost" ||
+            layer.name === "Ductus_Kerning" ||
+            layer.name === "Ductus_LiveType"
+          ) {
+            continue;
+          }
           for (var pi = 0; pi < layer.pageItems.length; pi++) {
             collectPathItems(layer.pageItems[pi], candidatePaths);
           }
@@ -226,7 +272,7 @@ var DuctusHost = (function () {
         for (var ai = 0; ai < doc.artboards.length; ai++) {
           var ab = doc.artboards[ai];
           var name = String(ab.name || "").replace(/^\s+|\s+$/g, "");
-          if (!name || name.indexOf("Artboard ") === 0) continue;
+          if (!name || name.indexOf("Artboard ") === 0 || name.charAt(0) === "_") continue;
 
           var abRect = ab.artboardRect; // [left, top, right, bottom]
           var abWidthPt = Math.abs(abRect[2] - abRect[0]);

@@ -11,6 +11,7 @@ import {
 } from "@ductus/font-engine";
 import {
   detectIllustratorTheme,
+  getDocumentSignatureFromIllustrator,
   initMegaBoardInIllustrator,
   insertLiveTypeSampleInIllustrator,
   isRunningInIllustrator,
@@ -61,6 +62,8 @@ function StudioShell() {
 
   const ufoOpenRef = useRef<HTMLInputElement | null>(null);
   const flyoutRef = useRef<HTMLDivElement | null>(null);
+  const lastSigRef = useRef<string>("");
+  const syncingRef = useRef<boolean>(false);
   const projectRef = useRef(project);
   projectRef.current = project;
 
@@ -75,16 +78,38 @@ function StudioShell() {
 
   useEffect(() => {
     const unsub = subscribeThemeChanges(setTheme);
-    if (isRunningInIllustrator()) {
-      const activeMaster = projectRef.current.masters.find(
-        (m) => m.id === projectRef.current.activeMasterId
-      );
-      initMegaBoardInIllustrator({
-        familyName: projectRef.current.familyName,
-        layerName: activeMaster?.illustratorLayerName
-      }).catch(() => {});
-    }
-    return unsub;
+    if (!isRunningInIllustrator()) return unsub;
+
+    const activeMaster = projectRef.current.masters.find(
+      (m) => m.id === projectRef.current.activeMasterId
+    );
+    initMegaBoardInIllustrator({
+      familyName: projectRef.current.familyName,
+      layerName: activeMaster?.illustratorLayerName
+    })
+      .then(() => syncFromIllustrator(true))
+      .catch(() => {});
+
+    // Live auto-sync watcher: whenever the user draws, edits, or deletes on any artboard,
+    // update the panel glyph cards and live Type Tool font automatically.
+    const interval = window.setInterval(async () => {
+      if (syncingRef.current) return;
+      try {
+        const { sig } = await getDocumentSignatureFromIllustrator();
+        if (sig && sig !== lastSigRef.current) {
+          lastSigRef.current = sig;
+          await syncFromIllustrator(true);
+        }
+      } catch {
+        // Ignore transient busy states while user is mid-drag in Illustrator
+      }
+    }, 1200);
+
+    return () => {
+      window.clearInterval(interval);
+      unsub();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -212,28 +237,48 @@ function StudioShell() {
     });
   };
 
-  const handleSyncFromIllustrator = async () => {
+  const syncFromIllustrator = async (silent = false) => {
     if (!isRunningInIllustrator()) {
-      dispatch({ type: "SET_STATUS", message: "Sync reads glyph artboards in Illustrator." });
+      if (!silent) {
+        dispatch({ type: "SET_STATUS", message: "Sync reads glyph artboards in Illustrator." });
+      }
       return;
     }
+    if (syncingRef.current) return;
+    syncingRef.current = true;
     try {
-      const activeMaster = project.masters.find((m) => m.id === project.activeMasterId);
+      const curr = projectRef.current;
       const { artboards } = await pullArtboardsFromIllustrator({
-        unitsPerEm: project.metrics.unitsPerEm,
-        descender: project.metrics.descender,
-        layerName: activeMaster?.illustratorLayerName
+        unitsPerEm: curr.metrics.unitsPerEm,
+        descender: curr.metrics.descender
       });
-      const nextGlyphs = { ...project.glyphs };
+
+      // Keep space + sync every artboard truthfully (if an artboard is empty, it clears its contours)
+      const nextGlyphs: typeof curr.glyphs = {
+        space: curr.glyphs.space ?? {
+          name: "space",
+          unicode: 0x0020,
+          character: " ",
+          status: "approved",
+          advanceWidth: 260,
+          contours: [],
+          anchors: [],
+          components: []
+        }
+      };
+
+      let drawnCount = 0;
       for (const ab of artboards) {
-        const contours = illustratorDrawingToContours(ab.drawing, true);
-        const existing = nextGlyphs[ab.glyphName];
+        const contours =
+          ab.drawing.paths.length > 0 ? illustratorDrawingToContours(ab.drawing, true) : [];
+        if (contours.length > 0) drawnCount++;
+        const existing = curr.glyphs[ab.glyphName];
         const cp = existing?.unicode ?? codepointForGlyphName(ab.glyphName);
         nextGlyphs[ab.glyphName] = {
           name: ab.glyphName,
           unicode: cp,
           character: cp !== null ? String.fromCodePoint(cp) : existing?.character,
-          status: contours.length > 0 ? "review" : existing?.status ?? "draft",
+          status: contours.length > 0 ? "review" : "draft",
           advanceWidth: Math.round(ab.advanceWidthPt * ab.drawing.unitsPerPoint),
           contours,
           anchors: existing?.anchors ?? [],
@@ -241,26 +286,39 @@ function StudioShell() {
           sourceDrawing: ab.drawing
         };
       }
-      const updatedProject = { ...project, glyphs: nextGlyphs };
+
+      const updatedProject = { ...curr, glyphs: nextGlyphs };
       dispatch({
-        type: "COMMIT_PROJECT",
-        project: updatedProject,
-        message: `Synced ${artboards.length} artboard(s)`
+        type: "REPLACE_PROJECT_TRANSIENT",
+        project: updatedProject
       });
-      const liveRes = hotInstallLiveFont(updatedProject);
-      if (liveRes.ok) {
-        dispatch({
-          type: "SET_STATUS",
-          message: `Synced · '${liveRes.familyName}' live in Type Tool`
-        });
+
+      if (drawnCount > 0) {
+        const liveRes = hotInstallLiveFont(updatedProject);
+        if (!silent) {
+          dispatch({
+            type: "SET_STATUS",
+            message: liveRes.ok
+              ? `Synced ${drawnCount} glyph(s) · Live font ready`
+              : `Synced ${drawnCount} glyph(s)`
+          });
+        }
+      } else if (!silent) {
+        dispatch({ type: "SET_STATUS", message: "No drawn artboards yet" });
       }
     } catch (err) {
-      dispatch({
-        type: "SET_STATUS",
-        message: err instanceof Error ? err.message : String(err)
-      });
+      if (!silent) {
+        dispatch({
+          type: "SET_STATUS",
+          message: err instanceof Error ? err.message : String(err)
+        });
+      }
+    } finally {
+      syncingRef.current = false;
     }
   };
+
+  const handleSyncFromIllustrator = () => syncFromIllustrator(false);
 
   const handleLiveTypeOnArtboard = async () => {
     const res = hotInstallLiveFont(project);
