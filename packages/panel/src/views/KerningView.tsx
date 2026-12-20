@@ -276,7 +276,7 @@ export function KerningView() {
           </button>
         </div>
 
-        {/* Dark High-Contrast Text Proof */}
+        {/* Clean White High-Contrast Text Proof */}
         <div className="ai-kern-dark-proof" style={{ gap: lineSpace }}>
           {DARK_PROOF_LINES.map((line, li) => {
             const laid = layoutString(line);
@@ -292,7 +292,7 @@ export function KerningView() {
               >
                 {laid.items.map((it, i) => (
                   <g key={i} transform={`translate(${it.x}, 0)`}>
-                    {it.path && <path d={it.path} fill="#ffffff" fillRule="nonzero" />}
+                    {it.path && <path d={it.path} fill="#111111" fillRule="nonzero" />}
                   </g>
                 ))}
               </svg>
