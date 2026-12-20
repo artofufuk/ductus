@@ -3,8 +3,8 @@ import { preloadNativeCore } from "@ductus/native-core";
 export { compileOTF, compileTTF } from "./compile.js";
 export type { CompileOptions, CompileOTFOptions, CompileReport } from "./compile.js";
 export { cubicToQuadratic } from "./quadratic.js";
-export { buildGsubFromFea } from "./gsub.js";
-export type { GsubBuildResult } from "./gsub.js";
+export { buildGsubFromFea, compileFeaLayout } from "./fea.js";
+export type { FeaLayout, FeaLayoutOptions, GsubBuildResult } from "./fea.js";
 export { encodeWoff2, readSfntTables } from "./woff2.js";
 export type { BrotliCompress, Woff2Options } from "./woff2.js";
 

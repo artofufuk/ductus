@@ -1,7 +1,7 @@
 import type { FontProject, GlyphAnchor } from "@ductus/shared";
 import { BinaryWriter } from "./binary.js";
 import type { CompiledGlyphInfo } from "./glyf.js";
-import { assembleLayoutTable, splitBySize, u16, type LayoutLookup } from "./layout.js";
+import { assembleLayoutTable, encodeLayoutTable, splitBySize, u16, type LayoutLookup } from "./layout.js";
 
 export interface OpenTypeTablesResult {
   gdef: Uint8Array | null;
@@ -111,7 +111,7 @@ function buildGdefTable(glyphs: CompiledGlyphInfo[]): Uint8Array | null {
  * keep every offset within 16 bits. Subtables of a PairPos lookup are tried
  * in order until one has the pair, so the split does not change the result.
  */
-function buildPairPosFormat1(pairsByFirst: Map<number, { g2: number; value: number }[]>): Uint8Array[] {
+export function buildPairPosFormat1(pairsByFirst: Map<number, { g2: number; value: number }[]>): Uint8Array[] {
   if (pairsByFirst.size === 0) return [];
 
   const sets = Array.from(pairsByFirst.keys())
@@ -153,7 +153,7 @@ function buildPairPosFormat1(pairsByFirst: Map<number, { g2: number; value: numb
  * the first class definition: each subtable covers the glyphs of some left
  * classes, renumbered from 1, against every right class.
  */
-function buildPairPosFormat2(
+export function buildPairPosFormat2(
   classDef1Map: Map<number, number>,
   classDef2Map: Map<number, number>,
   class1Count: number,
@@ -670,15 +670,28 @@ function buildFeatureList(features: { tag: string; lookupIndices: number[] }[]):
   return w.toUint8Array();
 }
 
+/** GPOS lookups compiled from feature source, to combine with those built from data. */
+export interface FeaturePositioning {
+  lookups: LayoutLookup[];
+  /** feature tag -> "script/lang" -> lookup indices (into `lookups`). */
+  features: Map<string, Map<string, number[]>>;
+  /** Language systems the feature source declares; data features use them too. */
+  languageSystems: string[];
+  /** Lookup flags skip glyphs by GDEF class, so the font needs GDEF glyph classes. */
+  needsGlyphClasses: boolean;
+}
+
 export function buildOpenTypeTables(
   project: FontProject,
   glyphs: CompiledGlyphInfo[],
   glyphIdMap: Map<string, number>,
   includeKerning: boolean,
   includeMarks: boolean,
-  includeMarkToMark = includeMarks
+  includeMarkToMark = includeMarks,
+  fea?: FeaturePositioning
 ): OpenTypeTablesResult {
-  const gdef = includeMarks || includeMarkToMark ? buildGdefTable(glyphs) : null;
+  const gdef =
+    includeMarks || includeMarkToMark || fea?.needsGlyphClasses ? buildGdefTable(glyphs) : null;
 
   const lookups: LayoutLookup[] = [];
   const features: { tag: string; lookupIndices: number[] }[] = [];
@@ -710,6 +723,25 @@ export function buildOpenTypeTables(
       lookups.push({ type: 6, flag: 0, subtables: mkmkSubtables }); // MarkMarkPos
       features.push({ tag: "mkmk", lookupIndices: [lookupIdx] });
     }
+  }
+
+  if (fea && fea.lookups.length > 0) {
+    // Positioning from the feature source follows the data lookups, and every
+    // feature is registered under the language systems the source declares.
+    const featureMap = new Map<string, Map<string, number[]>>();
+    for (const f of features) {
+      featureMap.set(f.tag, new Map(fea.languageSystems.map((key) => [key, [...f.lookupIndices]])));
+    }
+    const base = lookups.length;
+    for (const [tag, byLangSys] of fea.features) {
+      const merged = featureMap.get(tag) ?? new Map<string, number[]>();
+      for (const [key, indices] of byLangSys) {
+        merged.set(key, [...(merged.get(key) ?? []), ...indices.map((i) => i + base)]);
+      }
+      featureMap.set(tag, merged);
+    }
+    lookups.push(...fea.lookups);
+    return { gdef, gpos: encodeLayoutTable(lookups, featureMap, 9), kerningPairs };
   }
 
   if (lookups.length === 0) {
