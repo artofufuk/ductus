@@ -10,19 +10,22 @@ import {
 import { getActiveGlyphLayer, useStudio } from "../state/projectStore";
 import { contoursToSvgPath } from "../lib/svgPath";
 
-const PROOF_PRESETS = [
-  "AVATAR To Ty Yo",
-  "İSTANBUL ŞİŞLİ ĞÜÇÖ",
-  "HOHOHOH nonono",
-  "VA TA AV TO"
+const DARK_PROOF_LINES = [
+  "AVO HOT VA TO",
+  "HOHOHOH NONONO",
+  "HAVA İNO OTAV"
 ];
 
 export function KerningView() {
   const { state, dispatch } = useStudio();
   const { project } = state;
 
-  const [text, setText] = useState("AVATAR TO HOT İSTANBUL");
-  const [selectedPairIdx, setSelectedPairIdx] = useState<number>(0);
+  const [padText, setPadText] = useState("HHAVAHH");
+  const [selectedPairIdx, setSelectedPairIdx] = useState<number>(3);
+  const [rightTab, setRightTab] = useState<"pairs" | "groups">("pairs");
+  const [pairFilter, setPairFilter] = useState("");
+  const [letterSpace, setLetterSpace] = useState(0);
+  const [lineSpace, setLineSpace] = useState(12);
   const [newClassSide, setNewClassSide] = useState<"left" | "right">("left");
   const [newClassName, setNewClassName] = useState("@MMK_L_A");
   const [newClassMembers, setNewClassMembers] = useState("A, Aacute");
@@ -36,7 +39,7 @@ export function KerningView() {
     return map;
   }, [project.glyphs]);
 
-  const laidOut = useMemo(() => {
+  const layoutString = (str: string) => {
     const items: {
       char: string;
       glyphName: string | null;
@@ -50,7 +53,7 @@ export function KerningView() {
     let cursor = 0;
     let prevName: string | null = null;
 
-    for (const ch of Array.from(text)) {
+    for (const ch of Array.from(str)) {
       const cp = ch.codePointAt(0);
       const name =
         charMap.get(ch) ??
@@ -80,7 +83,7 @@ export function KerningView() {
           kernSource,
           path: contoursToSvgPath(contours, project.metrics.ascender)
         });
-        cursor += layer.advanceWidth;
+        cursor += layer.advanceWidth + letterSpace;
       } else {
         const spaceW = Math.round(project.metrics.unitsPerEm * 0.28);
         items.push({
@@ -92,32 +95,29 @@ export function KerningView() {
           kernSource: "none",
           path: ""
         });
-        cursor += spaceW;
+        cursor += spaceW + letterSpace;
       }
       prevName = name;
     }
 
-    return { items, totalWidth: Math.max(cursor + 80, 1200) };
-  }, [text, charMap, project]);
+    return { items, totalWidth: Math.max(cursor + 120, 1200) };
+  };
+
+  const padLayout = useMemo(() => layoutString(padText), [padText, charMap, project, letterSpace]);
 
   const activeLeft =
-    selectedPairIdx > 0 ? laidOut.items[selectedPairIdx - 1]?.glyphName ?? null : null;
-  const activeRight = laidOut.items[selectedPairIdx]?.glyphName ?? null;
-
+    selectedPairIdx > 0 ? padLayout.items[selectedPairIdx - 1]?.glyphName ?? null : null;
+  const activeRight = padLayout.items[selectedPairIdx]?.glyphName ?? null;
   const activeKern = useMemo(() => {
     if (!activeLeft || !activeRight) return null;
     return getKerningValue(project, activeLeft, activeRight);
   }, [project, activeLeft, activeRight]);
 
-  const adjustActivePair = (delta: number, asException = false) => {
+  const adjustActivePair = (delta: number) => {
     if (!activeLeft || !activeRight) return;
     const current = getKerningValue(project, activeLeft, activeRight).value;
-    const leftKey = asException
-      ? activeLeft
-      : classOfGlyph(project, "left", activeLeft) ?? activeLeft;
-    const rightKey = asException
-      ? activeRight
-      : classOfGlyph(project, "right", activeRight) ?? activeRight;
+    const leftKey = classOfGlyph(project, "left", activeLeft) ?? activeLeft;
+    const rightKey = classOfGlyph(project, "right", activeRight) ?? activeRight;
     dispatch({
       type: "COMMIT_PROJECT",
       project: setKerningPair(project, leftKey, rightKey, current + delta),
@@ -138,6 +138,16 @@ export function KerningView() {
     return () => window.removeEventListener("keydown", onKeyDown);
   });
 
+  const filteredPairs = useMemo(() => {
+    const q = pairFilter.trim().toLowerCase();
+    if (!q) return project.kerning;
+    return project.kerning.filter(
+      (p) => p.left.toLowerCase().includes(q) || p.right.toLowerCase().includes(q)
+    );
+  }, [project.kerning, pairFilter]);
+
+  const shortLabel = (s: string) => s.replace(/^@MMK_[LR]_/, "");
+
   const handleSaveClass = () => {
     const members = newClassMembers
       .split(/[\s,]+/)
@@ -147,129 +157,185 @@ export function KerningView() {
     dispatch({
       type: "COMMIT_PROJECT",
       project: setGlyphClass(project, newClassSide, newClassName.trim(), members),
-      message: `Updated kerning class ${newClassName.trim()}`
+      message: `Updated ${newClassName.trim()}`
     });
   };
 
   return (
-    <>
-      <div className="ai-section">
-        <div className="ai-section-header">
-          <span>Kerning & Spacing Proof</span>
-          <span className="ai-mono" style={{ fontSize: 10 }}>
-            Alt+Left/Right: +-10
-          </span>
-        </div>
-
-        <input
-          className="ai-input"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          style={{ marginBottom: 6 }}
-        />
-
-        <div className="ai-row" style={{ flexWrap: "wrap", marginBottom: 6 }}>
-          {PROOF_PRESETS.map((p) => (
-            <button key={p} className="ai-btn sm" onClick={() => setText(p)}>
-              {p.slice(0, 14)}
-            </button>
-          ))}
-        </div>
-
-        <div className="ai-canvas-box" style={{ overflowX: "auto" }}>
-          <svg
-            viewBox={`-40 -60 ${laidOut.totalWidth} ${project.metrics.unitsPerEm + 140}`}
-            height="120"
-            style={{ minWidth: "100%", display: "block" }}
-          >
-            <line
-              x1={-40}
-              y1={project.metrics.ascender}
-              x2={laidOut.totalWidth}
-              y2={project.metrics.ascender}
-              stroke="var(--ai-guide)"
-              strokeWidth="3"
-            />
-            {laidOut.items.map((item, idx) => (
-              <g
-                key={idx}
-                transform={`translate(${item.x}, 0)`}
-                style={{ cursor: "pointer" }}
-                onClick={() => setSelectedPairIdx(idx)}
-              >
-                {idx === selectedPairIdx && (
-                  <line
-                    x1={0}
-                    y1={-40}
-                    x2={0}
-                    y2={project.metrics.unitsPerEm + 40}
-                    stroke="var(--ai-accent)"
-                    strokeWidth="6"
-                  />
-                )}
-                <rect
-                  x={0}
-                  y={-40}
-                  width={item.advance}
-                  height={project.metrics.unitsPerEm + 80}
-                  fill="transparent"
-                />
-                {item.path && (
-                  <path d={item.path} fill="var(--ai-text)" fillRule="nonzero" />
-                )}
-              </g>
-            ))}
-          </svg>
-        </div>
-
-        {activeLeft && activeRight && activeKern && (
-          <div className="ai-row" style={{ marginTop: 6, justifyContent: "space-between" }}>
-            <span className="ai-mono">
-              {activeLeft} / {activeRight}: <strong>{activeKern.value}</strong> ({activeKern.source})
-            </span>
-            <div className="ai-row">
-              <button className="ai-btn sm" onClick={() => adjustActivePair(-10)}>
-                -10
-              </button>
-              <button className="ai-btn sm" onClick={() => adjustActivePair(10)}>
-                +10
-              </button>
-              <button
-                className="ai-btn sm"
-                onClick={() => adjustActivePair(-10, true)}
-                title="Write glyph-glyph exception"
-              >
-                Exception
-              </button>
-            </div>
+    <div className="ai-kern-layout">
+      {/* Left: White Kerning Pad + Spacing Bar + Black Live Proof */}
+      <div className="ai-kern-left">
+        <div className="ai-kern-pad">
+          <div style={{ flex: 1, display: "flex", alignItems: "center" }}>
+            <svg
+              viewBox={`-80 -100 ${padLayout.totalWidth + 80} ${project.metrics.unitsPerEm + 300}`}
+              width="100%"
+              height="118"
+              preserveAspectRatio="xMidYMid meet"
+            >
+              {padLayout.items.map((item, idx) => {
+                const isSelected = idx === selectedPairIdx;
+                const bandW = Math.max(Math.abs(item.kernBefore), 55);
+                return (
+                  <g
+                    key={idx}
+                    transform={`translate(${item.x}, 0)`}
+                    style={{ cursor: "pointer" }}
+                    onClick={() => setSelectedPairIdx(idx)}
+                  >
+                    {isSelected && (
+                      <>
+                        <rect
+                          x={-bandW / 2}
+                          y={-40}
+                          width={bandW}
+                          height={project.metrics.unitsPerEm + 80}
+                          fill="rgba(225, 95, 85, 0.2)"
+                        />
+                        <text
+                          x={0}
+                          y={project.metrics.unitsPerEm + 145}
+                          textAnchor="middle"
+                          fontSize="110"
+                          fill="#888888"
+                          fontFamily="ui-monospace, Menlo, monospace"
+                        >
+                          {activeKern?.value ?? 0}
+                        </text>
+                      </>
+                    )}
+                    <rect
+                      x={0}
+                      y={-40}
+                      width={item.advance}
+                      height={project.metrics.unitsPerEm + 80}
+                      fill="transparent"
+                    />
+                    {item.path && <path d={item.path} fill="#111111" fillRule="nonzero" />}
+                  </g>
+                );
+              })}
+            </svg>
           </div>
-        )}
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              fontSize: 9.5,
+              color: "#888888"
+            }}
+          >
+            <input
+              value={padText}
+              onChange={(e) => setPadText(e.target.value)}
+              style={{
+                border: "none",
+                outline: "none",
+                background: "transparent",
+                color: "#666666",
+                fontSize: 10,
+                width: 140,
+                userSelect: "text"
+              }}
+            />
+            <span>Kerning Pad</span>
+          </div>
+        </div>
+
+        {/* Spacing Quick Bar */}
+        <div className="ai-kern-bar">
+          <span>Letter Space:</span>
+          <button className="ai-step-btn" onClick={() => setLetterSpace((v) => v - 10)}>
+            -
+          </button>
+          <button className="ai-step-btn" onClick={() => setLetterSpace((v) => v + 10)}>
+            +
+          </button>
+          <span style={{ marginLeft: 6 }}>Line Space:</span>
+          <button className="ai-step-btn" onClick={() => setLineSpace((v) => Math.max(2, v - 4))}>
+            -
+          </button>
+          <button className="ai-step-btn" onClick={() => setLineSpace((v) => v + 4)}>
+            +
+          </button>
+        </div>
+
+        {/* Dark High-Contrast Text Proof */}
+        <div className="ai-kern-dark-proof" style={{ gap: lineSpace }}>
+          {DARK_PROOF_LINES.map((line, li) => {
+            const laid = layoutString(line);
+            return (
+              <svg
+                key={li}
+                viewBox={`-20 -60 ${Math.max(laid.totalWidth, 4200)} ${
+                  project.metrics.unitsPerEm + 140
+                }`}
+                width="100%"
+                height="28"
+                preserveAspectRatio="xMinYMid meet"
+              >
+                {laid.items.map((it, i) => (
+                  <g key={i} transform={`translate(${it.x}, 0)`}>
+                    {it.path && <path d={it.path} fill="#ffffff" fillRule="nonzero" />}
+                  </g>
+                ))}
+              </svg>
+            );
+          })}
+        </div>
       </div>
 
-      {/* Pair Table */}
-      <div className="ai-section">
-        <div className="ai-section-header">
-          <span>Kerning Pairs ({project.kerning.length})</span>
+      {/* Right Column: Pairs / Groups */}
+      <div className="ai-kern-right">
+        <div className="ai-kern-tabs">
+          <button
+            className={`ai-btn sm ${rightTab === "pairs" ? "primary" : ""}`}
+            onClick={() => setRightTab("pairs")}
+          >
+            Pairs
+          </button>
+          <button
+            className={`ai-btn sm ${rightTab === "groups" ? "primary" : ""}`}
+            onClick={() => setRightTab("groups")}
+          >
+            Groups
+          </button>
         </div>
-        <table className="ai-table">
-          <thead>
-            <tr>
-              <th>Left</th>
-              <th>Right</th>
-              <th style={{ width: 72 }}>Value</th>
-              <th style={{ width: 32 }} />
-            </tr>
-          </thead>
-          <tbody>
-            {project.kerning.map((pair) => (
-              <tr key={`${pair.left}|${pair.right}`}>
-                <td className="ai-mono">{pair.left}</td>
-                <td className="ai-mono">{pair.right}</td>
-                <td>
+
+        {rightTab === "pairs" ? (
+          <>
+            <div style={{ padding: "0 5px 4px 5px" }}>
+              <input
+                className="ai-input"
+                placeholder="Filter"
+                value={pairFilter}
+                onChange={(e) => setPairFilter(e.target.value)}
+              />
+            </div>
+            <div className="ai-kern-list">
+              {filteredPairs.map((pair) => (
+                <div
+                  key={`${pair.left}|${pair.right}`}
+                  className="ai-kern-row"
+                  onClick={() => {
+                    const l = shortLabel(pair.left);
+                    const r = shortLabel(pair.right);
+                    setPadText(`HH${l}${r}HH`);
+                    setSelectedPairIdx(3);
+                  }}
+                >
+                  <div className="ai-kern-chip ai-mono" title={pair.left}>
+                    {shortLabel(pair.left)}
+                  </div>
+                  <div className="ai-kern-chip ai-mono" title={pair.right}>
+                    {shortLabel(pair.right)}
+                  </div>
                   <input
                     type="number"
                     step={5}
                     className="ai-input ai-mono"
+                    style={{ height: 20, padding: "0 3px", textAlign: "center", fontSize: 10 }}
                     value={pair.value}
                     onChange={(e) =>
                       dispatch({
@@ -283,62 +349,56 @@ export function KerningView() {
                       })
                     }
                   />
-                </td>
-                <td>
                   <button
-                    className="ai-btn sm"
-                    onClick={() =>
+                    className="ai-step-btn"
+                    title="Delete pair"
+                    onClick={(e) => {
+                      e.stopPropagation();
                       dispatch({
                         type: "COMMIT_PROJECT",
-                        project: setKerningPair(project, pair.left, pair.right, 0),
-                        message: `Removed ${pair.left}/${pair.right}`
-                      })
-                    }
+                        project: setKerningPair(project, pair.left, pair.right, 0)
+                      });
+                    }}
                   >
                     x
                   </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                </div>
+              ))}
+            </div>
+          </>
+        ) : (
+          <div style={{ padding: 6, display: "flex", flexDirection: "column", gap: 6 }}>
+            <select
+              className="ai-select"
+              value={newClassSide}
+              onChange={(e) => setNewClassSide(e.target.value as "left" | "right")}
+            >
+              <option value="left">Left Group</option>
+              <option value="right">Right Group</option>
+            </select>
+            <input
+              className="ai-input ai-mono"
+              value={newClassName}
+              onChange={(e) => setNewClassName(e.target.value)}
+              placeholder="@MMK_L_A"
+            />
+            <input
+              className="ai-input ai-mono"
+              value={newClassMembers}
+              onChange={(e) => setNewClassMembers(e.target.value)}
+              placeholder="A, Aacute"
+            />
+            <button className="ai-btn sm" onClick={handleSaveClass}>
+              Save Group
+            </button>
+            <div className="ai-mono" style={{ fontSize: 9.5, color: "var(--ai-text-muted)" }}>
+              L: {Object.keys(project.kerningClasses.left).map(shortLabel).join(", ")}
+              <br />
+              R: {Object.keys(project.kerningClasses.right).map(shortLabel).join(", ")}
+            </div>
+          </div>
+        )}
       </div>
-
-      {/* Kerning Classes */}
-      <div className="ai-section">
-        <div className="ai-section-header">
-          <span>Kerning Classes</span>
-        </div>
-        <div className="ai-row" style={{ marginBottom: 6 }}>
-          <select
-            className="ai-select"
-            style={{ width: 68 }}
-            value={newClassSide}
-            onChange={(e) => setNewClassSide(e.target.value as "left" | "right")}
-          >
-            <option value="left">Left</option>
-            <option value="right">Right</option>
-          </select>
-          <input
-            className="ai-input ai-mono"
-            style={{ width: 100 }}
-            value={newClassName}
-            onChange={(e) => setNewClassName(e.target.value)}
-          />
-          <input
-            className="ai-input ai-mono"
-            value={newClassMembers}
-            onChange={(e) => setNewClassMembers(e.target.value)}
-          />
-          <button className="ai-btn sm" onClick={handleSaveClass}>
-            Set
-          </button>
-        </div>
-        <div className="ai-mono" style={{ fontSize: 10, color: "var(--ai-text-muted)" }}>
-          Left: {Object.keys(project.kerningClasses.left).join(", ") || "none"} | Right:{" "}
-          {Object.keys(project.kerningClasses.right).join(", ") || "none"}
-        </div>
-      </div>
-    </>
+    </div>
   );
 }

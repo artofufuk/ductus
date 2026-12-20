@@ -164,13 +164,15 @@ export function GlyphsView({
               key={slot.name}
               className={`ai-matrix-cell ${isSelected ? "selected" : ""}`}
               style={{ height: cellSize }}
-              onClick={() => onSelectSlot(slot)}
-              onDoubleClick={() => onOpenSlotArtboard(slot)}
+              onClick={() => {
+                onSelectSlot(slot);
+                onOpenSlotArtboard(slot);
+              }}
               title={`${slot.name}${
                 slot.unicode !== null
                   ? ` (U+${slot.unicode.toString(16).toUpperCase().padStart(4, "0")})`
                   : ""
-              } - Double-click to open artboard in Illustrator`}
+              } - Click to activate artboard in Illustrator`}
             >
               {slot.drawn && svgPath ? (
                 <svg

@@ -338,6 +338,44 @@ var DuctusHost = (function () {
       }
     },
 
+    initMegaBoard: function (opts) {
+      try {
+        var doc;
+        var createdDoc = false;
+        if (app.documents.length === 0) {
+          // Create a large canvas font workspace document (10000 x 10000 pt Mega Board)
+          var preset = new DocumentPreset();
+          preset.title = (opts && opts.familyName) ? String(opts.familyName) + " (Ductus)" : "Ductus Font";
+          preset.width = 240;
+          preset.height = 240;
+          preset.colorMode = DocumentColorSpace.RGB;
+          preset.units = RulerUnits.Points;
+          try {
+            preset.scaleFactor = 1;
+          } catch (_sf) {}
+          doc = app.documents.addDocument("Print", preset);
+          createdDoc = true;
+        } else {
+          doc = app.activeDocument;
+        }
+
+        var guideLayer = getOrCreateLayer(doc, "Ductus_Metrics");
+        guideLayer.locked = true;
+        var drawLayerName = (opts && opts.layerName) ? String(opts.layerName) : "Master_Regular";
+        var drawLayer = getOrCreateLayer(doc, drawLayerName);
+        drawLayer.locked = false;
+        doc.activeLayer = drawLayer;
+
+        return ok({
+          createdDoc: createdDoc,
+          documentName: doc.name,
+          artboardCount: doc.artboards.length
+        });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
     openOrCreateGlyphArtboard: function (opts) {
       try {
         var doc;
