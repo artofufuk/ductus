@@ -14,6 +14,7 @@ option(DUCTUS_CORE_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSa
 add_library(ductus_core STATIC
   src/truetype.cpp
   src/geometry.cpp
+  src/cff.cpp
 )
 add_library(ductus::core ALIAS ductus_core)
 target_include_directories(ductus_core PUBLIC

@@ -1,6 +1,16 @@
-import type { FontProject } from "@ductus/shared";
+import type { FontProject, GlyphData } from "@ductus/shared";
 import { BinaryWriter, calcSearchParams, calcTableChecksum } from "./binary.js";
-import { buildGlyfLocaHmtx } from "./glyf.js";
+import { buildCharstring } from "./charstring.js";
+import { buildCffTable } from "./cff.js";
+import {
+  buildGlyfLocaHmtx,
+  decomposedGlyphContours,
+  reportGlyphStatus,
+  resolveOrderedGlyphs,
+  type BBox,
+  type CompiledGlyphInfo,
+  type GlyfBuildResult,
+} from "./glyf.js";
 import { buildGsubFromFea } from "./gsub.js";
 import { buildOpenTypeTables } from "./opentype.js";
 import {
@@ -44,7 +54,7 @@ interface TableEntry {
   data: Uint8Array;
 }
 
-function assembleSfnt(tables: TableEntry[]): Uint8Array {
+function assembleSfnt(tables: TableEntry[], sfntVersion = 0x00010000): Uint8Array {
   // Sort table directory by ASCII tag
   const sorted = tables.slice().sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0));
   const numTables = sorted.length;
@@ -59,7 +69,7 @@ function assembleSfnt(tables: TableEntry[]): Uint8Array {
   }
 
   const w = new BinaryWriter(totalSize);
-  w.uint32(0x00010000); // sfntVersion: TrueType
+  w.uint32(sfntVersion); // 0x00010000 TrueType, 'OTTO' CFF
   w.uint16(numTables);
   w.uint16(searchRange);
   w.uint16(entrySelector);
@@ -163,6 +173,177 @@ export function compileTTF(
     bytes,
     report: {
       glyphCount: glyfResult.glyphs.length,
+      kerningPairs: otResult.kerningPairs,
+      warnings,
+      substitutionLookups: gsubResult.lookupCount,
+      unsupportedFeatures: gsubResult.unsupported,
+    },
+  };
+}
+
+export interface CompileOTFOptions {
+  includeKerning?: boolean;
+  includeMarks?: boolean;
+  /** OpenType feature source (FEA); see CompileOptions.features. */
+  features?: string;
+}
+
+/** maxp version 0.5, the form used by fonts with CFF outlines. */
+function buildMaxpTableCff(numGlyphs: number): Uint8Array {
+  const w = new BinaryWriter(6);
+  w.uint32(0x00005000);
+  w.uint16(numGlyphs);
+  return w.toUint8Array();
+}
+
+/**
+ * Compile a FontProject's default master into an OpenType font with CFF
+ * (PostScript) outlines (.otf). Components are decomposed, cubic curves are
+ * kept as they are, coordinates are rounded to integers. Shares every other
+ * table with compileTTF. Pure TypeScript plus the native core.
+ */
+export function compileOTF(
+  project: FontProject,
+  options?: CompileOTFOptions
+): { bytes: Uint8Array; report: CompileReport } {
+  const includeKerning = options?.includeKerning ?? true;
+  const includeMarks = options?.includeMarks ?? true;
+  const warnings: string[] = [];
+
+  const ordered = resolveOrderedGlyphs(project);
+  if (ordered.length > 0xffff) {
+    throw new Error(`Font has ${ordered.length} glyphs; OpenType allows at most 65535`);
+  }
+  const glyphIdMap = new Map<string, number>();
+  const glyphByName = new Map<string, GlyphData>();
+  ordered.forEach((g, gid) => {
+    glyphIdMap.set(g.name, gid);
+    glyphByName.set(g.name, g);
+  });
+  for (const [name, g] of Object.entries(project.glyphs)) {
+    if (!glyphByName.has(name)) glyphByName.set(name, g);
+  }
+
+  const charstrings: Uint8Array[] = [];
+  const glyphs: CompiledGlyphInfo[] = [];
+  let globalBBox: BBox | null = null;
+  let advanceWidthMax = 0;
+  let minLeftSideBearing = Infinity;
+  let minRightSideBearing = Infinity;
+  let xMaxExtent = -Infinity;
+  let maxPoints = 0;
+  let maxContours = 0;
+  const hmtx = new BinaryWriter(ordered.length * 4);
+
+  for (let gid = 0; gid < ordered.length; gid++) {
+    const g = ordered[gid];
+    const advance = Math.max(0, Math.min(0xffff, Math.round(g.advanceWidth || 0)));
+    const contours = decomposedGlyphContours(g, glyphByName, warnings);
+    const cs = buildCharstring(contours, advance);
+    reportGlyphStatus(g.name, cs.status, cs.firstBadContour, warnings);
+    charstrings.push(cs.bytes);
+    const bbox = cs.bbox;
+    const lsb = bbox ? bbox.xMin : 0;
+    hmtx.uint16(advance);
+    hmtx.int16(lsb);
+    if (advance > advanceWidthMax) advanceWidthMax = advance;
+    if (bbox) {
+      globalBBox = globalBBox
+        ? {
+            xMin: Math.min(globalBBox.xMin, bbox.xMin),
+            yMin: Math.min(globalBBox.yMin, bbox.yMin),
+            xMax: Math.max(globalBBox.xMax, bbox.xMax),
+            yMax: Math.max(globalBBox.yMax, bbox.yMax),
+          }
+        : { ...bbox };
+      minLeftSideBearing = Math.min(minLeftSideBearing, lsb);
+      minRightSideBearing = Math.min(minRightSideBearing, advance - bbox.xMax);
+      xMaxExtent = Math.max(xMaxExtent, bbox.xMax);
+      maxPoints = Math.max(maxPoints, cs.pointCount);
+      maxContours = Math.max(maxContours, cs.contourCount);
+    }
+    glyphs.push({
+      gid,
+      name: g.name,
+      glyph: g,
+      advanceWidth: advance,
+      lsb,
+      bbox,
+      isComposite: false,
+      isEmpty: bbox === null,
+      pointCount: cs.pointCount,
+      contourCount: cs.contourCount,
+    });
+  }
+
+  const metricsSource: GlyfBuildResult = {
+    glyphs,
+    glyphIdMap,
+    glyf: new Uint8Array(0),
+    loca: new Uint8Array(0),
+    hmtx: hmtx.toUint8Array(),
+    globalBBox: globalBBox ?? { xMin: 0, yMin: 0, xMax: 0, yMax: 0 },
+    maxPoints,
+    maxContours,
+    maxCompositePoints: 0,
+    maxCompositeContours: 0,
+    maxComponentElements: 0,
+    maxComponentDepth: 0,
+    advanceWidthMax,
+    minLeftSideBearing: minLeftSideBearing === Infinity ? 0 : minLeftSideBearing,
+    minRightSideBearing: minRightSideBearing === Infinity ? 0 : minRightSideBearing,
+    xMaxExtent: xMaxExtent === -Infinity ? 0 : xMaxExtent,
+  };
+
+  const m = project.metrics;
+  const upm = m.unitsPerEm || 1000;
+  const bb = metricsSource.globalBBox;
+  const cff = buildCffTable({
+    postscriptName: project.postscriptName,
+    fullName: `${project.familyName} ${project.styleName}`.trim(),
+    familyName: project.familyName,
+    weight: project.styleName,
+    copyright: project.copyright,
+    unitsPerEm: upm,
+    italicAngle: m.italicAngle || 0,
+    underlinePosition: Math.round((m.descender || -200) * 0.5),
+    underlineThickness: Math.max(1, Math.round(upm * 0.05)),
+    fontBBox: [bb.xMin, bb.yMin, bb.xMax, bb.yMax],
+    glyphNames: glyphs.map((g) => g.name),
+    charstrings,
+  });
+
+  const cpMap = collectCodepointMap(glyphs);
+  const otResult = buildOpenTypeTables(project, glyphs, glyphIdMap, includeKerning, includeMarks);
+  const gsubResult =
+    options?.features !== undefined
+      ? buildGsubFromFea(options.features, glyphIdMap)
+      : { gsub: null, unsupported: [], warnings: [], lookupCount: 0, maxContext: 0 };
+  warnings.push(...gsubResult.warnings);
+
+  const timestampSeconds = Math.floor(Date.now() / 1000);
+  const tables: TableEntry[] = [
+    { tag: "head", data: buildHeadTable(project, metricsSource, timestampSeconds) },
+    { tag: "hhea", data: buildHheaTable(project, metricsSource) },
+    { tag: "maxp", data: buildMaxpTableCff(glyphs.length) },
+    {
+      tag: "OS/2",
+      data: buildOS2Table(project, metricsSource, cpMap, otResult.gpos !== null, gsubResult.maxContext),
+    },
+    { tag: "hmtx", data: metricsSource.hmtx },
+    { tag: "cmap", data: buildCmapTable(cpMap) },
+    { tag: "name", data: buildNameTable(project) },
+    { tag: "post", data: buildPostTable(project, glyphs) },
+    { tag: "CFF ", data: cff },
+  ];
+  if (otResult.gdef) tables.push({ tag: "GDEF", data: otResult.gdef });
+  if (otResult.gpos) tables.push({ tag: "GPOS", data: otResult.gpos });
+  if (gsubResult.gsub) tables.push({ tag: "GSUB", data: gsubResult.gsub });
+
+  return {
+    bytes: assembleSfnt(tables, 0x4f54544f),
+    report: {
+      glyphCount: glyphs.length,
       kerningPairs: otResult.kerningPairs,
       warnings,
       substitutionLookups: gsubResult.lookupCount,
