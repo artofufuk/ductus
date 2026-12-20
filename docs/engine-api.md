@@ -103,7 +103,7 @@ export async function compileAllFormats(
 ): Promise<{ format: string; ok: boolean; outputPath: string; compiler: "ductus" | "fontc" | "fonttools" | "ufo"; error?: string; warnings?: string[] }[]>;
 ```
 
-`compileAllFormats` builds TTF, OTF and WOFF2 with the built-in compiler, so no Python or Rust tool is needed for static fonts. When the features use FEA syntax the built-in GSUB compiler skips, it uses fontc or fontTools for those formats if they are installed, and otherwise writes the built-in font with a warning. Variable TTF still uses fontc, then fontTools.
+`compileAllFormats` builds TTF, OTF and WOFF2 with the built-in compiler, so no Python or Rust tool is needed for static fonts. When the features use FEA syntax the built-in compiler skips, it uses fontc or fontTools for those formats if they are installed, and otherwise writes the built-in font with a warning. Variable TTF still uses fontc, then fontTools.
 
 ## @ductus/compiler (pure)
 
@@ -115,24 +115,35 @@ export interface CompileOptions {
   includeMarks?: boolean;       // default true, GPOS mark from anchors
   includeMarkToMark?: boolean;  // default includeMarks, GPOS mkmk from anchors on mark glyphs
   removeOverlaps?: false;
-  features?: string;            // FEA source; its substitutions are compiled into GSUB
+  features?: string;            // FEA source; substitutions go to GSUB, pair positioning to GPOS (kern/mark/mkmk come from data while included)
 }
 export interface CompileReport {
   glyphCount: number;
   kerningPairs: number;
   warnings: string[];            // invalid coordinates, int16 overflow, TrueType limits, GSUB problems
   substitutionLookups: number;   // GSUB lookups compiled from `features`
+  positioningLookups: number;    // GPOS lookups compiled from `features` (data lookups not counted)
   unsupportedFeatures: string[]; // FEA statements the built-in compiler skipped ("line N: ...")
 }
 export function compileTTF(project: FontProject, options?: CompileOptions): { bytes: Uint8Array; report: CompileReport };
 export function compileOTF(project: FontProject, options?: { includeKerning?: boolean; includeMarks?: boolean; includeMarkToMark?: boolean; features?: string }): { bytes: Uint8Array; report: CompileReport }; // CFF outlines, components decomposed
 export function cubicToQuadratic(contour: GlyphContour, tolerance: number): GlyphContour; // degree 3 segments become chains of degree 2
-export function buildGsubFromFea(fea: string, glyphIds: Map<string, number>): { gsub: Uint8Array | null; unsupported: string[]; warnings: string[]; lookupCount: number; maxContext: number };
+export function compileFeaLayout(fea: string, glyphIds: Map<string, number>, options?: { positioningFromData?: Iterable<string> }): FeaLayout; // GSUB table + GPOS lookups; positioningFromData defaults to kern, mark, mkmk, dist
+export interface FeaLayout {
+  gsub: Uint8Array | null;
+  gpos: { lookups: LayoutLookup[]; features: Map<string, Map<string, number[]>> }; // feature -> "script/lang" -> lookup indices
+  languageSystems: string[];
+  unsupported: string[]; warnings: string[];
+  gsubLookups: number; gposLookups: number; maxContext: number; needsGlyphClasses: boolean;
+}
+export function buildGsubFromFea(fea: string, glyphIds: Map<string, number>): { gsub: Uint8Array | null; unsupported: string[]; warnings: string[]; lookupCount: number; maxContext: number }; // GSUB only; positioning outside kern/mark/mkmk/dist is reported
 export function encodeWoff2(font: Uint8Array, compress: (data: Uint8Array) => Uint8Array, options?: { transformGlyf?: boolean }): Uint8Array; // glyf transform for TrueType (default), null transform otherwise; caller supplies Brotli
 export function readSfntTables(font: Uint8Array): { flavor: number; tables: { tag: string; data: Uint8Array }[] };
 ```
 
-GPOS and GSUB of any size stay valid: subtables are split, and lookups move behind Extension lookups (32-bit offsets) when 16-bit offsets would not reach. The GSUB compiler covers `languagesystem`, glyph classes, feature blocks with `script` and `language` (`include_dflt`, `exclude_dflt`), single substitution (including class to class) and ligature substitution (classes allowed in components), with the lookup and language-system semantics of fontTools feaLib. Positioning in `kern`, `mark`, `mkmk` and `dist` is skipped because GPOS comes from the project data. Contextual, multiple and alternate substitution, named lookups, `lookupflag`, glyph ranges, `table` blocks and `include` are reported in `unsupportedFeatures`, quoted as written with their line number.
+GPOS and GSUB of any size stay valid: subtables are split, and lookups move behind Extension lookups (32-bit offsets) when 16-bit offsets would not reach.
+
+The feature compiler covers `languagesystem`, glyph classes, feature blocks with `script` and `language` (`include_dflt`, `exclude_dflt`), named `lookup` blocks and `lookup NAME;` references, `lookupflag` (`RightToLeft`, `IgnoreBaseGlyphs`, `IgnoreLigatures`, `IgnoreMarks` or a number up to 15), single substitution (including class to class), ligature substitution (classes allowed in components), chaining contextual substitution with marked input (`sub a b' c by d;`, `sub x a' lookup NAME b;`, contextual ligatures), `ignore sub`, and pair positioning that changes the first glyph's advance (`pos a b -40;`, class pairs, `enum pos`, `<0 0 -40 0>`). Lookup, lookup-flag and language-system semantics are those of fontTools feaLib 4.69, including how class pairs are split into subtables. GDEF glyph classes are written when a lookup flag skips glyphs. Positioning in the features built from project data (`kern`, `mark`, `mkmk` while they are included) is left to that data. Multiple, alternate and reverse substitution, mark attachment classes and filtering sets, single, cursive, mark and contextual positioning, value records beyond the advance, glyph ranges, `table` blocks and `include` are reported in `unsupportedFeatures`, quoted as written with their line number.
 
 ## @ductus/native-core
 
