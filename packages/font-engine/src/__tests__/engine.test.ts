@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -58,6 +58,17 @@ import {
 } from "../node/index.js";
 
 const execFileAsync = promisify(execFile);
+
+function hasPythonFontTools(): boolean {
+  try {
+    execFileSync("python3", ["-c", "import fontTools"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+/** Tests that validate output with python3 + fontTools skip when it is not installed. */
+const needsFontTools = hasPythonFontTools() ? {} : { skip: "python3 with fontTools is not installed" };
 
 function lineNode(x: number, y: number): GlyphNode {
   return { x, y, inX: x, inY: y, outX: x, outY: y, degree: 1 };
@@ -486,7 +497,7 @@ describe("audit diagnostics", () => {
 });
 
 describe("OpenType FEA generation + fontTools.feaLib validation", () => {
-  it("generates complete FEA that compiles cleanly with fontTools.feaLib", async () => {
+  it("generates complete FEA that compiles cleanly with fontTools.feaLib", needsFontTools, async () => {
     const project = makeBaseProject({
       ".notdef": makeGlyph(".notdef", null, 500, [rectCCW(50, 0, 450, 700)]),
       space: makeGlyph("space", 0x20, 250, []),
@@ -572,7 +583,7 @@ print("FEA_OK")
 });
 
 describe("UFO v3 + Designspace 5.0 round-trip & compileAllFormats", () => {
-  it("round-trips multi-master UFO/Designspace and builds valid TTF, OTF, WOFF2, and Variable TTF", async () => {
+  it("round-trips multi-master UFO/Designspace and builds valid TTF, OTF, WOFF2, and Variable TTF", needsFontTools, async () => {
     const mReg = {
       unitsPerEm: 1000,
       ascender: 800,
