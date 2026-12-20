@@ -41,6 +41,18 @@ export interface SimpleGlyphResult {
   firstBadContour: number;
 }
 
+export interface CharstringResult {
+  /** Type 2 charstring bytes, ending with endchar. */
+  bytes: Uint8Array;
+  /** Integer bounds (floor / ceil of the exact curve bounds), or null when empty. */
+  bbox: { xMin: number; yMin: number; xMax: number; yMax: number } | null;
+  contourCount: number;
+  pointCount: number;
+  /** Bit set of GLYPH_* flags. */
+  status: number;
+  firstBadContour: number;
+}
+
 export interface NestingResult {
   depths: Int32Array;
   /** Signed areas; > 0 means counter-clockwise. */
@@ -94,6 +106,17 @@ interface WasmExports {
     outAreas: number
   ): number;
   dt_intersection_scratch(contours: number, contourCount: number, steps: number): number;
+  dt_charstring_capacity(contours: number, contourCount: number): number;
+  dt_build_charstring(
+    nodes: number,
+    nodeTotal: number,
+    contours: number,
+    contourCount: number,
+    width: number,
+    out: number,
+    outCapacity: number,
+    info: number
+  ): number;
   dt_self_intersections(
     nodes: number,
     nodeTotal: number,
@@ -406,6 +429,40 @@ export function buildSimpleGlyph(contours: GlyphContour[], tolerance: number): S
       bbox: contourCount > 0 ? { xMin: info[0], yMin: info[1], xMax: info[2], yMax: info[3] } : null,
       pointCount: info[4],
       contourCount,
+      status: info[6],
+      firstBadContour: info[7],
+    };
+  });
+}
+
+/**
+ * Encodes contours as a CFF Type 2 charstring with the given advance width
+ * (relative to nominalWidthX = defaultWidthX = 0). Same output as the
+ * compiler's TypeScript path.
+ */
+export function buildCharstring(contours: GlyphContour[], width: number): CharstringResult | null {
+  return guarded((ex) => {
+    const total = nodeTotal(contours);
+    const count = contours.length;
+    const cap = withDescriptors(ex, contours, (d) => ex.dt_charstring_capacity(d, count));
+    if (cap < 0) return null;
+    const plan = layout([total * NODE_STRIDE * 8, count * CONTOUR_STRIDE * 4, cap, 32]);
+    const base = ex.dt_scratch(plan.size);
+    if (!base) return null;
+    const [nodesAt, descAt, outAt, infoAt] = plan.offsets;
+    writeContours(ex.memory.buffer, base, nodesAt, descAt, contours, total);
+    const written = ex.dt_build_charstring(base + nodesAt, total, base + descAt, count, width | 0, base + outAt, cap, base + infoAt);
+    if (written < 0) {
+      if (written === ERR_CAPACITY) throw new Error("native core: charstring buffer too small");
+      return null;
+    }
+    const info = new Int32Array(ex.memory.buffer, base + infoAt, 8);
+    const contourCount = info[5];
+    return {
+      bytes: new Uint8Array(ex.memory.buffer, base + outAt, written).slice(),
+      bbox: contourCount > 0 ? { xMin: info[0], yMin: info[1], xMax: info[2], yMax: info[3] } : null,
+      contourCount,
+      pointCount: info[4],
       status: info[6],
       firstBadContour: info[7],
     };
