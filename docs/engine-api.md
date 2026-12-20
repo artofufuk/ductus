@@ -93,7 +93,7 @@ export async function writeUfoSources(project: FontProject, outputDir: string): 
 export async function readUfoDirectory(ufoDir: string): Promise<FontProject>;
 export async function readDesignspace(designspacePath: string): Promise<FontProject>;
 export async function compileWithFontc(designspacePath: string, outputFontPath: string, fontcBin?: string): Promise<CompileResult>;
-export function compileStaticFont(project: FontProject, format: "ttf" | "otf" | "woff2"): { bytes: Uint8Array; report: CompileReport }; // built-in, features from generateFeatures(); kern/mark/mkmk follow the feature switches; hand-written pos rules are reported as unsupported
+export function compileStaticFont(project: FontProject, format: "ttf" | "otf" | "woff2"): { bytes: Uint8Array; report: CompileReport }; // built-in, features from generateFeatures(); kern/mark/mkmk come from project data while enabled and auto-generated, hand-written feature code (pos included) is compiled from FEA
 export function woff2Brotli(data: Uint8Array): Uint8Array; // node:zlib Brotli in font mode, for encodeWoff2
 export async function compileAllFormats(
   project: FontProject,

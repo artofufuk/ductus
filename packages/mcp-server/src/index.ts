@@ -477,7 +477,7 @@ server.tool(
 
 server.tool(
   "studio_compile_ttf",
-  "Compile the active project directly into a TrueType (.ttf) file with the built-in compiler (TypeScript with the C++ native core), including GSUB features generated from the project.",
+  "Compile the active project directly into a TrueType (.ttf) file with the built-in compiler (TypeScript with the C++ native core), including the GSUB and GPOS features generated from the project (kern, mark and mkmk from the project data unless they are hand-written or switched off).",
   {
     outputPath: z.string().min(1),
     quadraticTolerance: z.number().positive().default(1)
@@ -485,11 +485,16 @@ server.tool(
   async ({ outputPath, quadraticTolerance }) => {
     const resolved = path.resolve(outputPath);
     await fs.mkdir(path.dirname(resolved), { recursive: true });
+    const fromData = (tag: string) => {
+      const spec = activeProject.features.find((f) => f.tag === tag);
+      return (spec?.enabled ?? true) && (spec?.autoGenerate ?? true);
+    };
     const { bytes, report } = compileTTF(activeProject, {
       format: "ttf",
       quadraticTolerance,
-      includeKerning: true,
-      includeMarks: true,
+      includeKerning: fromData("kern"),
+      includeMarks: fromData("mark"),
+      includeMarkToMark: fromData("mkmk"),
       features: generateFeatures(activeProject)
     });
     await fs.writeFile(resolved, bytes);
