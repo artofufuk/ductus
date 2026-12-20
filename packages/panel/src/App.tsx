@@ -1,16 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import type { GlyphData, IllustratorThemeId } from "@ductus/shared";
-import { compileTTF } from "@ductus/compiler";
+import React, { useEffect, useRef, useState } from "react";
+import type { IllustratorThemeId } from "@ductus/shared";
 import {
-  buildAllComposites,
   codepointForGlyphName,
-  decomposeGlyph,
-  getKerningValue,
   glyphNameForCodepoint,
-  illustratorDrawingToContours,
-  parseUfo,
-  serializeUfoSources,
-  setAdvanceWidth
+  illustratorDrawingToContours
 } from "@ductus/font-engine";
 import {
   detectIllustratorTheme,
@@ -21,46 +14,33 @@ import {
   subscribeThemeChanges
 } from "./lib/cep";
 import { connectMcpBridge } from "./lib/bridge";
-import { contoursToSvgPath } from "./lib/svgPath";
+import { UNICODE_BLOCKS } from "./data/unicodeBlocks";
 import { getActiveGlyphLayer, StudioProvider, useStudio } from "./state/projectStore";
-import { DEMO_PROJECT } from "./data/demoProject";
-import { GlyphsView } from "./views/GlyphsView";
+import { GlyphsView, type GlyphSlot } from "./views/GlyphsView";
 import { KerningView } from "./views/KerningView";
 import { MastersView } from "./views/MastersView";
 import { FeaturesView } from "./views/FeaturesView";
 import { ExportView } from "./views/ExportView";
 
-type TabId = "glyphs" | "kerning" | "masters" | "opentype" | "export";
-
-const TURKISH_SET = [
-  { name: "Gbreve", cp: 0x011e, char: "Ğ" },
-  { name: "gbreve", cp: 0x011f, char: "ğ" },
-  { name: "Idotaccent", cp: 0x0130, char: "İ" },
-  { name: "dotlessi", cp: 0x0131, char: "ı" },
-  { name: "Scedilla", cp: 0x015e, char: "Ş" },
-  { name: "scedilla", cp: 0x015f, char: "ş" },
-  { name: "Ccedilla", cp: 0x00c7, char: "Ç" },
-  { name: "ccedilla", cp: 0x00e7, char: "ç" },
-  { name: "Odieresis", cp: 0x00d6, char: "Ö" },
-  { name: "odieresis", cp: 0x00f6, char: "ö" },
-  { name: "Udieresis", cp: 0x00dc, char: "Ü" },
-  { name: "udieresis", cp: 0x00fc, char: "ü" }
-];
+type PanelMode = "glyphs" | "kerning" | "masters" | "opentype" | "export";
 
 function StudioShell() {
   const { state, dispatch } = useStudio();
   const { project } = state;
 
   const [theme, setTheme] = useState<IllustratorThemeId>(() => detectIllustratorTheme());
-  const [activeTab, setActiveTab] = useState<TabId>("glyphs");
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [mode, setMode] = useState<PanelMode>("glyphs");
+  const [blockId, setBlockId] = useState<string>("basic-latin");
+  const [anyCharInput, setAnyCharInput] = useState("");
+  const [cellSize, setCellSize] = useState<number>(30);
   const [mcpConnected, setMcpConnected] = useState(false);
-  const [charInput, setCharInput] = useState("");
-  const [previewText, setPreviewText] = useState("AVO HOT İNO");
-  const [letterSpace, setLetterSpace] = useState(0);
-  const [previewScale, setPreviewScale] = useState(100);
+  const [selectedSlot, setSelectedSlot] = useState<GlyphSlot | null>({
+    name: "A",
+    unicode: 0x0041,
+    char: "A",
+    drawn: true
+  });
 
-  const ufoOpenRef = useRef<HTMLInputElement | null>(null);
   const projectRef = useRef(project);
   projectRef.current = project;
 
@@ -96,68 +76,55 @@ function StudioShell() {
     });
   }, [dispatch]);
 
-  const livePreview = useMemo(() => {
-    const charMap = new Map<string, string>();
-    for (const g of Object.values(project.glyphs)) {
-      if (g.character) charMap.set(g.character, g.name);
-      if (g.unicode !== null) charMap.set(String.fromCodePoint(g.unicode), g.name);
+  const handleActivateSlot = async (slot: GlyphSlot) => {
+    setSelectedSlot(slot);
+    const existing = project.glyphs[slot.name];
+    const activeMaster = project.masters.find((m) => m.id === project.activeMasterId);
+    const contours = existing ? getActiveGlyphLayer(project, existing).contours : [];
+
+    if (!existing) {
+      dispatch({
+        type: "COMMIT_PROJECT",
+        project: {
+          ...project,
+          glyphs: {
+            ...project.glyphs,
+            [slot.name]: {
+              name: slot.name,
+              unicode: slot.unicode,
+              character: slot.char,
+              status: "draft",
+              advanceWidth: 600,
+              contours: [],
+              anchors: [],
+              components: []
+            }
+          }
+        }
+      });
     }
+    dispatch({ type: "SELECT_GLYPH", name: slot.name });
 
-    const items: { x: number; d: string }[] = [];
-    let cursor = 0;
-    let prev: string | null = null;
-
-    for (const ch of Array.from(previewText)) {
-      const cp = ch.codePointAt(0);
-      const name =
-        charMap.get(ch) ??
-        (cp !== undefined && project.glyphs[glyphNameForCodepoint(cp)]
-          ? glyphNameForCodepoint(cp)
-          : null);
-
-      if (prev && name) {
-        cursor += getKerningValue(project, prev, name).value;
-      }
-
-      if (name && project.glyphs[name]) {
-        const layer = getActiveGlyphLayer(project, project.glyphs[name]);
-        const contours = decomposeGlyph(project, name, project.activeMasterId);
-        const d = contoursToSvgPath(contours, project.metrics.ascender);
-        items.push({ x: cursor, d });
-        cursor += layer.advanceWidth + letterSpace;
-      } else {
-        cursor += Math.round(project.metrics.unitsPerEm * 0.28) + letterSpace;
-      }
-      prev = name;
-    }
-
-    return { items, width: Math.max(cursor + 60, 1000) };
-  }, [previewText, project, letterSpace]);
-
-  // Clicking any glyph selects it AND immediately opens/creates its artboard with ghost guide in Illustrator
-  const handleActivateGlyph = async (g: GlyphData) => {
-    dispatch({ type: "SELECT_GLYPH", name: g.name });
     if (!isRunningInIllustrator()) {
-      dispatch({ type: "SET_STATUS", message: `Selected '${g.name}'` });
+      dispatch({ type: "SET_STATUS", message: `Selected ${slot.name}` });
       return;
     }
+
     try {
-      const activeMaster = project.masters.find((m) => m.id === project.activeMasterId);
-      const layer = getActiveGlyphLayer(project, g);
       const res = await openOrCreateGlyphArtboardInIllustrator({
-        glyphName: g.name,
-        glyphChar: g.character ?? (g.unicode !== null ? String.fromCodePoint(g.unicode) : g.name),
+        glyphName: slot.name,
+        glyphChar: slot.char,
         metrics: project.metrics,
         layerName: activeMaster?.illustratorLayerName,
         cellSizePt: 240,
-        contours: layer.contours
+        contours
       });
       dispatch({
         type: "SET_STATUS",
         message:
           res.action === "created"
-            ? `Artboard '${g.name}' created with ghost guide`
-            : `Focused artboard '${g.name}'`
+            ? `Artboard '${slot.name}' created with ghost guide`
+            : `Focused artboard '${slot.name}'`
       });
     } catch (err) {
       dispatch({
@@ -167,107 +134,37 @@ function StudioShell() {
     }
   };
 
-  const handleAddAndActivateChar = async () => {
-    const token = charInput.trim();
-    if (!token) return;
+  // Supports ANY Unicode character in the world (single char, emoji, CJK, Arabic, U+XXXX, or glyph name)
+  const handleAddAnyCharacter = async () => {
+    const raw = anyCharInput.trim();
+    if (!raw) return;
 
-    let name = token;
     let unicode: number | null = null;
-    let character: string | undefined;
+    let name = raw;
+    let char = raw;
 
-    if (/^U\+[0-9A-Fa-f]{4,6}$/i.test(token)) {
-      unicode = parseInt(token.slice(2), 16);
+    if (/^U\+[0-9A-Fa-f]{4,6}$/i.test(raw)) {
+      unicode = parseInt(raw.slice(2), 16);
       name = glyphNameForCodepoint(unicode);
-      character = String.fromCodePoint(unicode);
-    } else if (Array.from(token).length === 1) {
-      unicode = token.codePointAt(0) ?? null;
+      char = String.fromCodePoint(unicode);
+    } else if (Array.from(raw).length === 1) {
+      unicode = raw.codePointAt(0) ?? null;
       if (unicode !== null) {
         name = glyphNameForCodepoint(unicode);
-        character = token;
+        char = raw;
       }
     } else {
-      unicode = codepointForGlyphName(token);
-      if (unicode !== null) character = String.fromCodePoint(unicode);
+      unicode = codepointForGlyphName(raw);
+      if (unicode !== null) char = String.fromCodePoint(unicode);
     }
 
-    const newGlyph: GlyphData = project.glyphs[name] ?? {
+    setAnyCharInput("");
+    const existing = project.glyphs[name];
+    await handleActivateSlot({
       name,
       unicode,
-      character,
-      status: "draft",
-      advanceWidth: 600,
-      contours: [],
-      anchors: [],
-      components: []
-    };
-
-    if (!project.glyphs[name]) {
-      dispatch({
-        type: "COMMIT_PROJECT",
-        project: {
-          ...project,
-          glyphs: { ...project.glyphs, [name]: newGlyph }
-        }
-      });
-    }
-    setCharInput("");
-    await handleActivateGlyph(newGlyph);
-  };
-
-  const handleAddPresetSet = (preset: "A-Z" | "a-z" | "0-9" | "TR") => {
-    const nextGlyphs = { ...project.glyphs };
-    let added = 0;
-
-    const addChar = (ch: string) => {
-      const cp = ch.codePointAt(0)!;
-      const gName = glyphNameForCodepoint(cp);
-      if (!nextGlyphs[gName]) {
-        nextGlyphs[gName] = {
-          name: gName,
-          unicode: cp,
-          character: ch,
-          status: "draft",
-          advanceWidth: 600,
-          contours: [],
-          anchors: [],
-          components: []
-        };
-        added++;
-      }
-    };
-
-    if (preset === "A-Z") {
-      for (let c = 65; c <= 90; c++) addChar(String.fromCharCode(c));
-    } else if (preset === "a-z") {
-      for (let c = 97; c <= 122; c++) addChar(String.fromCharCode(c));
-    } else if (preset === "0-9") {
-      for (let c = 48; c <= 57; c++) addChar(String.fromCharCode(c));
-    } else {
-      for (const item of TURKISH_SET) {
-        if (!nextGlyphs[item.name]) {
-          nextGlyphs[item.name] = {
-            name: item.name,
-            unicode: item.cp,
-            character: item.char,
-            status: "draft",
-            advanceWidth: item.name === "dotlessi" ? 270 : 620,
-            contours: [],
-            anchors: [],
-            components: []
-          };
-          added++;
-        }
-      }
-    }
-
-    const withComposites = buildAllComposites(
-      { ...project, glyphs: nextGlyphs },
-      { overwrite: false }
-    );
-    dispatch({
-      type: "COMMIT_PROJECT",
-      project: withComposites.project,
-      message: `Added ${preset} (+${added} slots)`
+      char,
+      drawn: Boolean(existing && existing.contours.length > 0)
     });
   };
 
@@ -303,7 +200,7 @@ function StudioShell() {
       dispatch({
         type: "COMMIT_PROJECT",
         project: { ...project, glyphs: nextGlyphs },
-        message: `Synced ${artboards.length} artboard(s) from Illustrator`
+        message: `Synced ${artboards.length} artboard(s)`
       });
     } catch (err) {
       dispatch({
@@ -313,398 +210,165 @@ function StudioShell() {
     }
   };
 
-  const handleNewProject = () => {
-    dispatch({
-      type: "COMMIT_PROJECT",
-      project: {
-        ...DEMO_PROJECT,
-        id: `font-${Date.now()}`,
-        familyName: "Untitled Sans",
-        postscriptName: "UntitledSans-Regular",
-        glyphs: {
-          space: {
-            name: "space",
-            unicode: 0x0020,
-            character: " ",
-            status: "approved",
-            advanceWidth: 260,
-            contours: [],
-            anchors: [],
-            components: []
-          }
-        },
-        kerning: []
-      },
-      message: "Created new font project"
-    });
-  };
-
-  const handleOpenUfo = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const fileList = e.target.files;
-    if (!fileList || fileList.length === 0) return;
-    const map = new Map<string, string>();
-    for (const file of Array.from(fileList)) {
-      const rel = file.webkitRelativePath;
-      const idx = rel.indexOf("/");
-      map.set(idx >= 0 ? rel.slice(idx + 1) : rel, await file.text());
-    }
-    try {
-      const imported = parseUfo(map);
-      dispatch({
-        type: "COMMIT_PROJECT",
-        project: imported,
-        message: `Opened ${imported.familyName}`
-      });
-    } catch (err) {
-      dispatch({ type: "SET_STATUS", message: err instanceof Error ? err.message : String(err) });
-    }
-  };
-
-  const handleSaveUfo = () => {
-    const files = serializeUfoSources(project);
-    const ds = Array.from(files.entries()).find(([k]) => k.endsWith(".designspace"));
-    if (ds) {
-      const blob = new Blob([ds[1]], { type: "application/xml" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = ds[0];
-      a.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }
-    dispatch({ type: "SET_STATUS", message: `Saved UFO/Designspace (${files.size} files)` });
-  };
-
-  const handleExportTTF = () => {
-    try {
-      const { bytes, report } = compileTTF(project, {
-        format: "ttf",
-        quadraticTolerance: 1,
-        includeKerning: true,
-        includeMarks: true
-      });
-      const copy = new Uint8Array(bytes.byteLength);
-      copy.set(bytes);
-      const blob = new Blob([copy], { type: "font/ttf" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${project.postscriptName}.ttf`;
-      a.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      dispatch({
-        type: "SET_STATUS",
-        message: `Exported ${project.postscriptName}.ttf (${report.glyphCount} glyphs)`
-      });
-    } catch (err) {
-      dispatch({ type: "SET_STATUS", message: err instanceof Error ? err.message : String(err) });
-    }
-  };
-
-  const handleGlobalSpacing = (delta: number) => {
-    setLetterSpace((v) => v + delta);
-    let next = project;
-    for (const g of Object.values(project.glyphs)) {
-      const layer = getActiveGlyphLayer(project, g);
-      next = setAdvanceWidth(
-        next,
-        g.name,
-        Math.max(0, layer.advanceWidth + delta),
-        project.activeMasterId
-      );
-    }
-    dispatch({ type: "COMMIT_PROJECT", project: next });
-  };
-
-  const openMode = (tab: TabId) => {
-    setAdvancedOpen(tab !== "glyphs");
-    setActiveTab(tab);
-  };
+  const unicodeLabel =
+    selectedSlot?.unicode !== null && selectedSlot?.unicode !== undefined
+      ? `U+${selectedSlot.unicode.toString(16).toUpperCase().padStart(4, "0")}`
+      : selectedSlot?.name ?? "";
 
   return (
     <div className="ai-shell">
-      {/* Official Adobe Spectrum Compact Toolbar */}
-      <header className="ai-header">
-        <div className="ai-header-row">
-          <div className="spectrum-ActionGroup spectrum-ActionGroup--compact spectrum-ActionGroup--sizeS">
-            <button
-              className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
-              onClick={handleNewProject}
-            >
-              <span className="spectrum-ActionButton-label">New</span>
-            </button>
-            <button
-              className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
-              onClick={() => ufoOpenRef.current?.click()}
-            >
-              <span className="spectrum-ActionButton-label">Open</span>
-            </button>
-            <button
-              className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
-              onClick={handleSaveUfo}
-            >
-              <span className="spectrum-ActionButton-label">Save</span>
-            </button>
-            <button
-              className={`spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item ${
-                activeTab === "opentype" ? "is-selected" : ""
-              }`}
-              onClick={() => openMode("opentype")}
-            >
-              <span className="spectrum-ActionButton-label">Font Info</span>
-            </button>
-            <input
-              ref={ufoOpenRef}
-              type="file"
-              style={{ display: "none" }}
-              webkitdirectory=""
-              multiple
-              onChange={handleOpenUfo}
-            />
-          </div>
+      {/* Native Illustrator Glyphs Header */}
+      <header className="ai-glyphs-header">
+        <div className="ai-glyphs-row">
+          {mode === "glyphs" ? (
+            <>
+              <div className="ai-row" style={{ flex: 1, minWidth: 0 }}>
+                <span style={{ color: "var(--ai-text-muted)" }}>Show:</span>
+                <select
+                  className="spectrum-Picker spectrum-Picker--sizeS ai-spectrum-select"
+                  style={{ flex: 1, minWidth: 0 }}
+                  value={blockId}
+                  onChange={(e) => setBlockId(e.target.value)}
+                >
+                  {UNICODE_BLOCKS.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <span className="ai-unicode-readout ai-mono">{unicodeLabel}</span>
+            </>
+          ) : (
+            <>
+              <span style={{ fontWeight: 600 }}>
+                {mode === "kerning" && "Kerning Pad"}
+                {mode === "masters" && "Variable Masters"}
+                {mode === "opentype" && "OpenType & Font Info"}
+                {mode === "export" && "Export & Proof"}
+              </span>
+              <button
+                className="spectrum-ActionButton spectrum-ActionButton--sizeS"
+                onClick={() => setMode("glyphs")}
+              >
+                <span className="spectrum-ActionButton-label">&lt; Glyphs</span>
+              </button>
+            </>
+          )}
+        </div>
 
-          <div className="ai-row">
-            <select
-              className="spectrum-Picker spectrum-Picker--sizeS ai-spectrum-select"
-              style={{ width: 96 }}
-              value={project.activeMasterId}
-              onChange={(e) => dispatch({ type: "SET_ACTIVE_MASTER", masterId: e.target.value })}
-            >
-              {project.masters.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
-            <div className="ai-brand-diamond" title="Ductus">
-              <svg width="16" height="16" viewBox="0 0 18 18" fill="none">
-                <rect
-                  x="9"
-                  y="1.2"
-                  width="11"
-                  height="11"
-                  rx="1.5"
-                  transform="rotate(45 9 1.2)"
-                  fill="currentColor"
-                  fillOpacity="0.16"
-                  stroke="currentColor"
-                  strokeWidth="1.2"
-                />
-                <path
-                  d="M7 5.8 H9.4 C11 5.8 11.9 7.1 11.9 9 C11.9 10.9 11 12.2 9.4 12.2 H7 Z"
-                  fill="currentColor"
-                />
-              </svg>
+        {mode === "glyphs" && (
+          <div className="ai-glyphs-row">
+            <div className="spectrum-Textfield spectrum-Textfield--sizeS" style={{ flex: 1 }}>
+              <input
+                className="spectrum-Textfield-input"
+                placeholder="Any char in the world or U+XXXX (Enter)..."
+                value={anyCharInput}
+                onChange={(e) => setAnyCharInput(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && handleAddAnyCharacter()}
+              />
             </div>
-          </div>
-        </div>
-
-        <div className="ai-header-row">
-          <div className="spectrum-Textfield spectrum-Textfield--sizeS" style={{ flex: 1, minWidth: 96 }}>
-            <input
-              className="spectrum-Textfield-input"
-              placeholder="Type any character..."
-              value={charInput}
-              onChange={(e) => setCharInput(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleAddAndActivateChar()}
-            />
-          </div>
-          <button
-            className={`spectrum-ActionButton spectrum-ActionButton--sizeS ${
-              charInput.trim() ? "is-selected" : ""
-            }`}
-            onClick={handleAddAndActivateChar}
-          >
-            <span className="spectrum-ActionButton-label">Add</span>
-          </button>
-          <div className="spectrum-ActionGroup spectrum-ActionGroup--compact spectrum-ActionGroup--sizeS">
             <button
-              className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
-              onClick={() => handleAddPresetSet("A-Z")}
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS"
+              onClick={handleAddAnyCharacter}
+              title="Open artboard for any Unicode character"
             >
-              <span className="spectrum-ActionButton-label">A-Z</span>
+              <span className="spectrum-ActionButton-label">Add</span>
             </button>
             <button
-              className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
-              onClick={() => handleAddPresetSet("a-z")}
-            >
-              <span className="spectrum-ActionButton-label">a-z</span>
-            </button>
-            <button
-              className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
-              onClick={() => handleAddPresetSet("0-9")}
-            >
-              <span className="spectrum-ActionButton-label">0-9</span>
-            </button>
-            <button
-              className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
-              onClick={() => handleAddPresetSet("TR")}
-            >
-              <span className="spectrum-ActionButton-label">TR</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="ai-header-row">
-          <div className="spectrum-ActionGroup spectrum-ActionGroup--compact spectrum-ActionGroup--sizeS">
-            <button
-              className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
-              onClick={handleExportTTF}
-            >
-              <span className="spectrum-ActionButton-label">Export TTF</span>
-            </button>
-            <button
-              className="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item"
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS"
               onClick={handleSyncFromIllustrator}
+              title="Sync drawn artboards from Illustrator"
             >
               <span className="spectrum-ActionButton-label">Sync</span>
             </button>
           </div>
-          <span style={{ fontSize: 10.5, color: "var(--ai-text-muted)" }}>
-            {state.selectedGlyphName ? `Active: ${state.selectedGlyphName}` : ""}
-          </span>
-        </div>
+        )}
       </header>
 
-      {/* High-Contrast White Live Preview */}
-      <section className="ai-live-preview">
-        <div className="ai-live-preview-stage">
-          <svg
-            className="ai-live-preview-svg"
-            viewBox={`-20 -120 ${Math.round(Math.max(livePreview.width, 2200) * (100 / previewScale))} ${
-              project.metrics.unitsPerEm + 340
-            }`}
-            preserveAspectRatio="xMinYMid meet"
-          >
-            {livePreview.items.map((item, idx) => (
-              <g key={idx} transform={`translate(${item.x}, 0)`}>
-                {item.d && <path d={item.d} fill="#111111" fillRule="nonzero" />}
-              </g>
-            ))}
-          </svg>
-          <input
-            className="ai-live-preview-overlay-input"
-            value={previewText}
-            onChange={(e) => setPreviewText(e.target.value)}
-            aria-label="Live preview text"
-          />
-        </div>
-        <div className="ai-live-preview-footer">
-          <span style={{ color: "#aaaaaa" }}>Click to type preview</span>
-          <span>Live Preview</span>
-        </div>
-      </section>
-
-      {/* Metrics Bar + Official Spectrum Kerning / Advanced */}
-      <div className="ai-metrics-bar">
-        <div className="ai-row" style={{ gap: 7 }}>
-          <span className="ai-stepper">
-            Letter Space:
-            <button
-              className="spectrum-ActionButton spectrum-ActionButton--sizeS ai-step-btn"
-              onClick={() => handleGlobalSpacing(-10)}
-            >
-              -
-            </button>
-            <button
-              className="spectrum-ActionButton spectrum-ActionButton--sizeS ai-step-btn"
-              onClick={() => handleGlobalSpacing(10)}
-            >
-              +
-            </button>
-          </span>
-          <span className="ai-stepper">
-            Scale:
-            <button
-              className="spectrum-ActionButton spectrum-ActionButton--sizeS ai-step-btn"
-              onClick={() => setPreviewScale((s) => Math.max(50, s - 15))}
-            >
-              -
-            </button>
-            <button
-              className="spectrum-ActionButton spectrum-ActionButton--sizeS ai-step-btn"
-              onClick={() => setPreviewScale((s) => Math.min(200, s + 15))}
-            >
-              +
-            </button>
-          </span>
-        </div>
-
-        <div className="spectrum-ActionGroup spectrum-ActionGroup--compact spectrum-ActionGroup--sizeS">
-          <button
-            className={`spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item ${
-              activeTab === "kerning" ? "is-selected" : ""
-            }`}
-            onClick={() => openMode(activeTab === "kerning" ? "glyphs" : "kerning")}
-          >
-            <span className="spectrum-ActionButton-label">Kerning</span>
-          </button>
-          <button
-            className={`spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionGroup-item ${
-              advancedOpen && activeTab !== "kerning" ? "is-selected" : ""
-            }`}
-            onClick={() => {
-              const next = !advancedOpen;
-              setAdvancedOpen(next);
-              if (!next) setActiveTab("glyphs");
-            }}
-          >
-            <span className="spectrum-ActionButton-label">Advanced</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Advanced Tabs */}
-      {advancedOpen && (
-        <nav className="ai-subtabs">
-          {(
-            [
-              ["glyphs", "Glyphs"],
-              ["kerning", "Kerning"],
-              ["masters", "Variable"],
-              ["opentype", "OpenType & Info"],
-              ["export", "Export & Proof"]
-            ] as [TabId, string][]
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              className={`ai-subtab ${activeTab === id ? "active" : ""}`}
-              onClick={() => setActiveTab(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </nav>
-      )}
-
       {/* Main Content */}
-      {activeTab === "glyphs" ? (
-        <GlyphsView search={charInput} onActivateGlyph={handleActivateGlyph} />
+      {mode === "glyphs" ? (
+        <GlyphsView
+          blockId={blockId}
+          cellSize={cellSize}
+          selectedSlot={selectedSlot}
+          onActivateSlot={handleActivateSlot}
+        />
       ) : (
         <main className="ai-main">
-          {activeTab === "kerning" && <KerningView />}
-          {activeTab === "masters" && <MastersView />}
-          {activeTab === "opentype" && <FeaturesView />}
-          {activeTab === "export" && (
+          {mode === "kerning" && <KerningView />}
+          {mode === "masters" && <MastersView />}
+          {mode === "opentype" && <FeaturesView />}
+          {mode === "export" && (
             <ExportView
               mcpConnected={mcpConnected}
               onSelectGlyph={(name) => {
                 const g = project.glyphs[name];
-                if (g) handleActivateGlyph(g);
-                setActiveTab("glyphs");
+                if (g) {
+                  handleActivateSlot({
+                    name: g.name,
+                    unicode: g.unicode,
+                    char: g.character ?? g.name,
+                    drawn: g.contours.length > 0
+                  });
+                }
+                setMode("glyphs");
               }}
             />
           )}
         </main>
       )}
 
-      <footer className="ai-statusbar">
-        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>
-          {state.statusMessage}
-        </span>
-        <span className="ai-mono" style={{ whiteSpace: "nowrap", flexShrink: 0 }}>
-          {Object.keys(project.glyphs).length} glyphs | {project.kerning.length} pairs
-        </span>
+      {/* Native Illustrator Bottom Bar */}
+      <footer className="ai-glyphs-footer">
+        <div className="ai-footer-selects">
+          <select
+            className="spectrum-Picker spectrum-Picker--sizeS ai-spectrum-select"
+            style={{ flex: 1.35 }}
+            value={mode}
+            onChange={(e) => setMode(e.target.value as PanelMode)}
+          >
+            <option value="glyphs">{project.familyName} (Glyphs)</option>
+            <option value="kerning">Kerning Pad</option>
+            <option value="masters">Variable Masters</option>
+            <option value="opentype">OpenType &amp; Info</option>
+            <option value="export">Export &amp; Proof</option>
+          </select>
+
+          <select
+            className="spectrum-Picker spectrum-Picker--sizeS ai-spectrum-select"
+            style={{ flex: 0.9 }}
+            value={project.activeMasterId}
+            onChange={(e) => dispatch({ type: "SET_ACTIVE_MASTER", masterId: e.target.value })}
+          >
+            {project.masters.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="ai-zoom-btns">
+          <button
+            className="ai-icon-btn"
+            onClick={() => setCellSize((s) => Math.max(24, s - 4))}
+            title="Zoom out"
+          >
+            <svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor">
+              <path d="M2 9.5 L6 4.5 L10 9.5 Z" />
+            </svg>
+          </button>
+          <button
+            className="ai-icon-btn"
+            onClick={() => setCellSize((s) => Math.min(58, s + 4))}
+            title="Zoom in"
+          >
+            <svg width="15" height="13" viewBox="0 0 16 14" fill="currentColor">
+              <path d="M1 11.5 L6.5 4 L10 8.5 L12 6 L15 11.5 Z" />
+            </svg>
+          </button>
+        </div>
       </footer>
     </div>
   );

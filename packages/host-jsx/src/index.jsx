@@ -397,9 +397,6 @@ var DuctusHost = (function () {
         var cellSizePt = (opts && opts.cellSizePt) || 240;
         var gapPt = Math.round(cellSizePt * 0.25);
         var columns = 10;
-        // Start from the top-left corner of Illustrator's 16383x16383 pt canvas
-        var START_X = -7600;
-        var START_Y = 7600;
 
         // 1. Check if an artboard for this glyph already exists
         for (var i = 0; i < doc.artboards.length; i++) {
@@ -410,7 +407,7 @@ var DuctusHost = (function () {
           }
         }
 
-        // 2. If only the default untouched "Artboard 1" exists and is empty, move it to top-left
+        // 2. Anchor the Mega Board grid to artboard 0 (or top-left of canvas on fresh blank doc)
         var reused = false;
         var ab;
         var abRect;
@@ -420,16 +417,26 @@ var DuctusHost = (function () {
           doc.pageItems.length === 0
         ) {
           ab = doc.artboards[0];
-          ab.artboardRect = [START_X, START_Y, START_X + cellSizePt, START_Y - cellSizePt];
+          // Try placing first artboard near top-left of canvas; fallback safely to (0, 0)
+          var startX = -3600;
+          var startY = 3600;
+          try {
+            ab.artboardRect = [startX, startY, startX + cellSizePt, startY - cellSizePt];
+          } catch (_boundsErr) {
+            ab.artboardRect = [0, 0, cellSizePt, -cellSizePt];
+          }
           ab.name = glyphName;
           abRect = ab.artboardRect;
           reused = true;
         } else {
+          var baseRect = doc.artboards[0].artboardRect; // [left, top, right, bottom]
+          var baseLeft = baseRect[0];
+          var baseTop = baseRect[1];
           var idx = doc.artboards.length;
           var col = idx % columns;
           var row = Math.floor(idx / columns);
-          var left = START_X + col * (cellSizePt + gapPt);
-          var top = START_Y - row * (cellSizePt + gapPt);
+          var left = baseLeft + col * (cellSizePt + gapPt);
+          var top = baseTop - row * (cellSizePt + gapPt);
           abRect = [left, top, left + cellSizePt, top - cellSizePt];
           ab = doc.artboards.add(abRect);
           ab.name = glyphName;

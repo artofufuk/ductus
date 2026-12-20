@@ -1,126 +1,122 @@
 import React, { useMemo } from "react";
-import type { GlyphData } from "@ductus/shared";
-import { decomposeGlyph } from "@ductus/font-engine";
+import { decomposeGlyph, glyphNameForCodepoint } from "@ductus/font-engine";
+import { expandBlockCodepoints } from "../data/unicodeBlocks";
 import { getActiveGlyphLayer, useStudio } from "../state/projectStore";
 import { contoursToSvgPath } from "../lib/svgPath";
 
-interface GlyphsViewProps {
-  search: string;
-  onActivateGlyph: (glyph: GlyphData) => void;
+export interface GlyphSlot {
+  name: string;
+  unicode: number | null;
+  char: string;
+  drawn: boolean;
 }
 
-export function GlyphsView({ search, onActivateGlyph }: GlyphsViewProps) {
-  const { state } = useStudio();
-  const { project, selectedGlyphName } = state;
+interface GlyphsViewProps {
+  blockId: string;
+  cellSize: number;
+  selectedSlot: GlyphSlot | null;
+  onActivateSlot: (slot: GlyphSlot) => void;
+}
 
-  const glyphList = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return Object.values(project.glyphs).filter((g) => {
-      if (!q) return true;
-      return (
-        g.name.toLowerCase().includes(q) ||
-        (g.character && g.character.toLowerCase().includes(q)) ||
-        (g.unicode !== null && g.unicode.toString(16).includes(q))
+export function GlyphsView({
+  blockId,
+  cellSize,
+  selectedSlot,
+  onActivateSlot
+}: GlyphsViewProps) {
+  const { state } = useStudio();
+  const { project } = state;
+
+  const slots = useMemo<GlyphSlot[]>(() => {
+    if (blockId === "drawn") {
+      return Object.values(project.glyphs)
+        .filter((g) => g.contours.length > 0 || g.components.length > 0)
+        .map((g) => ({
+          name: g.name,
+          unicode: g.unicode,
+          char: g.character ?? (g.unicode !== null ? String.fromCodePoint(g.unicode) : g.name),
+          drawn: true
+        }));
+    }
+
+    const cps = expandBlockCodepoints(blockId);
+    const list: GlyphSlot[] = [];
+    const seen = new Set<string>();
+
+    for (const cp of cps) {
+      const name = glyphNameForCodepoint(cp);
+      if (seen.has(name)) continue;
+      seen.add(name);
+      const existing = project.glyphs[name];
+      const drawn = Boolean(
+        existing && (existing.contours.length > 0 || existing.components.length > 0)
       );
-    });
-  }, [project.glyphs, search]);
+      list.push({
+        name,
+        unicode: cp,
+        char: String.fromCodePoint(cp),
+        drawn
+      });
+    }
+
+    return list;
+  }, [blockId, project.glyphs]);
 
   const upm = project.metrics.unitsPerEm;
   const asc = project.metrics.ascender;
 
   return (
-    <div className="ai-glyph-sheet">
-      <div className="ai-glyph-sheet-grid">
-        {glyphList.map((g: GlyphData) => {
-          const layer = getActiveGlyphLayer(project, g);
-          const resolved = decomposeGlyph(project, g.name, project.activeMasterId);
-          const hasOutline = resolved.length > 0;
-          const d = hasOutline ? contoursToSvgPath(resolved, asc) : "";
-          const adv = Math.max(layer.advanceWidth, 240);
-          const padX = Math.max(260, Math.round((1380 - adv) / 2));
-          const padTop = 300;
-          const padBottom = 260;
-          const vbW = adv + padX * 2;
-          const vbH = upm + padTop + padBottom;
+    <div className="ai-matrix-wrap">
+      <div
+        className="ai-matrix-grid"
+        style={{
+          gridTemplateColumns: `repeat(auto-fill, minmax(${cellSize}px, 1fr))`
+        }}
+      >
+        {slots.map((slot) => {
+          const isSelected = selectedSlot?.name === slot.name;
+          const existing = project.glyphs[slot.name];
 
-          const label = g.character === " " ? "space" : g.character ?? g.name;
-          const tag =
-            g.name.includes("_")
-              ? "liga"
-              : g.components.length > 0
-                ? "comp"
-                : g.name.includes(".")
-                  ? g.name.split(".").slice(1).join(".")
-                  : "";
+          let svgPath = "";
+          let vbW = 760;
+          if (slot.drawn && existing) {
+            const layer = getActiveGlyphLayer(project, existing);
+            const resolved = decomposeGlyph(project, existing.name, project.activeMasterId);
+            svgPath = contoursToSvgPath(resolved, asc);
+            vbW = Math.max(layer.advanceWidth + 240, 820);
+          }
 
           return (
             <div
-              key={g.name}
-              className={`ai-glyph-tile ${g.name === selectedGlyphName ? "selected" : ""}`}
-              onClick={() => onActivateGlyph(g)}
-              title={`${g.name} - Click to open artboard with ghost guide in Illustrator`}
+              key={slot.name}
+              className={`ai-matrix-cell ${isSelected ? "selected" : ""}`}
+              style={{ height: cellSize }}
+              onClick={() => onActivateSlot(slot)}
+              title={`${slot.name}${
+                slot.unicode !== null
+                  ? ` (U+${slot.unicode.toString(16).toUpperCase().padStart(4, "0")})`
+                  : ""
+              } - Click to open artboard with ghost guide`}
             >
-              <div className="ai-glyph-tile-stage">
+              {slot.drawn && svgPath ? (
                 <svg
-                  viewBox={`${-padX} ${-padTop} ${vbW} ${vbH}`}
-                  width="100%"
-                  height="100%"
+                  viewBox={`-120 -120 ${vbW} ${upm + 260}`}
+                  width={cellSize - 6}
+                  height={cellSize - 6}
                   preserveAspectRatio="xMidYMid meet"
                 >
-                  {/* Full-height left & right advance dashed guides */}
-                  <line
-                    x1={0}
-                    y1={-padTop}
-                    x2={0}
-                    y2={upm + padBottom}
-                    stroke="#dcdcdc"
-                    strokeWidth="12"
-                    strokeDasharray="24 22"
-                  />
-                  <line
-                    x1={adv}
-                    y1={-padTop}
-                    x2={adv}
-                    y2={upm + padBottom}
-                    stroke="#dcdcdc"
-                    strokeWidth="12"
-                    strokeDasharray="24 22"
-                  />
-                  {/* Baseline dashed guide */}
-                  <line
-                    x1={0}
-                    y1={asc}
-                    x2={adv}
-                    y2={asc}
-                    stroke="#dcdcdc"
-                    strokeWidth="12"
-                    strokeDasharray="24 22"
-                  />
-                  {hasOutline ? (
-                    <path d={d} fill="#111111" fillRule="nonzero" />
-                  ) : (
-                    label !== "space" && (
-                      <text
-                        x={adv / 2}
-                        y={asc}
-                        textAnchor="middle"
-                        fontSize={Math.round(project.metrics.capHeight * 1.15)}
-                        fill="#cccccc"
-                        fontFamily="-apple-system, BlinkMacSystemFont, sans-serif"
-                      >
-                        {label}
-                      </text>
-                    )
-                  )}
+                  <path d={svgPath} fill="var(--ai-cell-ink)" fillRule="nonzero" />
                 </svg>
-              </div>
-              <div className="ai-glyph-tile-foot">
-                <span style={{ width: 20 }} />
-                <span className="ai-glyph-tile-char">{label}</span>
-                <span className="ai-glyph-tile-tag" style={{ width: 20, textAlign: "right" }}>
-                  {tag}
+              ) : (
+                <span
+                  className="ai-matrix-ghost"
+                  style={{ fontSize: Math.max(12, Math.round(cellSize * 0.52)) }}
+                >
+                  {slot.char}
                 </span>
-              </div>
+              )}
+
+              {slot.drawn && <span className="ai-matrix-corner" />}
             </div>
           );
         })}
