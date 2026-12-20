@@ -1,5 +1,5 @@
 /**
- * Ductus — Adobe Illustrator ExtendScript (ES3) Host Bridge
+ * Ductus: Adobe Illustrator ExtendScript (ES3) Host Bridge
  *
  * Extracts vector geometry in the exact `drawing` schema accepted by
  * artofufuk/glyphometry (`origin`, `unitsPerPoint`, `yDown`, `paths[].pathPoints[]`),

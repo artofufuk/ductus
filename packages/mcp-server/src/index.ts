@@ -108,7 +108,7 @@ function startIllustratorBridgeServer() {
       });
     });
     wss.on("error", () => {
-      // Port already bound by another instance — continue in headless mode
+      // Port already bound by another instance; continue in headless mode
     });
   } catch {
     // Headless fallback

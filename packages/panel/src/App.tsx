@@ -684,9 +684,8 @@ export function App() {
                   </span>
                 </div>
                 <div style={{ color: "var(--ai-text-muted)" }}>
-                  AI agents (Opus / Antigravity / Claude) can inspect outlines, pull Illustrator
-                  paths, edit kerning classes, and run checked exports via{" "}
-                  <span className="ai-mono">@ductus/mcp-server</span>.
+                  Local MCP clients can inspect outlines, pull Illustrator paths, edit kerning
+                  classes, and run exports via <span className="ai-mono">@ductus/mcp-server</span>.
                 </div>
               </div>
             </>

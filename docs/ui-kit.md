@@ -1,34 +1,31 @@
-# Illustrator-Native Spectrum UI Kit
+# Illustrator Spectrum UI Kit
 
-A core requirement of **Ductus** is that its panels look and behave like an official Adobe Illustrator workspace feature — never like a generic web page dropped into a sidebar.
+Ductus panels are styled to match native Adobe Illustrator workspace panels across all interface brightness settings.
 
-## 1. Four-Theme Automatic Synchronization
+## four-theme synchronization
 
-Illustrator exposes its current interface brightness via `CSInterface.getHostEnvironment().appSkinInfo.panelBackgroundColor.color` and fires `com.adobe.csxs.events.ThemeColorChanged` whenever the user changes **Preferences → User Interface → Brightness**.
+Illustrator exposes its panel background color through `CSInterface.getHostEnvironment().appSkinInfo.panelBackgroundColor.color` and emits `com.adobe.csxs.events.ThemeColorChanged` when the user updates Preferences > User Interface > Brightness.
 
-Our token engine (`packages/panel/src/styles/illustrator-spectrum.css`) maps the panel background luminance to exact Illustrator theme tokens:
+`packages/panel/src/styles/illustrator-spectrum.css` maps host luminance to exact Illustrator theme tokens:
 
-| Illustrator Theme | Panel Surface | Elevated / Well | Border | Primary Text | Accent (Spectrum Blue) |
+| Illustrator Theme | Panel Surface | Well | Border | Primary Text | Accent |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Darkest** | `#262626` | `#1e1e1e` | `#3a3a3a` | `#e3e3e3` | `#2680eb` |
-| **Medium Dark** | `#383838` | `#2c2c2c` | `#4d4d4d` | `#e3e3e3` | `#2680eb` |
-| **Medium Light** | `#b8b8b8` | `#a6a6a6` | `#949494` | `#1e1e1e` | `#1473e6` |
-| **Lightest** | `#f0f0f0` | `#e2e2e2` | `#d0d0d0` | `#222222` | `#1473e6` |
+| Darkest | `#262626` | `#1d1d1d` | `#3a3a3a` | `#e3e3e3` | `#2680eb` |
+| Medium Dark | `#383838` | `#2e2e2e` | `#4d4d4d` | `#e6e6e6` | `#2680eb` |
+| Medium Light | `#b8b8b8` | `#a8a8a8` | `#949494` | `#1c1c1c` | `#1473e6` |
+| Lightest | `#f0f0f0` | `#e3e3e3` | `#d0d0d0` | `#222222` | `#1473e6` |
 
-## 2. Illustrator Compact Inspector Density
+## inspector density
 
-Unlike web apps, Illustrator panels use high information density:
-- **Font scale:** `11px` UI labels, `10px` uppercase section headers, `11px` tabular-nums monospace for coordinates/UPM/kerning values.
-- **Control height:** `22px` numeric scrubbers and inputs, `24px` action buttons, `28px` panel header / tab strip.
-- **Borders & Radii:** Crisp `1px` hairlines, `3px` corner radius on controls, zero heavy drop shadows.
-- **Scrubbable numeric inputs:** Every metric (LSB, RSB, Advance, Kerning, Axis weight) supports arrow-key stepping (`±1`, `Shift ±10`) just like Illustrator's Properties panel.
+- **Typography:** `11px` UI labels, `10px` uppercase section headers, `11px` tabular monospace for coordinates, UPM, and kerning values.
+- **Control heights:** `22px` inputs, `24px` buttons, `28px` panel header bar.
+- **Chrome:** `1px` borders, `3px` corner radius, flat surfaces without drop shadows.
 
-## 3. Dockable Panel Suite
+## panel modules
 
-The CEP manifest registers a cohesive workspace with six focused views accessible via Illustrator's compact icon rail:
-1. **Glyphs** — Unicode grid, status indicators, master selector, instant pull/push from active artboard.
-2. **Inspector** — Live Bézier outline canvas, node/handle overlay, winding direction arrows, extrema & stem QA.
-3. **Kerning** — Interactive text proofing line, live spacing/kerning pair table, class kerning groups (`@L_*` / `@R_*`).
-4. **Masters** — Variable font axes (`wght`, `wdth`, `opsz`, `slnt`), live interpolation preview slider, contour compatibility check.
-5. **OpenType** — Adobe `.fea` editor, auto-feature toggles (`liga`, `kern`, `smcp`, `ss01`, `mark`), live compilation log.
-6. **Export** — Preflight checklist, format toggles (OTF, TTF, Variable TTF, WOFF2, UFO v3), hinting options (`ttfautohint` / `psautohint`).
+1. **Glyphs:** Unicode grid, status flags, master indicator, selection pull from active artboard.
+2. **Inspector:** Outline canvas, node and handle overlays, metric guides, sidebearing fields, geometry QA summary.
+3. **Kerning:** Live text proofing line, pair and class kerning table (`@MMK_L_*`, `@MMK_R_*`).
+4. **Masters:** Variable font axes (`wght`, `wdth`, `opsz`, `slnt`), live axis sliders, Illustrator layer mapping.
+5. **OpenType:** Adobe `.fea` editor and feature tag toggles (`kern`, `liga`, `locl`, `mark`).
+6. **Export:** Compiler selection (`fontc`, `glyphometry`), autohinting options (`ttfautohint`, `psautohint`), UFO v3 export, and MCP bridge status.
