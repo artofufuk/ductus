@@ -1,11 +1,11 @@
-# Unified MCP Server (`@ductus/mcp-server`)
+# local MCP server (`@ductus/mcp-server`)
 
-The MCP server exposes a single `stdio` endpoint for AI agents (Claude Opus, Antigravity, Cursor, Claude Desktop) that unifies:
-1. **Live Illustrator Document Bridge** (via local WebSocket connected to the CEP panel + ExtendScript/C++ host).
-2. **UFO v3 & Font Engine Operations** (direct project read/write, metrics, kerning classes, OpenType `.fea`, QA audits).
-3. **`glyphometry-mcp` Backend Integration** (forwards geometry inspection, checked exports, variation join checks, and proof rendering to your local `glyphometry-mcp` binary when configured).
+The MCP server exposes a stdio endpoint that connects local clients to:
+1. The live Adobe Illustrator CEP panel over localhost WebSocket (`ws://127.0.0.1:47831`).
+2. The UFO v3 and `.designspace` font engine.
+3. Optional local `glyphometry-mcp` and `fontc` binaries.
 
-## Configuration
+## configuration
 
 See [`examples/mcp/stdio.json`](../examples/mcp/stdio.json):
 
@@ -25,19 +25,16 @@ See [`examples/mcp/stdio.json`](../examples/mcp/stdio.json):
 }
 ```
 
-## Exposed MCP Tools
+## tools
 
-### Illustrator Live Document Tools
-- `illustrator_status` — Check whether Adobe Illustrator panel is connected and return active document, artboard, and guide metrics.
-- `illustrator_pull_selection` — Extract selected vector paths from Illustrator as `glyphometry`-compatible `pathPoints` normalized to UPM coordinates.
-- `illustrator_push_glyph` — Write a glyph's contours from the font project back onto the active Illustrator artboard for manual refinement.
-- `illustrator_sync_guides` — Read or create baseline, x-height, cap-height, ascender, and descender guides in Illustrator.
+### Illustrator bridge
+- `illustrator_status`: check panel connection and return active document, artboard, layers, and metric guides.
+- `illustrator_pull_selection`: extract selected vector paths as `glyphometry`-compatible `pathPoints`, normalize to UPM, and store into a glyph.
 
-### Project, Metrics, Kerning & OpenType Tools
-- `studio_open_project` / `studio_get_project` — Load or inspect the current UFO v3 / `.designspace` project.
-- `studio_upsert_glyph` — Add or update a glyph (contours, advance width, sidebearings, anchors, components) with automatic winding & extrema audit.
-- `studio_audit_glyph` — Run full geometric QA (winding order, missing extrema, open paths, self-intersection risk, bounding box, master compatibility).
-- `studio_set_kerning` — Create or update pair or class-based kerning values.
-- `studio_set_opentype_features` — Update or auto-generate Adobe `.fea` feature code (`liga`, `smcp`, `locl`, `mark`, `ss01`).
-- `studio_export_ufo` — Write a clean, Git-friendly UFO v3 directory + `.designspace` manifest.
-- `studio_compile_font` — Compile the project via `fontc` (OTF/TTF/Variable) or `glyphometry-mcp` with preflight report.
+### font project and compilation
+- `studio_get_project`: inspect project metadata, axes, masters, glyph inventory, kerning pairs, and OpenType features.
+- `studio_audit_glyph`: run geometric QA (open contours, zero-length segments, missing extrema, negative advance) and master compatibility checks.
+- `studio_set_kerning`: add, update, or delete horizontal kerning pairs or class pairs.
+- `studio_set_opentype_features`: create or update Adobe `.fea` feature blocks (`liga`, `kern`, `smcp`, `locl`, `ss01`, `mark`).
+- `studio_export_ufo`: write a UFO v3 directory and `.designspace` manifest.
+- `studio_compile_font`: export UFO v3 + `.designspace` and compile an OTF/TTF/variable font via `fontc`.

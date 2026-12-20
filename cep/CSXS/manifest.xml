@@ -11,7 +11,7 @@
 
   <ExecutionEnvironment>
     <HostList>
-      <!-- Adobe Illustrator 2020 (24.0) through 2027+ (32.0) -->
+      <!-- Adobe Illustrator 2020 (24.0) and newer -->
       <Host Name="ILST" Version="[24.0,99.9]"/>
     </HostList>
     <LocaleList>

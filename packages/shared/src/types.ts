@@ -1,7 +1,7 @@
 export type Point2D = [number, number];
 
 /**
- * Exact Illustrator pathPoint representation — directly compatible with
+ * Exact Illustrator pathPoint representation, directly compatible with
  * artofufuk/glyphometry's `build_font` / `open_design` drawing schema.
  */
 export interface IllustratorPathPoint {
