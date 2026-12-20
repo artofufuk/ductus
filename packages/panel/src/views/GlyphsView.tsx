@@ -37,11 +37,14 @@ export function GlyphsView({ search, onOpenEditor }: GlyphsViewProps) {
           const bounds = glyphBounds(project, g.name, project.activeMasterId);
           const d = contoursToSvgPath(resolved, asc);
           const adv = Math.max(layer.advanceWidth, 240);
-          const padX = Math.max(120, Math.round((900 - adv) / 2));
+          // Generous breathing room inside each white tile (matches native specimen cards)
+          const padX = Math.max(260, Math.round((1380 - adv) / 2));
+          const padTop = 300;
+          const padBottom = 260;
           const vbW = adv + padX * 2;
-          const vbH = upm + 180;
+          const vbH = upm + padTop + padBottom;
 
-          const label = g.character ?? g.name;
+          const label = g.character === " " ? "space" : g.character ?? g.name;
           const tag =
             g.name.includes("_")
               ? "liga"
@@ -66,48 +69,48 @@ export function GlyphsView({ search, onOpenEditor }: GlyphsViewProps) {
             >
               <div className="ai-glyph-tile-stage">
                 <svg
-                  viewBox={`${-padX} -90 ${vbW} ${vbH}`}
+                  viewBox={`${-padX} ${-padTop} ${vbW} ${vbH}`}
                   width="100%"
                   height="100%"
                   preserveAspectRatio="xMidYMid meet"
                 >
-                  {/* Baseline dashed guide */}
-                  <line
-                    x1={-padX}
-                    y1={asc}
-                    x2={adv + padX}
-                    y2={asc}
-                    stroke="var(--ai-card-guide)"
-                    strokeWidth="6"
-                    strokeDasharray="16 14"
-                  />
-                  {/* Left & Right advance metric guides */}
+                  {/* Full-height left & right advance dashed guides */}
                   <line
                     x1={0}
-                    y1={-90}
+                    y1={-padTop}
                     x2={0}
-                    y2={upm + 90}
+                    y2={upm + padBottom}
                     stroke="var(--ai-card-guide)"
-                    strokeWidth="6"
-                    strokeDasharray="16 14"
+                    strokeWidth="12"
+                    strokeDasharray="24 22"
                   />
                   <line
                     x1={adv}
-                    y1={-90}
+                    y1={-padTop}
                     x2={adv}
-                    y2={upm + 90}
+                    y2={upm + padBottom}
                     stroke="var(--ai-card-guide)"
-                    strokeWidth="6"
-                    strokeDasharray="16 14"
+                    strokeWidth="12"
+                    strokeDasharray="24 22"
+                  />
+                  {/* Subtle baseline dashed guide between sidebearings */}
+                  <line
+                    x1={0}
+                    y1={asc}
+                    x2={adv}
+                    y2={asc}
+                    stroke="var(--ai-card-guide)"
+                    strokeWidth="12"
+                    strokeDasharray="24 22"
                   />
                   {/* Crisp black glyph outline */}
                   {d && <path d={d} fill="var(--ai-card-ink)" fillRule="nonzero" />}
                 </svg>
               </div>
               <div className="ai-glyph-tile-foot">
-                <span style={{ width: 22 }} />
+                <span style={{ width: 20 }} />
                 <span className="ai-glyph-tile-char">{label}</span>
-                <span className="ai-glyph-tile-tag ai-mono" style={{ width: 22, textAlign: "right" }}>
+                <span className="ai-glyph-tile-tag" style={{ width: 20, textAlign: "right" }}>
                   {tag}
                 </span>
               </div>

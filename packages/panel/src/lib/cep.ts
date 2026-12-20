@@ -30,19 +30,38 @@ export function isRunningInIllustrator(): boolean {
 
 export function detectIllustratorTheme(): IllustratorThemeId {
   if (!isRunningInIllustrator()) {
-    return "darkest";
+    return "medium-dark";
   }
   try {
     const env = JSON.parse(window.__adobe_cep__!.getHostEnvironment());
     const bg = env?.appSkinInfo?.panelBackgroundColor?.color;
-    if (!bg) return "darkest";
-    const luminance = 0.2126 * bg.red + 0.7152 * bg.green + 0.0722 * bg.blue;
-    if (luminance < 48) return "darkest";
-    if (luminance < 110) return "medium-dark";
+    if (!bg) return "medium-dark";
+    const r = Math.round(bg.red);
+    const g = Math.round(bg.green);
+    const b = Math.round(bg.blue);
+    const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+
+    // Sync exact host panel RGB so panel chrome blends seamlessly with Illustrator
+    const root = document.documentElement;
+    const isLight = luminance > 140;
+    const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+    const shift = (d: number) => `rgb(${clamp(r + d)}, ${clamp(g + d)}, ${clamp(b + d)})`;
+
+    root.style.setProperty("--ai-bg-panel", `rgb(${r}, ${g}, ${b})`);
+    root.style.setProperty("--ai-bg-well", shift(isLight ? -14 : -10));
+    root.style.setProperty("--ai-bg-elevated", shift(isLight ? 10 : 8));
+    root.style.setProperty("--ai-bg-input", shift(isLight ? 18 : -16));
+    root.style.setProperty("--ai-bg-hover", shift(isLight ? -8 : 16));
+    root.style.setProperty("--ai-bg-active", shift(isLight ? -16 : 24));
+    root.style.setProperty("--ai-border", shift(isLight ? -26 : -18));
+    root.style.setProperty("--ai-border-strong", shift(isLight ? -36 : 20));
+
+    if (luminance < 52) return "darkest";
+    if (luminance < 120) return "medium-dark";
     if (luminance < 210) return "medium-light";
     return "lightest";
   } catch {
-    return "darkest";
+    return "medium-dark";
   }
 }
 
