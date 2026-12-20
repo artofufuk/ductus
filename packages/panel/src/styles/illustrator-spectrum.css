@@ -1257,17 +1257,47 @@ body,
 }
 
 ::-webkit-scrollbar {
-  width: 13px;
-  height: 13px;
+  width: 15px;
+  height: 15px;
 }
 ::-webkit-scrollbar-track {
-  background: var(--ai-bg-well);
+  background: #4b4b4b;
+  border-left: 1px solid #404040;
+  border-right: 1px solid #404040;
 }
 ::-webkit-scrollbar-thumb {
-  background: #787878;
-  border-radius: 6px;
-  border: 2px solid var(--ai-bg-well);
+  background: #6a6a6a;
+  border-radius: 8px;
+  border: 2px solid #4b4b4b;
+  min-height: 28px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #8e8e8e;
+  background: #7d7d7d;
+}
+::-webkit-scrollbar-button {
+  background-color: #4b4b4b;
+  border-left: 1px solid #404040;
+  border-right: 1px solid #404040;
+  display: block;
+  height: 16px;
+  width: 15px;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 9px 9px;
+}
+::-webkit-scrollbar-button:vertical:start:increment,
+::-webkit-scrollbar-button:vertical:end:decrement {
+  display: none;
+}
+::-webkit-scrollbar-button:vertical:start:decrement {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.2 7.8L6 4L9.8 7.8' stroke='%23a6a6a6' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+::-webkit-scrollbar-button:vertical:end:increment {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.2 4.2L6 8L9.8 4.2' stroke='%23a6a6a6' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+::-webkit-scrollbar-button:hover {
+  background-color: #555555;
+}
+::-webkit-scrollbar-corner {
+  background: #4b4b4b;
 }
