@@ -29,18 +29,23 @@ describe("built-in GSUB compiler", () => {
       [
         "languagesystem DFLT dflt;",
         "lookup L1 { sub a by b; } L1;",
-        "feature calt { sub a' f by b; ignore sub f i; sub a from [b f]; sub a by f i; lookupflag IgnoreMarks; pos a b 10; } calt;",
+        "feature calt { sub a' f by b; ignore sub f i'; sub a from [b f]; sub a by f i; lookupflag IgnoreMarks; pos a b 10; } calt;",
         "feature kern { pos a b -10; } kern;",
         "table GDEF { } GDEF;",
       ].join("\n"),
       ids
     );
-    assert.equal(res.gsub, null);
-    assert.equal(res.unsupported.length, 8, res.unsupported.join("\n"));
-    assert.ok(res.unsupported.every((u) => /^line \d+: /.test(u)));
+    // The named lookup, the contextual and ignore rules compile; alternate
+    // and multiple substitution, the table block and positioning (which
+    // compileFeaLayout returns as GPOS lookups) are reported.
+    assert.ok(res.gsub);
+    assert.equal(res.lookupCount, 3);
+    assert.equal(res.unsupported.length, 4, res.unsupported.join("\n"));
     // Statements are quoted as written.
-    assert.ok(res.unsupported.includes("line 3: sub a' f by b;"), res.unsupported.join("\n"));
     assert.ok(res.unsupported.includes("line 3: sub a from [b f];"), res.unsupported.join("\n"));
+    assert.ok(res.unsupported.includes("line 3: sub a by f i;"), res.unsupported.join("\n"));
+    assert.ok(res.unsupported.includes("line 5: table GDEF { ... }"), res.unsupported.join("\n"));
+    assert.ok(res.unsupported.some((u) => /^positioning rules outside kern/.test(u)), res.unsupported.join("\n"));
   });
 
   it("skips rules with unknown glyphs and conflicting substitutions with warnings", () => {

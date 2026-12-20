@@ -11,7 +11,7 @@ import {
   type CompiledGlyphInfo,
   type GlyfBuildResult,
 } from "./glyf.js";
-import { buildGsubFromFea } from "./gsub.js";
+import { compileFeaLayout, type FeaLayout } from "./fea.js";
 import { buildOpenTypeTables } from "./opentype.js";
 import {
   buildCmapTable,
@@ -34,10 +34,11 @@ export interface CompileOptions {
   removeOverlaps?: false;
   /**
    * OpenType feature source (FEA), for example from @ductus/font-engine
-   * generateFeatures(). Its substitutions are compiled into GSUB; see
-   * CompileReport.unsupportedFeatures for statements the built-in compiler
-   * skipped. GPOS is always built from the project's kerning and anchors
-   * (kern, mark, mkmk).
+   * generateFeatures(). Its substitutions are compiled into GSUB and its pair
+   * positioning into GPOS; see CompileReport.unsupportedFeatures for
+   * statements the built-in compiler skipped. Positioning in kern, mark and
+   * mkmk is taken from the project's kerning and anchors instead whenever
+   * includeKerning, includeMarks and includeMarkToMark build those features.
    */
   features?: string;
 }
@@ -48,8 +49,34 @@ export interface CompileReport {
   warnings: string[];
   /** Number of GSUB lookups compiled from `features`. */
   substitutionLookups: number;
+  /** Number of GPOS lookups compiled from `features` (data lookups not counted). */
+  positioningLookups: number;
   /** FEA statements that were not compiled (empty when everything was). */
   unsupportedFeatures: string[];
+}
+
+/** Compiles `features`, leaving out positioning the data-driven GPOS provides. */
+function compileFeatures(
+  features: string | undefined,
+  glyphIds: Map<string, number>,
+  fromData: { kern: boolean; mark: boolean; mkmk: boolean },
+  warnings: string[]
+): FeaLayout | null {
+  if (features === undefined) return null;
+  const tags = (["kern", "mark", "mkmk"] as const).filter((tag) => fromData[tag]);
+  const layout = compileFeaLayout(features, glyphIds, { positioningFromData: tags });
+  warnings.push(...layout.warnings);
+  return layout;
+}
+
+function feaPositioning(layout: FeaLayout | null) {
+  if (!layout || (layout.gpos.lookups.length === 0 && !layout.needsGlyphClasses)) return undefined;
+  return {
+    lookups: layout.gpos.lookups,
+    features: layout.gpos.features,
+    languageSystems: layout.languageSystems,
+    needsGlyphClasses: layout.needsGlyphClasses,
+  };
 }
 
 interface TableEntry {
@@ -129,20 +156,22 @@ export function compileTTF(
 
   const glyfResult = buildGlyfLocaHmtx(project, tolerance, warnings);
   const cpMap = collectCodepointMap(glyfResult.glyphs);
+  const fea = compileFeatures(
+    options?.features,
+    glyfResult.glyphIdMap,
+    { kern: includeKerning, mark: includeMarks, mkmk: includeMarkToMark },
+    warnings
+  );
   const otResult = buildOpenTypeTables(
     project,
     glyfResult.glyphs,
     glyfResult.glyphIdMap,
     includeKerning,
     includeMarks,
-    includeMarkToMark
+    includeMarkToMark,
+    feaPositioning(fea)
   );
 
-  const gsubResult =
-    options?.features !== undefined
-      ? buildGsubFromFea(options.features, glyfResult.glyphIdMap)
-      : { gsub: null, unsupported: [], warnings: [], lookupCount: 0, maxContext: 0 };
-  warnings.push(...gsubResult.warnings);
 
   const timestampSeconds = Math.floor(Date.now() / 1000);
 
@@ -152,7 +181,7 @@ export function compileTTF(
     { tag: "maxp", data: buildMaxpTable(glyfResult) },
     {
       tag: "OS/2",
-      data: buildOS2Table(project, glyfResult, cpMap, otResult.gpos !== null, gsubResult.maxContext),
+      data: buildOS2Table(project, glyfResult, cpMap, otResult.gpos !== null, fea?.maxContext ?? 0),
     },
     { tag: "hmtx", data: glyfResult.hmtx },
     { tag: "cmap", data: buildCmapTable(cpMap, warnings) },
@@ -168,8 +197,8 @@ export function compileTTF(
   if (otResult.gpos) {
     tables.push({ tag: "GPOS", data: otResult.gpos });
   }
-  if (gsubResult.gsub) {
-    tables.push({ tag: "GSUB", data: gsubResult.gsub });
+  if (fea?.gsub) {
+    tables.push({ tag: "GSUB", data: fea.gsub });
   }
 
   const bytes = assembleSfnt(tables);
@@ -180,8 +209,9 @@ export function compileTTF(
       glyphCount: glyfResult.glyphs.length,
       kerningPairs: otResult.kerningPairs,
       warnings,
-      substitutionLookups: gsubResult.lookupCount,
-      unsupportedFeatures: gsubResult.unsupported,
+      substitutionLookups: fea?.gsubLookups ?? 0,
+      positioningLookups: fea?.gposLookups ?? 0,
+      unsupportedFeatures: fea?.unsupported ?? [],
     },
   };
 }
@@ -321,19 +351,21 @@ export function compileOTF(
   });
 
   const cpMap = collectCodepointMap(glyphs);
+  const fea = compileFeatures(
+    options?.features,
+    glyphIdMap,
+    { kern: includeKerning, mark: includeMarks, mkmk: includeMarkToMark },
+    warnings
+  );
   const otResult = buildOpenTypeTables(
     project,
     glyphs,
     glyphIdMap,
     includeKerning,
     includeMarks,
-    includeMarkToMark
+    includeMarkToMark,
+    feaPositioning(fea)
   );
-  const gsubResult =
-    options?.features !== undefined
-      ? buildGsubFromFea(options.features, glyphIdMap)
-      : { gsub: null, unsupported: [], warnings: [], lookupCount: 0, maxContext: 0 };
-  warnings.push(...gsubResult.warnings);
 
   const timestampSeconds = Math.floor(Date.now() / 1000);
   const tables: TableEntry[] = [
@@ -342,7 +374,7 @@ export function compileOTF(
     { tag: "maxp", data: buildMaxpTableCff(glyphs.length) },
     {
       tag: "OS/2",
-      data: buildOS2Table(project, metricsSource, cpMap, otResult.gpos !== null, gsubResult.maxContext),
+      data: buildOS2Table(project, metricsSource, cpMap, otResult.gpos !== null, fea?.maxContext ?? 0),
     },
     { tag: "hmtx", data: metricsSource.hmtx },
     { tag: "cmap", data: buildCmapTable(cpMap, warnings) },
@@ -352,7 +384,7 @@ export function compileOTF(
   ];
   if (otResult.gdef) tables.push({ tag: "GDEF", data: otResult.gdef });
   if (otResult.gpos) tables.push({ tag: "GPOS", data: otResult.gpos });
-  if (gsubResult.gsub) tables.push({ tag: "GSUB", data: gsubResult.gsub });
+  if (fea?.gsub) tables.push({ tag: "GSUB", data: fea.gsub });
 
   return {
     bytes: assembleSfnt(tables, 0x4f54544f),
@@ -360,8 +392,9 @@ export function compileOTF(
       glyphCount: glyphs.length,
       kerningPairs: otResult.kerningPairs,
       warnings,
-      substitutionLookups: gsubResult.lookupCount,
-      unsupportedFeatures: gsubResult.unsupported,
+      substitutionLookups: fea?.gsubLookups ?? 0,
+      positioningLookups: fea?.gposLookups ?? 0,
+      unsupportedFeatures: fea?.unsupported ?? [],
     },
   };
 }
