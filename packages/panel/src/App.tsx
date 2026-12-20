@@ -59,6 +59,7 @@ function StudioShell() {
     char: "A",
     drawn: true
   });
+  const [hoveredSlot, setHoveredSlot] = useState<GlyphSlot | null>(null);
 
   const ufoOpenRef = useRef<HTMLInputElement | null>(null);
   const flyoutRef = useRef<HTMLDivElement | null>(null);
@@ -480,9 +481,13 @@ function StudioShell() {
               width={162}
             />
             <span className="ai-mono" style={{ fontSize: 11, color: "#bdbdbd" }}>
-              {selectedSlot?.unicode !== null && selectedSlot?.unicode !== undefined
-                ? `U+${selectedSlot.unicode.toString(16).toLowerCase().padStart(4, "0")}`
-                : selectedSlot?.name ?? ""}
+              {(() => {
+                const active = hoveredSlot ?? selectedSlot;
+                if (active?.unicode !== null && active?.unicode !== undefined) {
+                  return `U+${active.unicode.toString(16).toUpperCase().padStart(4, "0")}`;
+                }
+                return active?.name ?? "";
+              })()}
             </span>
           </div>
 
@@ -614,6 +619,7 @@ function StudioShell() {
           search={anyCharInput}
           selectedSlot={selectedSlot}
           onActivateSlot={handleActivateSlot}
+          onHoverSlot={setHoveredSlot}
         />
 
         {/* ZONE 3: Native Illustrator Borderless Footer Toolbar (like Layers / Swatches) */}
