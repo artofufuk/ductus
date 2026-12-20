@@ -19,13 +19,29 @@ interface DisplayPair {
 
 function TrashIcon() {
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+      {/* Top arched handle */}
       <path
-        d="M3.2 4.3h9.6M5.8 4.3V3c0-.4.3-.7.7-.7h3c.4 0 .7.3.7.7v1.3M4.5 4.3l.6 8.7c0 .4.4.7.8.7h4.2c.4 0 .8-.3.8-.7l.6-8.7M6.7 6.8v4.5M9.3 6.8v4.5"
+        d="M6.6 4.8V3.7c0-.9.7-1.5 1.6-1.5h1.6c.9 0 1.6.6 1.6 1.5v1.1"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+      {/* Flat lid bar */}
+      <path d="M3.2 4.9h11.6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="square" />
+      {/* Straight rectangular bin */}
+      <path
+        d="M4.6 5.2v9.2c0 .6.5 1.1 1.1 1.1h6.6c.6 0 1.1-.5 1.1-1.1V5.2"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+      {/* Three vertical ribs inside */}
+      <path
+        d="M6.9 7.5v5.6M9 7.5v5.6M11.1 7.5v5.6"
         stroke="currentColor"
         strokeWidth="1.35"
-        strokeLinecap="round"
-        strokeLinejoin="round"
+        strokeLinecap="square"
       />
     </svg>
   );
