@@ -16,7 +16,8 @@
     "test": "tsc -p tsconfig.json && node --test dist/__tests__/*.test.js"
   },
   "dependencies": {
-    "@ductus/shared": "*"
+    "@ductus/shared": "*",
+    "@ductus/native-core": "*"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",

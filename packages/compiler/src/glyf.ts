@@ -5,6 +5,7 @@ import type {
   GlyphData,
   GlyphNode,
 } from "@ductus/shared";
+import { buildSimpleGlyph as buildSimpleGlyphNative } from "@ductus/native-core";
 import { BinaryWriter } from "./binary.js";
 import { contourToTrueTypePoints, type TTPoint } from "./quadratic.js";
 
@@ -373,7 +374,49 @@ function transformBBox(box: BBox, m: Affine): BBox {
   return { xMin, yMin, xMax, yMax };
 }
 
-function encodeSimpleGlyph(rings: TTPoint[][], bbox: BBox): Uint8Array {
+const INT16_MIN = -32768;
+const INT16_MAX = 32767;
+
+function fitsInt16(v: number): boolean {
+  return v >= INT16_MIN && v <= INT16_MAX;
+}
+
+/** TrueType limits for one simple glyph (endPtsOfContours is uint16, numberOfContours int16). */
+const MAX_GLYPH_POINTS = 65535;
+const MAX_GLYPH_CONTOURS = 32767;
+
+/** Coordinates beyond this magnitude are rejected as invalid input (DT_MAX_COORDINATE). */
+const MAX_COORDINATE = 1e7;
+
+function validCoordinate(v: number): boolean {
+  return Number.isFinite(v) && Math.abs(v) <= MAX_COORDINATE;
+}
+
+/** True when every value of every node is finite and within MAX_COORDINATE. */
+function contourHasValidCoordinates(contour: GlyphContour): boolean {
+  for (const n of contour.nodes) {
+    if (
+      !validCoordinate(n.x) ||
+      !validCoordinate(n.y) ||
+      !validCoordinate(n.inX) ||
+      !validCoordinate(n.inY) ||
+      !validCoordinate(n.outX) ||
+      !validCoordinate(n.outY) ||
+      !validCoordinate(n.degree)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Encodes a simple glyph record. `exact` is false when a bounding-box value
+ * or a coordinate delta had to be clamped to int16, which distorts the outline.
+ */
+function encodeSimpleGlyph(rings: TTPoint[][], bbox: BBox): { bytes: Uint8Array; exact: boolean } {
+  let exact =
+    fitsInt16(bbox.xMin) && fitsInt16(bbox.yMin) && fitsInt16(bbox.xMax) && fitsInt16(bbox.yMax);
   const w = new BinaryWriter(128);
   w.int16(rings.length);
   w.int16(bbox.xMin);
@@ -416,6 +459,7 @@ function encodeSimpleGlyph(rings: TTPoint[][], bbox: BBox): Uint8Array {
           xBytes.uint8(-dx);
         }
       } else {
+        if (!fitsInt16(dx)) exact = false;
         xBytes.int16(dx);
       }
 
@@ -430,6 +474,7 @@ function encodeSimpleGlyph(rings: TTPoint[][], bbox: BBox): Uint8Array {
           yBytes.uint8(-dy);
         }
       } else {
+        if (!fitsInt16(dy)) exact = false;
         yBytes.int16(dy);
       }
 
@@ -458,7 +503,99 @@ function encodeSimpleGlyph(rings: TTPoint[][], bbox: BBox): Uint8Array {
   w.bytes(xBytes.toUint8Array());
   w.bytes(yBytes.toUint8Array());
   w.pad4();
-  return w.toUint8Array();
+  return { bytes: w.toUint8Array(), exact };
+}
+
+interface SimpleGlyphRecord {
+  /** Encoded glyf record, or null for an empty glyph. */
+  encoded: Uint8Array | null;
+  bbox: BBox | null;
+  pointCount: number;
+  contourCount: number;
+}
+
+const BAD_CONTOUR_DROPPED = 1;
+const INT16_OVERFLOW = 2;
+const LIMIT_EXCEEDED = 4;
+
+function reportGlyphStatus(
+  glyphName: string,
+  status: number,
+  firstBadContour: number,
+  warnings: string[]
+): void {
+  if (status & BAD_CONTOUR_DROPPED) {
+    warnings.push(
+      `Glyph '${glyphName}': skipped contours with NaN, infinite or out-of-range coordinates (first: #${firstBadContour})`
+    );
+  }
+  if (status & LIMIT_EXCEEDED) {
+    warnings.push(
+      `Glyph '${glyphName}' exceeds the TrueType limit of ${MAX_GLYPH_POINTS} points or ${MAX_GLYPH_CONTOURS} contours and was left empty`
+    );
+  }
+  if (status & INT16_OVERFLOW) {
+    warnings.push(
+      `Glyph '${glyphName}' has coordinates outside the TrueType 16-bit range (${INT16_MIN}..${INT16_MAX}); its outline is distorted`
+    );
+  }
+}
+
+/** TypeScript reference implementation of the native dt_build_simple_glyph(). */
+function buildSimpleGlyphTS(
+  contours: GlyphContour[],
+  tolerance: number
+): SimpleGlyphRecord & { status: number; firstBadContour: number } {
+  let status = 0;
+  let firstBadContour = -1;
+  const rings: TTPoint[][] = [];
+  for (let ci = 0; ci < contours.length; ci++) {
+    const c = contours[ci];
+    if (c.closed && c.nodes.length >= 2 && !contourHasValidCoordinates(c)) {
+      status |= BAD_CONTOUR_DROPPED;
+      if (firstBadContour < 0) firstBadContour = ci;
+      continue;
+    }
+    const ring = contourToTrueTypePoints(c, tolerance);
+    if (ring.length >= 2) rings.push(ring);
+  }
+  let pointCount = 0;
+  for (const r of rings) pointCount += r.length;
+  const empty = { encoded: null, bbox: null, pointCount: 0, contourCount: 0, firstBadContour };
+  if (rings.length === 0) return { ...empty, status };
+  if (pointCount > MAX_GLYPH_POINTS || rings.length > MAX_GLYPH_CONTOURS) {
+    return { ...empty, status: status | LIMIT_EXCEEDED };
+  }
+  const bbox = pointsBBox(rings) as BBox;
+  const { bytes, exact } = encodeSimpleGlyph(rings, bbox);
+  if (!exact) status |= INT16_OVERFLOW;
+  return { encoded: bytes, bbox, pointCount, contourCount: rings.length, status, firstBadContour };
+}
+
+/**
+ * Converts outline contours into an encoded simple-glyph record, through the
+ * native core when it is loaded and the TypeScript reference otherwise. Both
+ * paths produce the same bytes and the same warnings.
+ */
+function buildSimpleGlyphRecord(
+  glyphName: string,
+  contours: GlyphContour[],
+  tolerance: number,
+  warnings: string[]
+): SimpleGlyphRecord {
+  const native = buildSimpleGlyphNative(contours, tolerance);
+  const result = native
+    ? {
+        encoded: native.bytes.length > 0 ? native.bytes : null,
+        bbox: native.bytes.length > 0 ? native.bbox : null,
+        pointCount: native.bytes.length > 0 ? native.pointCount : 0,
+        contourCount: native.bytes.length > 0 ? native.contourCount : 0,
+        status: native.status,
+        firstBadContour: native.firstBadContour,
+      }
+    : buildSimpleGlyphTS(contours, tolerance);
+  reportGlyphStatus(glyphName, result.status, result.firstBadContour, warnings);
+  return result;
 }
 
 function encodeCompositeGlyph(
@@ -543,7 +680,7 @@ export function buildGlyfLocaHmtx(
     gid: number;
     glyph: GlyphData;
     isComposite: boolean;
-    rings: TTPoint[][];
+    encoded: Uint8Array | null;
     validComponents: { comp: GlyphComponent; gid: number }[];
     bbox: BBox | null;
     pointCount: number;
@@ -575,7 +712,7 @@ export function buildGlyfLocaHmtx(
         gid,
         glyph: g,
         isComposite: validComponents.length > 0,
-        rings: [],
+        encoded: null,
         validComponents,
         bbox: null,
         pointCount: 0,
@@ -585,49 +722,17 @@ export function buildGlyfLocaHmtx(
       // Mixed glyph: recursively decompose components and emit as simple glyph
       const visiting = new Set<string>([g.name]);
       const allContours = decomposeContoursRecursive(g, glyphByName, identity, visiting, warnings);
-      const rings: TTPoint[][] = [];
-      for (const c of allContours) {
-        const ring = contourToTrueTypePoints(c, quadraticTolerance);
-        if (ring.length >= 2) rings.push(ring);
-      }
-      const bbox = pointsBBox(rings);
-      let pointCount = 0;
-      for (const r of rings) pointCount += r.length;
-      prepared.push({
-        gid,
-        glyph: g,
-        isComposite: false,
-        rings,
-        validComponents: [],
-        bbox,
-        pointCount,
-        contourCount: rings.length,
-      });
+      const record = buildSimpleGlyphRecord(g.name, allContours, quadraticTolerance, warnings);
+      prepared.push({ gid, glyph: g, isComposite: false, validComponents: [], ...record });
     } else if (hasContours) {
-      const rings: TTPoint[][] = [];
-      for (const c of g.contours) {
-        const ring = contourToTrueTypePoints(c, quadraticTolerance);
-        if (ring.length >= 2) rings.push(ring);
-      }
-      const bbox = pointsBBox(rings);
-      let pointCount = 0;
-      for (const r of rings) pointCount += r.length;
-      prepared.push({
-        gid,
-        glyph: g,
-        isComposite: false,
-        rings,
-        validComponents: [],
-        bbox,
-        pointCount,
-        contourCount: rings.length,
-      });
+      const record = buildSimpleGlyphRecord(g.name, g.contours, quadraticTolerance, warnings);
+      prepared.push({ gid, glyph: g, isComposite: false, validComponents: [], ...record });
     } else {
       prepared.push({
         gid,
         glyph: g,
         isComposite: false,
-        rings: [],
+        encoded: null,
         validComponents: [],
         bbox: null,
         pointCount: 0,
@@ -737,9 +842,8 @@ export function buildGlyfLocaHmtx(
         maxComponentElements = p.validComponents.length;
       }
       if (st.depth > maxComponentDepth) maxComponentDepth = st.depth;
-    } else if (!p.isComposite && p.rings.length > 0 && bbox) {
-      const encoded = encodeSimpleGlyph(p.rings, bbox);
-      glyfWriter.bytes(encoded);
+    } else if (!p.isComposite && p.encoded && bbox) {
+      glyfWriter.bytes(p.encoded);
       if (p.pointCount > maxPoints) maxPoints = p.pointCount;
       if (p.contourCount > maxContours) maxContours = p.contourCount;
     } else {

@@ -89,10 +89,17 @@ export function compileTTF(
   project: FontProject,
   options?: CompileOptions
 ): { bytes: Uint8Array; report: CompileReport } {
-  const tolerance = options?.quadraticTolerance ?? 1;
   const includeKerning = options?.includeKerning ?? true;
   const includeMarks = options?.includeMarks ?? true;
   const warnings: string[] = [];
+  const requestedTolerance = options?.quadraticTolerance ?? 1;
+  let tolerance = requestedTolerance;
+  if (!Number.isFinite(requestedTolerance) || requestedTolerance <= 0) {
+    tolerance = 1;
+    warnings.push(
+      `Invalid quadraticTolerance ${String(requestedTolerance)}; using 1 font unit instead`
+    );
+  }
 
   const glyfResult = buildGlyfLocaHmtx(project, tolerance, warnings);
   const cpMap = collectCodepointMap(glyfResult.glyphs);

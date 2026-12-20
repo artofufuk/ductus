@@ -5,8 +5,31 @@ interface Pt {
   y: number;
 }
 
-const SQRT3_12 = 12 * Math.sqrt(3);
 const MAX_SPLINE_PIECES = 64;
+
+/**
+ * Number of equal-parameter quadratic pieces needed for a cubic.
+ *
+ * The maximum error of one midpoint-matched quadratic is
+ * |P3 - 3*P2 + 3*P1 - P0| / (12 * sqrt(3)), and splitting into n equal
+ * parameter pieces divides the third difference by n^3. The result is the
+ * smallest n (capped at 64) with error / n^3 <= tol, compared on squares
+ * (432 = (12 * sqrt(3))^2) so that no root is taken. The native core
+ * (packages/native-core/cpp/src/truetype.cpp) evaluates the same expression.
+ */
+function splinePieceCount(p0: Pt, p1: Pt, p2: Pt, p3: Pt, tol: number): number {
+  const ex = p3.x - 3 * p2.x + 3 * p1.x - p0.x;
+  const ey = p3.y - 3 * p2.y + 3 * p1.y - p0.y;
+  const e2 = ex * ex + ey * ey;
+  const limit = 432 * tol * tol;
+  let n = 1;
+  while (n < MAX_SPLINE_PIECES) {
+    const n3 = n * n * n;
+    if (e2 <= limit * n3 * n3) break;
+    n++;
+  }
+  return n;
+}
 
 /**
  * Evaluate a cubic Bezier at parameter t in [0, 1].
@@ -66,17 +89,7 @@ export function approximateCubicWithQuadratics(
   p3: Pt,
   tolerance: number
 ): Pt[] {
-  const tol = Math.max(tolerance, 1e-4);
-
-  // Max error of a single midpoint-matched quadratic is |P3 - 3*P2 + 3*P1 - P0| / (12 * sqrt(3)).
-  // Splitting into n equal parameter pieces reduces the third derivative by n^3.
-  const dx = p3.x - 3 * p2.x + 3 * p1.x - p0.x;
-  const dy = p3.y - 3 * p2.y + 3 * p1.y - p0.y;
-  const err1 = Math.hypot(dx, dy) / SQRT3_12;
-
-  let n = err1 <= tol ? 1 : Math.ceil(Math.cbrt(err1 / tol));
-  if (n < 1) n = 1;
-  if (n > MAX_SPLINE_PIECES) n = MAX_SPLINE_PIECES;
+  const n = splinePieceCount(p0, p1, p2, p3, Math.max(tolerance, 1e-4));
 
   const offCurves: Pt[] = [];
   for (let i = 0; i < n; i++) {
