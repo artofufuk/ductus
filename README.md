@@ -1,44 +1,45 @@
 # ductus
 
-Ductus is an open-source font production plugin for Adobe Illustrator. It turns Illustrator's native vector canvas into a full typeface workspace backed by a pure TypeScript TrueType compiler, UFO v3 / Designspace serialization, [`artofufuk/glyphometry`](https://github.com/artofufuk/glyphometry) for C++20 geometry analysis, and [`googlefonts/fontc`](https://github.com/googlefonts/fontc) / `fontTools` for multi-format font builds.
+open-source font production plugin for adobe illustrator.
 
-The CEP panel follows Adobe Illustrator's native UI anatomy and Spectrum styling, adapting automatically to Illustrator's interface brightness. A local Model Context Protocol (MCP) server exposes both the active Illustrator document and the font engine over stdio.
+ductus turns illustrator's native vector canvas into a typeface workspace backed by a pure typescript truetype compiler (`@ductus/compiler`), ufo v3 / designspace serialization (`@ductus/font-engine`), [`artofufuk/glyphometry`](https://github.com/artofufuk/glyphometry) for c++20 geometry analysis, and [`googlefonts/fontc`](https://github.com/googlefonts/fontc) / `fonttools` for multi-format builds.
 
-- [Specification](docs/SPECIFICATION.md): feature scope and open-source dependency map.
-- [Architecture](docs/architecture.md): CEP panel, ExtendScript and C++ bridge, UFO v3, `glyphometry`, `fontc`, and MCP.
-- [UI Kit](docs/ui-kit.md): Spectrum theme tokens and Illustrator panel layout rules.
-- [MCP Server](docs/mcp.md): tool reference and [stdio configuration](examples/mcp/stdio.json).
-- [Contributing](CONTRIBUTING.md): repository conventions and build checks.
+- [specification](docs/specification.md)
+- [architecture](docs/architecture.md)
+- [engine api](docs/engine-api.md)
+- [ui kit](docs/ui-kit.md)
+- [mcp server](docs/mcp.md)
+- [contributing](CONTRIBUTING.md)
 
-## features
+## capabilities
 
-- **Artboard-first glyph workflow:** clicking any character in the panel opens or creates a named artboard starting from the top-left of the Illustrator canvas with locked metric guides (`Ductus_Metrics`) and a centered reference outline (`Ductus_Ghost`).
-- **Live auto-sync:** vector paths drawn on unlocked layers sync automatically back into the panel's glyph sheet.
-- **Universal Unicode coverage:** browse `Entire Font`, `Drawn in Font`, or 20 script blocks (Latin, Turkish, Greek, Cyrillic, Armenian, Hebrew, Arabic, Devanagari, Thai, Georgian, Hangul, Kana, CJK, symbols, ligatures), or add any character / `U+XXXX` codepoint directly.
-- **Live Type (`T`) without exporting:** compiles an in-memory `.ttf` via `@ductus/compiler` and writes it to Adobe's watched Fonts folder so Illustrator's Type Tool picks up edits immediately.
-- **Dedicated kerning window:** pairs are generated automatically from drawn glyphs and previewed live in a separate `Ductus_Kerning` Illustrator tab with advance lines and active pair spacing guides.
-- **Standard outputs:** exports `.ttf`, `.otf`, `.woff2`, `.ufo`, and `.designspace` sources, plus OpenType feature editing and preflight checks.
+- **artboard-first glyph editing:** clicking a glyph opens or creates a named artboard starting from the top-left of the illustrator canvas with locked metric guides (`Ductus_Metrics`) and a centered reference outline (`Ductus_Ghost`).
+- **live sync:** vector paths drawn on unlocked layers sync automatically to the panel glyph sheet.
+- **unicode coverage:** browse `Entire Font`, `Drawn in Font`, or 20 script blocks (latin, turkish, greek, cyrillic, armenian, hebrew, arabic, devanagari, thai, georgian, hangul, kana, cjk, symbols, ligatures), or add any character / `U+XXXX` codepoint.
+- **live type without export:** compiles an in-memory `.ttf` via `@ductus/compiler` into adobe's watched fonts folder so illustrator's type tool reflects edits immediately.
+- **dedicated kerning window:** auto-generates kerning pairs from drawn glyphs and renders them live in a separate `Ductus_Kerning` illustrator tab with advance lines and active pair spacing guides.
+- **production outputs:** exports `.ttf`, `.otf`, `.woff2`, `.ufo`, and `.designspace`, alongside opentype feature editing and preflight checks.
 
-## layout
+## repository layout
 
 ```text
-cep/                     Adobe Illustrator CEP manifest (ILST 24.0+) and debug config
-docs/                    Specification, architecture, UI kit, and MCP documentation
-examples/mcp/            Local stdio MCP client configuration
-scripts/                 CEP installation script for macOS
+cep/                     illustrator cep manifest (ilst 24.0+) and debug config
+docs/                    specification, architecture, engine api, ui kit, mcp docs
+examples/mcp/            stdio mcp client configuration
+scripts/                 macos cep install script
 packages/
-  shared/                Shared TypeScript schemas (drawings, UFO, masters, kerning, FEA, IPC)
-  compiler/              Pure TypeScript TrueType (.ttf) binary compiler
-  font-engine/           UFO v3 writer/reader, Illustrator-to-UPM math, outline QA, multi-format exporter
-  host-jsx/              Adobe Illustrator ExtendScript host bridge
-  panel/                 React + TypeScript + Illustrator Spectrum CEP panel
-  mcp-server/            Local stdio MCP server and Illustrator WebSocket bridge
-  native-bridge/         C++20 CMake library bridging glyphometry and Illustrator SDK
+  shared/                canonical typescript schemas (drawings, ufo, kerning, fea, ipc)
+  compiler/              pure typescript truetype (.ttf) binary compiler
+  font-engine/           ufo v3 / designspace io, outline geometry, qa, multi-format exporter
+  host-jsx/              illustrator extendscript host bridge
+  panel/                 react + typescript + illustrator spectrum cep panel
+  mcp-server/            local stdio mcp server and websocket bridge
+  native-bridge/         c++20 cmake library bridging glyphometry and illustrator sdk
 ```
 
-## build & install
+## build and install
 
-Requires Node.js 20+, npm 10+, and optionally CMake 3.20+ with a C++20 compiler for `native-bridge`.
+requires node.js 20+, npm 10+, and optionally cmake 3.20+ with a c++20 compiler for `native-bridge`.
 
 ```sh
 npm install
@@ -47,43 +48,35 @@ npm run typecheck
 npm test
 ```
 
-### install into Adobe Illustrator (macOS)
+### install into adobe illustrator (macos)
 
 ```sh
 ./scripts/install-cep.sh
 ```
 
-Then restart Adobe Illustrator and open `Window > Extensions > Ductus`.
+restart adobe illustrator and open `Window > Extensions > Ductus`.
 
-### preview the panel in a browser
+### standalone panel preview
 
 ```sh
 npm run dev:panel
 ```
 
-### run the MCP server
+### mcp server
 
 ```sh
 node packages/mcp-server/dist/index.js
 ```
 
-Configure any stdio MCP client with [`examples/mcp/stdio.json`](examples/mcp/stdio.json).
+see [`examples/mcp/stdio.json`](examples/mcp/stdio.json) for client configuration.
 
-### build the C++20 bridge
+### c++20 bridge
 
 ```sh
 cmake -S packages/native-bridge -B packages/native-bridge/build -DCMAKE_BUILD_TYPE=Release
 cmake --build packages/native-bridge/build --parallel 4
 ```
 
-## core dependencies
-
-| Role | Project | Usage |
-| :--- | :--- | :--- |
-| Geometry and analysis | [`artofufuk/glyphometry`](https://github.com/artofufuk/glyphometry) | C++20 / C11 `gm_anchor_t`, stem/counter inspection, variation join checks |
-| Font compilation | `@ductus/compiler`, [`googlefonts/fontc`](https://github.com/googlefonts/fontc), `fontTools` | Instant `.ttf` builds plus `.otf`, `.woff2`, and UFO v3 / `.designspace` |
-| Panel UI | Adobe Spectrum CSS + CEP | Native Illustrator panel styling and host skin sync |
-
 ## license
 
-MIT. See [LICENSE](LICENSE).
+mit. see [LICENSE](LICENSE).

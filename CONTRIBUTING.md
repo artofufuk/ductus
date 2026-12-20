@@ -1,16 +1,16 @@
 # contributing
 
-Technical conventions for working on `ductus`.
+engineering conventions for `ductus`.
 
-## architecture rules
+## guidelines
 
-1. **Illustrator Spectrum styling:** All components in `packages/panel` should use the CSS variables and controls defined in `packages/panel/src/styles/illustrator-spectrum.css` and adapt to Illustrator's interface brightness.
-2. **Lossless `glyphometry` interchange:** Path payloads across `packages/host-jsx`, `packages/native-bridge`, and `packages/mcp-server` must remain compatible with `artofufuk/glyphometry`'s `drawing` schema (`origin`, `unitsPerPoint`, `yDown`, `paths[].pathPoints[]`) and C11 `gm_anchor_t`.
-3. **Shared schema ownership:** Define domain types in `packages/shared/src/types.ts` before consuming them in `compiler`, `font-engine`, `panel`, or `mcp-server`.
-4. **Standard source storage:** Persisted font projects must serialize cleanly to UFO v3 (`.ufo`) and `.designspace` so they remain compatible with `fontc`, `fontTools`, and standard font pipelines.
-5. **MCP parity:** Editing and inspection operations added to `font-engine` or `host-jsx` should be exposed through `packages/mcp-server/src/index.ts`.
+1. **native illustrator styling:** components in `packages/panel` use the css tokens and controls in `packages/panel/src/styles/illustrator-spectrum.css` and follow illustrator's host interface brightness.
+2. **lossless geometry interchange:** path payloads across `packages/host-jsx`, `packages/native-bridge`, and `packages/mcp-server` stay compatible with `artofufuk/glyphometry`'s drawing schema (`origin`, `unitsPerPoint`, `yDown`, `paths[].pathPoints[]`) and c11 `gm_anchor_t`.
+3. **shared schema ownership:** define domain types in `packages/shared/src/types.ts` before consuming them in `compiler`, `font-engine`, `panel`, or `mcp-server`.
+4. **standard source storage:** saved projects serialize to ufo v3 (`.ufo`) and `.designspace` for compatibility with `fontc`, `fonttools`, and standard font pipelines.
+5. **pure browser-safe core:** `@ductus/font-engine` and `@ductus/compiler` main entry points must not import node built-ins; filesystem helpers live under `@ductus/font-engine/node`.
 
-## verification
+## checks
 
 ```sh
 npm run typecheck
