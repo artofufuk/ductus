@@ -506,7 +506,7 @@ server.tool(
 
 server.tool(
   "studio_compile_all",
-  "Export all requested font formats (ttf, otf, woff2, variable-ttf, ufo) into outputDir.",
+  "Export all requested font formats (ttf, otf, woff2, variable-ttf, ufo) into outputDir. ttf, otf and woff2 come from the built-in compiler; variable-ttf uses fontc or fontTools.",
   {
     outputDir: z.string().min(1),
     formats: z

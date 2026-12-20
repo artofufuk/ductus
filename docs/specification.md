@@ -94,7 +94,7 @@ Complete 12-module feature scope for **Ductus** inside Adobe Illustrator, mapped
 ### module 11: export, interchange and version control
 | Feature | Layer | Notes |
 | :--- | :--- | :--- |
-| Production binary export | `fontc` + `glyphometry` | `.otf` (CFF/CFF2), `.ttf` (static and variable), `.woff2` |
+| Production binary export | `compiler` + `native-core` (static), `fontc` / `fontTools` (variable), `glyphometry` (verification) | `.otf` (CFF), `.ttf` (static and variable), `.woff2`; CFF2 not yet |
 | Open source interchange | `font-engine` | UFO v3 (`.ufo` / `.ufoz`), `.designspace`, `.glyphs` via `glyphsLib` |
 | Git-friendly project layout | UFO v3 + `project.json` | Per-glyph XML files for clean diffs |
 
