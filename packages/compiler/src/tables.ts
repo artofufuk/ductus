@@ -306,37 +306,105 @@ export function buildOS2Table(
   return w.toUint8Array();
 }
 
-function buildCmapFormat4(bmpEntries: [number, number][]): Uint8Array {
-  interface Seg {
-    startCode: number;
-    endCode: number;
-    idDelta: number;
-  }
+interface CmapSegment {
+  startCode: number;
+  endCode: number;
+  idDelta: number;
+  /** Glyph IDs for startCode..endCode when they do not follow one delta. */
+  glyphs: number[] | null;
+}
 
-  const segments: Seg[] = [];
-  for (const [cp, gid] of bmpEntries) {
-    if (cp >= 0xffff) continue; // 0xFFFF is reserved for sentinel
-    const last = segments.length > 0 ? segments[segments.length - 1] : null;
-    const delta = (gid - cp) & 0xffff;
-    if (last && cp === last.endCode + 1 && delta === last.idDelta) {
-      last.endCode = cp;
-    } else {
-      segments.push({ startCode: cp, endCode: cp, idDelta: delta });
-    }
+function cmapFormat4Length(segments: CmapSegment[]): number {
+  return 16 + segments.length * 8 + segments.reduce((n, s) => n + (s.glyphs ? s.glyphs.length * 2 : 0), 0);
+}
+
+/**
+ * Segments for cmap format 4. A run of consecutive code points becomes one
+ * segment: with idDelta when its glyph IDs follow the code points, otherwise
+ * with a glyphIdArray (2 bytes per code point instead of a segment of 8).
+ * Glyph order follows the order glyphs were drawn, so the second case is the
+ * common one.
+ */
+function cmapFormat4Segments(bmpEntries: [number, number][]): CmapSegment[] {
+  const runs: [number, number][][] = [];
+  for (const entry of bmpEntries) {
+    if (entry[0] >= 0xffff) continue; // 0xFFFF is reserved for the sentinel
+    const run = runs[runs.length - 1];
+    if (run && entry[0] === run[run.length - 1][0] + 1) run.push(entry);
+    else runs.push([entry]);
   }
-  // Sentinel segment
-  segments.push({ startCode: 0xffff, endCode: 0xffff, idDelta: 1 });
+  const segments: CmapSegment[] = [];
+  for (const run of runs) {
+    // Split a run into pieces of one delta; keep a piece as its own segment
+    // when that is smaller than listing its glyphs (8 bytes vs 2 per code point).
+    const pieces: [number, number][][] = [];
+    for (const entry of run) {
+      const piece = pieces[pieces.length - 1];
+      const delta = (entry[1] - entry[0]) & 0xffff;
+      if (piece && ((piece[0][1] - piece[0][0]) & 0xffff) === delta) piece.push(entry);
+      else pieces.push([entry]);
+    }
+    let pending: [number, number][] = [];
+    const flushPending = () => {
+      if (pending.length === 0) return;
+      segments.push({
+        startCode: pending[0][0],
+        endCode: pending[pending.length - 1][0],
+        idDelta: pending.length === 1 ? (pending[0][1] - pending[0][0]) & 0xffff : 0,
+        glyphs: pending.length === 1 ? null : pending.map((e) => e[1]),
+      });
+      pending = [];
+    };
+    for (const piece of pieces) {
+      if (piece.length > 4) {
+        flushPending();
+        segments.push({
+          startCode: piece[0][0],
+          endCode: piece[piece.length - 1][0],
+          idDelta: (piece[0][1] - piece[0][0]) & 0xffff,
+          glyphs: null,
+        });
+      } else {
+        pending.push(...piece);
+      }
+    }
+    flushPending();
+  }
+  return segments;
+}
+
+/**
+ * cmap format 4 for the Basic Multilingual Plane. Its length field is 16 bits,
+ * so when the code points need more than 64 KB the subtable keeps the lowest
+ * ones that fit; the caller then relies on format 12, which lists them all.
+ */
+function buildCmapFormat4(bmpEntries: [number, number][]): { data: Uint8Array; complete: boolean } {
+  const all = cmapFormat4Segments(bmpEntries);
+  const sentinel: CmapSegment = { startCode: 0xffff, endCode: 0xffff, idDelta: 1, glyphs: null };
+  let segments = [...all, sentinel];
+  let complete = true;
+  if (cmapFormat4Length(segments) > 0xffff) {
+    complete = false;
+    let length = 16 + 8; // header and sentinel
+    let count = 0;
+    while (count < all.length) {
+      const next = 8 + (all[count].glyphs ? all[count].glyphs!.length * 2 : 0);
+      if (length + next > 0xffff) break;
+      length += next;
+      count++;
+    }
+    segments = [...all.slice(0, count), sentinel];
+  }
 
   const segCount = segments.length;
-  const segCountX2 = segCount * 2;
   const { searchRange, entrySelector, rangeShift } = calcSearchParams(segCount, 2);
-  const length = 16 + segCount * 8;
+  const length = cmapFormat4Length(segments);
 
   const w = new BinaryWriter(length);
   w.uint16(4); // format
   w.uint16(length);
   w.uint16(0); // language
-  w.uint16(segCountX2);
+  w.uint16(segCount * 2);
   w.uint16(searchRange);
   w.uint16(entrySelector);
   w.uint16(rangeShift);
@@ -345,9 +413,20 @@ function buildCmapFormat4(bmpEntries: [number, number][]): Uint8Array {
   w.uint16(0); // reservedPad
   for (const s of segments) w.uint16(s.startCode);
   for (const s of segments) w.uint16(s.idDelta);
-  for (let i = 0; i < segCount; i++) w.uint16(0); // idRangeOffset
+  // idRangeOffset: bytes from this entry to the segment's first glyphIdArray entry.
+  let arrayIndex = 0;
+  for (let i = 0; i < segCount; i++) {
+    const s = segments[i];
+    if (!s.glyphs) {
+      w.uint16(0);
+      continue;
+    }
+    w.uint16((segCount - i) * 2 + arrayIndex * 2);
+    arrayIndex += s.glyphs.length;
+  }
+  for (const s of segments) if (s.glyphs) for (const g of s.glyphs) w.uint16(g);
 
-  return w.toUint8Array();
+  return { data: w.toUint8Array(), complete };
 }
 
 function buildCmapFormat12(allEntries: [number, number][]): Uint8Array {
@@ -386,13 +465,18 @@ function buildCmapFormat12(allEntries: [number, number][]): Uint8Array {
   return w.toUint8Array();
 }
 
-export function buildCmapTable(cpMap: Map<number, number>): Uint8Array {
+export function buildCmapTable(cpMap: Map<number, number>, warnings?: string[]): Uint8Array {
   const allEntries = Array.from(cpMap.entries()).sort((a, b) => a[0] - b[0]);
   const bmpEntries = allEntries.filter(([cp]) => cp <= 0xffff);
   const hasNonBmp = allEntries.some(([cp]) => cp > 0xffff);
 
-  const fmt4 = buildCmapFormat4(bmpEntries);
-  const fmt12 = hasNonBmp ? buildCmapFormat12(allEntries) : null;
+  const { data: fmt4, complete } = buildCmapFormat4(bmpEntries);
+  if (!complete) {
+    warnings?.push(
+      "cmap: the BMP code points do not fit a format 4 subtable; it lists the lowest ones, and format 12 lists all"
+    );
+  }
+  const fmt12 = hasNonBmp || !complete ? buildCmapFormat12(allEntries) : null;
 
   // Encoding records sorted by (platformID, encodingID)
   const records: { platformID: number; encodingID: number; subtable: "fmt4" | "fmt12" }[] = [
