@@ -93,6 +93,7 @@ export async function writeUfoSources(project: FontProject, outputDir: string): 
 export async function readUfoDirectory(ufoDir: string): Promise<FontProject>;
 export async function readDesignspace(designspacePath: string): Promise<FontProject>;
 export async function compileWithFontc(designspacePath: string, outputFontPath: string, fontcBin?: string): Promise<CompileResult>;
+export function compileVariableFont(project: FontProject): { bytes: Uint8Array; report: CompileReport }; // built-in variable TTF, same feature handling as compileStaticFont; throws IncompatibleMastersError
 export function compileStaticFont(project: FontProject, format: "ttf" | "otf" | "woff2"): { bytes: Uint8Array; report: CompileReport }; // built-in, features from generateFeatures(); kern/mark/mkmk come from project data while enabled and auto-generated, hand-written feature code (pos included) is compiled from FEA
 export function woff2Brotli(data: Uint8Array): Uint8Array; // node:zlib Brotli in font mode, for encodeWoff2
 export async function compileAllFormats(
@@ -103,7 +104,7 @@ export async function compileAllFormats(
 ): Promise<{ format: string; ok: boolean; outputPath: string; compiler: "ductus" | "fontc" | "fonttools" | "ufo"; error?: string; warnings?: string[] }[]>;
 ```
 
-`compileAllFormats` builds TTF, OTF and WOFF2 with the built-in compiler, so no Python or Rust tool is needed for static fonts. When the features use FEA syntax the built-in compiler skips, it uses fontc or fontTools for those formats if they are installed, and otherwise writes the built-in font with a warning. Variable TTF still uses fontc, then fontTools.
+`compileAllFormats` builds TTF, OTF, WOFF2 and variable TTF with the built-in compiler, so no Python or Rust tool is needed. When the features use FEA syntax the built-in compiler skips, or the masters cannot be merged into a variable font, it uses fontc or fontTools for that format if they are installed, and otherwise writes the built-in font with a warning (or reports the error for a variable font).
 
 ## @ductus/compiler (pure)
 
@@ -127,6 +128,9 @@ export interface CompileReport {
 }
 export function compileTTF(project: FontProject, options?: CompileOptions): { bytes: Uint8Array; report: CompileReport };
 export function compileOTF(project: FontProject, options?: { includeKerning?: boolean; includeMarks?: boolean; includeMarkToMark?: boolean; features?: string }): { bytes: Uint8Array; report: CompileReport }; // CFF outlines, components decomposed
+export function compileVariableTTF(project: FontProject, options?: Omit<CompileOptions, "format">): { bytes: Uint8Array; report: CompileReport & { axes: number; masters: number; instances: number; variedGlyphs: number } }; // fvar, gvar, HVAR, STAT from project.axes / masters / instances
+export class IncompatibleMastersError extends Error { problems: string[] } // one line per glyph and master that cannot be merged
+export class VariationModel { constructor(locations: Record<string, number>[], axisOrder: string[]); locations; supports; getDeltas(masterValues: number[][]): number[][] } // port of fontTools.varLib.models.VariationModel
 export function cubicToQuadratic(contour: GlyphContour, tolerance: number): GlyphContour; // degree 3 segments become chains of degree 2
 export function compileFeaLayout(fea: string, glyphIds: Map<string, number>, options?: { positioningFromData?: Iterable<string> }): FeaLayout; // GSUB table + GPOS lookups; positioningFromData defaults to kern, mark, mkmk, dist
 export interface FeaLayout {
@@ -144,6 +148,8 @@ export function readSfntTables(font: Uint8Array): { flavor: number; tables: { ta
 GPOS and GSUB of any size stay valid: subtables are split, and lookups move behind Extension lookups (32-bit offsets) when 16-bit offsets would not reach.
 
 The feature compiler covers `languagesystem`, glyph classes, feature blocks with `script` and `language` (`include_dflt`, `exclude_dflt`), named `lookup` blocks and `lookup NAME;` references, `lookupflag` (`RightToLeft`, `IgnoreBaseGlyphs`, `IgnoreLigatures`, `IgnoreMarks` or a number up to 15), single substitution (including class to class), ligature substitution (classes allowed in components), chaining contextual substitution with marked input (`sub a b' c by d;`, `sub x a' lookup NAME b;`, contextual ligatures), `ignore sub`, and pair positioning that changes the first glyph's advance (`pos a b -40;`, class pairs, `enum pos`, `<0 0 -40 0>`). Lookup, lookup-flag and language-system semantics are those of fontTools feaLib 4.69, including how class pairs are split into subtables. GDEF glyph classes are written when a lookup flag skips glyphs. Positioning in the features built from project data (`kern`, `mark`, `mkmk` while they are included) is left to that data. Multiple, alternate and reverse substitution, mark attachment classes and filtering sets, single, cursive, mark and contextual positioning, value records beyond the advance, glyph ranges, `table` blocks and `include` are reported in `unsupportedFeatures`, quoted as written with their line number.
+
+Variable TrueType fonts are built the way fontmake builds them with fontTools varLib: each master is compiled as a static font, with every cubic segment split into the number of quadratic pieces its worst master needs so that all masters get the same points, and `gvar` records how each point (and the four phantom points) moves. Master locations are normalized and quantized to F2Dot14, and the deltas come from a port of fontTools' `VariationModel`, so they are the ones varLib writes with IUP optimization off. A master that does not draw a glyph (no layer, or an empty layer where the default master has an outline) is left out of that glyph's model, as varLib does with sparse masters. `HVAR` carries the advance deltas, `fvar` the axes and `project.instances` as named instances, and `STAT` the axes with one value per instance that moves a single axis. Not built yet: `avar`, `MVAR` (vertical metrics stay at the default master's), varying GPOS (kerning and anchors come from the default master), hinting and IUP optimization.
 
 ## @ductus/native-core
 
