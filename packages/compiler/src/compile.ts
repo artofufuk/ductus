@@ -12,7 +12,7 @@ import {
   type GlyfBuildResult,
 } from "./glyf.js";
 import { compileFeaLayout, type FeaLayout } from "./fea.js";
-import { buildOpenTypeTables } from "./opentype.js";
+import { buildOpenTypeTables, type AnchorVariations } from "./opentype.js";
 import {
   buildCmapTable,
   buildHeadTable,
@@ -142,6 +142,18 @@ export function compileTTF(
   project: FontProject,
   options?: CompileOptions
 ): { bytes: Uint8Array; report: CompileReport } {
+  return compileTTFWithVariations(project, options);
+}
+
+/**
+ * compileTTF for the default master of a variable font: anchors that vary
+ * between masters get device tables into a GDEF ItemVariationStore.
+ */
+export function compileTTFWithVariations(
+  project: FontProject,
+  options?: CompileOptions,
+  anchorVariations?: AnchorVariations
+): { bytes: Uint8Array; report: CompileReport } {
   const includeKerning = options?.includeKerning ?? true;
   const includeMarks = options?.includeMarks ?? true;
   const includeMarkToMark = options?.includeMarkToMark ?? includeMarks;
@@ -170,7 +182,8 @@ export function compileTTF(
     includeKerning,
     includeMarks,
     includeMarkToMark,
-    feaPositioning(fea)
+    feaPositioning(fea),
+    anchorVariations
   );
 
 

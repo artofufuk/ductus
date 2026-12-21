@@ -10,6 +10,57 @@ import type { FontProject } from "@ductus/shared";
 import { compileTTF, compileVariableTTF, IncompatibleMastersError, readSfntTables, VariationModel } from "../index.js";
 import { needsFontTools, variableProject } from "./helpers.js";
 
+/** One master of `p` on its own, as a static project. */
+function staticMaster(p: FontProject, id: string): FontProject {
+  const m = p.masters.find((x) => x.id === id)!;
+  return {
+    ...p,
+    metrics: m.metrics,
+    axes: [],
+    masters: [m],
+    glyphs: Object.fromEntries(
+      Object.entries(p.glyphs).map(([name, g]) => {
+        const l = g.layers?.[m.id];
+        return [name, l ? { ...g, ...l, components: l.components ?? g.components, layers: undefined } : { ...g, layers: undefined }];
+      })
+    ),
+  };
+}
+
+/** variableProject with a mark that attaches above g0 to g3 and stacks on itself, its anchors moving between masters. */
+function markedProject(seed: number): FontProject {
+  const p = variableProject(seed);
+  let s = seed;
+  const r = () => ((s = (Math.imul(s, 1103515245) + 12345) >>> 0), s / 4294967296);
+  const jitter = (v: number, k: number) => v + Math.round((r() - 0.5) * k);
+  const withAnchors = (name: string, anchors: (k: number) => { name: string; x: number; y: number }[]) => {
+    const g = p.glyphs[name];
+    g.anchors = anchors(0);
+    for (const m of p.masters.slice(1)) g.layers![m.id].anchors = anchors(120);
+  };
+  for (const name of ["g0", "g1", "g2", "g3"]) {
+    withAnchors(name, (k) => [
+      { name: "top", x: jitter(250, k), y: jitter(620, k) },
+      // Fixed in every master: stays a plain anchor.
+      { name: "bottom", x: 250, y: -10 },
+    ]);
+  }
+  // Only y moves on g3's top anchor.
+  for (const m of p.masters.slice(1)) p.glyphs.g3.layers![m.id].anchors[0].x = p.glyphs.g3.anchors[0].x;
+  const mark = { advanceWidth: 0, contours: [{ closed: true, nodes: [0, 1, 2].map((i) => ({ x: [0, 80, 40][i] - 40, y: [700, 700, 780][i], inX: 0, inY: 0, outX: 0, outY: 0, degree: 1 as const })) }] };
+  for (const n of mark.contours[0].nodes) Object.assign(n, { inX: n.x, inY: n.y, outX: n.x, outY: n.y });
+  p.glyphs.acutecomb = { name: "acutecomb", unicode: 0x301, status: "draft", ...mark, components: [], anchors: [], layers: {} };
+  for (const m of p.masters.slice(1)) p.glyphs.acutecomb.layers![m.id] = { ...structuredClone(mark), anchors: [] };
+  // A mark below whose anchor never moves.
+  p.glyphs.dotbelowcomb = { ...structuredClone(p.glyphs.acutecomb), name: "dotbelowcomb", unicode: 0x323 };
+  withAnchors("dotbelowcomb", () => [{ name: "_bottom", x: 0, y: 0 }]);
+  withAnchors("acutecomb", (k) => [
+    { name: "_top", x: jitter(0, k / 2), y: jitter(600, k / 2) },
+    { name: "top", x: jitter(0, k / 2), y: jitter(820, k) },
+  ]);
+  return p;
+}
+
 describe("variation model", () => {
   it("orders masters and computes supports as fontTools does", () => {
     // fontTools' own docstring example (varLib/models.py).
@@ -145,6 +196,105 @@ print("MASTERS_OK", worst)
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("moves marks with their anchors across the design space, as varLib's GPOS merger does", needsFontTools, () => {
+    const dir = mkdtempSync(join(tmpdir(), "ductus-vf-marks-"));
+    try {
+      const seeds = [31, 32, 33];
+      for (const seed of seeds) {
+        const p = markedProject(seed);
+        const { bytes, report } = compileVariableTTF(p);
+        assert.deepEqual(report.warnings, []);
+        writeFileSync(join(dir, `vf${seed}.ttf`), bytes);
+        writeFileSync(join(dir, `vf${seed}-full.ttf`), compileVariableTTF(p, { optimizeDeltas: false }).bytes);
+        for (const m of p.masters) writeFileSync(join(dir, `s${seed}_${m.id}.ttf`), compileTTF(staticMaster(p, m.id)).bytes);
+      }
+      const script = `
+import sys, os, io, json, random
+import uharfbuzz as hb
+from fontTools.ttLib import TTFont
+from fontTools.varLib import build
+from fontTools.varLib.instancer import instantiateVariableFont
+from fontTools.designspaceLib import DesignSpaceDocument, AxisDescriptor, SourceDescriptor
+
+d, seeds, masters = sys.argv[1], json.loads(sys.argv[2]), json.loads(sys.argv[3])
+TEXTS = ["a\u0301", "b\u0301\u0301", "c\u0301\u0323", "d\u0323\u0301\u0301\u0301"]
+
+def shape(path, loc):
+    font = hb.Font(hb.Face(hb.Blob.from_file_path(path)))
+    if loc is not None:
+        font.set_variations(loc)
+    out = []
+    for text in TEXTS:
+        buf = hb.Buffer()
+        buf.add_str(text)
+        buf.guess_segment_properties()
+        hb.shape(font, buf, {})
+        out.append([(i.codepoint, p.x_advance, p.x_offset, p.y_offset) for i, p in zip(buf.glyph_infos, buf.glyph_positions)])
+    return out
+
+for seed in seeds:
+    path = os.path.join(d, "vf%d.ttf" % seed)
+    ours = TTFont(path)
+    gdef = ours["GDEF"].table
+    assert gdef.Version == 0x00010003 and gdef.VarStore is not None
+    # Fixed anchors stay format 1; moving ones carry device tables.
+    formats = set()
+    for lookup in ours["GPOS"].table.LookupList.Lookup:
+        for st in lookup.SubTable:
+            if lookup.LookupType == 4:
+                for rec in st.BaseArray.BaseRecord:
+                    formats.update(a.Format for a in rec.BaseAnchor if a)
+    assert formats == {1, 3}, formats
+    # At each master, marks sit where that master's static font puts them.
+    for mid, loc in masters:
+        static = shape(os.path.join(d, "s%d_%s.ttf" % (seed, mid)), None)
+        assert shape(path, loc) == static, (seed, mid, shape(path, loc), static)
+    # varLib merges the masters' own GPOS (each compiled as a static font);
+    # marks land in the same place everywhere in between.
+    doc = DesignSpaceDocument()
+    for tag, name, lo, df, hi in (("wght", "Weight", 100, 400, 900), ("wdth", "Width", 75, 100, 100)):
+        a = AxisDescriptor(); a.tag = tag; a.name = name; a.minimum = lo; a.default = df; a.maximum = hi
+        doc.addAxis(a)
+    for mid, loc in masters:
+        inst = instantiateVariableFont(TTFont(os.path.join(d, "vf%d-full.ttf" % seed)), loc)
+        static = TTFont(os.path.join(d, "s%d_%s.ttf" % (seed, mid)))
+        inst["GPOS"] = static["GPOS"]
+        inst["GDEF"] = static["GDEF"]
+        mp = os.path.join(d, "m%d_%s.ttf" % (seed, mid))
+        inst.save(mp)
+        s = SourceDescriptor(); s.path = mp; s.location = {"Weight": loc["wght"], "Width": loc["wdth"]}
+        doc.addSource(s)
+    theirs = os.path.join(d, "theirs%d.ttf" % seed)
+    build(doc)[0].save(theirs)
+    rnd = random.Random(seed)
+    for _ in range(60):
+        loc = {"wght": rnd.uniform(100, 900), "wdth": rnd.uniform(75, 100)}
+        assert shape(path, loc) == shape(theirs, loc), (seed, loc)
+    # The instancer bakes the same positions from both fonts.
+    for k, loc in enumerate(({"wght": 700, "wdth": 90}, {"wght": 250, "wdth": 80})):
+        baked = []
+        for src in (path, theirs):
+            out = os.path.join(d, "inst%d_%d_%d.ttf" % (seed, k, len(baked)))
+            instantiateVariableFont(TTFont(src), loc).save(out)
+            baked.append(shape(out, None))
+        assert baked[0] == baked[1], (seed, loc, baked)
+print("MARKS_OK")
+`;
+      const masters = JSON.stringify(markedProject(31).masters.map((m) => [m.id, { wght: m.location.wght, wdth: m.location.wdth }]));
+      const out = execFileSync("python3", ["-c", script, dir, JSON.stringify(seeds), masters], { encoding: "utf8", maxBuffer: 1 << 26 });
+      assert.match(out, /MARKS_OK/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("warns about an anchor that a master leaves out, and places it from the other masters", () => {
+    const p = markedProject(41);
+    p.glyphs.g1.layers!.semibold.anchors = [];
+    const { report } = compileVariableTTF(p);
+    assert.deepEqual(report.warnings, ["glyph 'g1' has no anchor 'top' in master 'SemiBold'; the other masters place it there", "glyph 'g1' has no anchor 'bottom' in master 'SemiBold'; the other masters place it there"]);
   });
 
   it("writes the deltas fontTools varLib writes for the same masters, with and without IUP", needsFontTools, () => {

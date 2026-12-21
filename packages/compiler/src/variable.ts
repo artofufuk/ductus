@@ -23,14 +23,20 @@
  * line gap, clipping, x and cap height, sub- and superscript, strikeout,
  * hhea caret, post underline) go to MVAR, as varLib puts them.
  *
- * Out of scope for now: avar (axis mappings), varying GPOS, cvar and hinting.
+ * Mark and mark-to-mark anchors that move between masters get device tables
+ * pointing into an ItemVariationStore in GDEF, as varLib's GPOS merger writes
+ * them, so marks follow their bases across the design space.
+ *
+ * Out of scope for now: avar (axis mappings), varying kerning (the project
+ * keeps one kerning table for all masters), cvar and hinting.
  */
 import type { FontMaster, FontProject, GlyphComponent, GlyphData, GlyphLayer } from "@ductus/shared";
 import { BinaryWriter } from "./binary.js";
-import { assembleSfnt, compileTTF, type CompileOptions, type CompileReport, type TableEntry } from "./compile.js";
+import { assembleSfnt, compileTTFWithVariations, type CompileOptions, type CompileReport, type TableEntry } from "./compile.js";
 import { buildGlyfLocaHmtx, decomposedGlyphContours, resolveOrderedGlyphs } from "./glyf.js";
 import { cubicToQuadraticCompatible } from "./quadratic.js";
 import { buildHheaTable, buildNameTable, buildOS2Table, buildPostTable, collectCodepointMap } from "./tables.js";
+import type { AnchorVariations } from "./opentype.js";
 import { readSfntTables } from "./woff2.js";
 import { iupOptimize as iupOptimizeNative } from "@ductus/native-core";
 
@@ -872,9 +878,14 @@ function encodeGvar(variations: TupleVar[][], axes: string[]): Uint8Array {
   return w.toUint8Array();
 }
 
+/** Items per VarData subtable. */
+const VAR_DATA_ITEMS = 0xffff;
+
 /**
- * An ItemVariationStore with one VarData: item i holds the deltas of rows[i]
- * over every region that any row uses.
+ * An ItemVariationStore: item i holds the deltas of rows[i] over every region
+ * that any row uses. Rows go into VarData subtables of up to 65,535 items, so
+ * row i is VariationIndex (outer i / 65535, inner i % 65535); HVAR's implicit
+ * mapping and MVAR stay within the first.
  */
 function encodeItemVariationStore(rowsIn: { support: Support; delta: number }[][], axes: string[]): Uint8Array {
   const regions: Support[] = [];
@@ -894,7 +905,6 @@ function encodeItemVariationStore(rowsIn: { support: Support; delta: number }[][
     for (const d of row) out[regionIndex.get(regionKey(d.support))!] += d.delta;
     return out;
   });
-  const long = rows.some((r) => r.some((v) => v < -32768 || v > 32767));
 
   const regionList = new BinaryWriter(4 + regions.length * axes.length * 6);
   regionList.uint16(axes.length).uint16(regions.length);
@@ -904,17 +914,29 @@ function encodeItemVariationStore(rowsIn: { support: Support; delta: number }[][
       regionList.f2dot14(lower).f2dot14(peak).f2dot14(upper);
     }
   }
-  const varData = new BinaryWriter(6 + regions.length * 2 + rows.length * regions.length * 4);
-  varData.uint16(rows.length).uint16((long ? 0x8000 : 0) | regions.length).uint16(regions.length);
-  regions.forEach((_, i) => varData.uint16(i));
-  for (const row of rows) for (const v of row) (long ? varData.int32(v) : varData.int16(v));
+  const chunks: number[][][] = [];
+  for (let i = 0; i < rows.length || chunks.length === 0; i += VAR_DATA_ITEMS) chunks.push(rows.slice(i, i + VAR_DATA_ITEMS));
+  if (chunks.length > 0xffff) throw new RangeError("ItemVariationStore has too many rows");
+  const varDatas = chunks.map((chunk) => {
+    const long = chunk.some((r) => r.some((v) => v < -32768 || v > 32767));
+    const varData = new BinaryWriter(6 + regions.length * 2 + chunk.length * regions.length * (long ? 4 : 2));
+    varData.uint16(chunk.length).uint16((long ? 0x8000 : 0) | regions.length).uint16(regions.length);
+    regions.forEach((_, i) => varData.uint16(i));
+    for (const row of chunk) for (const v of row) (long ? varData.int32(v) : varData.int16(v));
+    return varData.toUint8Array();
+  });
 
   const rl = regionList.toUint8Array();
-  const vd = varData.toUint8Array();
-  const header = 2 + 4 + 2 + 4;
-  const store = new BinaryWriter(header + rl.length + vd.length);
-  store.uint16(1).uint32(header).uint16(1).uint32(header + rl.length);
-  store.bytes(rl).bytes(vd);
+  const header = 2 + 4 + 2 + 4 * varDatas.length;
+  const store = new BinaryWriter(header + rl.length + varDatas.reduce((n, v) => n + v.length, 0));
+  store.uint16(1).uint32(header).uint16(varDatas.length);
+  let off = header + rl.length;
+  for (const v of varDatas) {
+    store.uint32(off);
+    off += v.length;
+  }
+  store.bytes(rl);
+  for (const v of varDatas) store.bytes(v);
   return store.toUint8Array();
 }
 
@@ -1014,6 +1036,75 @@ function encodeStat(
 }
 
 // ---------------------------------------------------------------------------
+// Anchors
+
+/**
+ * Device-table rows for the anchors whose position differs between masters,
+ * as varLib's GPOS merger makes them: master positions are rounded as the
+ * static compiler rounds them, and each varying coordinate gets the deltas of
+ * the glyph's (sub)model. Rows that are the same are stored once. A master
+ * that draws the glyph but lacks the anchor is left out of that anchor's
+ * model, with a warning.
+ */
+function buildAnchorVariations(
+  projects: FontProject[],
+  present: Map<string, boolean[]>,
+  masters: ResolvedMaster[],
+  defaultIndex: number,
+  model: VariationModel,
+  axes: string[],
+  warnings: string[]
+): AnchorVariations | undefined {
+  const rows: { support: Support; delta: number }[][] = [];
+  const rowIndex = new Map<string, number>();
+  const byAnchor = new Map<string, { x?: number; y?: number }>();
+  const rowFor = (deltas: number[][], supports: Support[], c: number): number => {
+    const row: { support: Support; delta: number }[] = [];
+    for (let k = 1; k < deltas.length; k++) if (deltas[k][c] !== 0) row.push({ support: supports[k], delta: deltas[k][c] });
+    const key = JSON.stringify(row.map((d) => [axes.map((a) => d.support[a] ?? [0, 0, 0]), d.delta]));
+    let index = rowIndex.get(key);
+    if (index === undefined) {
+      index = rows.length;
+      rows.push(row);
+      rowIndex.set(key, index);
+    }
+    return Math.floor(index / VAR_DATA_ITEMS) * 0x10000 + (index % VAR_DATA_ITEMS);
+  };
+  const masterName = (i: number) => masters[i].master.name || masters[i].master.id;
+  for (const [name, glyph] of Object.entries(projects[defaultIndex].glyphs)) {
+    if (!glyph.anchors || glyph.anchors.length === 0) continue;
+    const drawn = present.get(name) ?? masters.map(() => true);
+    // The static compiler keeps the last anchor of a name; so does this.
+    const last = new Map(glyph.anchors.map((a, i) => [a.name, i]));
+    const anchors = glyph.anchors.filter((a, i) => last.get(a.name) === i);
+    for (const anchor of anchors) {
+      const items = projects.map((p, i) => {
+        if (!drawn[i]) return null;
+        const a = [...(p.glyphs[name].anchors ?? [])].reverse().find((x) => x.name === anchor.name);
+        if (!a) {
+          warnings.push(`glyph '${name}' has no anchor '${anchor.name}' in master '${masterName(i)}'; the other masters place it there`);
+          return null;
+        }
+        return [Math.round(a.x), Math.round(a.y)];
+      });
+      const { model: sub, items: used } = model.subModel(items);
+      const varies = [0, 1].map((c) => used.some((v) => v[c] !== used[0][c]));
+      if (!varies[0] && !varies[1]) continue;
+      const deltas = sub.getDeltas(used);
+      byAnchor.set(`${name}\u0000${anchor.name}`, {
+        x: varies[0] ? rowFor(deltas, sub.supports, 0) : undefined,
+        y: varies[1] ? rowFor(deltas, sub.supports, 1) : undefined,
+      });
+    }
+  }
+  if (byAnchor.size === 0) return undefined;
+  return {
+    indices: (glyph, anchor) => byAnchor.get(`${glyph}\u0000${anchor}`),
+    varStore: encodeItemVariationStore(rows, axes),
+  };
+}
+
+// ---------------------------------------------------------------------------
 
 /**
  * Compiles the project's masters into a variable TrueType font. Throws
@@ -1063,9 +1154,13 @@ export function compileVariableTTF(
   const { projects, present } = masterProjects(project, masters, defaultIndex, tolerance, problems);
   if (problems.length > 0) throw new IncompatibleMastersError(problems);
 
-  // The default master is the font; the others only contribute outlines.
+  // The default master is the font; the others contribute outlines, metrics
+  // and anchor positions.
+  const anchorWarnings: string[] = [];
+  const anchorVariations = buildAnchorVariations(projects, present, masters, defaultIndex, model, axisTags, anchorWarnings);
   const { optimizeDeltas: _optimize, ...ttfOptions } = options;
-  const base = compileTTF(projects[defaultIndex], { ...ttfOptions, format: "ttf" });
+  const base = compileTTFWithVariations(projects[defaultIndex], { ...ttfOptions, format: "ttf" }, anchorVariations);
+  base.report.warnings.push(...anchorWarnings);
   const tables = readSfntTables(base.bytes).tables;
   const table = (tag: string) => tables.find((t) => t.tag === tag)!.data;
   const glyphOrder = base.report.glyphCount;
