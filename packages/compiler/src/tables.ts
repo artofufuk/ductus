@@ -514,7 +514,11 @@ function sanitizePostScriptName(name: string): string {
   return cleaned.length > 0 ? cleaned : "Untitled-Regular";
 }
 
-export function buildNameTable(project: FontProject): Uint8Array {
+/**
+ * Builds the name table (Windows, Unicode BMP, en-US). `extra` adds records
+ * such as the axis and instance names of a variable font (name IDs 256+).
+ */
+export function buildNameTable(project: FontProject, extra: { nameID: number; value: string }[] = []): Uint8Array {
   const familyName = project.familyName || "Untitled";
   const styleName = project.styleName || "Regular";
   const psName = sanitizePostScriptName(
@@ -545,6 +549,7 @@ export function buildNameTable(project: FontProject): Uint8Array {
   if (project.designerURL) entries.push({ nameID: 12, value: project.designerURL });
   if (project.license) entries.push({ nameID: 13, value: project.license });
   if (project.licenseURL) entries.push({ nameID: 14, value: project.licenseURL });
+  entries.push(...extra);
 
   entries.sort((a, b) => a.nameID - b.nameID);
 

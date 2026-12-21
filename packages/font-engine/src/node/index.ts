@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { brotliCompressSync, constants as zlibConstants } from "node:zlib";
-import { compileOTF, compileTTF, encodeWoff2, type CompileReport } from "@ductus/compiler";
+import { compileOTF, compileTTF, compileVariableTTF, encodeWoff2, type CompileReport } from "@ductus/compiler";
 import type { FontProject } from "@ductus/shared";
 import { generateFeatures } from "../features.js";
 import { parseDesignspace, parseUfo, serializeUfoSources } from "../ufo.js";
@@ -66,21 +66,35 @@ export function compileStaticFont(
   project: FontProject,
   format: "ttf" | "otf" | "woff2"
 ): { bytes: Uint8Array; report: CompileReport } {
-  const features = generateFeatures(project);
-  const spec = (tag: string) => project.features.find((f) => f.tag === tag);
-  const fromData = (tag: string) => (spec(tag)?.enabled ?? true) && (spec(tag)?.autoGenerate ?? true);
-  const options = {
-    features,
-    includeKerning: fromData("kern"),
-    includeMarks: fromData("mark"),
-    includeMarkToMark: fromData("mkmk"),
-  };
+  const options = compileOptions(project);
   return format === "otf"
     ? compileOTF(project, options)
     : (() => {
         const ttf = compileTTF(project, options);
         return format === "ttf" ? ttf : { bytes: encodeWoff2(ttf.bytes, woff2Brotli), report: ttf.report };
       })();
+}
+
+/** Feature code and data switches shared by the static and variable builds. */
+function compileOptions(project: FontProject) {
+  const spec = (tag: string) => project.features.find((f) => f.tag === tag);
+  const fromData = (tag: string) => (spec(tag)?.enabled ?? true) && (spec(tag)?.autoGenerate ?? true);
+  return {
+    features: generateFeatures(project),
+    includeKerning: fromData("kern"),
+    includeMarks: fromData("mark"),
+    includeMarkToMark: fromData("mkmk"),
+  };
+}
+
+/**
+ * Compiles the project's masters into a variable TrueType font with the
+ * built-in compiler, with the same feature handling as compileStaticFont().
+ * Throws IncompatibleMastersError (from @ductus/compiler) when the masters
+ * cannot be interpolated.
+ */
+export function compileVariableFont(project: FontProject): { bytes: Uint8Array; report: CompileReport } {
+  return compileVariableTTF(project, compileOptions(project));
 }
 
 /**
@@ -625,9 +639,10 @@ async function runFontToolsCompiler(
 
 /**
  * Multi-format font exporter supporting: "ttf", "otf", "woff2", "variable-ttf", "ufo".
- * Writes UFO v3 + .designspace first. TTF, OTF and WOFF2 come from the
- * built-in compiler; variable TTF uses fontc when installed and falls back to
- * the bundled Python fontTools compiler.
+ * Writes UFO v3 + .designspace first. TTF, OTF, WOFF2 and variable TTF come
+ * from the built-in compiler. When the features need FEA syntax it skips, or
+ * the masters cannot be merged into a variable font, fontc and then the
+ * bundled Python fontTools compiler are used if installed.
  */
 export async function compileAllFormats(
   project: FontProject,
@@ -713,15 +728,43 @@ export async function compileAllFormats(
       continue;
     }
 
-    // Variable TTF: fontc first, then the bundled Python fontTools compiler.
-    const fontcRes = await compileWithFontc(designspacePath, outPath);
-    if (fontcRes.ok) {
+    // Variable TTF: the built-in compiler, unless the masters cannot be merged
+    // or the features need FEA syntax it skips; then fontc, then fontTools.
+    let reason: string;
+    let builtVariable: { bytes: Uint8Array; report: CompileReport } | null = null;
+    try {
+      builtVariable = compileVariableFont(project);
+      const unsupported = builtVariable.report.unsupportedFeatures;
+      reason =
+        unsupported.length > 0
+          ? `Built-in compiler skipped ${unsupported.length} feature statement(s) (${unsupported[0]}${
+              unsupported.length > 1 ? ", ..." : ""
+            }); used an external compiler instead`
+          : "";
+    } catch (err: unknown) {
+      reason = `Built-in variable font compiler could not merge the masters (${
+        err instanceof Error ? err.message.split("\n").slice(0, 3).join("; ") : String(err)
+      }); used an external compiler instead`;
+    }
+    if (builtVariable && (reason === "" || !allowExternal)) {
+      const warnings = [...builtVariable.report.warnings];
+      if (reason !== "") {
+        warnings.push(`Built-in compiler skipped feature statements: ${builtVariable.report.unsupportedFeatures.join("; ")}`);
+      }
+      await fs.writeFile(outPath, builtVariable.bytes);
       results.push({
         format: fmt,
         ok: true,
         outputPath: outPath,
-        compiler: "fontc"
+        compiler: "ductus",
+        ...(warnings.length > 0 ? { warnings } : {})
       });
+      continue;
+    }
+
+    const fontcRes = await compileWithFontc(designspacePath, outPath);
+    if (fontcRes.ok) {
+      results.push({ format: fmt, ok: true, outputPath: outPath, compiler: "fontc", warnings: [reason] });
       continue;
     }
 
@@ -731,6 +774,7 @@ export async function compileAllFormats(
       ok: ftRes.ok,
       outputPath: outPath,
       compiler: "fonttools",
+      warnings: [reason],
       ...(ftRes.error ? { error: ftRes.error } : {})
     });
   }

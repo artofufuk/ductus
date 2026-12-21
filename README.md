@@ -2,7 +2,7 @@
 
 open-source font production plugin for adobe illustrator.
 
-ductus turns illustrator's native vector canvas into a typeface workspace backed by a built-in ttf / otf / woff2 compiler (`@ductus/compiler`) whose hot paths run in a c++20 core compiled to webassembly (`@ductus/native-core`), ufo v3 / designspace serialization (`@ductus/font-engine`), [`artofufuk/glyphometry`](https://github.com/artofufuk/glyphometry) for c++20 geometry analysis and output verification, and [`googlefonts/fontc`](https://github.com/googlefonts/fontc) / `fonttools` for variable font builds.
+ductus turns illustrator's native vector canvas into a typeface workspace backed by a built-in ttf / otf / woff2 compiler (`@ductus/compiler`) whose hot paths run in a c++20 core compiled to webassembly (`@ductus/native-core`), ufo v3 / designspace serialization (`@ductus/font-engine`), [`artofufuk/glyphometry`](https://github.com/artofufuk/glyphometry) for c++20 geometry analysis and output verification, and [`googlefonts/fontc`](https://github.com/googlefonts/fontc) / `fonttools` as a fallback for sources the built-in compiler cannot handle.
 
 - [specification](docs/specification.md)
 - [architecture](docs/architecture.md)
@@ -19,7 +19,7 @@ ductus turns illustrator's native vector canvas into a typeface workspace backed
 - **unicode coverage:** browse `Entire Font`, `Drawn in Font`, or 20 script blocks (latin, turkish, greek, cyrillic, armenian, hebrew, arabic, devanagari, thai, georgian, hangul, kana, cjk, symbols, ligatures), or add any character / `U+XXXX` codepoint.
 - **live type without export:** compiles an in-memory `.ttf` via `@ductus/compiler` into adobe's watched fonts folder so illustrator's type tool reflects edits immediately.
 - **dedicated kerning window:** auto-generates kerning pairs from drawn glyphs and renders them live in a separate `Ductus_Kerning` illustrator tab with advance lines and active pair spacing guides.
-- **production outputs:** exports `.ttf`, `.otf` (cff), `.woff2`, `.ufo`, and `.designspace` without python, alongside opentype feature editing (gsub and pair positioning, contextual rules and named lookups included, compiled in-house) and preflight checks; variable `.ttf` uses fontc or fonttools.
+- **production outputs:** exports `.ttf`, `.otf` (cff), `.woff2`, variable `.ttf`, `.ufo`, and `.designspace` without python, alongside opentype feature editing (gsub and pair positioning, contextual rules and named lookups included, compiled in-house) and preflight checks.
 - **c++ core:** outline conversion, glyf and cff encoding, winding and self-intersection checks run as c++20 compiled to webassembly, with byte-identical typescript fallbacks.
 - **preflight:** open contours, winding, extrema, zero-length segments, off-grid points, self-intersecting contours, interpolation compatibility, and invalid or out-of-range coordinates.
 

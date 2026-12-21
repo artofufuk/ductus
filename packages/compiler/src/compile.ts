@@ -79,12 +79,12 @@ function feaPositioning(layout: FeaLayout | null) {
   };
 }
 
-interface TableEntry {
+export interface TableEntry {
   tag: string;
   data: Uint8Array;
 }
 
-function assembleSfnt(tables: TableEntry[], sfntVersion = 0x00010000): Uint8Array {
+export function assembleSfnt(tables: TableEntry[], sfntVersion = 0x00010000): Uint8Array {
   // Sort table directory by ASCII tag
   const sorted = tables.slice().sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0));
   const numTables = sorted.length;
