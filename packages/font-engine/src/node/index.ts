@@ -19,7 +19,7 @@ export interface CompileResult {
   stderr: string;
 }
 
-export type ExportFormat = "ttf" | "otf" | "woff2" | "variable-ttf" | "ufo";
+export type ExportFormat = "ttf" | "otf" | "woff2" | "variable-ttf" | "variable-woff2" | "ufo";
 
 export interface MultiFormatExportResult {
   format: ExportFormat;
@@ -638,7 +638,7 @@ async function runFontToolsCompiler(
 }
 
 /**
- * Multi-format font exporter supporting: "ttf", "otf", "woff2", "variable-ttf", "ufo".
+ * Multi-format font exporter supporting: "ttf", "otf", "woff2", "variable-ttf", "variable-woff2", "ufo".
  * Writes UFO v3 + .designspace first. TTF, OTF, WOFF2 and variable TTF come
  * from the built-in compiler. When the features need FEA syntax it skips, or
  * the masters cannot be merged into a variable font, fontc and then the
@@ -677,7 +677,9 @@ export async function compileAllFormats(
           ? path.join(outputDir, `${baseName}.otf`)
           : fmt === "woff2"
             ? path.join(outputDir, `${baseName}.woff2`)
-            : path.join(outputDir, `${familyBase}-VF.ttf`);
+            : fmt === "variable-woff2"
+              ? path.join(outputDir, `${familyBase}-VF.woff2`)
+              : path.join(outputDir, `${familyBase}-VF.ttf`);
 
     if (fmt === "ttf" || fmt === "otf" || fmt === "woff2") {
       let built: { bytes: Uint8Array; report: CompileReport };
@@ -728,8 +730,17 @@ export async function compileAllFormats(
       continue;
     }
 
-    // Variable TTF: the built-in compiler, unless the masters cannot be merged
-    // or the features need FEA syntax it skips; then fontc, then fontTools.
+    // Variable TTF or WOFF2: the built-in compiler, unless the masters cannot
+    // be merged or the features need FEA syntax it skips; then fontc, then
+    // fontTools. A variable WOFF2 wraps that TrueType font with encodeWoff2.
+    const woff2 = fmt === "variable-woff2";
+    const ttfPath = woff2 ? path.join(outputDir, `${familyBase}-VF.tmp.ttf`) : outPath;
+    const finish = async (from: string) => {
+      if (!woff2) return;
+      const ttf = await fs.readFile(from);
+      await fs.writeFile(outPath, encodeWoff2(new Uint8Array(ttf.buffer, ttf.byteOffset, ttf.byteLength), woff2Brotli));
+      await fs.unlink(from).catch(() => {});
+    };
     let reason: string;
     let builtVariable: { bytes: Uint8Array; report: CompileReport } | null = null;
     try {
@@ -751,7 +762,7 @@ export async function compileAllFormats(
       if (reason !== "") {
         warnings.push(`Built-in compiler skipped feature statements: ${builtVariable.report.unsupportedFeatures.join("; ")}`);
       }
-      await fs.writeFile(outPath, builtVariable.bytes);
+      await fs.writeFile(outPath, woff2 ? encodeWoff2(builtVariable.bytes, woff2Brotli) : builtVariable.bytes);
       results.push({
         format: fmt,
         ok: true,
@@ -762,13 +773,15 @@ export async function compileAllFormats(
       continue;
     }
 
-    const fontcRes = await compileWithFontc(designspacePath, outPath);
+    const fontcRes = await compileWithFontc(designspacePath, ttfPath);
     if (fontcRes.ok) {
+      await finish(ttfPath);
       results.push({ format: fmt, ok: true, outputPath: outPath, compiler: "fontc", warnings: [reason] });
       continue;
     }
 
-    const ftRes = await runFontToolsCompiler(designspacePath, defaultUfoPath, fmt, outPath);
+    const ftRes = await runFontToolsCompiler(designspacePath, defaultUfoPath, "variable-ttf", ttfPath);
+    if (ftRes.ok) await finish(ttfPath);
     results.push({
       format: fmt,
       ok: ftRes.ok,

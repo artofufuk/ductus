@@ -511,11 +511,11 @@ server.tool(
 
 server.tool(
   "studio_compile_all",
-  "Export all requested font formats (ttf, otf, woff2, variable-ttf, ufo) into outputDir. All of them come from the built-in compiler; fontc or fontTools are used only when the masters cannot be merged or the feature code needs syntax the built-in compiler skips.",
+  "Export all requested font formats (ttf, otf, woff2, variable-ttf, variable-woff2, ufo) into outputDir. All of them come from the built-in compiler; fontc or fontTools are used only when the masters cannot be merged or the feature code needs syntax the built-in compiler skips.",
   {
     outputDir: z.string().min(1),
     formats: z
-      .array(z.enum(["ttf", "otf", "woff2", "variable-ttf", "ufo"]))
+      .array(z.enum(["ttf", "otf", "woff2", "variable-ttf", "variable-woff2", "ufo"]))
       .default(["ttf", "otf", "woff2", "variable-ttf", "ufo"])
   },
   async ({ outputDir, formats }) => {
