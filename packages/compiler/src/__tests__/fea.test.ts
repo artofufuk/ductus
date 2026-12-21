@@ -95,8 +95,8 @@ describe("feature code compiler", () => {
         "languagesystem DFLT dflt;",
         "lookup MIXED { sub a by b; pos a b 10; } MIXED;",
         "feature calt {",
-        "  sub a from [b f];",
-        "  sub a by f i;",
+        "  sub [a b] by f i;",
+        "  sub a' b' by f i;",
         "  sub [a-c] by d;",
         "  sub a' lookup NOPE b;",
         "  pos a' b 10;",
@@ -113,8 +113,8 @@ describe("feature code compiler", () => {
     const lines = res.unsupported.map((u) => u.replace(/^line \d+: /, ""));
     assert.deepEqual(lines, [
       "pos a b 10;",
-      "sub a from [b f];",
-      "sub a by f i;",
+      "sub [a b] by f i;",
+      "sub a' b' by f i;",
       "sub [a-c] by d;",
       "sub a' lookup NOPE b;",
       "pos a' b 10;",
@@ -126,6 +126,21 @@ describe("feature code compiler", () => {
       "table GDEF { ... }",
     ]);
     assert.deepEqual(res.warnings, []);
+  });
+
+  it("compiles multiple and alternate substitution, and leaves aalt to a full compiler", () => {
+    const res = compileFeaLayout(
+      [
+        "feature ccmp { sub a by b c; sub d by NULL; sub e by f; sub a b' by c d; } ccmp;",
+        "feature salt { sub a from [b c d]; sub e from [f]; } salt;",
+        "feature aalt { feature salt; } aalt;",
+      ].join("\n"),
+      ids
+    );
+    assert.deepEqual(res.unsupported, ["line 3: feature salt;"]);
+    assert.ok(res.gsub);
+    // ccmp: the multiple lookup (with its single rule promoted), the chain and its multiple lookup; salt: alternates.
+    assert.deepEqual(lookupTypes(res.gsub), [2, 6, 2, 3]);
   });
 
   it("leaves vertical positioning to a full compiler", () => {
@@ -180,11 +195,27 @@ function randomFea(r: () => number): string {
     lines.push(`lookup ${name} { ${flag}${rules.join(" ")} } ${name};`);
     named.push(name);
   }
-  for (const tag of ["calt", "liga", "kern", "dist"]) {
+  for (const tag of ["ccmp", "calt", "liga", "salt", "kern", "dist"]) {
     if (r() < 0.25) continue;
     const rules: string[] = [];
+    const alternated = new Set<string>();
     for (let n = 0; n < 2 + Math.floor(r() * 6); n++) {
       const kind = r();
+      if (tag === "salt") {
+        const from = g();
+        if (kind < 0.7 && !alternated.has(from)) {
+          alternated.add(from);
+          rules.push(`sub ${from} from [${g()} ${g()}${r() < 0.5 ? ` ${g()}` : ""}];`);
+        } else rules.push(`sub ${g()} by ${g()};`);
+        continue;
+      }
+      if (tag === "ccmp") {
+        if (kind < 0.4) rules.push(`sub ${g()} by ${g()} ${g()}${r() < 0.4 ? ` ${g()}` : ""};`);
+        else if (kind < 0.55) rules.push(`sub ${g()} by NULL;`);
+        else if (kind < 0.8) rules.push(`sub ${item()} ${g()}' ${r() < 0.5 ? item() : ""} by ${g()} ${g()};`);
+        else rules.push(`sub ${g()} by ${g()};`);
+        continue;
+      }
       if (tag === "kern" || tag === "dist") {
         if (kind < 0.1) rules.push("lookupflag IgnoreMarks;");
         else if (kind < 0.45) rules.push(`pos ${g()} ${g()} ${Math.floor(r() * 200) - 100};`);
@@ -252,7 +283,7 @@ def shape(data, text):
     buf = hb.Buffer()
     buf.add_str(text)
     buf.guess_segment_properties()
-    hb.shape(font, buf, {})
+    hb.shape(font, buf, {"salt": True})
     return [(i.codepoint, i.cluster, p.x_advance, p.x_offset) for i, p in zip(buf.glyph_infos, buf.glyph_positions)]
 
 checked = skipped = changed = 0

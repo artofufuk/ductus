@@ -8,7 +8,9 @@
  * references, lookupflag (RightToLeft, IgnoreBaseGlyphs, IgnoreLigatures,
  * IgnoreMarks), single substitution (`sub a by b;`, `sub [a b] by [c d];`),
  * ligature substitution (`sub f i by fi;`, classes allowed in components),
- * chaining contextual substitution with marked input (`sub a b' c by d;`,
+ * multiple substitution and deletion (`sub a by b c;`, `sub a by NULL;`),
+ * alternate substitution (`sub a from [b c];`), chaining contextual
+ * substitution with marked input (`sub a b' c by d;`, `sub x a' y by b c;`,
  * `sub a' lookup L b' lookup M;`) and `ignore sub`.
  *
  * GPOS: pair positioning that changes the first glyph's advance
@@ -17,9 +19,10 @@
  * the positioning it builds from project data. Positioning in the features
  * that data covers (kern, mark, mkmk and dist by default) is skipped.
  *
- * Everything else (multiple, alternate and reverse substitution, glyph
- * ranges, mark attachment classes and filtering sets, other positioning,
- * table blocks, include) is reported in `unsupported` and not compiled, so
+ * Everything else (reverse and contextual alternate substitution, aalt,
+ * glyph ranges, mark attachment classes and filtering sets, other
+ * positioning, table blocks, include) is reported in `unsupported` and not
+ * compiled, so
  * callers can fall back to a full FEA compiler when they need exact parity.
  *
  * Lookup and language-system semantics follow fontTools feaLib: rules before
@@ -151,9 +154,17 @@ type Table = "GSUB" | "GPOS";
 interface SubstLookup {
   kind: "subst";
   flag: number;
-  rules: Map<string, { input: number[]; output: number }>;
+  /** input sequence -> output sequence (one glyph, except for multiple substitution). */
+  rules: Map<string, { input: number[]; output: number[] }>;
   /** Set on the anonymous lookups that inline contextual substitutions create. */
-  chained?: "single" | "ligature";
+  chained?: "single" | "ligature" | "multiple";
+}
+
+/** Alternate substitution (`sub a from [b c];`): glyph -> alternates. */
+interface AlternateLookup {
+  kind: "alternate";
+  flag: number;
+  alternates: Map<number, number[]>;
 }
 
 /** One rule of a chaining contextual substitution (format 3, glyph sets per position). */
@@ -178,7 +189,7 @@ interface PairLookup {
   classPairs: { left: number[]; right: number[]; value: number }[];
 }
 
-type FeaLookup = SubstLookup | ChainLookup | PairLookup;
+type FeaLookup = SubstLookup | AlternateLookup | ChainLookup | PairLookup;
 
 const tableOf = (kind: FeaLookup["kind"]): Table => (kind === "pair" ? "GPOS" : "GSUB");
 
@@ -354,27 +365,46 @@ export function compileFeaLayout(
   };
 
   /** The lookup a rule of `kind` goes into, or null when a named block would mix types. */
-  const lookupFor = <K extends FeaLookup["kind"]>(scope: Scope, kind: K): Extract<FeaLookup, { kind: K }> | null => {
+  const lookupFor = <K extends FeaLookup["kind"]>(
+    scope: Scope,
+    kind: K,
+    canAdd: (lk: Extract<FeaLookup, { kind: K }>) => boolean = () => true
+  ): Extract<FeaLookup, { kind: K }> | null => {
     const cur = scope.current;
-    if (cur && cur.kind === kind && cur.flag === scope.flag) return cur as Extract<FeaLookup, { kind: K }>;
+    if (cur && cur.kind === kind && cur.flag === scope.flag && canAdd(cur as Extract<FeaLookup, { kind: K }>)) {
+      return cur as Extract<FeaLookup, { kind: K }>;
+    }
     if (scope.lookupName !== null && cur) return null; // one type and flag per named lookup
     const lookup: FeaLookup =
       kind === "subst"
         ? { kind: "subst", flag: scope.flag, rules: new Map() }
-        : kind === "chain"
-          ? { kind: "chain", flag: scope.flag, rules: [] }
-          : { kind: "pair", flag: scope.flag, glyphPairs: new Map(), classPairs: [] };
+        : kind === "alternate"
+          ? { kind: "alternate", flag: scope.flag, alternates: new Map() }
+          : kind === "chain"
+            ? { kind: "chain", flag: scope.flag, rules: [] }
+            : { kind: "pair", flag: scope.flag, glyphPairs: new Map(), classPairs: [] };
     return newLookup(scope, lookup).lookup as Extract<FeaLookup, { kind: K }>;
   };
 
-  const addSubst = (lk: SubstLookup, seq: number[], out: number, names: string, rule: Statement) => {
+  const sameSequence = (a: number[], b: number[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+  const addSubst = (lk: SubstLookup, seq: number[], out: number[], names: string, rule: Statement) => {
     const key = seq.join(",");
     const prev = lk.rules.get(key);
-    if (prev && prev.output !== out) {
+    if (prev && !sameSequence(prev.output, out)) {
       warnings.push(`GSUB ${describe(rule)} substitutes '${names}' twice in one lookup; kept the first rule`);
       return;
     }
     if (!prev) lk.rules.set(key, { input: seq, output: out });
+  };
+  /**
+   * As feaLib's AnySubstBuilder.can_add_mapping: single substitutions mix with
+   * either, but a lookup does not hold both ligatures and multiple substitutions.
+   */
+  const substAccepts = (isMulti: boolean, isLiga: boolean) => (lk: SubstLookup) => {
+    const rules = [...lk.rules.values()];
+    const hasMulti = rules.some((r) => r.output.length > 1);
+    const hasLiga = rules.some((r) => r.input.length > 1);
+    return !(hasMulti && isLiga) && !(hasLiga && isMulti);
   };
 
   /** `sub` sequences with classes multiply out; null when too many or a glyph is unknown. */
@@ -461,13 +491,17 @@ export function compileFeaLayout(
    * and that does not map any of the inputs differently, or starts a new one
    * (with the chain's flag) after the lookups so far.
    */
-  const chainedTarget = (chain: ChainLookup, kind: "single" | "ligature", mappings: { input: number[]; output: number }[]): number => {
+  const chainedTarget = (
+    chain: ChainLookup,
+    kind: "single" | "ligature" | "multiple",
+    mappings: { input: number[]; output: number[] }[]
+  ): number => {
     let found = -1;
     for (const r of [...chain.rules].reverse()) {
       for (const ref of r.lookups) {
         const lk = lookups.GSUB[ref.lookup];
         if (lk.kind !== "subst" || lk.chained !== kind) continue;
-        if (mappings.every((m) => (lk.rules.get(m.input.join(","))?.output ?? m.output) === m.output)) found = ref.lookup;
+        if (mappings.every((m) => sameSequence(lk.rules.get(m.input.join(","))?.output ?? m.output, m.output))) found = ref.lookup;
       }
     }
     if (found >= 0) return found;
@@ -475,13 +509,89 @@ export function compileFeaLayout(
     return lookups.GSUB.length - 1;
   };
 
-  const substRule = (scope: Scope, rule: Statement) => {
-    const t = rule.tokens;
-    const byAt = t.findIndex((x) => x.text === "by");
-    if (t.some((x) => x.text === "from")) {
+  /** `sub a by b c;`, `sub a by NULL;` and their contextual forms (`sub x a' y by b c;`). */
+  const multipleRule = (scope: Scope, rule: Statement, items: Item[], outputs: string[][]) => {
+    if (outputs.some((o) => o.length !== 1) || items.some((x) => x.lookups.length > 0)) {
+      unsupported.push(describe(rule)); // classes in a multiple substitution
+      return;
+    }
+    const out: number[] = [];
+    for (const o of outputs) {
+      const id = gid(o[0], rule);
+      if (id === null) return;
+      out.push(id);
+    }
+    if (!items.some((x) => x.marked)) {
+      if (items.length !== 1 || items[0].glyphs.length !== 1) {
+        unsupported.push(describe(rule));
+        return;
+      }
+      const a = gid(items[0].glyphs[0], rule);
+      if (a === null) return;
+      const lk = lookupFor(scope, "subst", substAccepts(out.length > 1, false));
+      if (!lk) {
+        unsupported.push(describe(rule));
+        return;
+      }
+      addSubst(lk, [a], out, items[0].glyphs[0], rule);
+      return;
+    }
+    const ctx = contextOf(items);
+    if (!ctx || ctx.input.length !== 1 || ctx.input[0].glyphs.length !== 1) {
       unsupported.push(describe(rule));
       return;
     }
+    const backtrack = glyphSets(ctx.backtrack, rule);
+    const input = glyphSets(ctx.input, rule);
+    const lookahead = glyphSets(ctx.lookahead, rule);
+    if (!backtrack || !input || !lookahead) return;
+    const chain = lookupFor(scope, "chain");
+    if (!chain) {
+      unsupported.push(describe(rule));
+      return;
+    }
+    const index = chainedTarget(chain, "multiple", [{ input: input[0], output: out }]);
+    const target = lookups.GSUB[index] as SubstLookup;
+    addSubst(target, input[0], out, ctx.input[0].glyphs[0], rule);
+    chain.rules.push({ backtrack, input, lookahead, lookups: [{ at: 0, lookup: index }] });
+  };
+
+  /** `sub a from [b c];` (alternates; contextual alternates are not compiled). */
+  const alternateRule = (scope: Scope, rule: Statement, fromAt: number) => {
+    const t = rule.tokens;
+    const items = parseItems(t, 1, fromAt);
+    const alts = resolveGlyphs(t, fromAt + 1);
+    if (!items || items.length !== 1 || items[0].marked || items[0].glyphs.length !== 1 || !alts || alts.next !== t.length) {
+      unsupported.push(describe(rule));
+      return;
+    }
+    const a = gid(items[0].glyphs[0], rule);
+    const ids = gids(alts.glyphs, rule);
+    if (a === null || !ids) return;
+    const lk = lookupFor(scope, "alternate");
+    if (!lk) {
+      unsupported.push(describe(rule));
+      return;
+    }
+    if (lk.alternates.has(a)) {
+      warnings.push(`GSUB ${describe(rule)} gives '${items[0].glyphs[0]}' alternates twice in one lookup; kept the first rule`);
+      return;
+    }
+    lk.alternates.set(a, ids);
+  };
+
+  const substRule = (scope: Scope, rule: Statement) => {
+    const t = rule.tokens;
+    if (scope.feature === "aalt") {
+      unsupported.push(describe(rule)); // aalt gathers alternates from other features
+      return;
+    }
+    const fromAt = t.findIndex((x) => x.text === "from");
+    if (fromAt >= 0) {
+      alternateRule(scope, rule, fromAt);
+      return;
+    }
+    const byAt = t.findIndex((x) => x.text === "by");
     const items = parseItems(t, 1, byAt < 0 ? t.length : byAt);
     if (!items || items.length === 0) {
       unsupported.push(describe(rule));
@@ -490,6 +600,7 @@ export function compileFeaLayout(
     const outputs: string[][] = [];
     if (byAt >= 0) {
       let i = byAt + 1;
+      if (t.length === byAt + 2 && t[byAt + 1].text === "NULL") i = t.length; // deletion: no output glyphs
       while (i < t.length) {
         const res = resolveGlyphs(t, i);
         if (!res) {
@@ -499,10 +610,12 @@ export function compileFeaLayout(
         outputs.push(res.glyphs);
         i = res.next;
       }
-      if (outputs.length !== 1) {
-        unsupported.push(describe(rule)); // multiple substitution
-        return;
-      }
+    }
+    // Multiple substitution: one input glyph, a sequence of output glyphs (or none).
+    const multiple = byAt >= 0 && outputs.length !== 1;
+    if (multiple) {
+      multipleRule(scope, rule, items, outputs);
+      return;
     }
     const output = outputs[0];
 
@@ -526,12 +639,12 @@ export function compileFeaLayout(
           if (a !== null && b !== null) pairs.push({ a, b, name: from[k] });
         }
         if (pairs.length === 0) return;
-        const lk = lookupFor(scope, "subst");
+        const lk = lookupFor(scope, "subst", substAccepts(false, false));
         if (!lk) {
           unsupported.push(describe(rule));
           return;
         }
-        for (const p of pairs) addSubst(lk, [p.a], p.b, p.name, rule);
+        for (const p of pairs) addSubst(lk, [p.a], [p.b], p.name, rule);
         return;
       }
       if (output.length !== 1) {
@@ -543,12 +656,12 @@ export function compileFeaLayout(
       if (tooMany(input, rule)) return;
       const sequences = expand(input, rule);
       if (!sequences) return;
-      const lk = lookupFor(scope, "subst");
+      const lk = lookupFor(scope, "subst", substAccepts(false, true));
       if (!lk) {
         unsupported.push(describe(rule));
         return;
       }
-      for (const seq of sequences) addSubst(lk, seq.ids, lig, seq.names.join(" "), rule);
+      for (const seq of sequences) addSubst(lk, seq.ids, [lig], seq.names.join(" "), rule);
       return;
     }
 
@@ -587,9 +700,9 @@ export function compileFeaLayout(
           if (b === null) return;
           pairs.push([input[0][k], b]);
         }
-        const index = chainedTarget(chain, "single", pairs.map(([a, b]) => ({ input: [a], output: b })));
+        const index = chainedTarget(chain, "single", pairs.map(([a, b]) => ({ input: [a], output: [b] })));
         const target = lookups.GSUB[index] as SubstLookup;
-        for (const [a, b] of pairs) target.rules.set(String(a), { input: [a], output: b });
+        for (const [a, b] of pairs) target.rules.set(String(a), { input: [a], output: [b] });
         chainRule.lookups.push({ at: 0, lookup: index });
       } else {
         if (output.length !== 1) {
@@ -602,9 +715,9 @@ export function compileFeaLayout(
         if (tooMany(ligInput, rule)) return;
         const sequences = expand(ligInput, rule);
         if (!sequences) return;
-        const index = chainedTarget(chain, "ligature", sequences.map((seq) => ({ input: seq.ids, output: lig })));
+        const index = chainedTarget(chain, "ligature", sequences.map((seq) => ({ input: seq.ids, output: [lig] })));
         const target = lookups.GSUB[index] as SubstLookup;
-        for (const seq of sequences) addSubst(target, seq.ids, lig, seq.names.join(" "), rule);
+        for (const seq of sequences) addSubst(target, seq.ids, [lig], seq.names.join(" "), rule);
         chainRule.lookups.push({ at: 0, lookup: index });
       }
     } else {
@@ -892,6 +1005,7 @@ export function compileFeaLayout(
   let maxContext = 0;
   for (const lk of lookups.GSUB) {
     if (lk.kind === "subst") for (const r of lk.rules.values()) maxContext = Math.max(maxContext, r.input.length);
+    if (lk.kind === "alternate" && lk.alternates.size > 0) maxContext = Math.max(maxContext, 1);
     if (lk.kind === "chain") for (const r of lk.rules) maxContext = Math.max(maxContext, r.input.length + r.lookahead.length);
   }
   if (lookups.GPOS.length > 0) maxContext = Math.max(maxContext, 2);
@@ -899,10 +1013,12 @@ export function compileFeaLayout(
   const encode = (lk: FeaLookup): LayoutLookup => {
     if (lk.kind === "chain") return { type: 6, flag: lk.flag, subtables: lk.rules.map(encodeChainRule) };
     if (lk.kind === "pair") return { type: 2, flag: lk.flag, subtables: encodePairs(lk) };
-    const isLigature = [...lk.rules.values()].some((r) => r.input.length > 1);
-    return isLigature
-      ? { type: 4, flag: lk.flag, subtables: encodeLigature(lk) }
-      : { type: 1, flag: lk.flag, subtables: encodeSingle(lk) };
+    if (lk.kind === "alternate") return { type: 3, flag: lk.flag, subtables: encodeAlternate(lk) };
+    // As feaLib promotes them: single rules join ligatures or multiple substitutions.
+    const rules = [...lk.rules.values()];
+    if (rules.some((r) => r.input.length > 1)) return { type: 4, flag: lk.flag, subtables: encodeLigature(lk) };
+    if (rules.some((r) => r.output.length !== 1)) return { type: 2, flag: lk.flag, subtables: encodeMultiple(lk) };
+    return { type: 1, flag: lk.flag, subtables: encodeSingle(lk) };
   };
 
   return {
@@ -995,7 +1111,7 @@ function encodeSinglePairs(pairs: [number, number][]): Uint8Array {
 
 /** Single substitution subtables, split so that every offset fits 16 bits. */
 function encodeSingle(lk: SubstLookup): Uint8Array[] {
-  const pairs = [...lk.rules.values()].map((r) => [r.input[0], r.output] as [number, number]).sort((a, b) => a[0] - b[0]);
+  const pairs = [...lk.rules.values()].map((r) => [r.input[0], r.output[0]] as [number, number]).sort((a, b) => a[0] - b[0]);
   // Per glyph at most a substitute and a coverage entry.
   return splitBySize(pairs, () => 4, 10).map(encodeSinglePairs);
 }
@@ -1039,13 +1155,47 @@ function encodeLigature(lk: SubstLookup): Uint8Array[] {
   const sets = new Map<number, { rest: number[]; lig: number }[]>();
   for (const r of lk.rules.values()) {
     const set = sets.get(r.input[0]) ?? [];
-    set.push({ rest: r.input.slice(1), lig: r.output });
+    set.push({ rest: r.input.slice(1), lig: r.output[0] });
     sets.set(r.input[0], set);
   }
   const firsts = [...sets.keys()].sort((a, b) => a - b);
   // Per first glyph: an offset, a coverage entry and its LigatureSet.
   const setSize = (first: number) => 2 + sets.get(first)!.reduce((n, l) => n + 6 + l.rest.length * 2, 0);
   return splitBySize(firsts, (first) => 4 + setSize(first), 10).map((group) => encodeLigatureSets(group, sets));
+}
+
+/** One glyph to a sequence (MultipleSubst) or to a choice (AlternateSubst), format 1, split to fit 16-bit offsets. */
+function encodeSequences(entries: [number, number[]][]): Uint8Array[] {
+  const sorted = entries.slice().sort((a, b) => a[0] - b[0]);
+  // Per glyph: an offset, a coverage entry and its sequence.
+  return splitBySize(sorted, ([, seq]) => 6 + seq.length * 2, 10).map((group) => {
+    const tables = group.map(([, seq]) => {
+      const w = new BinaryWriter(2 + seq.length * 2);
+      w.uint16(u16(seq.length, "sequence glyph count"));
+      for (const g of seq) w.uint16(g);
+      return w.toUint8Array();
+    });
+    const coverage = encodeCoverage(group.map(([g]) => g));
+    const headerSize = 6 + group.length * 2;
+    let off = headerSize + coverage.length;
+    const w = new BinaryWriter(off + tables.reduce((n, t) => n + t.length, 0));
+    w.uint16(1).uint16(headerSize).uint16(group.length);
+    for (const t of tables) {
+      w.uint16(u16(off, "sequence offset"));
+      off += t.length;
+    }
+    w.bytes(coverage);
+    for (const t of tables) w.bytes(t);
+    return w.toUint8Array();
+  });
+}
+
+function encodeMultiple(lk: SubstLookup): Uint8Array[] {
+  return encodeSequences([...lk.rules.values()].map((r) => [r.input[0], r.output]));
+}
+
+function encodeAlternate(lk: AlternateLookup): Uint8Array[] {
+  return encodeSequences([...lk.alternates.entries()]);
 }
 
 /** Chaining contextual substitution, format 3: one coverage per position. */
