@@ -100,8 +100,22 @@ function anchorSize(vary?: { x?: number; y?: number }): number {
   return 10 + (vary.x === undefined ? 0 : 6) + (vary.y === undefined ? 0 : 6);
 }
 
-function buildGdefTable(glyphs: CompiledGlyphInfo[], varStore?: Uint8Array, implied?: Map<number, number>): Uint8Array | null {
-  const classMap = new Map<number, number>(implied);
+interface GdefExtras {
+  /** ItemVariationStore that variable anchors point into (GDEF 1.3). */
+  varStore?: Uint8Array;
+  /** Glyph classes from feature code. */
+  classes?: Map<number, number>;
+  /** The feature code's classes come from GlyphClassDef and win over the anchors'. */
+  explicit?: boolean;
+  /** MarkAttachClassDef. */
+  markAttach?: Map<number, number>;
+  /** MarkGlyphSets, each a sorted list of glyph IDs (GDEF 1.2). */
+  markSets?: number[][];
+}
+
+function buildGdefTable(glyphs: CompiledGlyphInfo[], extras: GdefExtras = {}): Uint8Array | null {
+  const { varStore, markAttach, markSets = [] } = extras;
+  const classMap = new Map<number, number>(extras.explicit ? [] : extras.classes);
 
   for (const g of glyphs) {
     const anchors = g.glyph.anchors;
@@ -130,26 +144,46 @@ function buildGdefTable(glyphs: CompiledGlyphInfo[], varStore?: Uint8Array, impl
       classMap.set(g.gid, isLigature ? 2 : 1); // 2 = Ligature, 1 = Base
     }
   }
+  if (extras.explicit) for (const [gid, cls] of extras.classes ?? []) classMap.set(gid, cls);
 
-  if (classMap.size === 0 && !varStore) {
+  const hasAttach = markAttach !== undefined && markAttach.size > 0;
+  if (classMap.size === 0 && !varStore && !hasAttach && markSets.length === 0) {
     return null;
   }
 
   const classDef = classMap.size > 0 ? buildClassDefFormat2(classMap) : new Uint8Array(0);
-  // Version 1.3 adds the ItemVariationStore that variable anchors point into.
-  const headerSize = varStore ? 18 : 12;
-  const w = new BinaryWriter(headerSize + classDef.length + (varStore?.length ?? 0));
+  const attachDef = hasAttach ? buildClassDefFormat2(markAttach) : new Uint8Array(0);
+  let glyphSets: Uint8Array = new Uint8Array(0);
+  if (markSets.length > 0) {
+    const coverages = markSets.map((set) => buildCoverageFormat1(set));
+    const head = 4 + markSets.length * 4;
+    const w = new BinaryWriter(head + coverages.reduce((n, c) => n + c.length, 0));
+    w.uint16(1).uint16(markSets.length); // format 1
+    let off = head;
+    for (const c of coverages) {
+      w.uint32(off);
+      off += c.length;
+    }
+    for (const c of coverages) w.bytes(c);
+    glyphSets = w.toUint8Array();
+  }
+  // 1.2 adds MarkGlyphSets; 1.3 the ItemVariationStore that variable anchors point into.
+  const minor = varStore ? 3 : markSets.length > 0 ? 2 : 0;
+  const headerSize = minor === 3 ? 18 : minor === 2 ? 14 : 12;
+  const classDefAt = headerSize;
+  const attachAt = classDefAt + classDef.length;
+  const setsAt = attachAt + attachDef.length;
+  const storeAt = setsAt + glyphSets.length;
+  const w = new BinaryWriter(storeAt + (varStore?.length ?? 0));
   w.uint16(1); // majorVersion
-  w.uint16(varStore ? 3 : 0); // minorVersion
-  w.uint16(classDef.length > 0 ? headerSize : 0); // glyphClassDefOffset
+  w.uint16(minor); // minorVersion
+  w.uint16(classDef.length > 0 ? u16(classDefAt, "GlyphClassDef offset") : 0); // glyphClassDefOffset
   w.uint16(0); // attachListOffset
   w.uint16(0); // ligCaretListOffset
-  w.uint16(0); // markAttachClassDefOffset
-  if (varStore) {
-    w.uint16(0); // markGlyphSetsDefOffset
-    w.uint32(headerSize + classDef.length); // itemVarStoreOffset
-  }
-  w.bytes(classDef);
+  w.uint16(hasAttach ? u16(attachAt, "MarkAttachClassDef offset") : 0); // markAttachClassDefOffset
+  if (minor >= 2) w.uint16(markSets.length > 0 ? u16(setsAt, "MarkGlyphSetsDef offset") : 0);
+  if (minor >= 3) w.uint32(storeAt); // itemVarStoreOffset
+  w.bytes(classDef).bytes(attachDef).bytes(glyphSets);
   if (varStore) w.bytes(varStore);
   return w.toUint8Array();
 }
@@ -736,6 +770,10 @@ export interface FeaturePositioning {
   needsGlyphClasses: boolean;
   /** Glyph classes the feature source implies; the anchors' classes take precedence. */
   glyphClasses?: Map<number, number>;
+  /** The classes come from a GlyphClassDef statement and take precedence over the anchors'. */
+  glyphClassesExplicit?: boolean;
+  markAttachClasses?: Map<number, number>;
+  markFilterSets?: number[][];
 }
 
 export function buildOpenTypeTables(
@@ -750,7 +788,15 @@ export function buildOpenTypeTables(
 ): OpenTypeTablesResult {
   const varStore = includeMarks || includeMarkToMark ? anchorVariations?.varStore : undefined;
   const gdef =
-    includeMarks || includeMarkToMark || fea?.needsGlyphClasses ? buildGdefTable(glyphs, varStore, fea?.glyphClasses) : null;
+    includeMarks || includeMarkToMark || fea?.needsGlyphClasses
+      ? buildGdefTable(glyphs, {
+          varStore,
+          classes: fea?.glyphClasses,
+          explicit: fea?.glyphClassesExplicit,
+          markAttach: fea?.markAttachClasses,
+          markSets: fea?.markFilterSets,
+        })
+      : null;
 
   const lookups: LayoutLookup[] = [];
   const features: { tag: string; lookupIndices: number[] }[] = [];

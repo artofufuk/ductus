@@ -107,7 +107,7 @@ describe("feature code compiler", () => {
         "  pos a -10 b -20;",
         "  lookup INNER { script latn; sub a by b; } INNER;",
         "} calt;",
-        "table GDEF { } GDEF;",
+        "table hhea { } hhea;",
       ].join("\n"),
       ids
     );
@@ -124,7 +124,7 @@ describe("feature code compiler", () => {
       "lookupflag MarkAttachmentType @X;",
       "pos a -10 b -20;",
       "script latn;",
-      "table GDEF { ... }",
+      "table hhea { ... }",
     ]);
     assert.deepEqual(res.warnings, []);
   });
@@ -434,6 +434,46 @@ describe("mark and cursive attachment from feature code", () => {
     assert.match(res.warnings[1], /two mark classes/);
   });
 
+  it("numbers mark attachment classes and filtering sets as feaLib does, and reads GlyphClassDef", () => {
+    const res = compileFeaLayout(
+      [
+        "@A = [m1 m2];",
+        "feature test {",
+        "  lookupflag MarkAttachmentType @A;",
+        "  sub a by b;",
+        "  lookupflag UseMarkFilteringSet [m3];",
+        "  sub c by d;",
+        "  lookupflag IgnoreLigatures UseMarkFilteringSet [m2 m1];", // same set as @A: a new filtering set
+        "  sub e by f;",
+        "  lookupflag UseMarkFilteringSet [m3];", // the first set again
+        "  sub g by h;",
+        "  lookupflag MarkAttachmentType [m2 m3];", // m2 already has an attachment class
+        "} test;",
+        "table GDEF { GlyphClassDef [a b], [f_i], @A, ; Attach a 1; } GDEF;",
+      ].join("\n"),
+      markIds
+    );
+    const g = (n: string) => markIds.get(n)!;
+    assert.deepEqual(res.unsupported.map((u) => u.replace(/^line \d+: /, "")), ["lookupflag MarkAttachmentType [m2 m3];", "Attach a 1;"]);
+    assert.deepEqual([...res.markAttachClasses], [[g("m1"), 1], [g("m2"), 1]]);
+    assert.deepEqual(res.markFilterSets, [[g("m3")], [g("m1"), g("m2")]]);
+    assert.ok(res.glyphClassesExplicit);
+    assert.deepEqual(
+      [...res.glyphClasses].sort((x, y) => x[0] - y[0]),
+      [[g("a"), 1], [g("b"), 1], [g("m1"), 3], [g("m2"), 3], [g("f_i"), 2]].sort((x, y) => x[0] - y[0])
+    );
+    const v = new DataView(res.gsub!.buffer, res.gsub!.byteOffset, res.gsub!.byteLength);
+    const list = v.getUint16(8);
+    // Attachment class 1 in the high byte, then filtering sets 0, 1 and 0 again.
+    const flags: [number, number | null][] = [];
+    for (let i = 0; i < v.getUint16(list); i++) {
+      const at = list + v.getUint16(list + 2 + i * 2);
+      const flag = v.getUint16(at + 2);
+      flags.push([flag, flag & 0x10 ? v.getUint16(at + 6 + v.getUint16(at + 4) * 2) : null]);
+    }
+    assert.deepEqual(flags, [[0x100, null], [0x10, 0], [0x14, 1], [0x10, 0]]);
+  });
+
   it("attaches marks and joins cursive glyphs exactly as feaLib's tables do", needsFontTools, () => {
     const r = rng(1221);
     const glyphs = NAMES.map((n, i) => glyph(n, 0x61 + i, [rect(40, 0, 460 + i * 10, 500)]));
@@ -477,7 +517,18 @@ describe("mark and cursive attachment from feature code", () => {
         const rules: string[] = [];
         for (let n = 0; n < 2 + Math.floor(r() * 6); n++) {
           const kind = r();
-          if (kind < 0.1) rules.push(pick(["lookupflag IgnoreMarks;", "lookupflag 0;", "lookupflag RightToLeft;"]));
+          if (kind < 0.14) {
+            rules.push(
+              pick([
+                "lookupflag IgnoreMarks;",
+                "lookupflag 0;",
+                "lookupflag RightToLeft;",
+                `lookupflag UseMarkFilteringSet ${pick(["[m1 m3]", "[m2]", "[m1 m2 m4]", pick(classes)])};`,
+                `lookupflag IgnoreLigatures MarkAttachmentType ${pick(classes)};`,
+                `lookupflag MarkAttachmentType ${pick(classes)} UseMarkFilteringSet [m4 m2];`,
+              ])
+            );
+          }
           else if (kind < 0.45) rules.push(`pos base ${cls()} ${marksOf()};`);
           else if (kind < 0.6) rules.push(`pos mark ${pick(["m1", "m2", "m3", "m4", "[m1 m2]", "[m3 m4]"])} ${marksOf()};`);
           else if (kind < 0.75) {
@@ -491,6 +542,8 @@ describe("mark and cursive attachment from feature code", () => {
         }
         const tag = pick(["mark", "curs", "mkmk"]);
         lines.push(`feature ${tag} {`, ...rules.map((x) => `  ${x}`), `} ${tag};`);
+        // Classes written out replace the ones feaLib would infer.
+        if (r() < 0.25) lines.push(`table GDEF { GlyphClassDef [${NAMES.filter(() => r() < 0.7).join(" ")}], [f_i], [m1 m2 m3], ; } GDEF;`);
         const fea = lines.join("\n");
         const ttf = compileTTF(p, { features: fea, includeKerning: false, includeMarks: false });
         assert.deepEqual(ttf.report.unsupportedFeatures, [], fea);
@@ -543,7 +596,13 @@ for case in spec["cases"]:
     except FeatureLibError:
         continue  # feaLib fails on a ligature rule whose components all have <anchor NULL>
     checked += 1
-    assert ref["GDEF"].table.GlyphClassDef.classDefs == {k: v for k, v in TTFont(path)["GDEF"].table.GlyphClassDef.classDefs.items()}, case["fea"]
+    mine = TTFont(path)["GDEF"].table
+    theirs_gdef = ref["GDEF"].table
+    assert theirs_gdef.GlyphClassDef.classDefs == mine.GlyphClassDef.classDefs, case["fea"]
+    attach = lambda t: t.MarkAttachClassDef.classDefs if t.MarkAttachClassDef else {}
+    assert attach(theirs_gdef) == attach(mine), case["fea"]
+    sets = lambda t: [c.glyphs for c in t.MarkGlyphSetsDef.Coverage] if getattr(t, "MarkGlyphSetsDef", None) else []
+    assert sets(theirs_gdef) == sets(mine), case["fea"]
     out = io.BytesIO()
     ref.save(out)
     theirs = out.getvalue()
