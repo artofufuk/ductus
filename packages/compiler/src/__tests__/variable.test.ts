@@ -52,8 +52,9 @@ describe("variable TrueType", () => {
     assert.equal(report.axes, 2);
     assert.equal(report.masters, 6);
     assert.equal(report.instances, 5);
-    // 12 outlines, the composite, space, and the .notdef drawn from each master's metrics.
-    assert.equal(report.variedGlyphs, 15);
+    // 12 outlines, the composite, the scaled composite (as outlines), space,
+    // and the .notdef drawn from each master's metrics.
+    assert.equal(report.variedGlyphs, 16);
     const tags = readSfntTables(bytes).tables.map((t) => t.tag);
     for (const tag of ["fvar", "gvar", "HVAR", "MVAR", "STAT", "glyf", "name"]) assert.ok(tags.includes(tag), tag);
   });
@@ -79,7 +80,7 @@ describe("variable TrueType", () => {
     delete p.glyphs.g5.layers!.semibold;
     p.glyphs.g6.layers!.cond = { advanceWidth: 0, anchors: [], contours: [] };
     const { report } = compileVariableTTF(p);
-    assert.equal(report.variedGlyphs, 15);
+    assert.equal(report.variedGlyphs, 16);
   });
 
   it("reproduces each master's outlines at its location", needsFontTools, () => {
@@ -180,6 +181,8 @@ for seed in (11, 12, 13):
     ours = TTFont(path)
     for tag in ours.keys():
         ours[tag]  # every table decompiles
+    # A component that only moves stays a component; one that scales differently is outlined.
+    assert ours["glyf"]["comp"].isComposite() and ours["glyf"]["scaled"].numberOfContours == 3
     # Masters as fontTools sees them: our font instanced at each master location.
     doc = DesignSpaceDocument()
     for tag, name, lo, df, hi in (("wght", "Weight", 100, 400, 900), ("wdth", "Width", 75, 100, 100)):

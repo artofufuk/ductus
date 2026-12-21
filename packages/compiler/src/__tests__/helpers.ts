@@ -171,6 +171,12 @@ export function variableProject(seed: number): FontProject {
     compLayers[m.id] = { advanceWidth: jitter(700, 100), anchors: [], contours: [], components: [{ baseGlyph: "g0", xOffset: jitter(0, 60), yOffset: jitter(200, 60) }] };
   }
   glyphs.push(glyph("comp", 0x41, [], { advanceWidth: 700, components: [{ baseGlyph: "g0", xOffset: 0, yOffset: 200 }], layers: compLayers }));
+  // A component scaled differently in each master: gvar cannot vary a scale.
+  const scaledLayers: Record<string, GlyphLayer> = {};
+  for (const m of p.masters.slice(1)) {
+    scaledLayers[m.id] = { advanceWidth: jitter(600, 60), anchors: [], contours: [], components: [{ baseGlyph: "g1", xOffset: jitter(20, 20), yOffset: 0, yScale: 0.6 + r() * 0.3 }] };
+  }
+  glyphs.push(glyph("scaled", 0x42, [], { advanceWidth: 600, components: [{ baseGlyph: "g1", xOffset: 20, yOffset: 0, yScale: 0.8 }], layers: scaledLayers }));
   const spaceLayers: Record<string, GlyphLayer> = {};
   for (const m of p.masters.slice(1)) spaceLayers[m.id] = { advanceWidth: jitter(250, 100), anchors: [], contours: [] };
   glyphs.push(glyph("space", 0x20, [], { advanceWidth: 250, layers: spaceLayers }));
