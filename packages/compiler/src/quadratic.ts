@@ -87,9 +87,10 @@ export function approximateCubicWithQuadratics(
   p1: Pt,
   p2: Pt,
   p3: Pt,
-  tolerance: number
+  tolerance: number,
+  pieces?: number
 ): Pt[] {
-  const n = splinePieceCount(p0, p1, p2, p3, Math.max(tolerance, 1e-4));
+  const n = pieces ?? splinePieceCount(p0, p1, p2, p3, Math.max(tolerance, 1e-4));
 
   const offCurves: Pt[] = [];
   for (let i = 0; i < n; i++) {
@@ -111,6 +112,47 @@ export function approximateCubicWithQuadratics(
  * Pure and immutable: returns a new GlyphContour without mutating input.
  */
 export function cubicToQuadratic(contour: GlyphContour, tolerance: number): GlyphContour {
+  return cubicToQuadraticWithPieces(contour, tolerance, null);
+}
+
+/**
+ * Converts the same contour in several masters to quadratics with the same
+ * structure: every cubic segment is split into the number of pieces its
+ * worst master needs, so that each master stays within `tolerance` and the
+ * results can be interpolated point by point (as fontTools cu2qu does for
+ * variable fonts). The contours must have the same node count, the same
+ * segment degrees and the same `closed` flag.
+ */
+export function cubicToQuadraticCompatible(contours: GlyphContour[], tolerance: number): GlyphContour[] {
+  if (contours.length === 0) return [];
+  const first = contours[0];
+  const count = first.nodes.length;
+  const segCount = first.closed ? count : count - 1;
+  const pieces: number[] = [];
+  for (let i = 0; i < segCount; i++) {
+    let n = 1;
+    if (first.nodes[i].degree === 3) {
+      for (const c of contours) {
+        const curr = c.nodes[i];
+        const next = c.nodes[(i + 1) % count];
+        n = Math.max(
+          n,
+          splinePieceCount(
+            { x: curr.x, y: curr.y },
+            { x: curr.outX, y: curr.outY },
+            { x: next.inX, y: next.inY },
+            { x: next.x, y: next.y },
+            Math.max(tolerance, 1e-4)
+          )
+        );
+      }
+    }
+    pieces.push(n);
+  }
+  return contours.map((c) => cubicToQuadraticWithPieces(c, tolerance, pieces));
+}
+
+function cubicToQuadraticWithPieces(contour: GlyphContour, tolerance: number, pieces: number[] | null): GlyphContour {
   const src = contour.nodes;
   const count = src.length;
   if (count === 0) {
@@ -133,7 +175,7 @@ export function cubicToQuadratic(contour: GlyphContour, tolerance: number): Glyp
       const p2: Pt = { x: next.inX, y: next.inY };
       const p3: Pt = { x: next.x, y: next.y };
 
-      const offCurves = approximateCubicWithQuadratics(p0, p1, p2, p3, tolerance);
+      const offCurves = approximateCubicWithQuadratics(p0, p1, p2, p3, tolerance, pieces?.[i]);
       const n = offCurves.length;
 
       // Start node of this cubic segment becomes degree 2 with out = offCurves[0]

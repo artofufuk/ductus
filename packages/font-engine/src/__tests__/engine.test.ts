@@ -889,8 +889,8 @@ print("UFO_DS_OK")
       for (const r of results) {
         assert.equal(r.ok, true, `format ${r.format} failed: ${r.error ?? ""}`);
       }
-      // Static formats come from the built-in compiler, without Python.
-      for (const fmt of ["ttf", "otf", "woff2"]) {
+      // Every format comes from the built-in compiler, without Python.
+      for (const fmt of ["ttf", "otf", "woff2", "variable-ttf"]) {
         const r = results.find((x) => x.format === fmt);
         assert.equal(r?.compiler, "ductus", `${fmt} should use the built-in compiler`);
         assert.deepEqual(r?.warnings ?? [], [], `${fmt} warnings`);
@@ -938,8 +938,13 @@ for name in otf.getGlyphOrder():
 assert otf.getGlyphOrder() == ttf.getGlyphOrder()
 
 vf = TTFont(sys.argv[4])
-assert "fvar" in vf and "gvar" in vf
+assert "fvar" in vf and "gvar" in vf and "HVAR" in vf and "STAT" in vf
 assert [a.axisTag for a in vf["fvar"].axes] == ["wght"]
+assert len(vf["fvar"].instances) == 3
+from fontTools.varLib.instancer import instantiateVariableFont
+bold = instantiateVariableFont(TTFont(sys.argv[4]), {"wght": 700})
+assert bold["hmtx"]["A"][0] == 660 and bold["hmtx"]["space"][0] == 280, (bold["hmtx"]["A"], bold["hmtx"]["space"])
+assert vf["hmtx"]["A"][0] == 600
 print("ALL_FONTS_OK")
 `;
       const { stdout: fontsOut } = await execFileAsync("python3", [

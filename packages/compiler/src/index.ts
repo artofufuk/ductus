@@ -10,3 +10,5 @@ export type { BrotliCompress, Woff2Options } from "./woff2.js";
 
 // Start loading the C++ kernels (wasm) early; compileTTF uses them once ready.
 preloadNativeCore();
+export { compileVariableTTF, IncompatibleMastersError, VariationModel } from "./variable.js";
+export type { VariableCompileOptions, VariableCompileReport } from "./variable.js";
