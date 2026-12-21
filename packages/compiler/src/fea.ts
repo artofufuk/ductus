@@ -18,9 +18,9 @@
  * `sub a' lookup L b' lookup M;`) and `ignore sub`.
  *
  * GPOS: single positioning with full value records (`pos a 20;`,
- * `pos [a b] <0 50 0 0>;`), pair positioning that changes the first glyph's
- * advance (`pos a b -40;`, `pos @A [b c] -40;`, `enum pos @A b -40;`,
- * `pos a b <0 0 -40 0>;`), and chaining contextual positioning with values
+ * `pos [a b] <0 50 0 0>;`), pair positioning with values for either glyph
+ * (`pos a b -40;`, `pos @A [b c] -40;`, `enum pos @A b -40;`,
+ * `pos a <0 0 -40 0> b <NULL>;`, `pos a <-20 0 -20 0> b <10 0 0 0>;`), and chaining contextual positioning with values
  * after marked glyphs (`pos a b' 30 c;`), lookup calls (`pos a' lookup L b;`)
  * or `ignore pos`, and cursive, mark-to-base, mark-to-ligature and
  * mark-to-mark attachment from `markClass` and `anchorDef` definitions
@@ -33,8 +33,8 @@
  * mkmk and dist by default) is skipped.
  *
  * Everything else (contextual alternate substitution,
- * GDEF statements other than GlyphClassDef, anchors with
- * device tables, pair values beyond the first glyph's advance, contextual pair
+ * GDEF statements other than GlyphClassDef, anchors and value records with
+ * device tables, named value records, contextual pair
  * positioning, table blocks, include) is reported in `unsupported` and not
  * compiled, so callers can fall back to a full FEA compiler when they need
  * exact parity.
@@ -49,7 +49,6 @@
  */
 import { BinaryWriter } from "./binary.js";
 import { encodeLayoutTable, splitBySize, u16, type LayoutLookup } from "./layout.js";
-import { buildPairPosFormat1, buildPairPosFormat2 } from "./opentype.js";
 
 interface Token {
   text: string;
@@ -248,6 +247,26 @@ interface ChainPosLookup {
 /** x placement, y placement, x advance, y advance. */
 type ValueRecord = [number, number, number, number];
 
+/**
+ * A value of a pair rule as feaLib makes it: null when none is given or it is
+ * <NULL>; otherwise the fields that are not zero (format bits 1 x placement,
+ * 2 y placement, 4 x advance, 8 y advance), or the x advance alone when all
+ * are zero. A subtable's value format is the union of its values' formats, and
+ * a second value format other than 0 makes the shaper skip the second glyph.
+ */
+type PairValue = { format: number; v: ValueRecord } | null;
+
+function pairValue(v: ValueRecord): PairValue {
+  let format = 0;
+  v.forEach((x, i) => {
+    if (x !== 0) format |= 1 << i;
+  });
+  return { format: format || 4, v };
+}
+
+const samePairValue = (a: PairValue, b: PairValue) =>
+  a === b || (a !== null && b !== null && a.format === b.format && a.v.every((x, i) => x === b.v[i]));
+
 /** Single positioning (`pos a 20;`, `pos [a b] <0 50 0 0>;`). */
 interface SinglePosLookup {
   kind: "singlepos";
@@ -259,8 +278,8 @@ interface SinglePosLookup {
 interface PairLookup {
   kind: "pair";
   flag: number;
-  glyphPairs: Map<string, { first: number; second: number; value: number }>;
-  classPairs: { left: number[]; right: number[]; value: number }[];
+  glyphPairs: Map<string, { first: number; second: number; v1: PairValue; v2: PairValue }>;
+  classPairs: { left: number[]; right: number[]; v1: PairValue; v2: PairValue }[];
 }
 
 /** An anchor point; `point` is a contour point index (anchor format 2). */
@@ -1117,18 +1136,12 @@ export function compileFeaLayout(
     return null;
   };
 
-  /** A value record that only changes the advance (a number, or <0 0 x 0>); null otherwise. */
-  const advanceOf = (t: Token[], at: number): { value: number; next: number } | null => {
-    const num = (s: string | undefined) => (s !== undefined && /^-?\d+$/.test(s) ? Number(s) : null);
-    const v = num(t[at]?.text);
-    if (v !== null) return { value: v, next: at + 1 };
-    if (t[at]?.text === "<" && t[at + 5]?.text === ">") {
-      const values = [1, 2, 3, 4].map((k) => num(t[at + k].text));
-      if (values.every((x) => x !== null) && values[0] === 0 && values[1] === 0 && values[3] === 0) {
-        return { value: values[2]!, next: at + 6 };
-      }
-    }
-    return null;
+  /** A pair rule's value: a number, <x-placement y-placement x-advance y-advance> or <NULL>. */
+  const pairValueOf = (t: Token[], at: number): { value: PairValue; next: number } | null => {
+    if (t[at]?.text === "<" && t[at + 1]?.text === "NULL" && t[at + 2]?.text === ">") return { value: null, next: at + 3 };
+    const v = valueRecordOf(t, at);
+    if (!v || v.value.some((x) => Math.abs(x) > 32767)) return null;
+    return { value: pairValue(v.value), next: v.next };
   };
 
   const addSinglePos = (lk: SinglePosLookup, ids: number[], value: ValueRecord, rule: Statement) => {
@@ -1346,13 +1359,19 @@ export function compileFeaLayout(
       singlePosRule(scope, rule, first.glyphs, single.value);
       return;
     }
+    // `pos L R <v>;` (the value is the first glyph's), `pos L <v1> R <v2>;`, `<NULL>` for none.
     const left = resolveGlyphs(t, at);
-    const right = left ? resolveGlyphs(t, left.next) : null;
-    const value = right ? advanceOf(t, right.next) : null;
-    if (!left || !right || !value || value.next !== t.length || t.some((x) => x.text === "'")) {
-      unsupported.push(describe(rule)); // single, contextual, cursive or mark positioning, other value records
+    const afterLeft = left ? pairValueOf(t, left.next) : null;
+    const rightAt = afterLeft ? afterLeft.next : left?.next ?? t.length;
+    const right = left ? resolveGlyphs(t, rightAt) : null;
+    const afterRight = right ? pairValueOf(t, right.next) : null;
+    const end = afterRight ? afterRight.next : right?.next;
+    if (!left || !right || (!afterLeft && !afterRight) || end !== t.length || t.some((x) => x.text === "'")) {
+      unsupported.push(describe(rule)); // contextual pairs, value record names, device tables
       return;
     }
+    const v1 = afterLeft ? afterLeft.value : afterRight!.value;
+    const v2 = afterLeft && afterRight ? afterRight.value : null;
     const leftIds = gids(left.glyphs, rule);
     const rightIds = gids(right.glyphs, rule);
     if (!leftIds || !rightIds) return;
@@ -1366,22 +1385,23 @@ export function compileFeaLayout(
       return;
     }
     const isClass = (k: number) => t[k].text === "[" || t[k].text.startsWith("@");
-    if (isEnum || (!isClass(at) && !isClass(left.next))) {
+    if (isEnum || (!isClass(at) && !isClass(rightAt))) {
       for (const a of leftIds) {
         for (const b of rightIds) {
           const key = `${a},${b}`;
-          if (lk.glyphPairs.has(key)) {
-            if (lk.glyphPairs.get(key)!.value !== value.value) {
+          const prev = lk.glyphPairs.get(key);
+          if (prev) {
+            if (!samePairValue(prev.v1, v1) || !samePairValue(prev.v2, v2)) {
               warnings.push(`GPOS ${describe(rule)} repeats a glyph pair in one lookup; kept the first value`);
             }
             continue;
           }
-          lk.glyphPairs.set(key, { first: a, second: b, value: value.value });
+          lk.glyphPairs.set(key, { first: a, second: b, v1, v2 });
         }
       }
       return;
     }
-    lk.classPairs.push({ left: [...new Set(leftIds)].sort((x, y) => x - y), right: [...new Set(rightIds)].sort((x, y) => x - y), value: value.value });
+    lk.classPairs.push({ left: [...new Set(leftIds)].sort((x, y) => x - y), right: [...new Set(rightIds)].sort((x, y) => x - y), v1, v2 });
   };
 
   // GDEF mark attachment classes and mark glyph sets, numbered as feaLib
@@ -2230,17 +2250,131 @@ function encodeChainRule(rule: ChainRule, base = 0): Uint8Array {
  * glyph pair takes the value of the first rule that covers it, so that no
  * rule is hidden by an earlier batch's empty cells.
  */
-function encodePairs(lk: PairLookup): Uint8Array[] {
-  const subtables: Uint8Array[] = [];
-  const byFirst = new Map<number, { g2: number; value: number }[]>();
-  for (const p of lk.glyphPairs.values()) {
-    const l = byFirst.get(p.first) ?? [];
-    l.push({ g2: p.second, value: p.value });
-    byFirst.set(p.first, l);
-  }
-  subtables.push(...buildPairPosFormat1(byFirst));
+const valueBytes = (format: number) => (((format & 1) + ((format >> 1) & 1) + ((format >> 2) & 1) + ((format >> 3) & 1)) * 2);
 
-  type Rule = { left: number[]; right: number[]; value: number };
+function writeValue(w: BinaryWriter, format: number, value: PairValue): void {
+  for (let i = 0; i < 4; i++) if (format & (1 << i)) w.int16(value ? value.v[i] : 0);
+}
+
+/**
+ * PairPos format 1 subtables, one run per pair of value formats (as feaLib's
+ * buildPairPosGlyphs groups them), each split to keep offsets within 16 bits.
+ */
+function encodeGlyphPairs(pairs: PairLookup["glyphPairs"]): Uint8Array[] {
+  const byFormats = new Map<string, { f1: number; f2: number; byFirst: Map<number, { second: number; v1: PairValue; v2: PairValue }[]> }>();
+  for (const p of pairs.values()) {
+    const f1 = p.v1?.format ?? 0;
+    const f2 = p.v2?.format ?? 0;
+    const key = `${f1},${f2}`;
+    let group = byFormats.get(key);
+    if (!group) {
+      group = { f1, f2, byFirst: new Map() };
+      byFormats.set(key, group);
+    }
+    const list = group.byFirst.get(p.first) ?? [];
+    list.push({ second: p.second, v1: p.v1, v2: p.v2 });
+    group.byFirst.set(p.first, list);
+  }
+  const out: Uint8Array[] = [];
+  const groups = [...byFormats.values()].sort((a, b) => a.f1 - b.f1 || a.f2 - b.f2);
+  for (const { f1, f2, byFirst } of groups) {
+    const record = 2 + valueBytes(f1) + valueBytes(f2);
+    const sets = [...byFirst.keys()]
+      .sort((a, b) => a - b)
+      .map((first) => {
+        const list = byFirst.get(first)!.slice().sort((a, b) => a.second - b.second);
+        const w = new BinaryWriter(2 + list.length * record);
+        w.uint16(u16(list.length, "PairSet pair count"));
+        for (const item of list) {
+          w.uint16(item.second);
+          writeValue(w, f1, item.v1);
+          writeValue(w, f2, item.v2);
+        }
+        return { first, data: w.toUint8Array() };
+      });
+    for (const group of splitBySize(sets, (set) => 4 + set.data.length, 14)) {
+      const coverage = encodeCoverage(group.map((set) => set.first));
+      const headerSize = 10 + group.length * 2;
+      let next = headerSize + coverage.length;
+      const w = new BinaryWriter(next + group.reduce((n, set) => n + set.data.length, 0));
+      w.uint16(1).uint16(headerSize).uint16(f1).uint16(f2).uint16(group.length);
+      for (const set of group) {
+        w.uint16(u16(next, "PairSet offset"));
+        next += set.data.length;
+      }
+      w.bytes(coverage);
+      for (const set of group) w.bytes(set.data);
+      out.push(w.toUint8Array());
+    }
+  }
+  return out;
+}
+
+/**
+ * PairPos format 2 for one group of class rules. Value formats are the union
+ * of the rules' formats. Large matrices are split by rows of the first class
+ * definition, each subtable covering some left classes against every right
+ * class.
+ */
+function encodeClassPairs(
+  class1: Map<number, number>,
+  class2: Map<number, number>,
+  class2Count: number,
+  cells: Map<string, { v1: PairValue; v2: PairValue }>,
+  f1: number,
+  f2: number
+): Uint8Array[] {
+  const glyphsByClass1 = new Map<number, number[]>();
+  for (const [gid, cls] of class1) glyphsByClass1.set(cls, [...(glyphsByClass1.get(cls) ?? []), gid]);
+  const rows = [...glyphsByClass1.keys()].sort((a, b) => a - b);
+  const classDef2 = encodeClassDef(class2);
+  const rowBytes = class2Count * (valueBytes(f1) + valueBytes(f2));
+  return splitBySize(rows, (row) => rowBytes + glyphsByClass1.get(row)!.length * 8, 16 + 8 + rowBytes).map((group) => {
+    const local = new Map<number, number>();
+    group.forEach((row, i) => {
+      for (const gid of glyphsByClass1.get(row)!) local.set(gid, i + 1);
+    });
+    const coverage = encodeCoverage([...local.keys()]);
+    const classDef1 = encodeClassDef(local);
+    const class1Count = group.length + 1;
+    const coverageOffset = 16 + class1Count * rowBytes;
+    const classDef1Offset = coverageOffset + coverage.length;
+    const classDef2Offset = classDef1Offset + classDef1.length;
+    const w = new BinaryWriter(classDef2Offset + classDef2.length);
+    w.uint16(2).uint16(u16(coverageOffset, "PairPos coverage offset")).uint16(f1).uint16(f2);
+    w.uint16(u16(classDef1Offset, "PairPos ClassDef1 offset")).uint16(u16(classDef2Offset, "PairPos ClassDef2 offset"));
+    w.uint16(u16(class1Count, "class1Count")).uint16(u16(class2Count, "class2Count"));
+    for (const row of [0, ...group]) {
+      for (let c2 = 0; c2 < class2Count; c2++) {
+        const cell = row === 0 ? undefined : cells.get(`${row},${c2}`);
+        writeValue(w, f1, cell?.v1 ?? null);
+        writeValue(w, f2, cell?.v2 ?? null);
+      }
+    }
+    w.bytes(coverage).bytes(classDef1).bytes(classDef2);
+    return w.toUint8Array();
+  });
+}
+
+/** ClassDef format 2 (ranges of glyphs with the same class); class 0 is left out. */
+function encodeClassDef(classes: Map<number, number>): Uint8Array {
+  const sorted = [...classes].filter(([, c]) => c > 0).sort((a, b) => a[0] - b[0]);
+  const ranges: [number, number, number][] = [];
+  for (const [gid, cls] of sorted) {
+    const last = ranges[ranges.length - 1];
+    if (last && gid === last[1] + 1 && cls === last[2]) last[1] = gid;
+    else ranges.push([gid, gid, cls]);
+  }
+  const w = new BinaryWriter(4 + ranges.length * 6);
+  w.uint16(2).uint16(u16(ranges.length, "ClassDef range count"));
+  for (const [start, end, cls] of ranges) w.uint16(start).uint16(end).uint16(cls);
+  return w.toUint8Array();
+}
+
+function encodePairs(lk: PairLookup): Uint8Array[] {
+  const subtables: Uint8Array[] = [...encodeGlyphPairs(lk.glyphPairs)];
+
+  type Rule = { left: number[]; right: number[]; v1: PairValue; v2: PairValue };
   interface Batch {
     leftClasses: Set<string>;
     rightClasses: Set<string>;
@@ -2263,8 +2397,10 @@ function encodePairs(lk: PairLookup): Uint8Array[] {
     for (const g of pair.right) cur.rightGlyphs.add(g);
     const key = `${pair.left.join(",")}|${pair.right.join(",")}`;
     const prev = cur.rules.get(key);
-    if (prev) prev.value = pair.value;
-    else cur.rules.set(key, { ...pair });
+    if (prev) {
+      prev.v1 = pair.v1;
+      prev.v2 = pair.v2;
+    } else cur.rules.set(key, { ...pair });
   }
 
   // Batches connected by shared first glyphs (union-find, smallest index as root).
@@ -2309,24 +2445,84 @@ function encodePairs(lk: PairLookup): Uint8Array[] {
     return map;
   };
 
-  for (const group of groups.values()) {
-    const rules = group.flatMap((b) => [...b.rules.values()]);
+  /** One class subtable from rules whose left and right sets are classes (buildPairPosClassesSubtable). */
+  const classSubtable = (rules: Rule[], format2?: number): Uint8Array[] => {
     const class1 = classify(rules.map((r) => r.left));
     const class2 = classify(rules.map((r) => r.right));
-    const class1Count = new Set(class1.values()).size + 1;
     const class2Count = new Set(class2.values()).size + 1;
-    const matrix: number[][] = Array.from({ length: class1Count }, () => new Array<number>(class2Count).fill(0));
-    const set: boolean[][] = Array.from({ length: class1Count }, () => new Array<boolean>(class2Count).fill(false));
+    const cells = new Map<string, { v1: PairValue; v2: PairValue }>();
+    let f1 = 0;
+    let f2 = 0;
     for (const r of rules) {
+      f1 |= r.v1?.format ?? 0;
+      f2 |= r.v2?.format ?? 0;
       for (const c1 of new Set(r.left.map((g) => class1.get(g)!))) {
         for (const c2 of new Set(r.right.map((g) => class2.get(g)!))) {
-          if (set[c1][c2]) continue; // the first rule that covers a pair wins
-          set[c1][c2] = true;
-          matrix[c1][c2] = r.value;
+          const key = `${c1},${c2}`;
+          if (!cells.has(key)) cells.set(key, { v1: r.v1, v2: r.v2 }); // the first rule that covers a pair wins
         }
       }
     }
-    subtables.push(...buildPairPosFormat2(class1, class2, class1Count, class2Count, matrix));
+    if (class1.size === 0 || class2Count <= 1) return [];
+    return encodeClassPairs(class1, class2, class2Count, cells, f1, format2 ?? f2);
+  };
+  const membersOf = (classes: Map<number, number>): Map<number, number[]> => {
+    const out = new Map<number, number[]>();
+    for (const [g, c] of [...classes].sort((x, y) => x[0] - y[0])) out.set(c, [...(out.get(c) ?? []), g]);
+    return out;
+  };
+
+  for (const group of groups.values()) {
+    if (group.length === 1) {
+      subtables.push(...classSubtable([...group[0].rules.values()]));
+      continue;
+    }
+    // feaLib's buildOverlappingSubtables_: batches whose first glyphs overlap are
+    // repartitioned into refined classes; the first rule for a class pair wins,
+    // and each first glyph keeps the second value format of the first batch it
+    // was in, since a second format other than 0 consumes the second glyph.
+    const rules = group.flatMap((b) => [...b.rules.values()]);
+    const class1 = classify(rules.map((r) => r.left));
+    const class2 = classify(rules.map((r) => r.right));
+    const members1 = membersOf(class1);
+    const members2 = membersOf(class2);
+    const cells = new Map<string, { c1: number; c2: number; v1: PairValue; v2: PairValue }>();
+    for (const r of rules) {
+      for (const c1 of new Set(r.left.map((g) => class1.get(g)!))) {
+        for (const c2 of new Set(r.right.map((g) => class2.get(g)!))) {
+          const key = `${c1},${c2}`;
+          if (!cells.has(key)) cells.set(key, { c1, c2, v1: r.v1, v2: r.v2 });
+        }
+      }
+    }
+    const formats2 = new Map<number, number>();
+    for (const b of group) {
+      let vf2 = 0;
+      for (const r of b.rules.values()) vf2 |= r.v2?.format ?? 0;
+      for (const r of b.rules.values()) for (const g of r.left) if (!formats2.has(g)) formats2.set(g, vf2);
+    }
+    const exceptions: PairLookup["glyphPairs"] = new Map();
+    const oneSided: Rule[] = [];
+    const twoSided: Rule[] = [];
+    let twoSidedFormat = 0;
+    for (const { c1, c2, v1, v2 } of cells.values()) {
+      const gc1 = members1.get(c1)!;
+      const gc2 = members2.get(c2)!;
+      const vf2 = formats2.get(gc1[0]) ?? 0;
+      if (vf2) {
+        twoSided.push({ left: gc1, right: gc2, v1, v2 });
+        twoSidedFormat |= vf2;
+      } else {
+        oneSided.push({ left: gc1, right: gc2, v1, v2: null });
+        if (v2) for (const a of gc1) for (const b of gc2) exceptions.set(`${a},${b}`, { first: a, second: b, v1, v2 });
+      }
+    }
+    subtables.push(...encodeGlyphPairs(exceptions));
+    if (oneSided.length > 0) subtables.push(...classSubtable(oneSided, 0));
+    if (twoSided.length > 0) {
+      for (const r of twoSided) twoSidedFormat |= r.v2?.format ?? 0;
+      subtables.push(...classSubtable(twoSided, twoSidedFormat));
+    }
   }
   return subtables;
 }

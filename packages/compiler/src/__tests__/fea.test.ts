@@ -102,9 +102,7 @@ describe("feature code compiler", () => {
         "  sub a' lookup NOPE b;",
         "  pos a' b 10;",
         "  pos a' <1 2 3 4> lookup L b;",
-        "  pos a b <1 0 -10 0>;",
         "  lookupflag MarkAttachmentType @X;",
-        "  pos a -10 b -20;",
         "  lookup INNER { script latn; sub a by b; } INNER;",
         "} calt;",
         "table hhea { } hhea;",
@@ -120,9 +118,7 @@ describe("feature code compiler", () => {
       "sub a' lookup NOPE b;",
       "pos a' b 10;",
       "pos a' <1 2 3 4> lookup L b;",
-      "pos a b <1 0 -10 0>;",
       "lookupflag MarkAttachmentType @X;",
-      "pos a -10 b -20;",
       "script latn;",
       "table hhea { ... }",
     ]);
@@ -316,7 +312,13 @@ function randomFea(r: () => number): string {
         const v = () => Math.floor(r() * 200) - 100;
         const record = () => (r() < 0.5 ? `${v()}` : `<${v()} ${v()} ${v()} ${r() < 0.5 ? 0 : v()}>`);
         if (kind < 0.08) rules.push("lookupflag IgnoreMarks;");
-        else if (kind < 0.3) rules.push(`pos ${g()} ${g()} ${v()};`);
+        else if (kind < 0.22) rules.push(`pos ${g()} ${g()} ${v()};`);
+        else if (kind < 0.3) {
+          // Values for both glyphs, or <NULL>: a second value makes the shaper skip the second glyph.
+          const pv = () => pick(["<NULL>", `${v()}`, `<${v()} ${v()} ${v()} ${r() < 0.5 ? 0 : v()}>`, "<0 0 0 0>"]);
+          const side = () => (r() < 0.3 ? pick([cls(), "@C1", "@C2"]) : g());
+          rules.push(`${r() < 0.15 ? "enum " : ""}pos ${side()} ${pv()} ${side()} ${pv()};`);
+        }
         else if (kind < 0.5) rules.push(`pos ${pick([cls(), "@C1", g()])} ${pick([cls(), "@C2"])} ${v()};`);
         else if (kind < 0.58) rules.push(`enum pos ${pick(["@C1", cls()])} ${g()} ${v()};`);
         else if (kind < 0.7) rules.push(`pos ${item()} ${record()};`);
