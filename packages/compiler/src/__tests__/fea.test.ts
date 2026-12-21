@@ -1,6 +1,7 @@
 // Hand-written feature code: named lookups, lookupflag, chaining contextual
-// substitution, ignore rules and pair positioning, checked against fontTools
-// feaLib by shaping the same text with HarfBuzz in both fonts.
+// substitution, ignore rules, pair, single, cursive and mark positioning,
+// checked against fontTools feaLib by shaping the same text with HarfBuzz in
+// both fonts.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -150,7 +151,8 @@ describe("feature code compiler", () => {
       "lookupflag", "IgnoreMarks", "RightToLeft", "NULL", "{", "}", ";", "[", "]", "'", ",", "<", ">", "@C", "=",
       "a", "b", "c", "d", "e", "f", "-", "10", "-20", "0", "calt", "liga", "kern", "L1", "DFLT", "dflt", "latn",
       "TRK", "markClass", "useExtension", "exclude_dflt", "include_dflt", "required", "table", "GDEF", "\\a",
-      "x-y", "99999", "#c",
+      "x-y", "99999", "#c", "anchor", "anchorDef", "contourpoint", "base", "mark", "ligature", "ligComponent",
+      "cursive", "@M", "A1", "70000",
     ];
     const p = project(NAMES.map((n, i) => glyph(n, 0x61 + i, [rect(0, 0, 400, 500)])));
     for (let k = 0; k < 3000; k++) {
@@ -159,6 +161,25 @@ describe("feature code compiler", () => {
       const fea = toks.join(" ");
       assert.doesNotThrow(() => compileFeaLayout(fea, ids, { positioningFromData: [] }), fea);
       if (k % 10 === 0) assert.doesNotThrow(() => compileTTF(p, { features: fea, includeKerning: false }), fea);
+    }
+    // Valid attachment code with tokens dropped, repeated or swapped.
+    const valid = [
+      "anchorDef 10 20 A1 ;", "markClass [ e f ] < anchor 0 500 > @M ;", "feature mark {",
+      "pos base [ a b ] < anchor A1 > mark @M ;", "pos ligature c < anchor 1 2 > mark @M ligComponent < anchor NULL > ;",
+      "pos mark e < anchor 0 800 contourpoint 3 > mark @M ;", "pos cursive d < anchor NULL > < anchor 500 0 > ;", "} mark ;",
+    ].join(" ").split(" ");
+    for (let k = 0; k < 3000; k++) {
+      const toks = [...valid];
+      for (let n = 0; n < 1 + Math.floor(r() * 3); n++) {
+        const i = Math.floor(r() * toks.length);
+        const op = r();
+        if (op < 0.4) toks.splice(i, 1);
+        else if (op < 0.7) toks.splice(i, 0, toks[Math.floor(r() * toks.length)]);
+        else toks[i] = vocab[Math.floor(r() * vocab.length)];
+      }
+      const fea = toks.join(" ");
+      assert.doesNotThrow(() => compileFeaLayout(fea, ids, { positioningFromData: [] }).gpos.encode(0), fea);
+      if (k % 10 === 0) assert.doesNotThrow(() => compileTTF(p, { features: fea, includeKerning: false, includeMarks: false }), fea);
     }
   });
 
@@ -305,6 +326,209 @@ function randomFea(r: () => number): string {
   }
   return lines.join("\n");
 }
+
+describe("mark and cursive attachment from feature code", () => {
+  const markIds = new Map([...NAMES, "m1", "m2", "m3", "f_i"].map((g, i) => [g, i + 2]));
+
+  it("compiles markClass, anchorDef and pos base, mark, ligature and cursive", () => {
+    const res = compileFeaLayout(
+      [
+        "languagesystem DFLT dflt;",
+        "anchorDef 250 700 TOP_A;",
+        "markClass [m1 m2] <anchor 0 500> @TOP;",
+        "feature mark {",
+        "  markClass m3 <anchor 0 0> @BOTTOM;",
+        "  pos base [a b] <anchor TOP_A> mark @TOP <anchor 250 0> mark @BOTTOM;",
+        "  pos base c <anchor 300 650 contourpoint 2> mark @TOP;",
+        "  pos ligature f_i <anchor 100 700> mark @TOP ligComponent <anchor NULL> ligComponent <anchor 400 720> mark @TOP;",
+        "} mark;",
+        "feature mkmk { pos mark m1 <anchor 0 800> mark @TOP; } mkmk;",
+        "feature curs { pos cursive a <anchor 0 100> <anchor 500 200>; pos cursive b <anchor NULL> <anchor 500 50>; } curs;",
+        "feature test { sub @TOP by d; } test;", // a mark class is also a glyph class
+      ].join("\n"),
+      markIds,
+      { positioningFromData: [] }
+    );
+    assert.deepEqual(res.unsupported, []);
+    assert.deepEqual(res.warnings, []);
+    // mark: one MarkBase and one MarkLig lookup (a new type starts a lookup); mkmk; curs.
+    assert.deepEqual(res.gpos.encode(0).map((l) => l.type), [4, 5, 6, 3]);
+    assert.equal(res.maxContext, 2);
+    // Bases 1, ligatures 2, marks 3, as feaLib infers GDEF classes.
+    const g = (n: string) => markIds.get(n)!;
+    assert.deepEqual(
+      [...res.glyphClasses.entries()].sort((x, y) => x[0] - y[0]),
+      [[g("a"), 1], [g("b"), 1], [g("c"), 1], [g("m1"), 3], [g("m2"), 3], [g("m3"), 3], [g("f_i"), 2]].sort((x, y) => x[0] - y[0])
+    );
+  });
+
+  it("reports attachment it cannot compile, as feaLib would refuse it", () => {
+    const res = compileFeaLayout(
+      [
+        "markClass m1 <anchor 0 500> @TOP;",
+        "markClass m1 <anchor 0 0> @BOTTOM;",
+        "markClass m2 <anchor 0 500> @TOP;",
+        "markClass m2 <anchor 0 510> @TOP;", // defined twice in one class: the first stands
+        "markClass m3 <anchor NULL> @NONE;",
+        "feature mark {",
+        "  pos base a <anchor 1 2> mark @TOP;",
+        "  pos base b <anchor 1 2> mark @BOTTOM;", // m1 in two classes of one lookup
+        "  pos base c <anchor 1 2 <device 11 1> <device NULL>> mark @TOP;",
+        "  pos base d <anchor 1 2> mark @TOP <anchor 3 4> mark @TOP;",
+        "  pos base e <anchor 1 2> mark @NOPE;",
+        "  enum pos base f <anchor 1 2> mark @TOP;",
+        "  pos base g' <anchor 1 2> mark @TOP;",
+        "} mark;",
+      ].join("\n"),
+      markIds,
+      { positioningFromData: [] }
+    );
+    const lines = res.unsupported.map((u) => u.replace(/^line \d+: /, ""));
+    assert.deepEqual(lines, [
+      "markClass m3 <anchor NULL> @NONE;",
+      "pos base b <anchor 1 2> mark @BOTTOM;",
+      "pos base c <anchor 1 2 <device 11 1> <device NULL>> mark @TOP;",
+      "pos base d <anchor 1 2> mark @TOP <anchor 3 4> mark @TOP;",
+      "pos base e <anchor 1 2> mark @NOPE;",
+      "enum pos base f <anchor 1 2> mark @TOP;",
+      "pos base g' <anchor 1 2> mark @TOP;",
+    ]);
+    assert.equal(res.warnings.length, 2);
+    assert.match(res.warnings[0], /defines 'm2' in @TOP again with another anchor; kept the first/);
+    assert.match(res.warnings[1], /two mark classes/);
+  });
+
+  it("attaches marks and joins cursive glyphs exactly as feaLib's tables do", needsFontTools, () => {
+    const r = rng(1221);
+    const glyphs = NAMES.map((n, i) => glyph(n, 0x61 + i, [rect(40, 0, 460 + i * 10, 500)]));
+    for (const [k, m] of ["m1", "m2", "m3", "m4"].entries()) {
+      glyphs.push(glyph(m, 0x300 + k, [rect(-80, 520, -20, 600)], { advanceWidth: 0 }));
+    }
+    glyphs.push(glyph("f_i", null, [rect(0, 0, 700, 600)]), glyph("a_b_c", null, [rect(0, 0, 900, 600)]));
+    const p = project(glyphs);
+    p.kerning = [];
+    const pick = <T,>(xs: T[]): T => xs[Math.floor(r() * xs.length)];
+    const num = (k: number) => Math.floor(r() * 2 * k) - k;
+    const anchor = (nullable = false) =>
+      nullable && r() < 0.15 ? "<anchor NULL>" : r() < 0.1 ? `<anchor ${num(400)} ${num(400)} contourpoint ${Math.floor(r() * 4)}>` : `<anchor ${num(600)} ${num(800)}>`;
+    const cls = () => {
+      const set = new Set<string>();
+      const n = 1 + Math.floor(r() * 3);
+      while (set.size < n) set.add(pick(NAMES));
+      return set.size === 1 ? [...set][0] : `[${[...set].join(" ")}]`;
+    };
+    const cases: { fea: string; file: string }[] = [];
+    const dir = mkdtempSync(join(tmpdir(), "ductus-fea-marks-"));
+    try {
+      for (let k = 0; k < 160; k++) {
+        const lines = ["languagesystem DFLT dflt;", "languagesystem latn dflt;"];
+        // Mark classes: each mark in at most one class (feaLib refuses one in two classes of a lookup).
+        const marks = ["m1", "m2", "m3", "m4"].sort(() => r() - 0.5);
+        const classes: string[] = [];
+        let at = 0;
+        while (at < marks.length) {
+          const n = 1 + Math.floor(r() * 2);
+          const name = `@MC${classes.length}`;
+          for (const m of marks.slice(at, at + n)) lines.push(`markClass ${m} ${anchor()} ${name};`);
+          classes.push(name);
+          at += n;
+        }
+        const marksOf = () => {
+          const used = classes.filter(() => r() < 0.6);
+          return (used.length ? used : [pick(classes)]).map((c) => `${anchor(true)} mark ${c}`).join(" ");
+        };
+        lines.push("feature liga { sub f i by f_i; sub a b c by a_b_c; } liga;");
+        const rules: string[] = [];
+        for (let n = 0; n < 2 + Math.floor(r() * 6); n++) {
+          const kind = r();
+          if (kind < 0.1) rules.push(pick(["lookupflag IgnoreMarks;", "lookupflag 0;", "lookupflag RightToLeft;"]));
+          else if (kind < 0.45) rules.push(`pos base ${cls()} ${marksOf()};`);
+          else if (kind < 0.6) rules.push(`pos mark ${pick(["m1", "m2", "m3", "m4", "[m1 m2]", "[m3 m4]"])} ${marksOf()};`);
+          else if (kind < 0.75) {
+            const lig = pick(["f_i", "a_b_c"]);
+            const comps = lig === "f_i" ? 2 : 3;
+            const parts: string[] = [];
+            for (let c = 0; c < comps; c++) parts.push(r() < 0.2 ? "<anchor NULL>" : marksOf());
+            rules.push(`pos ligature ${lig} ${parts.join(" ligComponent ")};`);
+          } else if (kind < 0.92) rules.push(`pos cursive ${cls()} ${anchor(true)} ${anchor(true)};`);
+          else rules.push(`pos ${cls()} ${num(80)};`);
+        }
+        const tag = pick(["mark", "curs", "mkmk"]);
+        lines.push(`feature ${tag} {`, ...rules.map((x) => `  ${x}`), `} ${tag};`);
+        const fea = lines.join("\n");
+        const ttf = compileTTF(p, { features: fea, includeKerning: false, includeMarks: false });
+        assert.deepEqual(ttf.report.unsupportedFeatures, [], fea);
+        // A glyph positioned twice in one lookup is an error in feaLib and a warning here.
+        if (ttf.report.warnings.length > 0) continue;
+        writeFileSync(join(dir, `${k}.ttf`), ttf.bytes);
+        cases.push({ fea, file: `${k}.ttf` });
+      }
+      const texts: string[] = [];
+      for (let k = 0; k < 80; k++) {
+        let s = "";
+        for (let n = 0; n < 2 + Math.floor(r() * 7); n++) {
+          s += r() < 0.35 ? String.fromCodePoint(0x300 + Math.floor(r() * 4)) : NAMES[Math.floor(r() * NAMES.length)];
+        }
+        texts.push(s);
+      }
+      writeFileSync(join(dir, "cases.json"), JSON.stringify({ cases, texts }));
+      const script = `
+import sys, json, os, io
+from fontTools.ttLib import TTFont
+from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
+from fontTools.feaLib.error import FeatureLibError
+try:
+    import uharfbuzz as hb
+except ImportError:
+    print("MARKS_SKIP")
+    sys.exit(0)
+
+d = sys.argv[1]
+spec = json.load(open(os.path.join(d, "cases.json")))
+
+def shape(data, text):
+    font = hb.Font(hb.Face(hb.Blob(data)))
+    buf = hb.Buffer()
+    buf.add_str(text)
+    buf.guess_segment_properties()
+    hb.shape(font, buf, {"curs": True})
+    return [(i.codepoint, i.cluster, p.x_advance, p.y_advance, p.x_offset, p.y_offset) for i, p in zip(buf.glyph_infos, buf.glyph_positions)]
+
+moved = checked = 0
+for case in spec["cases"]:
+    path = os.path.join(d, case["file"])
+    ours = open(path, "rb").read()
+    ref = TTFont(path)
+    for tag in ("GSUB", "GPOS", "GDEF"):
+        if tag in ref:
+            del ref[tag]
+    try:
+        addOpenTypeFeaturesFromString(ref, case["fea"])
+    except FeatureLibError:
+        continue  # feaLib fails on a ligature rule whose components all have <anchor NULL>
+    checked += 1
+    assert ref["GDEF"].table.GlyphClassDef.classDefs == {k: v for k, v in TTFont(path)["GDEF"].table.GlyphClassDef.classDefs.items()}, case["fea"]
+    out = io.BytesIO()
+    ref.save(out)
+    theirs = out.getvalue()
+    for text in spec["texts"]:
+        a = shape(ours, text)
+        b = shape(theirs, text)
+        assert a == b, (case["fea"], text, a, b)
+        moved += sum(1 for g in a if g[4] or g[5])
+print("MARKS_OK", checked, moved)
+`;
+      const out = execFileSync("python3", ["-c", script, dir], { encoding: "utf8", maxBuffer: 1 << 26 });
+      if (out.includes("MARKS_SKIP")) return; // uharfbuzz is not installed
+      const m = /MARKS_OK (\d+) (\d+)/.exec(out);
+      assert.ok(m, out);
+      assert.ok(Number(m[1]) >= 100, out);
+      assert.ok(Number(m[2]) > 2000, out);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("feature code against feaLib", () => {
   it("shapes random text exactly as feaLib's tables do", needsFontTools, () => {
