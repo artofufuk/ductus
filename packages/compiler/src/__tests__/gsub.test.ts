@@ -35,17 +35,15 @@ describe("built-in GSUB compiler", () => {
       ].join("\n"),
       ids
     );
-    // The named lookup, the contextual and ignore rules compile; alternate
-    // and multiple substitution, the table block and positioning (which
-    // compileFeaLayout returns as GPOS lookups) are reported.
+    // The named lookup, the contextual and ignore rules, the alternates and the
+    // multiple substitution compile; the table block and positioning (which
+    // compileFeaLayout returns as GPOS lookups) are reported, quoted as written.
     assert.ok(res.gsub);
-    assert.equal(res.lookupCount, 3);
-    assert.equal(res.unsupported.length, 4, res.unsupported.join("\n"));
-    // Statements are quoted as written.
-    assert.ok(res.unsupported.includes("line 3: sub a from [b f];"), res.unsupported.join("\n"));
-    assert.ok(res.unsupported.includes("line 3: sub a by f i;"), res.unsupported.join("\n"));
-    assert.ok(res.unsupported.includes("line 5: table GDEF { ... }"), res.unsupported.join("\n"));
-    assert.ok(res.unsupported.some((u) => /^positioning rules outside kern/.test(u)), res.unsupported.join("\n"));
+    assert.equal(res.lookupCount, 5);
+    assert.deepEqual(res.unsupported, [
+      "line 5: table GDEF { ... }",
+      "positioning rules outside kern, mark, mkmk and dist (compiled by compileFeaLayout)",
+    ]);
   });
 
   it("skips rules with unknown glyphs and conflicting substitutions with warnings", () => {
