@@ -16,8 +16,11 @@
  * not draw (no layer, or an empty layer where the default master has an
  * outline) is left out of that glyph's model, as varLib treats sparse masters.
  *
+ * Deltas that interpolation of untouched points (IUP) rebuilds within half a
+ * unit are left out, as varLib does by default (a port of fontTools.varLib.iup).
+ *
  * Out of scope for now: avar (axis mappings), MVAR (varying vertical
- * metrics), cvar and hinting, and IUP optimization of the deltas.
+ * metrics), varying GPOS, cvar and hinting.
  */
 import type { FontMaster, FontProject, GlyphData, GlyphLayer } from "@ductus/shared";
 import { BinaryWriter } from "./binary.js";
@@ -27,7 +30,13 @@ import { cubicToQuadraticCompatible } from "./quadratic.js";
 import { buildNameTable } from "./tables.js";
 import { readSfntTables } from "./woff2.js";
 
-export type VariableCompileOptions = Omit<CompileOptions, "format">;
+export interface VariableCompileOptions extends Omit<CompileOptions, "format"> {
+  /**
+   * Leave out deltas that interpolation of untouched points (IUP) rebuilds
+   * within half a unit, as fontTools varLib does by default. Default true.
+   */
+  optimizeDeltas?: boolean;
+}
 
 export interface VariableCompileReport extends CompileReport {
   axes: number;
@@ -343,6 +352,8 @@ function masterProjects(
 interface GlyphPoints {
   /** x0, y0, x1, y1, ... including the four phantom points. */
   coords: number[];
+  /** Last point of each contour (each component of a composite counts as one). */
+  endPts: number[];
   /** Everything that must match between masters: contour ends, on-curve flags, components. */
   controls: string;
   empty: boolean;
@@ -359,13 +370,13 @@ function readGlyphs(glyf: Uint8Array, loca: Uint8Array, hmtx: Uint8Array, numGly
     const advance = hv.getUint16(gid * 4);
     const lsb = hv.getInt16(gid * 4 + 2);
     const coords: number[] = [];
+    let endPts: number[] = [];
     let controls = "empty";
     let xMin = 0;
     if (end > start) {
       const nContours = gv.getInt16(start);
       xMin = gv.getInt16(start + 2);
       if (nContours >= 0) {
-        const endPts: number[] = [];
         for (let i = 0; i < nContours; i++) endPts.push(gv.getUint16(start + 10 + i * 2));
         const nPoints = nContours > 0 ? endPts[nContours - 1] + 1 : 0;
         let p = start + 10 + nContours * 2;
@@ -426,11 +437,12 @@ function readGlyphs(glyf: Uint8Array, loca: Uint8Array, hmtx: Uint8Array, numGly
           if (!(flags & 0x0020)) break;
         }
         controls = `c|${comps.join(";")}`;
+        endPts = comps.map((_, i) => i);
       }
     }
     const left = xMin - lsb;
     coords.push(left, 0, left + advance, 0, 0, 0, 0, 0);
-    out.push({ coords, controls, empty: end <= start });
+    out.push({ coords, endPts, controls, empty: end <= start });
   }
   return out;
 }
@@ -438,34 +450,286 @@ function readGlyphs(glyf: Uint8Array, loca: Uint8Array, hmtx: Uint8Array, numGly
 // ---------------------------------------------------------------------------
 // Table encoders
 
-/** Packed deltas: runs of zeros, bytes or words, at most 64 values each. */
-function packDeltas(w: BinaryWriter, values: number[]): void {
-  let i = 0;
-  while (i < values.length) {
-    const v = values[i];
-    const kind = v === 0 ? 0 : v >= -128 && v <= 127 ? 1 : 2;
-    let n = 1;
-    while (n < 64 && i + n < values.length) {
-      const u = values[i + n];
-      const k = u === 0 ? 0 : u >= -128 && u <= 127 ? 1 : 2;
-      if (k !== kind) break;
-      n++;
+/**
+ * Packed deltas, run for run as fontTools' TupleVariation.compileDeltaValues_
+ * (optimizeSize) writes them: a single zero stays inside a byte run, two
+ * zeros start a zero run, and a word run ends before two byte-sized values.
+ */
+function packDeltas(out: number[], deltas: number[]): void {
+  const n = deltas.length;
+  const fitsByte = (v: number) => v >= -128 && v <= 127;
+  const emit = (header: number, from: number, to: number, size: 0 | 1 | 2) => {
+    for (let at = from; at < to; at += 64) {
+      const count = Math.min(64, to - at);
+      out.push(header | (count - 1));
+      for (let k = at; k < at + count; k++) {
+        const v = deltas[k];
+        if (size === 1) out.push(v & 0xff);
+        else if (size === 2) out.push((v >> 8) & 0xff, v & 0xff);
+      }
     }
-    if (kind === 0) w.uint8(0x80 | (n - 1));
-    else if (kind === 1) {
-      w.uint8(n - 1);
-      for (let k = 0; k < n; k++) w.int8(values[i + k]);
+  };
+  let pos = 0;
+  while (pos < n) {
+    const value = deltas[pos];
+    const begin = pos;
+    if (value === 0) {
+      while (pos < n && deltas[pos] === 0) pos++;
+      emit(0x80, begin, pos, 0);
+    } else if (fitsByte(value)) {
+      while (pos < n) {
+        const v = deltas[pos];
+        if (!fitsByte(v)) break;
+        if (v === 0 && pos + 1 < n && deltas[pos + 1] === 0) break;
+        pos++;
+      }
+      emit(0x00, begin, pos, 1);
+    } else if (value >= -32768 && value <= 32767) {
+      while (pos < n) {
+        const v = deltas[pos];
+        if (v === 0) break;
+        if (fitsByte(v) && pos + 1 < n && fitsByte(deltas[pos + 1])) break;
+        if (v < -32768 || v > 32767) break;
+        pos++;
+      }
+      emit(0x40, begin, pos, 2);
     } else {
-      w.uint8(0x40 | (n - 1));
-      for (let k = 0; k < n; k++) w.int16(values[i + k]);
+      throw new RangeError(`a point moves by ${value} font units, more than gvar can store`);
     }
-    i += n;
   }
+}
+
+/** Packed point numbers, as fontTools' TupleVariation.compilePoints writes them; [] means all points. */
+function packPoints(points: number[]): number[] {
+  if (points.length === 0) return [0];
+  const out: number[] = [];
+  const n = points.length;
+  if (n < 0x80) out.push(n);
+  else out.push((n >> 8) | 0x80, n & 0xff);
+  let pos = 0;
+  let last = 0;
+  while (pos < n) {
+    let run = 0;
+    const headerAt = out.length;
+    out.push(0);
+    let bytes: boolean | null = null;
+    while (pos < n && run <= 127) {
+      const delta = points[pos] - last;
+      if (bytes === null) bytes = delta >= 0 && delta <= 0xff;
+      if (bytes && (delta > 0xff || delta < 0)) break;
+      if (bytes) out.push(delta);
+      else out.push((delta >> 8) & 0xff, delta & 0xff);
+      last = points[pos];
+      pos++;
+      run++;
+    }
+    out[headerAt] = bytes ? run - 1 : (run - 1) | 0x80;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// IUP optimization (port of fontTools.varLib.iup for integer coordinates and deltas)
+
+type Vec = [number, number];
+
+function iupSegment(coords: Vec[], rc1: Vec, rd1: Vec, rc2: Vec, rd2: Vec): Vec[] {
+  const out: Vec[] = coords.map(() => [0, 0]);
+  for (const j of [0, 1] as const) {
+    let x1 = rc1[j];
+    let x2 = rc2[j];
+    let d1 = rd1[j];
+    let d2 = rd2[j];
+    if (x1 === x2) {
+      coords.forEach((_, k) => (out[k][j] = d1 === d2 ? d1 : 0));
+      continue;
+    }
+    if (x1 > x2) {
+      [x1, x2] = [x2, x1];
+      [d1, d2] = [d2, d1];
+    }
+    const scale = (d2 - d1) / (x2 - x1);
+    coords.forEach((c, k) => {
+      const x = c[j];
+      out[k][j] = x <= x1 ? d1 : x >= x2 ? d2 : d1 + (x - x1) * scale;
+    });
+  }
+  return out;
+}
+
+function canIupInBetween(deltas: Vec[], coords: Vec[], i: number, j: number, tolerance: number): boolean {
+  // i can be -1, which (as a Python index) is the last point: the contour wraps around.
+  const a = (i + coords.length) % coords.length;
+  const interp = iupSegment(coords.slice(i + 1, j), coords[a], deltas[a], coords[j], deltas[j]);
+  return interp.every((p, k) => Math.hypot(deltas[i + 1 + k][0] - p[0], deltas[i + 1 + k][1] - p[1]) <= tolerance);
+}
+
+function iupForcedSet(deltas: Vec[], coords: Vec[], tolerance: number): Set<number> {
+  const n = deltas.length;
+  const forced = new Set<number>();
+  for (let i = n - 1; i >= 0; i--) {
+    const ld = deltas[(i - 1 + n) % n];
+    const lc = coords[(i - 1 + n) % n];
+    const d = deltas[i];
+    const c = coords[i];
+    const nd = deltas[(i + 1) % n];
+    const nc = coords[(i + 1) % n];
+    for (const j of [0, 1] as const) {
+      const cj = c[j];
+      const dj = d[j];
+      let c1: number, c2: number, d1: number, d2: number;
+      if (lc[j] <= nc[j]) {
+        [c1, c2, d1, d2] = [lc[j], nc[j], ld[j], nd[j]];
+      } else {
+        [c1, c2, d1, d2] = [nc[j], lc[j], nd[j], ld[j]];
+      }
+      let force = false;
+      if (c1 === c2) {
+        if (Math.abs(d1 - d2) > tolerance && Math.abs(dj) > tolerance) force = true;
+      } else if (c1 <= cj && cj <= c2) {
+        if (!(Math.min(d1, d2) - tolerance <= dj && dj <= Math.max(d1, d2) + tolerance)) force = true;
+      } else if (d1 !== d2) {
+        if (cj < c1) {
+          if (Math.abs(dj) > tolerance && Math.abs(dj - d1) > tolerance && (dj - tolerance < d1) !== (d1 < d2)) force = true;
+        } else if (Math.abs(dj) > tolerance && Math.abs(dj - d2) > tolerance && (d2 < dj + tolerance) !== (d1 < d2)) {
+          force = true;
+        }
+      }
+      if (force) {
+        forced.add(i);
+        break;
+      }
+    }
+  }
+  return forced;
+}
+
+const MAX_LOOKBACK = 8;
+
+function iupOptimizeDp(deltas: Vec[], coords: Vec[], forced: Set<number>, tolerance: number, lookbackIn?: number) {
+  const n = deltas.length;
+  const lookback = Math.min(lookbackIn ?? n, MAX_LOOKBACK);
+  const costs = new Map<number, number>([[-1, 0]]);
+  const chain = new Map<number, number | null>([[-1, null]]);
+  for (let i = 0; i < n; i++) {
+    let best = costs.get(i - 1)! + 1;
+    costs.set(i, best);
+    chain.set(i, i - 1);
+    if (forced.has(i - 1)) continue;
+    for (let j = i - 2; j > Math.max(i - lookback, -2); j--) {
+      const cost = costs.get(j)! + 1;
+      if (cost < best && canIupInBetween(deltas, coords, j, i, tolerance)) {
+        best = cost;
+        costs.set(i, cost);
+        chain.set(i, j);
+      }
+      if (forced.has(j)) break;
+    }
+  }
+  return { chain, costs };
+}
+
+function rotate<T>(list: T[], k: number): T[] {
+  const n = list.length;
+  k = ((k % n) + n) % n;
+  return k === 0 ? list : [...list.slice(n - k), ...list.slice(0, n - k)];
+}
+
+function iupContourOptimize(deltas: Vec[], coords: Vec[], tolerance: number): (Vec | null)[] {
+  const n = deltas.length;
+  if (deltas.every((p) => p[0] === 0 && p[1] === 0)) return deltas.map(() => null);
+  if (n === 1) return deltas;
+  const d0 = deltas[0];
+  if (deltas.every((d) => d[0] === d0[0] && d[1] === d0[1])) return [d0, ...deltas.slice(1).map(() => null)];
+
+  let forced = iupForcedSet(deltas, coords, tolerance);
+  if (forced.size > 0) {
+    const k = n - 1 - Math.max(...forced);
+    const rd = rotate(deltas, k);
+    const rc = rotate(coords, k);
+    forced = new Set([...forced].map((v) => (v + k) % n));
+    const { chain } = iupOptimizeDp(rd, rc, forced, tolerance);
+    const solution = new Set<number>();
+    let i: number | null = n - 1;
+    while (i !== null) {
+      solution.add(i);
+      i = chain.get(i)!;
+    }
+    solution.delete(-1);
+    return rotate(rd.map((d, idx) => (solution.has(idx) ? d : null)), -k);
+  }
+  const { chain, costs } = iupOptimizeDp([...deltas, ...deltas], [...coords, ...coords], forced, tolerance, n);
+  let best: Set<number> | null = null;
+  let bestCost = n + 1;
+  for (let start = n - 1; start < costs.size - 1; start++) {
+    const solution = new Set<number>();
+    let i = start;
+    while (i > start - n) {
+      solution.add(((i % n) + n) % n);
+      i = chain.get(i)!;
+    }
+    if (i === start - n) {
+      const cost = costs.get(start)! - costs.get(start - n)!;
+      if (cost <= bestCost) {
+        best = solution;
+        bestCost = cost;
+      }
+    }
+  }
+  return deltas.map((d, idx) => (best!.has(idx) ? d : null));
+}
+
+/** Deltas that IUP can rebuild within `tolerance` become null (fontTools iup_delta_optimize). */
+export function iupDeltaOptimize(deltas: Vec[], coords: Vec[], endPts: number[], tolerance = 0.5): (Vec | null)[] {
+  const n = coords.length;
+  const ends = [...endPts, n - 4, n - 3, n - 2, n - 1];
+  const out: (Vec | null)[] = [];
+  let start = 0;
+  for (const end of ends) {
+    out.push(...iupContourOptimize(deltas.slice(start, end + 1), coords.slice(start, end + 1), tolerance));
+    start = end + 1;
+  }
+  return out;
 }
 
 interface TupleVar {
   support: Support;
   deltas: number[]; // interleaved x, y
+  /** Point numbers that carry deltas, or null for all points. */
+  points: number[] | null;
+}
+
+/** Packed x and y deltas of the points a tuple carries. */
+function tupleDeltaBytes(v: TupleVar): number[] {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  const count = v.deltas.length / 2;
+  const take = v.points ?? Array.from({ length: count }, (_, i) => i);
+  for (const p of take) {
+    xs.push(v.deltas[p * 2]);
+    ys.push(v.deltas[p * 2 + 1]);
+  }
+  const out: number[] = [];
+  packDeltas(out, xs);
+  packDeltas(out, ys);
+  return out;
+}
+
+/**
+ * Replaces a tuple's deltas by the IUP-optimized ones when that is smaller,
+ * as fontTools' TupleVariation.optimize does.
+ */
+function optimizeTuple(v: TupleVar, origCoords: number[], endPts: number[]): TupleVar {
+  const n = v.deltas.length / 2;
+  const deltas: Vec[] = Array.from({ length: n }, (_, i) => [v.deltas[i * 2], v.deltas[i * 2 + 1]]);
+  const coords: Vec[] = Array.from({ length: n }, (_, i) => [origCoords[i * 2], origCoords[i * 2 + 1]]);
+  const opt = iupDeltaOptimize(deltas, coords, endPts);
+  if (!opt.includes(null)) return v;
+  const points = opt.map((d, i) => (d ? i : -1)).filter((i) => i >= 0);
+  const candidate: TupleVar = { ...v, points };
+  const before = 1 + tupleDeltaBytes(v).length;
+  const after = packPoints(points).length + tupleDeltaBytes(candidate).length;
+  return after < before ? candidate : v;
 }
 
 function peakOf(support: Support, axes: string[]): number[] {
@@ -500,28 +764,43 @@ function encodeGvar(variations: TupleVar[][], axes: string[]): Uint8Array {
   const glyphData = variations.map((vars) => {
     if (vars.length === 0) return new Uint8Array(0);
     if (vars.length > 0x0fff) throw new RangeError(`a glyph has ${vars.length} variations, more than gvar allows`);
+    // Shared point numbers: the point set that saves the most bytes, first one on ties (fontTools).
+    const pointKey = (v: TupleVar) => (v.points === null ? "all" : v.points.join(","));
+    const pointSets = new Map<string, { bytes: number[]; count: number }>();
+    for (const v of vars) {
+      const key = pointKey(v);
+      const e = pointSets.get(key) ?? { bytes: packPoints(v.points ?? []), count: 0 };
+      e.count++;
+      pointSets.set(key, e);
+    }
+    let sharedKey = "";
+    let bestSaving = -Infinity;
+    for (const [key, e] of pointSets) {
+      const saving = e.bytes.length * (e.count - 1);
+      if (saving > bestSaving) {
+        bestSaving = saving;
+        sharedKey = key;
+      }
+    }
     const headers = new BinaryWriter(64);
-    const data = new BinaryWriter(256);
-    data.uint8(0); // shared point numbers: all points
+    const data: number[] = [...pointSets.get(sharedKey)!.bytes];
     for (const v of vars) {
       const peak = peakOf(v.support, axes);
-      const before = data.length;
-      const xs = v.deltas.filter((_, k) => k % 2 === 0);
-      const ys = v.deltas.filter((_, k) => k % 2 === 1);
       for (const d of v.deltas) {
         if (d < -32768 || d > 32767) throw new RangeError(`a point moves by ${d} font units, more than gvar can store`);
       }
-      packDeltas(data, xs);
-      packDeltas(data, ys);
-      const size = data.length - before;
-      if (size > 0xffff) throw new RangeError("a glyph variation is larger than 64 KB");
+      const own = pointKey(v) === sharedKey ? [] : pointSets.get(pointKey(v))!.bytes;
+      const body = [...own, ...tupleDeltaBytes(v)];
+      if (body.length > 0xffff) throw new RangeError("a glyph variation is larger than 64 KB");
+      data.push(...body);
       let index = 0;
       const sharedAt = sharedIndex.get(peak.join(","));
       if (sharedAt === undefined) index |= 0x8000;
       else index |= sharedAt;
       const intermediate = needsIntermediate(v.support, axes);
       if (intermediate) index |= 0x4000;
-      headers.uint16(size).uint16(index);
+      if (own.length > 0) index |= 0x2000;
+      headers.uint16(body.length).uint16(index);
       if (sharedAt === undefined) for (const p of peak) headers.f2dot14(p);
       if (intermediate) {
         for (const a of axes) headers.f2dot14(v.support[a]?.[0] ?? 0);
@@ -531,7 +810,7 @@ function encodeGvar(variations: TupleVar[][], axes: string[]): Uint8Array {
     const h = headers.toUint8Array();
     const w = new BinaryWriter(4 + h.length + data.length + 1);
     w.uint16(0x8000 | vars.length).uint16(4 + h.length);
-    w.bytes(h).bytes(data.toUint8Array());
+    w.bytes(h).bytes(Uint8Array.from(data));
     if (w.length % 2) w.uint8(0);
     return w.toUint8Array();
   });
@@ -688,7 +967,8 @@ export function compileVariableTTF(
   if (problems.length > 0) throw new IncompatibleMastersError(problems);
 
   // The default master is the font; the others only contribute outlines.
-  const base = compileTTF(projects[defaultIndex], { ...options, format: "ttf" });
+  const { optimizeDeltas: _optimize, ...ttfOptions } = options;
+  const base = compileTTF(projects[defaultIndex], { ...ttfOptions, format: "ttf" });
   const tables = readSfntTables(base.bytes).tables;
   const table = (tag: string) => tables.find((t) => t.tag === tag)!.data;
   const glyphOrder = base.report.glyphCount;
@@ -730,7 +1010,8 @@ export function compileVariableTTF(
     const advIndex = ref.coords.length - 6; // x of the second phantom point
     for (let k = 1; k < deltas.length; k++) {
       if (deltas[k].every((v) => v === 0)) continue;
-      vars.push({ support: sub.supports[k], deltas: deltas[k] });
+      const v: TupleVar = { support: sub.supports[k], deltas: deltas[k], points: null };
+      vars.push(options.optimizeDeltas === false ? v : optimizeTuple(v, deltas[0], ref.endPts));
     }
     // Advance deltas as varLib computes them for HVAR: a model of the advances alone.
     const advValues = used.map((g) => [g.coords[advIndex] - g.coords[advIndex - 2]]);
