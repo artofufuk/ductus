@@ -883,14 +883,15 @@ print("UFO_DS_OK")
         "ttf",
         "otf",
         "woff2",
-        "variable-ttf"
+        "variable-ttf",
+        "variable-woff2"
       ]);
 
       for (const r of results) {
         assert.equal(r.ok, true, `format ${r.format} failed: ${r.error ?? ""}`);
       }
       // Every format comes from the built-in compiler, without Python.
-      for (const fmt of ["ttf", "otf", "woff2", "variable-ttf"]) {
+      for (const fmt of ["ttf", "otf", "woff2", "variable-ttf", "variable-woff2"]) {
         const r = results.find((x) => x.format === fmt);
         assert.equal(r?.compiler, "ductus", `${fmt} should use the built-in compiler`);
         assert.deepEqual(r?.warnings ?? [], [], `${fmt} warnings`);
@@ -945,6 +946,19 @@ from fontTools.varLib.instancer import instantiateVariableFont
 bold = instantiateVariableFont(TTFont(sys.argv[4]), {"wght": 700})
 assert bold["hmtx"]["A"][0] == 660 and bold["hmtx"]["space"][0] == 280, (bold["hmtx"]["A"], bold["hmtx"]["space"])
 assert vf["hmtx"]["A"][0] == 600
+
+# The variable WOFF2 holds the same font: every table but the transformed glyf and loca is identical.
+vw = TTFont(sys.argv[5])
+assert vw.flavor == "woff2"
+for tag in vf.reader.keys():
+    if tag not in ("glyf", "loca", "head"):
+        assert vw.reader[tag] == vf.reader[tag], tag
+for name in vf.getGlyphOrder():
+    a, b = vf["glyf"][name], vw["glyf"][name]
+    assert a.numberOfContours == b.numberOfContours, name
+    if a.numberOfContours > 0:
+        assert list(a.coordinates) == list(b.coordinates), name
+assert instantiateVariableFont(vw, {"wght": 700})["hmtx"]["A"][0] == 660
 print("ALL_FONTS_OK")
 `;
       const { stdout: fontsOut } = await execFileAsync("python3", [
@@ -953,7 +967,8 @@ print("ALL_FONTS_OK")
         byFmt["ttf"],
         byFmt["otf"],
         byFmt["woff2"],
-        byFmt["variable-ttf"]
+        byFmt["variable-ttf"],
+        byFmt["variable-woff2"]
       ]);
       assert.ok(fontsOut.includes("ALL_FONTS_OK"));
     } finally {
