@@ -2,7 +2,7 @@
 
 open-source font production plugin for adobe illustrator.
 
-ductus turns illustrator's native vector canvas into a typeface workspace backed by a built-in ttf / otf / woff2 compiler (`@ductus/compiler`) whose hot paths run in a c++20 core compiled to webassembly (`@ductus/native-core`), ufo v3 / designspace serialization (`@ductus/font-engine`), [`artofufuk/glyphometry`](https://github.com/artofufuk/glyphometry) for c++20 geometry analysis and output verification, and [`googlefonts/fontc`](https://github.com/googlefonts/fontc) / `fonttools` as a fallback for sources the built-in compiler cannot handle.
+ductus turns illustrator's native vector canvas into a typeface workspace backed by a built-in ttf / otf / woff2 compiler (`@ductus/compiler`) whose hot paths run in a c++20 core compiled to webassembly (`@ductus/native-core`), ufo v3 / designspace serialization (`@ductus/font-engine`), [`artofufuk/glyphometry`](https://github.com/artofufuk/glyphometry) for c++20 geometry analysis and output verification, and [`googlefonts/fontc`](https://github.com/googlefonts/fontc) / `fonttools` as an opt-in fallback for sources the built-in compiler cannot handle.
 
 - [specification](docs/specification.md)
 - [architecture](docs/architecture.md)

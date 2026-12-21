@@ -100,11 +100,11 @@ export async function compileAllFormats(
   project: FontProject,
   outputDir: string,
   formats: ("ttf" | "otf" | "woff2" | "variable-ttf" | "variable-woff2" | "ufo")[],
-  options?: { externalForUnsupportedFeatures?: boolean } // default true
+  options?: { externalForUnsupportedFeatures?: boolean } // default false
 ): Promise<{ format: string; ok: boolean; outputPath: string; compiler: "ductus" | "fontc" | "fonttools" | "ufo"; error?: string; warnings?: string[] }[]>;
 ```
 
-`compileAllFormats` builds TTF, OTF, WOFF2, variable TTF and variable WOFF2 (the variable TTF wrapped by `encodeWoff2`) with the built-in compiler, so no Python or Rust tool is needed. When the features use FEA syntax the built-in compiler skips, or the masters cannot be merged into a variable font, it uses fontc or fontTools for that format if they are installed, and otherwise writes the built-in font with a warning (or reports the error for a variable font).
+`compileAllFormats` builds TTF, OTF, WOFF2, variable TTF and variable WOFF2 (the variable TTF wrapped by `encodeWoff2`) with the built-in compiler, so no Python or Rust tool is needed. Feature statements the built-in compiler skips are listed in the result's warnings, and masters it cannot merge into a variable font give an error that says why. Only with `externalForUnsupportedFeatures: true` does it hand such a format to fontc or fontTools, when they are installed.
 
 ## @ductus/compiler (pure)
 

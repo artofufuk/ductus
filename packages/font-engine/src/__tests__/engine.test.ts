@@ -622,6 +622,21 @@ print("FEA_OK")
 });
 
 describe("compileAllFormats with the built-in compiler", () => {
+  it("reports why masters cannot be merged instead of handing the variable font to another compiler", async () => {
+    const box = [rectCCW(50, 0, 450, 700)];
+    const project = makeBaseProject({ ".notdef": makeGlyph(".notdef", null, 500, box), a: makeGlyph("a", 0x61, 500, box) });
+    project.axes = [];
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "ductus-novf-"));
+    try {
+      const [r] = await compileAllFormats(project, dir, ["variable-ttf"]);
+      assert.equal(r.ok, false);
+      assert.equal(r.compiler, "ductus");
+      assert.match(r.error ?? "", /no design axes/);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("writes TTF, OTF and WOFF2 without Python and reports feature statements it skipped", async () => {
     const box = [rectCCW(50, 0, 450, 700)];
     const project = makeBaseProject({
@@ -635,9 +650,8 @@ describe("compileAllFormats with the built-in compiler", () => {
     ];
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "ductus-builtin-"));
     try {
-      const results = await compileAllFormats(project, dir, ["ttf", "otf", "woff2"], {
-        externalForUnsupportedFeatures: false
-      });
+      // External compilers are off unless the caller opts in.
+      const results = await compileAllFormats(project, dir, ["ttf", "otf", "woff2"]);
       const magic: Record<string, number> = { ttf: 0x00010000, otf: 0x4f54544f, woff2: 0x774f4632 };
       for (const fmt of ["ttf", "otf", "woff2"]) {
         const r = results.find((x) => x.format === fmt);
