@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GlyphAnchor } from "@ductus/shared";
-import { compileFeaLayout, compileOTF, compileTTF } from "../index.js";
+import { compileFeaLayout, compileOTF, compileTTF, glyphRange } from "../index.js";
 import { glyph, needsFontTools, project, rect, rng } from "./helpers.js";
 
 const NAMES = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
@@ -98,7 +98,7 @@ describe("feature code compiler", () => {
         "feature calt {",
         "  sub [a b] by f i;",
         "  sub a' b' by f i;",
-        "  sub [a-c] by d;",
+        "  sub [a-cc] by d;",
         "  sub a' lookup NOPE b;",
         "  pos a' b 10;",
         "  pos a' <1 2 3 4> lookup L b;",
@@ -116,7 +116,7 @@ describe("feature code compiler", () => {
       "pos a b 10;",
       "sub [a b] by f i;",
       "sub a' b' by f i;",
-      "sub [a-c] by d;",
+      "sub [a-cc] by d;",
       "sub a' lookup NOPE b;",
       "pos a' b 10;",
       "pos a' <1 2 3 4> lookup L b;",
@@ -246,7 +246,12 @@ function randomFea(r: () => number): string {
     while (set.size < n) set.add(g());
     return `[${[...set].join(" ")}]`;
   };
-  const item = () => (r() < 0.25 ? cls() : g());
+  const range = () => {
+    const i = Math.floor(r() * (NAMES.length - 1));
+    const j = i + 1 + Math.floor(r() * (NAMES.length - 1 - i));
+    return r() < 0.5 ? `[${NAMES[i]}-${NAMES[j]}]` : `[${NAMES[i]} - ${NAMES[j]}${r() < 0.5 ? ` ${g()}` : ""}]`;
+  };
+  const item = () => (r() < 0.25 ? (r() < 0.3 ? range() : cls()) : g());
   const lines: string[] = ["languagesystem DFLT dflt;"];
   if (r() < 0.3) lines.push("languagesystem latn dflt;");
   lines.push("@C1 = [a c e g];", "@C2 = [b d f];");
@@ -326,6 +331,37 @@ function randomFea(r: () => number): string {
   }
   return lines.join("\n");
 }
+
+describe("glyph ranges", () => {
+  it("spells out ranges as feaLib does", () => {
+    assert.deepEqual(glyphRange("a", "e"), ["a", "b", "c", "d", "e"]);
+    assert.deepEqual(glyphRange("A.sc", "C.sc"), ["A.sc", "B.sc", "C.sc"]);
+    assert.deepEqual(glyphRange("a08", "a11"), ["a08", "a09", "a10", "a11"]);
+    assert.deepEqual(glyphRange("uni0041.x", "uni0043.x"), ["uni0041.x", "uni0042.x", "uni0043.x"]);
+    assert.equal(glyphRange("a.1x", "a.9z"), null); // differ in a digit and a letter
+    assert.equal(glyphRange("a", "B"), null);
+    assert.equal(glyphRange("e", "a"), null);
+    assert.equal(glyphRange("a", "aa"), null);
+  });
+
+  it("resolves ranges, hyphenated names and CIDs in glyph classes", () => {
+    const names = ["a", "b", "c", "d", "a-b", "x-y", "x", "y", "cid00007", "cid00008", "cid00009", "z"];
+    const glyphIds = new Map(names.map((n, i) => [n, i + 1]));
+    const res = compileFeaLayout(
+      [
+        "@R = [a-c];", // not a glyph: one split, a range
+        "@S = [a - c d];",
+        "@H = [a-b];", // a glyph of the font
+        "@C = [\\7-\\9];",
+        "feature test { sub @R by z; sub @H by z; sub @C by z; } test;",
+        "feature tst2 { sub [x-y] by z; sub \\8 by y; sub [d - a] by z; } tst2;", // x-y is a glyph; d - a runs backwards
+      ].join("\n"),
+      glyphIds
+    );
+    assert.deepEqual(res.unsupported.map((u) => u.replace(/^line \d+: /, "")), ["sub [d - a] by z;"]);
+    assert.deepEqual(res.warnings, []);
+  });
+});
 
 describe("mark and cursive attachment from feature code", () => {
   const markIds = new Map([...NAMES, "m1", "m2", "m3", "f_i"].map((g, i) => [g, i + 2]));
