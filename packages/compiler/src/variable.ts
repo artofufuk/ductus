@@ -19,15 +19,18 @@
  * Deltas that interpolation of untouched points (IUP) rebuilds within half a
  * unit are left out, as varLib does by default (a port of fontTools.varLib.iup).
  *
- * Out of scope for now: avar (axis mappings), MVAR (varying vertical
- * metrics), varying GPOS, cvar and hinting.
+ * Font-wide metrics that differ between masters (OS/2 ascender, descender,
+ * line gap, clipping, x and cap height, sub- and superscript, strikeout,
+ * hhea caret, post underline) go to MVAR, as varLib puts them.
+ *
+ * Out of scope for now: avar (axis mappings), varying GPOS, cvar and hinting.
  */
 import type { FontMaster, FontProject, GlyphData, GlyphLayer } from "@ductus/shared";
 import { BinaryWriter } from "./binary.js";
 import { assembleSfnt, compileTTF, type CompileOptions, type CompileReport, type TableEntry } from "./compile.js";
 import { buildGlyfLocaHmtx, resolveOrderedGlyphs } from "./glyf.js";
 import { cubicToQuadraticCompatible } from "./quadratic.js";
-import { buildNameTable } from "./tables.js";
+import { buildHheaTable, buildNameTable, buildOS2Table, buildPostTable, collectCodepointMap } from "./tables.js";
 import { readSfntTables } from "./woff2.js";
 
 export interface VariableCompileOptions extends Omit<CompileOptions, "format"> {
@@ -833,13 +836,16 @@ function encodeGvar(variations: TupleVar[][], axes: string[]): Uint8Array {
   return w.toUint8Array();
 }
 
-/** HVAR with an implicit advance mapping (glyph ID = item in the one VarData). */
-function encodeHvar(advanceDeltas: { support: Support; delta: number }[][], axes: string[]): Uint8Array {
+/**
+ * An ItemVariationStore with one VarData: item i holds the deltas of rows[i]
+ * over every region that any row uses.
+ */
+function encodeItemVariationStore(rowsIn: { support: Support; delta: number }[][], axes: string[]): Uint8Array {
   const regions: Support[] = [];
   const regionIndex = new Map<string, number>();
   const regionKey = (s: Support) => axes.map((a) => (s[a] ?? [0, 0, 0]).join(":")).join("|");
-  for (const glyph of advanceDeltas) {
-    for (const d of glyph) {
+  for (const row of rowsIn) {
+    for (const d of row) {
       const key = regionKey(d.support);
       if (!regionIndex.has(key)) {
         regionIndex.set(key, regions.length);
@@ -847,10 +853,10 @@ function encodeHvar(advanceDeltas: { support: Support; delta: number }[][], axes
       }
     }
   }
-  const rows = advanceDeltas.map((glyph) => {
-    const row = new Array<number>(regions.length).fill(0);
-    for (const d of glyph) row[regionIndex.get(regionKey(d.support))!] += d.delta;
-    return row;
+  const rows = rowsIn.map((row) => {
+    const out = new Array<number>(regions.length).fill(0);
+    for (const d of row) out[regionIndex.get(regionKey(d.support))!] += d.delta;
+    return out;
   });
   const long = rows.some((r) => r.some((v) => v < -32768 || v > 32767));
 
@@ -869,15 +875,70 @@ function encodeHvar(advanceDeltas: { support: Support; delta: number }[][], axes
 
   const rl = regionList.toUint8Array();
   const vd = varData.toUint8Array();
-  const storeHeader = 2 + 4 + 2 + 4;
-  const store = new BinaryWriter(storeHeader + rl.length + vd.length);
-  store.uint16(1).uint32(storeHeader).uint16(1).uint32(storeHeader + rl.length);
+  const header = 2 + 4 + 2 + 4;
+  const store = new BinaryWriter(header + rl.length + vd.length);
+  store.uint16(1).uint32(header).uint16(1).uint32(header + rl.length);
   store.bytes(rl).bytes(vd);
+  return store.toUint8Array();
+}
 
+/** HVAR with an implicit advance mapping (glyph ID = item in the one VarData). */
+function encodeHvar(advanceDeltas: { support: Support; delta: number }[][], axes: string[]): Uint8Array {
   const w = new BinaryWriter(20);
   w.uint16(1).uint16(0).uint32(20).uint32(0).uint32(0).uint32(0);
-  w.bytes(store.toUint8Array());
+  w.bytes(encodeItemVariationStore(advanceDeltas, axes));
   return w.toUint8Array();
+}
+
+/** MVAR value records (sorted by tag), each pointing at its row of the store. */
+function encodeMvar(records: { tag: string; deltas: { support: Support; delta: number }[] }[], axes: string[]): Uint8Array {
+  const sorted = [...records].sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0));
+  const header = 12 + sorted.length * 8;
+  const w = new BinaryWriter(header);
+  w.uint16(1).uint16(0).uint16(0).uint16(8).uint16(sorted.length).uint16(u16Offset(header));
+  sorted.forEach((r, i) => w.tag(r.tag).uint16(0).uint16(i));
+  w.bytes(encodeItemVariationStore(sorted.map((r) => r.deltas), axes));
+  return w.toUint8Array();
+}
+
+function u16Offset(v: number): number {
+  if (v > 0xffff) throw new RangeError("MVAR has too many value records");
+  return v;
+}
+
+/**
+ * The metrics MVAR can vary (fontTools.varLib.mvar.MVAR_ENTRIES without vhea
+ * and gasp, which these fonts do not have): tag, table and offset, and
+ * whether the field is unsigned.
+ */
+const MVAR_FIELDS: { tag: string; table: "OS/2" | "hhea" | "post"; offset: number; unsigned?: boolean }[] = [
+  { tag: "hasc", table: "OS/2", offset: 68 },
+  { tag: "hdsc", table: "OS/2", offset: 70 },
+  { tag: "hlgp", table: "OS/2", offset: 72 },
+  { tag: "hcla", table: "OS/2", offset: 74, unsigned: true },
+  { tag: "hcld", table: "OS/2", offset: 76, unsigned: true },
+  { tag: "xhgt", table: "OS/2", offset: 86 },
+  { tag: "cpht", table: "OS/2", offset: 88 },
+  { tag: "sbxs", table: "OS/2", offset: 10 },
+  { tag: "sbys", table: "OS/2", offset: 12 },
+  { tag: "sbxo", table: "OS/2", offset: 14 },
+  { tag: "sbyo", table: "OS/2", offset: 16 },
+  { tag: "spxs", table: "OS/2", offset: 18 },
+  { tag: "spys", table: "OS/2", offset: 20 },
+  { tag: "spxo", table: "OS/2", offset: 22 },
+  { tag: "spyo", table: "OS/2", offset: 24 },
+  { tag: "strs", table: "OS/2", offset: 26 },
+  { tag: "stro", table: "OS/2", offset: 28 },
+  { tag: "hcrs", table: "hhea", offset: 18 },
+  { tag: "hcrn", table: "hhea", offset: 20 },
+  { tag: "hcof", table: "hhea", offset: 22 },
+  { tag: "undo", table: "post", offset: 8 },
+  { tag: "unds", table: "post", offset: 10 },
+];
+
+function readField(table: Uint8Array, offset: number, unsigned = false): number {
+  const v = new DataView(table.buffer, table.byteOffset, table.byteLength);
+  return unsigned ? v.getUint16(offset) : v.getInt16(offset);
 }
 
 function encodeFvar(
@@ -974,14 +1035,34 @@ export function compileVariableTTF(
   const glyphOrder = base.report.glyphCount;
   const names = resolveOrderedGlyphs(projects[defaultIndex]).map((g) => g.name);
 
+  const metricTables: Record<"OS/2" | "hhea" | "post", Uint8Array>[] = [];
   const perMaster = projects.map((p, i) => {
-    if (i === defaultIndex) return readGlyphs(table("glyf"), table("loca"), table("hmtx"), glyphOrder);
+    if (i === defaultIndex) {
+      metricTables[i] = { "OS/2": table("OS/2"), hhea: table("hhea"), post: table("post") };
+      return readGlyphs(table("glyf"), table("loca"), table("hmtx"), glyphOrder);
+    }
     const warnings: string[] = [];
     const built = buildGlyfLocaHmtx(p, tolerance, warnings);
     base.report.warnings.push(...warnings.map((w) => `master '${masters[i].master.name || masters[i].master.id}': ${w}`));
+    metricTables[i] = {
+      "OS/2": buildOS2Table(p, built, collectCodepointMap(built.glyphs), false),
+      hhea: buildHheaTable(p, built),
+      post: buildPostTable(p, built.glyphs),
+    };
     // Long loca: buildGlyfLocaHmtx writes 32-bit offsets.
     return readGlyphs(built.glyf, built.loca, built.hmtx, built.glyphs.length);
   });
+  // Font-wide metrics that differ between masters go to MVAR, as varLib puts them.
+  const mvarRecords: { tag: string; deltas: { support: Support; delta: number }[] }[] = [];
+  for (const field of MVAR_FIELDS) {
+    const values = metricTables.map((t) => readField(t[field.table], field.offset, field.unsigned));
+    if (values.every((v) => v === values[0])) continue;
+    const deltas = model.getDeltas(values.map((v) => [v]));
+    mvarRecords.push({
+      tag: field.tag,
+      deltas: deltas.slice(1).map((d, k) => ({ support: model.supports[k + 1], delta: d[0] })).filter((d) => d.delta !== 0),
+    });
+  }
   // head.indexToLocFormat of the default master tells how its loca is stored.
   const head = table("head");
   if (new DataView(head.buffer, head.byteOffset, head.byteLength).getInt16(50) !== 1) {
@@ -1068,6 +1149,7 @@ export function compileVariableTTF(
   out.push({ tag: "fvar", data: encodeFvar(axisRecords, instances) });
   out.push({ tag: "gvar", data: encodeGvar(variations, axisTags) });
   out.push({ tag: "HVAR", data: encodeHvar(advanceDeltas, axisTags) });
+  if (mvarRecords.length > 0) out.push({ tag: "MVAR", data: encodeMvar(mvarRecords, axisTags) });
   out.push({ tag: "STAT", data: encodeStat(axisRecords, statValues) });
 
   return {

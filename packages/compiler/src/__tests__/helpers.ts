@@ -132,13 +132,14 @@ export function variableProject(seed: number): FontProject {
     { tag: "wdth", name: "Width", min: 75, default: 100, max: 100 },
   ];
   const metrics = p.metrics;
+  // Vertical metrics differ in some masters, so that MVAR varies them.
   p.masters = [
     { id: "regular", name: "Regular", location: { wght: 400, wdth: 100 }, metrics },
-    { id: "thin", name: "Thin", location: { wght: 100, wdth: 100 }, metrics },
-    { id: "black", name: "Black", location: { wght: 900, wdth: 100 }, metrics },
+    { id: "thin", name: "Thin", location: { wght: 100, wdth: 100 }, metrics: { ...metrics, xHeight: 480 } },
+    { id: "black", name: "Black", location: { wght: 900, wdth: 100 }, metrics: { ...metrics, ascender: 820, descender: -212, capHeight: 720, xHeight: 522 } },
     { id: "semibold", name: "SemiBold", location: { wght: 600, wdth: 100 }, metrics },
     { id: "cond", name: "Condensed", location: { wght: 400, wdth: 75 }, metrics },
-    { id: "condblack", name: "Condensed Black", location: { wght: 900, wdth: 75 }, metrics },
+    { id: "condblack", name: "Condensed Black", location: { wght: 900, wdth: 75 }, metrics: { ...metrics, ascender: 830 } },
   ];
   p.instances = [
     { name: "Thin", location: { wght: 100 } },

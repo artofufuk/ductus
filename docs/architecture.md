@@ -22,8 +22,8 @@ ductus uses a layered architecture where adobe illustrator provides the vector d
 +----------------------------------v------------------------------------+
 |  3. font engine and compiler layer                                    |
 |     * packages/compiler: ttf, otf (cff), woff2 and variable ttf       |
-|       compiler (fvar, gvar, hvar, stat), gsub and gpos from fea,      |
-|       gpos from kerning and anchors                                   |
+|       compiler (fvar, gvar, hvar, mvar, stat), gsub and gpos from     |
+|       fea, gpos from kerning and anchors                              |
 |     * packages/font-engine: ufo v3 / designspace io, winding and      |
 |       extrema math, kerning resolution, opentype fea, preflight qa    |
 |     * packages/native-core: c++20 kernels (glyf, cff, winding,        |
