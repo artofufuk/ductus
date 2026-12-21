@@ -85,7 +85,8 @@ describe("variable TrueType", () => {
     const p = variableProject(21);
     const dir = mkdtempSync(join(tmpdir(), "ductus-vf-masters-"));
     try {
-      writeFileSync(join(dir, "vf.ttf"), compileVariableTTF(p).bytes);
+      // Every delta kept: IUP may move an untouched point by up to half a unit.
+      writeFileSync(join(dir, "vf.ttf"), compileVariableTTF(p, { optimizeDeltas: false }).bytes);
       // Each master on its own, compiled as a static font.
       for (const m of p.masters) {
         const single: FontProject = {
@@ -139,13 +140,14 @@ print("MASTERS_OK", worst)
     }
   });
 
-  it("writes the deltas fontTools varLib writes for the same masters", needsFontTools, () => {
+  it("writes the deltas fontTools varLib writes for the same masters, with and without IUP", needsFontTools, () => {
     const dir = mkdtempSync(join(tmpdir(), "ductus-vf-"));
     try {
       for (const seed of [11, 12, 13]) {
         const p = variableProject(seed);
         if (seed === 13) delete p.glyphs.g5.layers!.semibold; // sparse: varLib leaves the master out too
         writeFileSync(join(dir, `vf${seed}.ttf`), compileVariableTTF(p).bytes);
+        writeFileSync(join(dir, `vf${seed}-full.ttf`), compileVariableTTF(p, { optimizeDeltas: false }).bytes);
       }
       const script = `
 import sys, os, io, random
@@ -178,7 +180,8 @@ for seed in (11, 12, 13):
         a = AxisDescriptor(); a.tag = tag; a.name = name; a.minimum = lo; a.default = df; a.maximum = hi
         doc.addAxis(a)
     for i, (w, wd) in enumerate(MASTERS):
-        inst = instantiateVariableFont(TTFont(path), {"wght": w, "wdth": wd})
+        # Masters from the font with every delta, which reproduces them exactly.
+        inst = instantiateVariableFont(TTFont(os.path.join(d, "vf%d-full.ttf" % seed)), {"wght": w, "wdth": wd})
         if seed == 13 and (w, wd) == (600, 100):
             inst["glyf"]["g5"].numberOfContours = 0  # empty: varLib treats it as missing
             inst["glyf"]["g5"].coordinates = []
@@ -188,18 +191,22 @@ for seed in (11, 12, 13):
         inst.save(mp)
         s = SourceDescriptor(); s.path = mp; s.location = {"Weight": w, "Width": wd}
         doc.addSource(s)
-    theirs, _, _ = build(doc, optimize=False)
-    buf = io.BytesIO()
-    theirs.save(buf)  # store region coordinates as F2Dot14, as ours are
-    buf.seek(0)
-    theirs = TTFont(buf)
-    for g in ours.getGlyphOrder():
-        a = ours["gvar"].variations.get(g, [])
-        b = theirs["gvar"].variations.get(g, [])
-        key = lambda v: sorted(v.axes.items())
-        a = sorted(((key(v), list(v.coordinates)) for v in a))
-        b = sorted(((key(v), list(v.coordinates)) for v in b))
-        assert a == b, (seed, g, a, b)
+    def reloaded(font):
+        buf = io.BytesIO()
+        font.save(buf)  # store region coordinates as F2Dot14, as ours are
+        buf.seek(0)
+        return TTFont(buf)
+    def same_gvar(x, y):
+        for g in x.getGlyphOrder():
+            key = lambda v: sorted(v.axes.items())
+            a = sorted(((key(v), list(v.coordinates)) for v in x["gvar"].variations.get(g, [])))
+            b = sorted(((key(v), list(v.coordinates)) for v in y["gvar"].variations.get(g, [])))
+            assert a == b, (seed, g, a, b)
+    # With and without IUP optimization, point for point (None where a delta is left out).
+    same_gvar(TTFont(os.path.join(d, "vf%d-full.ttf" % seed)), reloaded(build(doc, optimize=False)[0]))
+    theirs = reloaded(build(doc, optimize=True)[0])
+    same_gvar(ours, theirs)
+    assert any(None in v.coordinates for vs in ours["gvar"].variations.values() for v in vs)
     # Instances anywhere in the design space agree, outlines and advances.
     rnd = random.Random(seed)
     for _ in range(25):
