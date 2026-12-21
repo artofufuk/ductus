@@ -25,10 +25,10 @@
  *
  * Out of scope for now: avar (axis mappings), varying GPOS, cvar and hinting.
  */
-import type { FontMaster, FontProject, GlyphData, GlyphLayer } from "@ductus/shared";
+import type { FontMaster, FontProject, GlyphComponent, GlyphData, GlyphLayer } from "@ductus/shared";
 import { BinaryWriter } from "./binary.js";
 import { assembleSfnt, compileTTF, type CompileOptions, type CompileReport, type TableEntry } from "./compile.js";
-import { buildGlyfLocaHmtx, resolveOrderedGlyphs } from "./glyf.js";
+import { buildGlyfLocaHmtx, decomposedGlyphContours, resolveOrderedGlyphs } from "./glyf.js";
 import { cubicToQuadraticCompatible } from "./quadratic.js";
 import { buildHheaTable, buildNameTable, buildOS2Table, buildPostTable, collectCodepointMap } from "./tables.js";
 import { readSfntTables } from "./woff2.js";
@@ -340,6 +340,27 @@ function masterProjects(
         components: l.components ?? glyph.components,
         layers: undefined,
       };
+    });
+  }
+  // gvar can move a component but not scale or turn it: a glyph whose
+  // component transforms differ between masters is drawn as outlines instead.
+  const transformOf = (c: GlyphComponent) => [c.xScale ?? 1, c.yScale ?? 1, c.xyScale ?? 0, c.yxScale ?? 0];
+  const decompose = new Set<string>();
+  for (const [name, glyph] of Object.entries(project.glyphs)) {
+    const ref = (glyph.components ?? []).map(transformOf);
+    if (ref.length === 0) continue;
+    const drawn = present.get(name)!;
+    masters.forEach((m, i) => {
+      if (!drawn[i] || i === defaultIndex) return;
+      const comps = glyph.layers?.[m.master.id]?.components ?? glyph.components;
+      if (comps.some((c, k) => transformOf(c).some((v, t) => Math.abs(v - ref[k][t]) > 1e-9))) decompose.add(name);
+    });
+  }
+  for (const name of decompose) {
+    masters.forEach((_, i) => {
+      const byName = new Map(Object.entries(glyphsPerMaster[i]));
+      const g = glyphsPerMaster[i][name];
+      glyphsPerMaster[i][name] = { ...g, contours: decomposedGlyphContours(g, byName, problems), components: [] };
     });
   }
   const projects = masters.map((m, i) => ({
