@@ -51,15 +51,56 @@ function buildClassDefFormat2(entries: Map<number, number>): Uint8Array {
   return w.toUint8Array();
 }
 
-function buildAnchorFormat1(x: number, y: number): Uint8Array {
-  const w = new BinaryWriter(6);
-  w.uint16(1); // anchorFormat = 1
+/**
+ * Anchor coordinates that vary between the masters of a variable font. Each
+ * varying coordinate points at a row (a VariationIndex) of the
+ * ItemVariationStore that GDEF carries, as fontTools varLib writes them.
+ */
+export interface AnchorVariations {
+  /** VariationIndex of each coordinate that varies, as (outer << 16) | inner. */
+  indices(glyph: string, anchor: string): { x?: number; y?: number } | undefined;
+  /** The ItemVariationStore for GDEF. */
+  varStore: Uint8Array;
+}
+
+/**
+ * An anchor: format 1, or format 3 with a VariationIndex device table for
+ * each coordinate that varies. Device offsets count from the anchor, so the
+ * tables travel with it.
+ */
+function buildAnchor(x: number, y: number, vary?: { x?: number; y?: number }): Uint8Array {
+  if (!vary || (vary.x === undefined && vary.y === undefined)) {
+    const w = new BinaryWriter(6);
+    w.uint16(1); // anchorFormat = 1
+    w.int16(Math.round(x));
+    w.int16(Math.round(y));
+    return w.toUint8Array();
+  }
+  const devices = [vary.x, vary.y];
+  const w = new BinaryWriter(anchorSize(vary));
+  w.uint16(3); // anchorFormat = 3
   w.int16(Math.round(x));
   w.int16(Math.round(y));
+  let next = 10;
+  for (const d of devices) {
+    w.uint16(d === undefined ? 0 : next);
+    if (d !== undefined) next += 6;
+  }
+  for (const d of devices) {
+    if (d === undefined) continue;
+    w.uint16(d >>> 16); // deltaSetOuterIndex
+    w.uint16(d & 0xffff); // deltaSetInnerIndex
+    w.uint16(0x8000); // deltaFormat = VARIATION_INDEX
+  }
   return w.toUint8Array();
 }
 
-function buildGdefTable(glyphs: CompiledGlyphInfo[]): Uint8Array | null {
+function anchorSize(vary?: { x?: number; y?: number }): number {
+  if (!vary || (vary.x === undefined && vary.y === undefined)) return 6;
+  return 10 + (vary.x === undefined ? 0 : 6) + (vary.y === undefined ? 0 : 6);
+}
+
+function buildGdefTable(glyphs: CompiledGlyphInfo[], varStore?: Uint8Array): Uint8Array | null {
   const classMap = new Map<number, number>();
 
   for (const g of glyphs) {
@@ -90,19 +131,26 @@ function buildGdefTable(glyphs: CompiledGlyphInfo[]): Uint8Array | null {
     }
   }
 
-  if (classMap.size === 0) {
+  if (classMap.size === 0 && !varStore) {
     return null;
   }
 
-  const classDef = buildClassDefFormat2(classMap);
-  const w = new BinaryWriter(12 + classDef.length);
+  const classDef = classMap.size > 0 ? buildClassDefFormat2(classMap) : new Uint8Array(0);
+  // Version 1.3 adds the ItemVariationStore that variable anchors point into.
+  const headerSize = varStore ? 18 : 12;
+  const w = new BinaryWriter(headerSize + classDef.length + (varStore?.length ?? 0));
   w.uint16(1); // majorVersion
-  w.uint16(0); // minorVersion
-  w.uint16(12); // glyphClassDefOffset
+  w.uint16(varStore ? 3 : 0); // minorVersion
+  w.uint16(classDef.length > 0 ? headerSize : 0); // glyphClassDefOffset
   w.uint16(0); // attachListOffset
   w.uint16(0); // ligCaretListOffset
   w.uint16(0); // markAttachClassDefOffset
+  if (varStore) {
+    w.uint16(0); // markGlyphSetsDefOffset
+    w.uint32(headerSize + classDef.length); // itemVarStoreOffset
+  }
   w.bytes(classDef);
+  if (varStore) w.bytes(varStore);
   return w.toUint8Array();
 }
 
@@ -406,10 +454,12 @@ function buildKernSubtables(
   };
 }
 
+type AnchorVary = { x?: number; y?: number } | undefined;
+
 function buildMarkBasePosSubtable(
   anchorClasses: string[],
-  markEntries: { gid: number; classIdx: number; anchor: GlyphAnchor }[],
-  baseEntries: { gid: number; anchorsByClass: (GlyphAnchor | null)[] }[]
+  markEntries: { gid: number; classIdx: number; anchor: GlyphAnchor; vary: AnchorVary }[],
+  baseEntries: { gid: number; anchorsByClass: (GlyphAnchor | null)[]; vary: AnchorVary[] }[]
 ): Uint8Array {
   const markGids = markEntries.map((m) => m.gid);
   const baseGids = baseEntries.map((b) => b.gid);
@@ -425,7 +475,7 @@ function buildMarkBasePosSubtable(
   markArrayWriter.uint16(u16(markEntries.length, "MarkArray count"));
   for (const m of markEntries) {
     const anchorOff = markHeaderSize + markAnchorsWriter.length;
-    markAnchorsWriter.bytes(buildAnchorFormat1(m.anchor.x, m.anchor.y));
+    markAnchorsWriter.bytes(buildAnchor(m.anchor.x, m.anchor.y, m.vary));
     markArrayWriter.uint16(m.classIdx);
     markArrayWriter.uint16(u16(anchorOff, "mark anchor offset"));
   }
@@ -442,7 +492,7 @@ function buildMarkBasePosSubtable(
       const anc = b.anchorsByClass[c];
       if (anc) {
         const anchorOff = baseHeaderSize + baseAnchorsWriter.length;
-        baseAnchorsWriter.bytes(buildAnchorFormat1(anc.x, anc.y));
+        baseAnchorsWriter.bytes(buildAnchor(anc.x, anc.y, b.vary[c]));
         baseArrayWriter.uint16(u16(anchorOff, "base anchor offset"));
       } else {
         baseArrayWriter.uint16(0);
@@ -480,7 +530,10 @@ function buildMarkBasePosSubtable(
  * glyph it is where other marks of class x attach. Both lookup types share one
  * subtable layout.
  */
-function buildMarkSubtables(glyphs: CompiledGlyphInfo[], toMarks = false): Uint8Array[] {
+function buildMarkSubtables(glyphs: CompiledGlyphInfo[], toMarks = false, variations?: AnchorVariations): Uint8Array[] {
+  const nameOf = new Map(glyphs.map((g) => [g.gid, g.name]));
+  const varyOf = (gid: number, anchor: GlyphAnchor | null): AnchorVary =>
+    anchor && variations ? variations.indices(nameOf.get(gid)!, anchor.name) : undefined;
   const markAnchorsByClass = new Map<string, Map<number, GlyphAnchor>>();
   const baseAnchorsByClass = new Map<string, Map<number, GlyphAnchor>>();
 
@@ -548,13 +601,13 @@ function buildMarkSubtables(glyphs: CompiledGlyphInfo[], toMarks = false): Uint8
 
   const subtables: Uint8Array[] = [];
   for (const group of classGroups) {
-    const markEntries: { gid: number; classIdx: number; anchor: GlyphAnchor }[] = [];
+    const markEntries: { gid: number; classIdx: number; anchor: GlyphAnchor; vary: AnchorVary }[] = [];
     const baseGidSet = new Set<number>();
 
     for (let classIdx = 0; classIdx < group.length; classIdx++) {
       const cls = group[classIdx];
       for (const [gid, anchor] of markAnchorsByClass.get(cls)!) {
-        markEntries.push({ gid, classIdx, anchor });
+        markEntries.push({ gid, classIdx, anchor, vary: varyOf(gid, anchor) });
       }
       for (const gid of baseAnchorsByClass.get(cls)!.keys()) {
         baseGidSet.add(gid);
@@ -563,16 +616,16 @@ function buildMarkSubtables(glyphs: CompiledGlyphInfo[], toMarks = false): Uint8
 
     markEntries.sort((a, b) => a.gid - b.gid);
     const sortedBaseGids = Array.from(baseGidSet).sort((a, b) => a - b);
-    const baseEntries = sortedBaseGids.map((gid) => ({
-      gid,
-      anchorsByClass: group.map((cls) => baseAnchorsByClass.get(cls)!.get(gid) ?? null),
-    }));
+    const baseEntries = sortedBaseGids.map((gid) => {
+      const anchorsByClass = group.map((cls) => baseAnchorsByClass.get(cls)!.get(gid) ?? null);
+      return { gid, anchorsByClass, vary: anchorsByClass.map((a) => varyOf(gid, a)) };
+    });
 
     // A subtable holds every mark of the group but only as many bases as fit
     // 16-bit offsets; a base missing from one subtable is found in the next.
-    const markBytes = 6 + markEntries.length * 12;
+    const markBytes = 6 + markEntries.reduce((n, m) => n + 6 + anchorSize(m.vary), 0);
     const perBase = (b: (typeof baseEntries)[number]) =>
-      2 + group.length * 2 + b.anchorsByClass.filter((a) => a !== null).length * 6;
+      2 + group.length * 2 + b.anchorsByClass.reduce((n, a, c) => n + (a === null ? 0 : anchorSize(b.vary[c])), 0);
     for (const bases of splitBySize(baseEntries, perBase, 12 + markBytes + 6)) {
       subtables.push(buildMarkBasePosSubtable(group, markEntries, bases));
     }
@@ -690,10 +743,12 @@ export function buildOpenTypeTables(
   includeKerning: boolean,
   includeMarks: boolean,
   includeMarkToMark = includeMarks,
-  fea?: FeaturePositioning
+  fea?: FeaturePositioning,
+  anchorVariations?: AnchorVariations
 ): OpenTypeTablesResult {
+  const varStore = includeMarks || includeMarkToMark ? anchorVariations?.varStore : undefined;
   const gdef =
-    includeMarks || includeMarkToMark || fea?.needsGlyphClasses ? buildGdefTable(glyphs) : null;
+    includeMarks || includeMarkToMark || fea?.needsGlyphClasses ? buildGdefTable(glyphs, varStore) : null;
 
   const lookups: LayoutLookup[] = [];
   const features: { tag: string; lookupIndices: number[] }[] = [];
@@ -710,7 +765,7 @@ export function buildOpenTypeTables(
   }
 
   if (includeMarks) {
-    const markSubtables = buildMarkSubtables(glyphs);
+    const markSubtables = buildMarkSubtables(glyphs, false, anchorVariations);
     if (markSubtables.length > 0) {
       const lookupIdx = lookups.length;
       lookups.push({ type: 4, flag: 0, subtables: markSubtables }); // MarkBasePos
@@ -719,7 +774,7 @@ export function buildOpenTypeTables(
   }
 
   if (includeMarkToMark) {
-    const mkmkSubtables = buildMarkSubtables(glyphs, true);
+    const mkmkSubtables = buildMarkSubtables(glyphs, true, anchorVariations);
     if (mkmkSubtables.length > 0) {
       const lookupIdx = lookups.length;
       lookups.push({ type: 6, flag: 0, subtables: mkmkSubtables }); // MarkMarkPos
