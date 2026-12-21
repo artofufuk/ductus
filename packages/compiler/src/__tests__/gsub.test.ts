@@ -31,7 +31,7 @@ describe("built-in GSUB compiler", () => {
         "lookup L1 { sub a by b; } L1;",
         "feature calt { sub a' f by b; ignore sub f i'; sub a from [b f]; sub a by f i; lookupflag IgnoreMarks; pos a b 10; } calt;",
         "feature kern { pos a b -10; } kern;",
-        "table GDEF { } GDEF;",
+        "table hhea { } hhea;",
       ].join("\n"),
       ids
     );
@@ -41,7 +41,7 @@ describe("built-in GSUB compiler", () => {
     assert.ok(res.gsub);
     assert.equal(res.lookupCount, 5);
     assert.deepEqual(res.unsupported, [
-      "line 5: table GDEF { ... }",
+      "line 5: table hhea { ... }",
       "positioning rules outside kern, mark, mkmk and dist (compiled by compileFeaLayout)",
     ]);
   });

@@ -238,6 +238,28 @@ describe("large layout tables", () => {
     assert.equal(big.length, 10 + 8 + 4 + 2 + 2 + 6 + 3 * 10 + 120000);
   });
 
+  it("writes a lookup's mark filtering set after its subtable offsets, plain or as Extension", () => {
+    for (const size of [100, 40000]) {
+      const table = assembleLayoutTable(
+        new Uint8Array(8),
+        new Uint8Array(4),
+        [
+          { type: 2, flag: 0x18, markFilteringSet: 7, subtables: [new Uint8Array(size).fill(1), new Uint8Array(size).fill(2)] },
+          { type: 2, flag: 0, subtables: [new Uint8Array(size).fill(3)] },
+        ],
+        9
+      );
+      const v = new DataView(table.buffer, table.byteOffset, table.byteLength);
+      const lookups = lookupSubtables(v);
+      assert.equal(lookups[0].extension, size > 100);
+      assert.deepEqual(lookups.flatMap((lk) => lk.subtables.map((st) => table[st])), [1, 2, 3]);
+      const list = v.getUint16(8);
+      const first = list + v.getUint16(list + 2);
+      assert.equal(v.getUint16(first + 2), 0x18);
+      assert.equal(v.getUint16(first + 6 + 2 * 2), 7);
+    }
+  });
+
   it("kerns 20,000 glyph pairs and a 200 x 200 class matrix exactly as defined", () => {
     const p = bigProject();
     const { bytes, report } = compileTTF(p);

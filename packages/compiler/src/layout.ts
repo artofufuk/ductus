@@ -51,11 +51,18 @@ export interface LayoutLookup {
   type: number;
   flag: number;
   subtables: Uint8Array[];
+  /** Index into GDEF's MarkGlyphSets; written when `flag` has UseMarkFilteringSet (0x10). */
+  markFilteringSet?: number;
+}
+
+/** Bytes the markFilteringSet field adds to a lookup table. */
+function filterBytes(lookup: LayoutLookup): number {
+  return lookup.flag & 0x10 ? 2 : 0;
 }
 
 /** Lookup table with its subtables inline; null when an offset would not fit. */
 function plainLookup(lookup: LayoutLookup): Uint8Array | null {
-  const headerSize = 6 + lookup.subtables.length * 2;
+  const headerSize = 6 + lookup.subtables.length * 2 + filterBytes(lookup);
   const total = headerSize + lookup.subtables.reduce((s, t) => s + t.length, 0);
   const w = new BinaryWriter(total);
   w.uint16(lookup.type).uint16(lookup.flag).uint16(u16(lookup.subtables.length, "subtable count"));
@@ -65,6 +72,7 @@ function plainLookup(lookup: LayoutLookup): Uint8Array | null {
     w.uint16(off);
     off += st.length;
   }
+  if (filterBytes(lookup)) w.uint16(lookup.markFilteringSet ?? 0);
   for (const st of lookup.subtables) w.bytes(st);
   return w.toUint8Array();
 }
@@ -123,7 +131,7 @@ export function assembleLayoutTable(
   // Extension lookups: each subtable becomes an 8-byte ExtensionSubtable
   // (format 1, the real lookup type, Offset32) and the real subtables follow
   // the LookupList.
-  const lookupSizes = lookups.map((lk) => 6 + lk.subtables.length * 10);
+  const lookupSizes = lookups.map((lk) => 6 + lk.subtables.length * 10 + filterBytes(lk));
   const listHeader = 2 + lookups.length * 2;
   const listSize = listHeader + lookupSizes.reduce((s, n) => s + n, 0);
   const listStart = 10 + scriptList.length + featureList.length;
@@ -139,14 +147,16 @@ export function assembleLayoutTable(
   lookupOffset = listHeader;
   for (const lk of lookups) {
     const m = lk.subtables.length;
+    const head = 6 + m * 2 + filterBytes(lk);
     list32.uint16(extensionType).uint16(lk.flag).uint16(u16(m, "subtable count"));
-    for (let j = 0; j < m; j++) list32.uint16(6 + m * 2 + j * 8);
+    for (let j = 0; j < m; j++) list32.uint16(head + j * 8);
+    if (filterBytes(lk)) list32.uint16(lk.markFilteringSet ?? 0);
     for (let j = 0; j < m; j++) {
-      const extPos = listStart + lookupOffset + 6 + m * 2 + j * 8;
+      const extPos = listStart + lookupOffset + head + j * 8;
       list32.uint16(1).uint16(lk.type).uint32(dataPos - extPos);
       dataPos += lk.subtables[j].length;
     }
-    lookupOffset += 6 + m * 10;
+    lookupOffset += head + m * 8;
   }
 
   const w = header(scriptList, featureList);
