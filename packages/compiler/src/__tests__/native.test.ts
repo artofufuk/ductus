@@ -2,7 +2,8 @@ import { afterEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { FontProject, GlyphContour, GlyphData, GlyphNode } from "@ductus/shared";
 import { nativeCoreAvailable, setNativeCoreEnabled } from "@ductus/native-core";
-import { compileTTF } from "../index.js";
+import { compileTTF, compileVariableTTF, iupKeep } from "../index.js";
+import { variableProject } from "./helpers.js";
 
 /** Deterministic PRNG (LCG) so failures reproduce. */
 function rng(seed: number): () => number {
@@ -147,5 +148,62 @@ describe("native core differential compilation", () => {
     const { native, reference } = compileBoth(project({ big: glyph("big", 0x42, [{ closed: true, nodes }]) }), 1);
     assert.deepEqual(native.report, reference.report);
     assert.match(native.report.warnings.join("\n"), /exceeds the TrueType limit of 65535 points/);
+  });
+});
+
+describe("native core IUP optimization", () => {
+  afterEach(() => setNativeCoreEnabled(undefined));
+
+  it("keeps the same deltas as the TypeScript reference", () => {
+    const r = rng(0x1ab);
+    for (let iter = 0; iter < 400; iter++) {
+      // Random contours, some with runs of equal or interpolable deltas.
+      const contours = 1 + Math.floor(r() * 3);
+      const ends: number[] = [];
+      const coords: number[] = [];
+      const deltas: number[] = [];
+      let total = 0;
+      for (let c = 0; c < contours; c++) {
+        const n = 1 + Math.floor(r() * 30);
+        const shiftX = Math.round((r() - 0.5) * 40);
+        const shiftY = Math.round((r() - 0.5) * 40);
+        for (let k = 0; k < n; k++) {
+          const a = (2 * Math.PI * k) / n;
+          coords.push(Math.round(300 + 250 * Math.cos(a)), Math.round(300 + 250 * Math.sin(a)));
+          const kind = r();
+          deltas.push(
+            kind < 0.3 ? shiftX : kind < 0.4 ? 0 : Math.round(shiftX + (r() - 0.5) * 6),
+            kind < 0.3 ? shiftY : kind < 0.4 ? 0 : Math.round(shiftY + (r() - 0.5) * 6)
+          );
+        }
+        total += n;
+        ends.push(total - 1);
+      }
+      coords.push(0, 0, 600, 0, 0, 0, 0, 0);
+      deltas.push(0, 0, Math.round((r() - 0.5) * 20), 0, 0, 0, 0, 0);
+      const tolerance = [0.5, 0, 1.5][iter % 3];
+      setNativeCoreEnabled(true);
+      assert.equal(nativeCoreAvailable(), true);
+      const native = iupKeep(coords, deltas, ends, tolerance);
+      setNativeCoreEnabled(false);
+      const reference = iupKeep(coords, deltas, ends, tolerance);
+      assert.deepEqual(Array.from(native), Array.from(reference), `iteration ${iter}`);
+    }
+  });
+
+  it("builds byte-identical variable fonts on both paths", () => {
+    const realNow = Date.now;
+    Date.now = () => 1766188800000;
+    try {
+      for (const seed of [41, 42]) {
+        setNativeCoreEnabled(true);
+        const native = compileVariableTTF(variableProject(seed)).bytes;
+        setNativeCoreEnabled(false);
+        const reference = compileVariableTTF(variableProject(seed)).bytes;
+        assert.equal(Buffer.compare(Buffer.from(native), Buffer.from(reference)), 0, `seed ${seed}`);
+      }
+    } finally {
+      Date.now = realNow;
+    }
   });
 });

@@ -129,6 +129,7 @@ export interface CompileReport {
 export function compileTTF(project: FontProject, options?: CompileOptions): { bytes: Uint8Array; report: CompileReport };
 export function compileOTF(project: FontProject, options?: { includeKerning?: boolean; includeMarks?: boolean; includeMarkToMark?: boolean; features?: string }): { bytes: Uint8Array; report: CompileReport }; // CFF outlines, components decomposed
 export function compileVariableTTF(project: FontProject, options?: Omit<CompileOptions, "format"> & { optimizeDeltas?: boolean }): { bytes: Uint8Array; report: CompileReport & { axes: number; masters: number; instances: number; variedGlyphs: number } }; // fvar, gvar, HVAR, MVAR, STAT from project.axes / masters / instances
+export function iupKeep(coords: ArrayLike<number>, deltas: ArrayLike<number>, endPts: number[], tolerance?: number): Uint8Array; // 1 per point whose gvar delta must be stored (native core when loaded)
 export class IncompatibleMastersError extends Error { problems: string[] } // one line per glyph and master that cannot be merged
 export class VariationModel { constructor(locations: Record<string, number>[], axisOrder: string[]); locations; supports; getDeltas(masterValues: number[][]): number[][] } // port of fontTools.varLib.models.VariationModel
 export function cubicToQuadratic(contour: GlyphContour, tolerance: number): GlyphContour; // degree 3 segments become chains of degree 2

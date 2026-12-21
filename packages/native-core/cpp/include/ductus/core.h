@@ -146,6 +146,20 @@ int32_t dt_build_charstring(const double* nodes, int32_t node_total, const int32
                             int32_t contour_count, int32_t width, uint8_t* out, int32_t out_capacity,
                             dt_glyph_info* info);
 
+/*
+ * IUP optimization of one gvar tuple (fontTools varLib.iup.iup_delta_optimize
+ * for integer coordinates and deltas). `coords` and `deltas` hold x, y per
+ * point, `point_count` points including the four phantom points; `ends` holds
+ * the last point of each contour (ascending, before the phantom points, which
+ * count as one-point contours). Sets keep[i] to 1 for every point whose delta
+ * must be stored and to 0 for the deltas interpolation rebuilds within
+ * `tolerance`. `scratch` must hold dt_iup_scratch_capacity(point_count) int32.
+ */
+int32_t dt_iup_scratch_capacity(int32_t point_count);
+int32_t dt_iup_optimize(const double* coords, const double* deltas, int32_t point_count, const int32_t* ends,
+                        int32_t end_count, double tolerance, uint8_t* keep, int32_t* scratch,
+                        int32_t scratch_capacity);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif

@@ -12,3 +12,4 @@ export type { BrotliCompress, Woff2Options } from "./woff2.js";
 preloadNativeCore();
 export { compileVariableTTF, IncompatibleMastersError, VariationModel } from "./variable.js";
 export type { VariableCompileOptions, VariableCompileReport } from "./variable.js";
+export { iupKeep } from "./variable.js";
