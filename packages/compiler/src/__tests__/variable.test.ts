@@ -1,4 +1,4 @@
-// Variable TrueType fonts: fvar, gvar, HVAR and STAT from the project's
+// Variable TrueType fonts: fvar, gvar, HVAR, MVAR and STAT from the project's
 // masters, checked against fontTools varLib and HarfBuzz.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -47,14 +47,15 @@ describe("variation model", () => {
 });
 
 describe("variable TrueType", () => {
-  it("writes fvar, gvar, HVAR and STAT, and names the axes and instances", () => {
+  it("writes fvar, gvar, HVAR, MVAR and STAT, and names the axes and instances", () => {
     const { bytes, report } = compileVariableTTF(variableProject(1));
     assert.equal(report.axes, 2);
     assert.equal(report.masters, 6);
     assert.equal(report.instances, 5);
-    assert.equal(report.variedGlyphs, 14);
+    // 12 outlines, the composite, space, and the .notdef drawn from each master's metrics.
+    assert.equal(report.variedGlyphs, 15);
     const tags = readSfntTables(bytes).tables.map((t) => t.tag);
-    for (const tag of ["fvar", "gvar", "HVAR", "STAT", "glyf", "name"]) assert.ok(tags.includes(tag), tag);
+    for (const tag of ["fvar", "gvar", "HVAR", "MVAR", "STAT", "glyf", "name"]) assert.ok(tags.includes(tag), tag);
   });
 
   it("explains why masters cannot be merged", () => {
@@ -78,7 +79,7 @@ describe("variable TrueType", () => {
     delete p.glyphs.g5.layers!.semibold;
     p.glyphs.g6.layers!.cond = { advanceWidth: 0, anchors: [], contours: [] };
     const { report } = compileVariableTTF(p);
-    assert.equal(report.variedGlyphs, 14);
+    assert.equal(report.variedGlyphs, 15);
   });
 
   it("reproduces each master's outlines at its location", needsFontTools, () => {
@@ -91,6 +92,7 @@ describe("variable TrueType", () => {
       for (const m of p.masters) {
         const single: FontProject = {
           ...p,
+          metrics: m.metrics,
           axes: [],
           masters: [m],
           glyphs: Object.fromEntries(
@@ -115,6 +117,10 @@ for mid, loc in masters:
     inst = instantiateVariableFont(TTFont(os.path.join(d, "vf.ttf")), loc)
     static = TTFont(os.path.join(d, mid + ".ttf"))
     a, b = inst.getGlyphSet(), static.getGlyphSet()
+    # Font-wide metrics from MVAR.
+    for table, fields in (("OS/2", ("sTypoAscender", "sTypoDescender", "sTypoLineGap", "usWinAscent", "usWinDescent", "sxHeight", "sCapHeight", "yStrikeoutPosition")), ("post", ("underlinePosition", "underlineThickness")), ("hhea", ("caretSlopeRise", "caretSlopeRun"))):
+        for field in fields:
+            assert getattr(inst[table], field) == getattr(static[table], field), (mid, table, field, getattr(inst[table], field), getattr(static[table], field))
     for name in static.getGlyphOrder():
         assert inst["hmtx"][name][0] == static["hmtx"][name][0], (mid, name)
         pa, pb = BoundsPen(a), BoundsPen(b)
@@ -213,6 +219,9 @@ for seed in (11, 12, 13):
         loc = {"wght": rnd.uniform(100, 900), "wdth": rnd.uniform(75, 100)}
         x = instantiateVariableFont(TTFont(path), loc)
         y = instantiateVariableFont(theirs, loc, inplace=False)
+        for table, fields in (("OS/2", ("sTypoAscender", "sTypoDescender", "usWinAscent", "usWinDescent", "sxHeight", "sCapHeight", "yStrikeoutPosition")), ("post", ("underlinePosition",))):
+            for field in fields:
+                assert getattr(x[table], field) == getattr(y[table], field), (seed, loc, table, field)
         for g in ours.getGlyphOrder():
             assert outline(x, g) == outline(y, g), (seed, loc, g)
             assert x["hmtx"][g][0] == y["hmtx"][g][0], (seed, loc, g, x["hmtx"][g], y["hmtx"][g])
