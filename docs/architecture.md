@@ -28,8 +28,8 @@ ductus uses a layered architecture where adobe illustrator provides the vector d
 |       extrema math, kerning resolution, opentype fea, preflight qa    |
 |     * packages/native-core: c++20 kernels (glyf, cff, winding,        |
 |       self-intersections) as embedded wasm, typescript fallbacks      |
-|     * fontc / fonttools only as a fallback for masters or feature     |
-|       code the built-in compiler cannot handle                        |
+|     * fontc / fonttools only when an export opts in, for masters or   |
+|       feature code the built-in compiler cannot handle                |
 +----------------------------------+------------------------------------+
                                    | stdio mcp + ws://127.0.0.1:47831
 +----------------------------------v------------------------------------+

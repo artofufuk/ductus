@@ -34,10 +34,12 @@ export interface MultiFormatExportResult {
 
 export interface CompileAllFormatsOptions {
   /**
-   * When the project's features use FEA syntax the built-in compiler skips
-   * (contextual substitution, named lookups, ...), use fontc / fontTools for
-   * TTF, OTF and WOFF2 if they are installed. Default true; when false, or when
-   * neither is installed, the built-in result is written with a warning.
+   * Allow fontc or Python fontTools, when installed, to take over an export
+   * that the built-in compiler cannot do fully: feature statements it skips,
+   * or masters it cannot merge into a variable font. Default false: every
+   * format comes from the built-in compiler, statements it skips are listed
+   * in the result's warnings, and masters it cannot merge give an error that
+   * says why.
    */
   externalForUnsupportedFeatures?: boolean;
 }
@@ -639,10 +641,11 @@ async function runFontToolsCompiler(
 
 /**
  * Multi-format font exporter supporting: "ttf", "otf", "woff2", "variable-ttf", "variable-woff2", "ufo".
- * Writes UFO v3 + .designspace first. TTF, OTF, WOFF2 and variable TTF come
- * from the built-in compiler. When the features need FEA syntax it skips, or
- * the masters cannot be merged into a variable font, fontc and then the
- * bundled Python fontTools compiler are used if installed.
+ * Writes UFO v3 + .designspace first. TTF, OTF, WOFF2 and variable fonts come
+ * from the built-in compiler, which needs no Python or Rust tools. Only with
+ * `externalForUnsupportedFeatures`, when the features need FEA syntax it skips
+ * or the masters cannot be merged into a variable font, are fontc and then the
+ * bundled Python fontTools compiler used if installed.
  */
 export async function compileAllFormats(
   project: FontProject,
@@ -655,7 +658,7 @@ export async function compileAllFormats(
   const defaultUfoPath = ufoDirs[0] ?? designspacePath;
   const baseName = project.postscriptName.replace(/[^A-Za-z0-9_-]/g, "_") || "Font";
   const familyBase = project.familyName.replace(/[^A-Za-z0-9_-]/g, "_") || "Font";
-  const allowExternal = options.externalForUnsupportedFeatures ?? true;
+  const allowExternal = options.externalForUnsupportedFeatures ?? false;
 
   const results: MultiFormatExportResult[] = [];
 
@@ -753,9 +756,12 @@ export async function compileAllFormats(
             }); used an external compiler instead`
           : "";
     } catch (err: unknown) {
-      reason = `Built-in variable font compiler could not merge the masters (${
-        err instanceof Error ? err.message.split("\n").slice(0, 3).join("; ") : String(err)
-      }); used an external compiler instead`;
+      const why = err instanceof Error ? err.message.split("\n").slice(0, 3).join("; ") : String(err);
+      if (!allowExternal) {
+        results.push({ format: fmt, ok: false, outputPath: outPath, compiler: "ductus", error: why });
+        continue;
+      }
+      reason = `Built-in variable font compiler could not merge the masters (${why}); used an external compiler instead`;
     }
     if (builtVariable && (reason === "" || !allowExternal)) {
       const warnings = [...builtVariable.report.warnings];
