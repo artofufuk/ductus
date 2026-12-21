@@ -18,16 +18,22 @@
  * advance (`pos a b -40;`, `pos @A [b c] -40;`, `enum pos @A b -40;`,
  * `pos a b <0 0 -40 0>;`), and chaining contextual positioning with values
  * after marked glyphs (`pos a b' 30 c;`), lookup calls (`pos a' lookup L b;`)
- * or `ignore pos`, returned as lookups for the caller to combine with the
- * positioning it builds from project data. Positioning in the features that
- * data covers (kern, mark, mkmk and dist by default) is skipped.
+ * or `ignore pos`, and cursive, mark-to-base, mark-to-ligature and
+ * mark-to-mark attachment from `markClass` and `anchorDef` definitions
+ * (`pos cursive a <anchor 0 0> <anchor 500 0>;`, `pos base a <anchor 250 500>
+ * mark @TOP;`, `pos ligature f_i <anchor 100 700> mark @TOP ligComponent
+ * <anchor NULL>;`, `pos mark acute <anchor 0 800> mark @TOP;`, anchors in
+ * formats 1 and 2), returned as lookups for the caller to combine with the
+ * positioning it builds from project data, with the GDEF glyph classes the
+ * source implies. Positioning in the features that data covers (kern, mark,
+ * mkmk and dist by default) is skipped.
  *
  * Everything else (reverse and contextual alternate substitution, aalt,
- * glyph ranges, mark attachment classes and filtering sets, cursive and mark
- * positioning, pair values beyond the first glyph's advance, contextual pair
+ * glyph ranges, mark attachment classes and filtering sets, anchors with
+ * device tables, pair values beyond the first glyph's advance, contextual pair
  * positioning, table blocks, include) is reported in `unsupported` and not
- * compiled, so
- * callers can fall back to a full FEA compiler when they need exact parity.
+ * compiled, so callers can fall back to a full FEA compiler when they need
+ * exact parity.
  *
  * Lookup and language-system semantics follow fontTools feaLib: rules before
  * the first `script` statement apply to every declared language system;
@@ -210,10 +216,85 @@ interface PairLookup {
   classPairs: { left: number[]; right: number[]; value: number }[];
 }
 
-type FeaLookup = SubstLookup | AlternateLookup | ChainLookup | ChainPosLookup | PairLookup | SinglePosLookup;
+/** An anchor point; `point` is a contour point index (anchor format 2). */
+interface FeaAnchor {
+  x: number;
+  y: number;
+  point?: number;
+}
 
-const tableOf = (kind: FeaLookup["kind"]): Table =>
-  kind === "pair" || kind === "singlepos" || kind === "chainpos" ? "GPOS" : "GSUB";
+/** Marks of one attachment lookup: glyph -> mark class and anchor, as feaLib collects them. */
+type MarkRecords = Map<number, { cls: string; anchor: FeaAnchor }>;
+
+/** Mark-to-base attachment (`pos base a <anchor 250 500> mark @TOP;`). */
+interface MarkBaseLookup {
+  kind: "markbase";
+  flag: number;
+  marks: MarkRecords;
+  /** base -> mark class -> anchor (null for `<anchor NULL>`). */
+  bases: Map<number, Map<string, FeaAnchor | null>>;
+}
+
+/** Mark-to-mark attachment (`pos mark acute <anchor 0 800> mark @TOP;`). */
+interface MarkMarkLookup {
+  kind: "markmark";
+  flag: number;
+  marks: MarkRecords;
+  bases: Map<number, Map<string, FeaAnchor | null>>;
+}
+
+/** Mark-to-ligature attachment: anchors per ligature component. */
+interface MarkLigLookup {
+  kind: "marklig";
+  flag: number;
+  marks: MarkRecords;
+  ligatures: Map<number, Map<string, FeaAnchor | null>[]>;
+}
+
+/** Cursive attachment (`pos cursive a <anchor 0 0> <anchor 500 0>;`): glyph -> entry, exit. */
+interface CursiveLookup {
+  kind: "cursive";
+  flag: number;
+  attachments: Map<number, [FeaAnchor | null, FeaAnchor | null]>;
+}
+
+type FeaLookup =
+  | SubstLookup
+  | AlternateLookup
+  | ChainLookup
+  | ChainPosLookup
+  | PairLookup
+  | SinglePosLookup
+  | MarkBaseLookup
+  | MarkMarkLookup
+  | MarkLigLookup
+  | CursiveLookup;
+
+const GPOS_KINDS = new Set<FeaLookup["kind"]>(["pair", "singlepos", "chainpos", "markbase", "markmark", "marklig", "cursive"]);
+const tableOf = (kind: FeaLookup["kind"]): Table => (GPOS_KINDS.has(kind) ? "GPOS" : "GSUB");
+
+function emptyLookup(kind: FeaLookup["kind"], flag: number): FeaLookup {
+  switch (kind) {
+    case "subst":
+      return { kind, flag, rules: new Map() };
+    case "alternate":
+      return { kind, flag, alternates: new Map() };
+    case "chain":
+    case "chainpos":
+      return { kind, flag, rules: [] };
+    case "singlepos":
+      return { kind, flag, values: new Map() };
+    case "pair":
+      return { kind, flag, glyphPairs: new Map(), classPairs: [] };
+    case "markbase":
+    case "markmark":
+      return { kind, flag, marks: new Map(), bases: new Map() };
+    case "marklig":
+      return { kind, flag, marks: new Map(), ligatures: new Map() };
+    case "cursive":
+      return { kind, flag, attachments: new Map() };
+  }
+}
 
 /** Features whose positioning compileTTF/compileOTF build from the project's data. */
 const POSITIONING_FROM_DATA = ["kern", "mark", "mkmk", "dist"];
@@ -264,8 +345,13 @@ export interface FeaLayout {
   gposLookups: number;
   /** Longest context of any compiled rule (for OS/2 usMaxContext). */
   maxContext: number;
-  /** Some lookup skips glyphs by GDEF class (IgnoreBaseGlyphs, IgnoreLigatures, IgnoreMarks). */
+  /**
+   * Some lookup skips glyphs by GDEF class (IgnoreBaseGlyphs, IgnoreLigatures,
+   * IgnoreMarks), or the source attaches marks or defines mark classes.
+   */
   needsGlyphClasses: boolean;
+  /** GDEF glyph classes the source implies (1 base, 2 ligature, 3 mark), as feaLib infers them. */
+  glyphClasses: Map<number, number>;
 }
 
 /**
@@ -326,6 +412,78 @@ export function compileFeaLayout(
     return { glyphs: [t.text.startsWith("\\") ? t.text.slice(1) : t.text], next: at + 1 };
   };
 
+  // Mark classes and named anchors. As in feaLib, which collects mark classes
+  // while parsing, a rule sees every definition of its classes.
+  const anchorDefs = new Map<string, FeaAnchor>();
+  const markClasses = new Map<string, { glyphs: string[]; anchors: Map<string, FeaAnchor> }>();
+  const isNumber = (x: Token | undefined) => x !== undefined && /^-?\d+$/.test(x.text);
+  /** `<anchor x y>`, `<anchor x y contourpoint n>`, `<anchor NAME>` or `<anchor NULL>` (null). */
+  const parseAnchor = (t: Token[], at: number): { anchor: FeaAnchor | null; next: number } | undefined => {
+    if (t[at]?.text !== "<" || t[at + 1]?.text !== "anchor") return undefined;
+    let i = at + 2;
+    let anchor: FeaAnchor | null;
+    if (t[i]?.text === "NULL") {
+      anchor = null;
+      i++;
+    } else if (isNumber(t[i]) && isNumber(t[i + 1])) {
+      anchor = { x: Number(t[i].text), y: Number(t[i + 1].text) };
+      i += 2;
+      if (t[i]?.text === "contourpoint" && isNumber(t[i + 1])) {
+        anchor.point = Number(t[i + 1].text);
+        i += 2;
+      }
+    } else if (t[i] && anchorDefs.has(t[i].text)) {
+      anchor = { ...anchorDefs.get(t[i].text)! };
+      i++;
+    } else {
+      return undefined;
+    }
+    // Device tables (`<anchor 1 2 <device ...> ...>`) are not supported.
+    if (t[i]?.text !== ">") return undefined;
+    if (anchor && (Math.abs(anchor.x) > 32767 || Math.abs(anchor.y) > 32767 || (anchor.point ?? 0) < 0 || (anchor.point ?? 0) > 0xffff)) return undefined;
+    return { anchor, next: i + 1 };
+  };
+  /** `markClass GLYPHS <anchor> @NAME;` */
+  const defineMarkClass = (st: Statement): boolean => {
+    const t = st.tokens;
+    const target = resolveGlyphs(t, 1);
+    const a = target ? parseAnchor(t, target.next) : undefined;
+    if (!target || !a || !a.anchor || a.next !== t.length - 1 || !t[a.next].text.startsWith("@")) return false;
+    const name = t[a.next].text;
+    if (classes.has(name) && !markClasses.has(name)) return false; // a glyph class of that name
+    const mc = markClasses.get(name) ?? { glyphs: [], anchors: new Map<string, FeaAnchor>() };
+    // feaLib refuses a glyph defined twice in one mark class. Here the first
+    // definition stands, with a warning when the second moves the anchor.
+    for (const g of target.glyphs) {
+      const prev = mc.anchors.get(g);
+      if (prev) {
+        if (prev.x !== a.anchor.x || prev.y !== a.anchor.y || prev.point !== a.anchor.point) {
+          warnings.push(`${describe(st)} defines '${g}' in ${name} again with another anchor; kept the first`);
+        }
+        continue;
+      }
+      mc.glyphs.push(g);
+      mc.anchors.set(g, a.anchor);
+    }
+    markClasses.set(name, mc);
+    classes.set(name, mc.glyphs);
+    return true;
+  };
+  /** `anchorDef x y NAME;` or `anchorDef x y contourpoint n NAME;` */
+  const defineAnchor = (st: Statement): boolean => {
+    const t = st.tokens;
+    if (!isNumber(t[1]) || !isNumber(t[2])) return false;
+    const anchor: FeaAnchor = { x: Number(t[1].text), y: Number(t[2].text) };
+    let i = 3;
+    if (t[i]?.text === "contourpoint" && isNumber(t[i + 1])) {
+      anchor.point = Number(t[i + 1].text);
+      i += 2;
+    }
+    if (i !== t.length - 1 || anchorDefs.has(t[i].text)) return false;
+    anchorDefs.set(t[i].text, anchor);
+    return true;
+  };
+
   // Top level: language systems and classes first, as FEA requires.
   for (const st of list) {
     const head = st.tokens[0]?.text;
@@ -341,12 +499,22 @@ export function compileFeaLayout(
         classes.set(head, res.glyphs);
       }
     } else if (head === "markClass") {
-      // Mark classes feed mark positioning, which the compiler builds from anchors.
+      if (!defineMarkClass(st)) unsupported.push(describe(st));
+    } else if (head === "anchorDef") {
+      if (!defineAnchor(st)) unsupported.push(describe(st));
     } else {
       unsupported.push(describe(st));
     }
   }
   if (languageSystems.length === 0) languageSystems.push(`DFLT/dflt`);
+  // Mark classes defined inside feature and lookup blocks.
+  const nestedMarkClasses = (statements: Statement[]) => {
+    for (const st of statements) {
+      if (st.block) nestedMarkClasses(st.block);
+      else if (st.tokens[0]?.text === "markClass" && !defineMarkClass(st)) unsupported.push(describe(st));
+    }
+  };
+  for (const st of list) if (st.block) nestedMarkClasses(st.block);
 
   const gid = (name: string, st: Statement): number | null => {
     const id = glyphIds.get(name);
@@ -408,19 +576,7 @@ export function compileFeaLayout(
       return cur as Extract<FeaLookup, { kind: K }>;
     }
     if (scope.lookupName !== null && cur) return null; // one type and flag per named lookup
-    const lookup: FeaLookup =
-      kind === "subst"
-        ? { kind: "subst", flag: scope.flag, rules: new Map() }
-        : kind === "alternate"
-          ? { kind: "alternate", flag: scope.flag, alternates: new Map() }
-          : kind === "chain"
-            ? { kind: "chain", flag: scope.flag, rules: [] }
-            : kind === "chainpos"
-              ? { kind: "chainpos", flag: scope.flag, rules: [] }
-              : kind === "singlepos"
-                ? { kind: "singlepos", flag: scope.flag, values: new Map() }
-                : { kind: "pair", flag: scope.flag, glyphPairs: new Map(), classPairs: [] };
-    return newLookup(scope, lookup).lookup as Extract<FeaLookup, { kind: K }>;
+    return newLookup(scope, emptyLookup(kind, scope.flag)).lookup as Extract<FeaLookup, { kind: K }>;
   };
 
   const sameSequence = (a: number[], b: number[]) => a.length === b.length && a.every((v, i) => v === b[i]);
@@ -926,6 +1082,104 @@ export function compileFeaLayout(
     chain.rules.push({ backtrack, input, lookahead, lookups: refs });
   };
 
+  /**
+   * Cursive, mark-to-base, mark-to-ligature and mark-to-mark attachment, as
+   * feaLib's add_cursive_pos and add_mark_*_pos build them: every mark of a
+   * class the rule names joins the lookup with its markClass anchor, and a
+   * later rule replaces a base's anchor for a class (or a ligature's anchors,
+   * or a glyph's entry and exit).
+   */
+  const attachRule = (scope: Scope, rule: Statement, keyword: "base" | "mark" | "ligature" | "cursive", at: number) => {
+    const t = rule.tokens;
+    const fail = () => {
+      unsupported.push(describe(rule));
+    };
+    const target = resolveGlyphs(t, at);
+    if (!target) return fail();
+    let i = target.next;
+    if (keyword === "cursive") {
+      const entry = parseAnchor(t, i);
+      const exit = entry ? parseAnchor(t, entry.next) : undefined;
+      if (!entry || !exit || exit.next !== t.length) return fail();
+      const ids = gids(target.glyphs, rule);
+      if (!ids) return;
+      if (ids.length === 0) {
+        warnings.push(`${describe(rule)} has an empty glyph class; rule skipped`);
+        return;
+      }
+      const lk = lookupFor(scope, "cursive");
+      if (!lk) return fail();
+      for (const id of ids) lk.attachments.set(id, [entry.anchor, exit.anchor]);
+      return;
+    }
+    // [<anchor> mark @CLASS]*, and for ligatures more of them after each ligComponent.
+    const components: { anchor: FeaAnchor | null; cls: string }[][] = [[]];
+    while (i < t.length) {
+      if (keyword === "ligature" && t[i].text === "ligComponent") {
+        components.push([]);
+        i++;
+        continue;
+      }
+      const a = parseAnchor(t, i);
+      if (!a) return fail();
+      i = a.next;
+      if (t[i]?.text !== "mark") {
+        if (a.anchor === null && keyword === "ligature") continue; // a component with no anchor
+        return fail();
+      }
+      const cls = t[i + 1]?.text;
+      if (cls === undefined || !markClasses.has(cls)) return fail();
+      components[components.length - 1].push({ anchor: a.anchor, cls });
+      i += 2;
+    }
+    if (keyword !== "ligature" && components[0].length === 0) return fail();
+    // feaLib: a mark class used twice in one anchor list is an error.
+    if (components.some((c) => new Set(c.map((x) => x.cls)).size !== c.length)) return fail();
+    const ids = gids(target.glyphs, rule);
+    if (!ids) return;
+    if (ids.length === 0) {
+      warnings.push(`${describe(rule)} has an empty glyph class; rule skipped`);
+      return;
+    }
+    const markIds = new Map<string, number[]>();
+    for (const c of components) {
+      for (const { cls } of c) {
+        if (markIds.has(cls)) continue;
+        const list = gids(markClasses.get(cls)!.glyphs, rule);
+        if (!list) return;
+        markIds.set(cls, list);
+      }
+    }
+    const lk = lookupFor(scope, keyword === "base" ? "markbase" : keyword === "mark" ? "markmark" : "marklig");
+    if (!lk) return fail();
+    // feaLib: a glyph cannot be in two mark classes of one lookup.
+    for (const [cls, list] of markIds) {
+      for (const id of list) {
+        const prev = lk.marks.get(id);
+        if (prev && prev.cls !== cls) {
+          warnings.push(`GPOS ${describe(rule)} puts a mark in two mark classes of one lookup (${prev.cls} and ${cls}); rule skipped`);
+          return fail();
+        }
+      }
+    }
+    for (const [cls, list] of markIds) {
+      const mc = markClasses.get(cls)!;
+      list.forEach((id, k) => {
+        if (!lk.marks.has(id)) lk.marks.set(id, { cls, anchor: mc.anchors.get(mc.glyphs[k])! });
+      });
+    }
+    if (lk.kind === "marklig") {
+      const anchors = components.map((c) => new Map(c.map((x) => [x.cls, x.anchor] as const)));
+      for (const id of ids) lk.ligatures.set(id, anchors);
+      return;
+    }
+    for (const id of ids) {
+      const map = lk.bases.get(id) ?? new Map<string, FeaAnchor | null>();
+      for (const { anchor, cls } of components[0]) map.set(cls, anchor);
+      lk.bases.set(id, map);
+    }
+  };
+
   const posRule = (scope: Scope, rule: Statement) => {
     const t = rule.tokens;
     let at = 1;
@@ -940,6 +1194,13 @@ export function compileFeaLayout(
     if (scope.feature !== null && fromData.has(scope.feature)) return; // built from project data
     if (scope.feature !== null && VERTICAL_FEATURES.has(scope.feature)) {
       unsupported.push(describe(rule)); // a bare number there is a vertical advance
+      return;
+    }
+    const keyword = t[at]?.text;
+    if (keyword === "base" || keyword === "mark" || keyword === "ligature" || keyword === "cursive") {
+      // feaLib refuses `enum` here; contextual attachment goes through `lookup`.
+      if (isEnum || t.some((x) => x.text === "'")) unsupported.push(describe(rule));
+      else attachRule(scope, rule, keyword, at + 1);
       return;
     }
     if (!isEnum && t.some((x) => x.text === "'")) {
@@ -1166,6 +1427,25 @@ export function compileFeaLayout(
     if (lk.kind === "pair") maxContext = Math.max(maxContext, 2);
     if (lk.kind === "singlepos" && lk.values.size > 0) maxContext = Math.max(maxContext, 1);
     if (lk.kind === "chainpos") for (const r of lk.rules) maxContext = Math.max(maxContext, r.input.length + r.lookahead.length);
+    if ((lk.kind === "markbase" || lk.kind === "markmark") && lk.bases.size > 0) maxContext = Math.max(maxContext, 2);
+    if (lk.kind === "marklig" && lk.ligatures.size > 0) maxContext = Math.max(maxContext, 2);
+    if (lk.kind === "cursive" && lk.attachments.size > 0) maxContext = Math.max(maxContext, 2);
+  }
+
+  // GDEF glyph classes as feaLib infers them without a GlyphClassDef: from the
+  // attachment lookups in order, then every glyph of a mark class is a mark.
+  const glyphClasses = new Map<number, number>();
+  for (const lk of lookups.GPOS) {
+    if (lk.kind === "markbase") for (const g of lk.bases.keys()) glyphClasses.set(g, 1);
+    if (lk.kind === "marklig") for (const g of lk.ligatures.keys()) glyphClasses.set(g, 2);
+    if (lk.kind === "markmark") for (const g of lk.bases.keys()) glyphClasses.set(g, 3);
+    if (lk.kind === "markbase" || lk.kind === "marklig" || lk.kind === "markmark") for (const g of lk.marks.keys()) glyphClasses.set(g, 3);
+  }
+  for (const mc of markClasses.values()) {
+    for (const name of mc.glyphs) {
+      const id = glyphIds.get(name);
+      if (id !== undefined) glyphClasses.set(id, 3);
+    }
   }
 
   const encode = (lk: FeaLookup, base = 0): LayoutLookup => {
@@ -1173,6 +1453,10 @@ export function compileFeaLayout(
     if (lk.kind === "chainpos") return { type: 8, flag: lk.flag, subtables: lk.rules.map((r) => encodeChainRule(r, base)) };
     if (lk.kind === "singlepos") return { type: 1, flag: lk.flag, subtables: encodeSinglePos(lk) };
     if (lk.kind === "pair") return { type: 2, flag: lk.flag, subtables: encodePairs(lk) };
+    if (lk.kind === "cursive") return { type: 3, flag: lk.flag, subtables: encodeCursive(lk) };
+    if (lk.kind === "markbase") return { type: 4, flag: lk.flag, subtables: encodeMarkAttachment(lk.marks, lk.bases) };
+    if (lk.kind === "marklig") return { type: 5, flag: lk.flag, subtables: encodeMarkLigature(lk) };
+    if (lk.kind === "markmark") return { type: 6, flag: lk.flag, subtables: encodeMarkAttachment(lk.marks, lk.bases) };
     if (lk.kind === "alternate") return { type: 3, flag: lk.flag, subtables: encodeAlternate(lk) };
     // As feaLib promotes them: single rules join ligatures or multiple substitutions.
     const rules = [...lk.rules.values()];
@@ -1194,7 +1478,8 @@ export function compileFeaLayout(
     gsubLookups: lookups.GSUB.length,
     gposLookups: lookups.GPOS.length,
     maxContext,
-    needsGlyphClasses: [...lookups.GSUB, ...lookups.GPOS].some((lk) => (lk.flag & 0xe) !== 0),
+    needsGlyphClasses: glyphClasses.size > 0 || [...lookups.GSUB, ...lookups.GPOS].some((lk) => (lk.flag & 0xe) !== 0),
+    glyphClasses,
   };
 }
 
@@ -1253,6 +1538,142 @@ function encodeCoverage(glyphs: number[]): Uint8Array {
   w.uint16(1).uint16(u16(sorted.length, "Coverage glyph count"));
   for (const g of sorted) w.uint16(g);
   return w.toUint8Array();
+}
+
+function anchorBytes(a: FeaAnchor | null): number {
+  return a === null ? 0 : a.point === undefined ? 6 : 8;
+}
+
+/** Anchor format 1, or format 2 with a contour point. */
+function encodeAnchor(a: FeaAnchor): Uint8Array {
+  const w = new BinaryWriter(anchorBytes(a));
+  w.uint16(a.point === undefined ? 1 : 2).int16(a.x).int16(a.y);
+  if (a.point !== undefined) w.uint16(a.point);
+  return w.toUint8Array();
+}
+
+/** Records with anchor offsets from the start of `headerSize` bytes of offsets; anchors follow. */
+function anchorBlock(anchors: (FeaAnchor | null)[], headerSize: number): { offsets: number[]; data: Uint8Array } {
+  const parts: Uint8Array[] = [];
+  let next = headerSize;
+  const offsets = anchors.map((a) => {
+    if (a === null) return 0;
+    const bytes = encodeAnchor(a);
+    parts.push(bytes);
+    const at = next;
+    next += bytes.length;
+    return u16(at, "anchor offset");
+  });
+  const data = new Uint8Array(next - headerSize);
+  let k = 0;
+  for (const part of parts) {
+    data.set(part, k);
+    k += part.length;
+  }
+  return { offsets, data };
+}
+
+/** Mark classes numbered as feaLib's buildMarkClasses_ numbers them: by first mark in glyph order. */
+function markArrayOf(marks: MarkRecords): { coverage: Uint8Array; array: Uint8Array; classIds: Map<string, number>; gids: number[] } {
+  const sorted = [...marks.entries()].sort((a, b) => a[0] - b[0]);
+  const classIds = new Map<string, number>();
+  for (const [, m] of sorted) if (!classIds.has(m.cls)) classIds.set(m.cls, classIds.size);
+  const header = 2 + sorted.length * 4;
+  const { offsets, data } = anchorBlock(sorted.map(([, m]) => m.anchor), header);
+  const w = new BinaryWriter(header + data.length);
+  w.uint16(u16(sorted.length, "MarkArray count"));
+  sorted.forEach(([, m], k) => w.uint16(classIds.get(m.cls)!).uint16(offsets[k]));
+  w.bytes(data);
+  return { coverage: encodeCoverage(sorted.map(([g]) => g)), array: w.toUint8Array(), classIds, gids: sorted.map(([g]) => g) };
+}
+
+/**
+ * MarkBasePos or MarkMarkPos format 1 (the layouts are the same). Every
+ * subtable holds all the marks; bases are split so their anchors stay within
+ * 16-bit offsets, and a base missing from one subtable is found in the next.
+ */
+function encodeMarkAttachment(marks: MarkRecords, bases: Map<number, Map<string, FeaAnchor | null>>): Uint8Array[] {
+  if (marks.size === 0 || bases.size === 0) return [];
+  const m = markArrayOf(marks);
+  const classes = [...m.classIds.keys()];
+  const rows = [...bases.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([gid, map]) => ({ gid, anchors: classes.map((c) => map.get(c) ?? null) }));
+  const rowBytes = (row: { anchors: (FeaAnchor | null)[] }) => 2 + classes.length * 2 + row.anchors.reduce((n, a) => n + anchorBytes(a), 0);
+  return splitBySize(rows, rowBytes, 12 + m.coverage.length + m.array.length + 6).map((group) => {
+    const coverage = encodeCoverage(group.map((r) => r.gid));
+    const header = 2 + group.length * classes.length * 2;
+    const { offsets, data } = anchorBlock(group.flatMap((r) => r.anchors), header);
+    const baseArray = new BinaryWriter(header + data.length);
+    baseArray.uint16(group.length);
+    for (const o of offsets) baseArray.uint16(o);
+    baseArray.bytes(data);
+    const markCoverageOffset = 12;
+    const baseCoverageOffset = markCoverageOffset + m.coverage.length;
+    const markArrayOffset = baseCoverageOffset + coverage.length;
+    const baseArrayOffset = markArrayOffset + m.array.length;
+    const w = new BinaryWriter(baseArrayOffset + baseArray.length);
+    w.uint16(1).uint16(markCoverageOffset).uint16(u16(baseCoverageOffset, "base coverage offset"));
+    w.uint16(classes.length).uint16(u16(markArrayOffset, "MarkArray offset")).uint16(u16(baseArrayOffset, "BaseArray offset"));
+    w.bytes(m.coverage).bytes(coverage).bytes(m.array).bytes(baseArray.toUint8Array());
+    return w.toUint8Array();
+  });
+}
+
+/** MarkLigPos format 1: a LigatureAttach per ligature, with anchors per component and mark class. */
+function encodeMarkLigature(lk: MarkLigLookup): Uint8Array[] {
+  if (lk.marks.size === 0 || lk.ligatures.size === 0) return [];
+  const m = markArrayOf(lk.marks);
+  const classes = [...m.classIds.keys()];
+  const attaches = [...lk.ligatures.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([gid, components]) => {
+      const header = 2 + components.length * classes.length * 2;
+      const { offsets, data } = anchorBlock(components.flatMap((map) => classes.map((c) => map.get(c) ?? null)), header);
+      const w = new BinaryWriter(header + data.length);
+      w.uint16(components.length);
+      for (const o of offsets) w.uint16(o);
+      w.bytes(data);
+      return { gid, bytes: w.toUint8Array() };
+    });
+  return splitBySize(attaches, (a) => 4 + a.bytes.length, 12 + m.coverage.length + m.array.length + 6).map((group) => {
+    const coverage = encodeCoverage(group.map((a) => a.gid));
+    const header = 2 + group.length * 2;
+    const ligArray = new BinaryWriter(header + group.reduce((n, a) => n + a.bytes.length, 0));
+    ligArray.uint16(group.length);
+    let next = header;
+    for (const a of group) {
+      ligArray.uint16(u16(next, "LigatureAttach offset"));
+      next += a.bytes.length;
+    }
+    for (const a of group) ligArray.bytes(a.bytes);
+    const markCoverageOffset = 12;
+    const ligCoverageOffset = markCoverageOffset + m.coverage.length;
+    const markArrayOffset = ligCoverageOffset + coverage.length;
+    const ligArrayOffset = markArrayOffset + m.array.length;
+    const w = new BinaryWriter(ligArrayOffset + ligArray.length);
+    w.uint16(1).uint16(markCoverageOffset).uint16(u16(ligCoverageOffset, "ligature coverage offset"));
+    w.uint16(classes.length).uint16(u16(markArrayOffset, "MarkArray offset")).uint16(u16(ligArrayOffset, "LigatureArray offset"));
+    w.bytes(m.coverage).bytes(coverage).bytes(m.array).bytes(ligArray.toUint8Array());
+    return w.toUint8Array();
+  });
+}
+
+/** CursivePos format 1: an entry and exit anchor per glyph, offsets from the subtable. */
+function encodeCursive(lk: CursiveLookup): Uint8Array[] {
+  if (lk.attachments.size === 0) return [];
+  const rows = [...lk.attachments.entries()].sort((a, b) => a[0] - b[0]);
+  const cost = ([, [entry, exit]]: (typeof rows)[number]) => 6 + anchorBytes(entry) + anchorBytes(exit);
+  return splitBySize(rows, cost, 6 + 4).map((group) => {
+    const coverage = encodeCoverage(group.map(([g]) => g));
+    const header = 6 + group.length * 4;
+    const { offsets, data } = anchorBlock(group.flatMap(([, pair]) => pair), header + coverage.length);
+    const w = new BinaryWriter(header + coverage.length + data.length);
+    w.uint16(1).uint16(u16(header, "cursive coverage offset")).uint16(group.length);
+    for (const o of offsets) w.uint16(o);
+    w.bytes(coverage).bytes(data);
+    return w.toUint8Array();
+  });
 }
 
 function encodeSinglePairs(pairs: [number, number][]): Uint8Array {

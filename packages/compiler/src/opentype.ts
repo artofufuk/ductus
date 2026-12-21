@@ -100,8 +100,8 @@ function anchorSize(vary?: { x?: number; y?: number }): number {
   return 10 + (vary.x === undefined ? 0 : 6) + (vary.y === undefined ? 0 : 6);
 }
 
-function buildGdefTable(glyphs: CompiledGlyphInfo[], varStore?: Uint8Array): Uint8Array | null {
-  const classMap = new Map<number, number>();
+function buildGdefTable(glyphs: CompiledGlyphInfo[], varStore?: Uint8Array, implied?: Map<number, number>): Uint8Array | null {
+  const classMap = new Map<number, number>(implied);
 
   for (const g of glyphs) {
     const anchors = g.glyph.anchors;
@@ -734,6 +734,8 @@ export interface FeaturePositioning {
   languageSystems: string[];
   /** Lookup flags skip glyphs by GDEF class, so the font needs GDEF glyph classes. */
   needsGlyphClasses: boolean;
+  /** Glyph classes the feature source implies; the anchors' classes take precedence. */
+  glyphClasses?: Map<number, number>;
 }
 
 export function buildOpenTypeTables(
@@ -748,7 +750,7 @@ export function buildOpenTypeTables(
 ): OpenTypeTablesResult {
   const varStore = includeMarks || includeMarkToMark ? anchorVariations?.varStore : undefined;
   const gdef =
-    includeMarks || includeMarkToMark || fea?.needsGlyphClasses ? buildGdefTable(glyphs, varStore) : null;
+    includeMarks || includeMarkToMark || fea?.needsGlyphClasses ? buildGdefTable(glyphs, varStore, fea?.glyphClasses) : null;
 
   const lookups: LayoutLookup[] = [];
   const features: { tag: string; lookupIndices: number[] }[] = [];

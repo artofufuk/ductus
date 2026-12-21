@@ -77,6 +77,7 @@ function feaPositioning(layout: FeaLayout | null) {
     features: layout.gpos.features,
     languageSystems: layout.languageSystems,
     needsGlyphClasses: layout.needsGlyphClasses,
+    glyphClasses: layout.glyphClasses,
   };
 }
 
