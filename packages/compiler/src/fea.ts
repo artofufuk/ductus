@@ -3,7 +3,8 @@
  * @ductus/font-engine generateFeatures() emits and that hand-written features
  * commonly use.
  *
- * GSUB: languagesystem, glyph classes, feature blocks with script / language
+ * GSUB: languagesystem, glyph classes (ranges such as `[a-z]` and CIDs
+ * included, as feaLib spells them out), feature blocks with script / language
  * (include_dflt, exclude_dflt), named lookup blocks and `lookup NAME;`
  * references, lookupflag (RightToLeft, IgnoreBaseGlyphs, IgnoreLigatures,
  * IgnoreMarks), single substitution (`sub a by b;`, `sub [a b] by [c d];`),
@@ -29,7 +30,7 @@
  * mkmk and dist by default) is skipped.
  *
  * Everything else (reverse and contextual alternate substitution, aalt,
- * glyph ranges, mark attachment classes and filtering sets, anchors with
+ * mark attachment classes and filtering sets, anchors with
  * device tables, pair values beyond the first glyph's advance, contextual pair
  * positioning, table blocks, include) is reported in `unsupported` and not
  * compiled, so callers can fall back to a full FEA compiler when they need
@@ -55,6 +56,49 @@ interface Token {
 }
 
 const SPECIALS = new Set([";", "{", "}", "[", "]", "<", ">", "=", ",", "'", "(", ")"]);
+
+/** A CID written `\\123`, which names the glyph `cid00123`. */
+const CID = /^\\\d+$/;
+
+function cidName(cid: number): string {
+  return `cid${String(cid).padStart(5, "0")}`;
+}
+
+function cidRange(start: number, limit: number): string[] | null {
+  if (start > limit || limit - start > 0xffff) return null;
+  const out: string[] = [];
+  for (let c = start; c <= limit; c++) out.push(cidName(c));
+  return out;
+}
+
+/**
+ * The glyphs of a range such as `a-z`, `A.sc-Z.sc` or `a01-a10`, as feaLib's
+ * make_glyph_range_ spells them out: the ends have the same length and differ
+ * in one letter of the same case or in a number of up to three digits; null
+ * for anything else.
+ */
+export function glyphRange(start: string, limit: string): string[] | null {
+  if (start.length !== limit.length) return null;
+  let p = 0;
+  while (p < start.length && start[p] === limit[p]) p++;
+  let q = 0;
+  while (q < start.length && start[start.length - 1 - q] === limit[limit.length - 1 - q]) q++;
+  const prefix = start.slice(0, p);
+  const suffix = q > 0 ? start.slice(start.length - q) : "";
+  const a = q > 0 ? start.slice(p, -q) : start.slice(p);
+  const b = q > 0 ? limit.slice(p, -q) : limit.slice(p);
+  if (a >= b) return null;
+  const out: string[] = [];
+  if ((/^[A-Z]$/.test(a) && /^[A-Z]$/.test(b)) || (/^[a-z]$/.test(a) && /^[a-z]$/.test(b))) {
+    for (let c = a.charCodeAt(0); c <= b.charCodeAt(0); c++) out.push(prefix + String.fromCharCode(c) + suffix);
+    return out;
+  }
+  if (/^[0-9]{1,3}$/.test(a) && /^[0-9]{1,3}$/.test(b)) {
+    for (let n = Number(a); n <= Number(b); n++) out.push(prefix + ("000" + n).slice(-a.length) + suffix);
+    return out;
+  }
+  return null;
+}
 
 function tokenize(src: string): Token[] {
   const tokens: Token[] = [];
@@ -390,12 +434,47 @@ export function compileFeaLayout(
           const members = classes.get(name);
           if (!members) return null;
           glyphs.push(...members);
-        } else if (name === "-" || (name.includes("-") && !glyphIds.has(name))) {
-          return null; // glyph ranges (a-z) are not supported
-        } else if (SPECIALS.has(name)) {
+        } else if (/^\\\d+-\\\d+$/.test(name)) {
+          // `\7-\9` without spaces: feaLib reads a CID, a hyphen and a CID.
+          const [from, to] = name.split("-").map((x) => Number(x.slice(1)));
+          const range = cidRange(from, to);
+          if (!range) return null;
+          glyphs.push(...range);
+        } else if (CID.test(name)) {
+          if (tokens[i + 1]?.text === "-" && CID.test(tokens[i + 2]?.text ?? "")) {
+            const range = cidRange(Number(name.slice(1)), Number(tokens[i + 2].text.slice(1)));
+            if (!range) return null;
+            glyphs.push(...range);
+            i += 2;
+          } else {
+            glyphs.push(cidName(Number(name.slice(1))));
+          }
+        } else if (name === "-" || SPECIALS.has(name)) {
           return null;
         } else {
-          glyphs.push(name.startsWith("\\") ? name.slice(1) : name);
+          const glyph = name.startsWith("\\") ? name.slice(1) : name;
+          if (glyph.includes("-") && !glyphIds.has(glyph)) {
+            // "a-z" written as one name: a range if exactly one split names two glyphs of the font.
+            const parts = glyph.split("-");
+            const splits: [string, string][] = [];
+            for (let k = 0; k < parts.length; k++) {
+              const start = parts.slice(0, k).join("-");
+              const limit = parts.slice(k).join("-");
+              if (glyphIds.has(start) && glyphIds.has(limit)) splits.push([start, limit]);
+            }
+            const range = splits.length === 1 ? glyphRange(splits[0][0], splits[0][1]) : null;
+            if (!range) return null;
+            glyphs.push(...range);
+          } else if (tokens[i + 1]?.text === "-") {
+            const end = tokens[i + 2]?.text;
+            if (end === undefined || SPECIALS.has(end) || end.startsWith("@") || CID.test(end)) return null;
+            const range = glyphRange(glyph, end.startsWith("\\") ? end.slice(1) : end);
+            if (!range) return null;
+            glyphs.push(...range);
+            i += 2;
+          } else {
+            glyphs.push(glyph);
+          }
         }
         i++;
       }
@@ -407,6 +486,7 @@ export function compileFeaLayout(
       return members ? { glyphs: [...members], next: at + 1 } : null;
     }
     if (SPECIALS.has(t.text) || t.text === "by" || t.text === "lookup") return null;
+    if (CID.test(t.text)) return { glyphs: [cidName(Number(t.text.slice(1)))], next: at + 1 };
     // A number (a value record, or a glyph range bound) is not a glyph name.
     if (/^-?\d/.test(t.text) && !glyphIds.has(t.text)) return null;
     return { glyphs: [t.text.startsWith("\\") ? t.text.slice(1) : t.text], next: at + 1 };
