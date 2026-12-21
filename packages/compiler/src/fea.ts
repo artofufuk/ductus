@@ -13,14 +13,18 @@
  * substitution with marked input (`sub a b' c by d;`, `sub x a' y by b c;`,
  * `sub a' lookup L b' lookup M;`) and `ignore sub`.
  *
- * GPOS: pair positioning that changes the first glyph's advance
- * (`pos a b -40;`, `pos @A [b c] -40;`, `enum pos @A b -40;`,
- * `pos a b <0 0 -40 0>;`), returned as lookups for the caller to combine with
- * the positioning it builds from project data. Positioning in the features
- * that data covers (kern, mark, mkmk and dist by default) is skipped.
+ * GPOS: single positioning with full value records (`pos a 20;`,
+ * `pos [a b] <0 50 0 0>;`), pair positioning that changes the first glyph's
+ * advance (`pos a b -40;`, `pos @A [b c] -40;`, `enum pos @A b -40;`,
+ * `pos a b <0 0 -40 0>;`), and chaining contextual positioning with values
+ * after marked glyphs (`pos a b' 30 c;`), lookup calls (`pos a' lookup L b;`)
+ * or `ignore pos`, returned as lookups for the caller to combine with the
+ * positioning it builds from project data. Positioning in the features that
+ * data covers (kern, mark, mkmk and dist by default) is skipped.
  *
  * Everything else (reverse and contextual alternate substitution, aalt,
- * glyph ranges, mark attachment classes and filtering sets, other
+ * glyph ranges, mark attachment classes and filtering sets, cursive and mark
+ * positioning, pair values beyond the first glyph's advance, contextual pair
  * positioning, table blocks, include) is reported in `unsupported` and not
  * compiled, so
  * callers can fall back to a full FEA compiler when they need exact parity.
@@ -181,6 +185,23 @@ interface ChainLookup {
   rules: ChainRule[];
 }
 
+/** Chaining contextual positioning (GPOS 8): the same rules, calling GPOS lookups. */
+interface ChainPosLookup {
+  kind: "chainpos";
+  flag: number;
+  rules: ChainRule[];
+}
+
+/** x placement, y placement, x advance, y advance. */
+type ValueRecord = [number, number, number, number];
+
+/** Single positioning (`pos a 20;`, `pos [a b] <0 50 0 0>;`). */
+interface SinglePosLookup {
+  kind: "singlepos";
+  flag: number;
+  values: Map<number, ValueRecord>;
+}
+
 /** Pair adjustments of the first glyph's advance; glyph pairs win over class pairs. */
 interface PairLookup {
   kind: "pair";
@@ -189,9 +210,10 @@ interface PairLookup {
   classPairs: { left: number[]; right: number[]; value: number }[];
 }
 
-type FeaLookup = SubstLookup | AlternateLookup | ChainLookup | PairLookup;
+type FeaLookup = SubstLookup | AlternateLookup | ChainLookup | ChainPosLookup | PairLookup | SinglePosLookup;
 
-const tableOf = (kind: FeaLookup["kind"]): Table => (kind === "pair" ? "GPOS" : "GSUB");
+const tableOf = (kind: FeaLookup["kind"]): Table =>
+  kind === "pair" || kind === "singlepos" || kind === "chainpos" ? "GPOS" : "GSUB";
 
 /** Features whose positioning compileTTF/compileOTF build from the project's data. */
 const POSITIONING_FROM_DATA = ["kern", "mark", "mkmk", "dist"];
@@ -222,7 +244,16 @@ export interface FeaLayout {
   /** Encoded GSUB table, or null when no substitution was compiled. */
   gsub: Uint8Array | null;
   /** GPOS lookups compiled from the feature source, and where features use them. */
-  gpos: { lookups: LayoutLookup[]; features: Map<string, Map<LangSysKey, number[]>> };
+  gpos: {
+    /** Number of GPOS lookups compiled from the feature source. */
+    count: number;
+    /**
+     * The lookups, encoded for a GPOS whose lookup list puts them from index
+     * `base` on (contextual positioning refers to other lookups by index).
+     */
+    encode(base: number): LayoutLookup[];
+    features: Map<string, Map<LangSysKey, number[]>>;
+  };
   /** Language systems declared by the source (DFLT/dflt when none). */
   languageSystems: LangSysKey[];
   /** Statements that were not compiled, with their line numbers. */
@@ -253,6 +284,8 @@ export function compileFeaLayout(
   const languageSystems: LangSysKey[] = [];
   const lookups: Record<Table, FeaLookup[]> = { GSUB: [], GPOS: [] };
   const named = new Map<string, { table: Table; index: number } | null>();
+  /** GPOS single positioning lookups that contextual rules created. */
+  const singlePosChained = new Set<number>();
   // table -> feature tag -> langsys -> lookup indices
   const featureMap: Record<Table, Map<string, Map<LangSysKey, number[]>>> = { GSUB: new Map(), GPOS: new Map() };
   const fromData = new Set([...(options.positioningFromData ?? POSITIONING_FROM_DATA)].map(tag4));
@@ -382,7 +415,11 @@ export function compileFeaLayout(
           ? { kind: "alternate", flag: scope.flag, alternates: new Map() }
           : kind === "chain"
             ? { kind: "chain", flag: scope.flag, rules: [] }
-            : { kind: "pair", flag: scope.flag, glyphPairs: new Map(), classPairs: [] };
+            : kind === "chainpos"
+              ? { kind: "chainpos", flag: scope.flag, rules: [] }
+              : kind === "singlepos"
+                ? { kind: "singlepos", flag: scope.flag, values: new Map() }
+                : { kind: "pair", flag: scope.flag, glyphPairs: new Map(), classPairs: [] };
     return newLookup(scope, lookup).lookup as Extract<FeaLookup, { kind: K }>;
   };
 
@@ -436,10 +473,12 @@ export function compileFeaLayout(
     glyphs: string[];
     marked: boolean;
     lookups: string[];
+    /** Value record after a marked glyph in contextual positioning. */
+    value?: ValueRecord;
   }
 
   /** Glyph items of a rule from `at` up to `by` or the end; null on anything else. */
-  const parseItems = (t: Token[], at: number, stop: number): Item[] | null => {
+  const parseItems = (t: Token[], at: number, stop: number, values = false): Item[] | null => {
     const items: Item[] = [];
     let i = at;
     while (i < stop) {
@@ -450,6 +489,13 @@ export function compileFeaLayout(
       if (i < stop && t[i].text === "'") {
         item.marked = true;
         i++;
+        if (values && i < stop) {
+          const v = valueRecordOf(t, i);
+          if (v && v.next <= stop) {
+            item.value = v.value;
+            i = v.next;
+          }
+        }
       }
       while (i < stop && t[i].text === "lookup") {
         if (!item.marked || i + 1 >= stop) return null;
@@ -739,10 +785,12 @@ export function compileFeaLayout(
 
   const ignoreRule = (scope: Scope, rule: Statement) => {
     const t = rule.tokens;
-    if (t[1]?.text !== "sub" && t[1]?.text !== "substitute") {
+    const isPos = t[1]?.text === "pos" || t[1]?.text === "position";
+    if (!isPos && t[1]?.text !== "sub" && t[1]?.text !== "substitute") {
       unsupported.push(describe(rule));
       return;
     }
+    if (isPos && scope.feature !== null && fromData.has(scope.feature)) return; // built from project data
     const parsed: ChainRule[] = [];
     let start = 2;
     for (let i = 2; i <= t.length; i++) {
@@ -760,12 +808,24 @@ export function compileFeaLayout(
       parsed.push({ backtrack, input, lookahead, lookups: [] });
       start = i + 1;
     }
-    const chain = lookupFor(scope, "chain");
+    const chain = lookupFor(scope, isPos ? "chainpos" : "chain");
     if (!chain) {
       unsupported.push(describe(rule));
       return;
     }
     chain.rules.push(...parsed);
+  };
+
+  /** A value record: a number (the x advance) or <x-placement y-placement x-advance y-advance>. */
+  const valueRecordOf = (t: Token[], at: number): { value: ValueRecord; next: number } | null => {
+    const num = (s: string | undefined) => (s !== undefined && /^-?\d+$/.test(s) ? Number(s) : null);
+    const v = num(t[at]?.text);
+    if (v !== null) return { value: [0, 0, v, 0], next: at + 1 };
+    if (t[at]?.text === "<" && t[at + 5]?.text === ">") {
+      const values = [1, 2, 3, 4].map((k) => num(t[at + k].text));
+      if (values.every((x) => x !== null)) return { value: values as ValueRecord, next: at + 6 };
+    }
+    return null;
   };
 
   /** A value record that only changes the advance (a number, or <0 0 x 0>); null otherwise. */
@@ -782,6 +842,90 @@ export function compileFeaLayout(
     return null;
   };
 
+  const addSinglePos = (lk: SinglePosLookup, ids: number[], value: ValueRecord, rule: Statement) => {
+    for (const g of ids) {
+      const prev = lk.values.get(g);
+      if (prev && prev.some((v, k) => v !== value[k])) {
+        warnings.push(`GPOS ${describe(rule)} positions a glyph twice in one lookup; kept the first value`);
+        continue;
+      }
+      lk.values.set(g, value);
+    }
+  };
+
+  /** `pos a 20;`, `pos [a b] <0 50 0 0>;` */
+  const singlePosRule = (scope: Scope, rule: Statement, glyphs: string[], value: ValueRecord) => {
+    const ids = gids(glyphs, rule);
+    if (!ids) return;
+    if (ids.length === 0) {
+      warnings.push(`${describe(rule)} has an empty glyph class; rule skipped`);
+      return;
+    }
+    const lk = lookupFor(scope, "singlepos");
+    if (!lk) {
+      unsupported.push(describe(rule));
+      return;
+    }
+    addSinglePos(lk, ids, value, rule);
+  };
+
+  /**
+   * Chaining contextual positioning: values after marked glyphs
+   * (`pos a b' 20 c;`), lookup calls (`pos a' lookup L b;`) or neither
+   * (context only). Inline values go to single positioning lookups that
+   * this chain reuses as feaLib's find_chainable_single_pos does.
+   */
+  const contextualPosRule = (scope: Scope, rule: Statement) => {
+    const t = rule.tokens;
+    const items = parseItems(t, 1, t.length, true);
+    const ctx = items ? contextOf(items) : null;
+    if (!items || !ctx || ctx.input.some((x) => x.value && x.lookups.length > 0) || items.some((x) => !x.marked && x.value)) {
+      unsupported.push(describe(rule)); // contextual pair, cursive or mark positioning
+      return;
+    }
+    const backtrack = glyphSets(ctx.backtrack, rule);
+    const input = glyphSets(ctx.input, rule);
+    const lookahead = glyphSets(ctx.lookahead, rule);
+    if (!backtrack || !input || !lookahead) return;
+    const refs: { at: number; lookup: number }[] = [];
+    for (const [at, x] of ctx.input.entries()) {
+      for (const name of x.lookups) {
+        const target = named.get(name);
+        if (!target || target.table !== "GPOS") {
+          unsupported.push(describe(rule));
+          return;
+        }
+        refs.push({ at, lookup: target.index });
+      }
+    }
+    const chain = lookupFor(scope, "chainpos");
+    if (!chain) {
+      unsupported.push(describe(rule));
+      return;
+    }
+    const targets = chain.rules.flatMap((r) => r.lookups.map((l) => l.lookup));
+    for (const [at, x] of ctx.input.entries()) {
+      if (!x.value) continue;
+      const value = x.value;
+      let found = -1;
+      for (const index of [...targets].reverse()) {
+        const lk = lookups.GPOS[index];
+        if (lk.kind !== "singlepos" || !singlePosChained.has(index)) continue;
+        if (input[at].every((g) => !lk.values.has(g) || lk.values.get(g)!.every((v, k) => v === value[k]))) found = index;
+      }
+      if (found < 0) {
+        lookups.GPOS.push({ kind: "singlepos", flag: chain.flag, values: new Map() });
+        found = lookups.GPOS.length - 1;
+        singlePosChained.add(found);
+        targets.push(found);
+      }
+      addSinglePos(lookups.GPOS[found] as SinglePosLookup, input[at], value, rule);
+      refs.push({ at, lookup: found });
+    }
+    refs.sort((a, b) => a.at - b.at);
+    chain.rules.push({ backtrack, input, lookahead, lookups: refs });
+  };
+
   const posRule = (scope: Scope, rule: Statement) => {
     const t = rule.tokens;
     let at = 1;
@@ -796,6 +940,16 @@ export function compileFeaLayout(
     if (scope.feature !== null && fromData.has(scope.feature)) return; // built from project data
     if (scope.feature !== null && VERTICAL_FEATURES.has(scope.feature)) {
       unsupported.push(describe(rule)); // a bare number there is a vertical advance
+      return;
+    }
+    if (!isEnum && t.some((x) => x.text === "'")) {
+      contextualPosRule(scope, rule);
+      return;
+    }
+    const first = resolveGlyphs(t, at);
+    const single = first && !isEnum ? valueRecordOf(t, first.next) : null;
+    if (first && single && single.next === t.length) {
+      singlePosRule(scope, rule, first.glyphs, single.value);
       return;
     }
     const left = resolveGlyphs(t, at);
@@ -1008,10 +1162,16 @@ export function compileFeaLayout(
     if (lk.kind === "alternate" && lk.alternates.size > 0) maxContext = Math.max(maxContext, 1);
     if (lk.kind === "chain") for (const r of lk.rules) maxContext = Math.max(maxContext, r.input.length + r.lookahead.length);
   }
-  if (lookups.GPOS.length > 0) maxContext = Math.max(maxContext, 2);
+  for (const lk of lookups.GPOS) {
+    if (lk.kind === "pair") maxContext = Math.max(maxContext, 2);
+    if (lk.kind === "singlepos" && lk.values.size > 0) maxContext = Math.max(maxContext, 1);
+    if (lk.kind === "chainpos") for (const r of lk.rules) maxContext = Math.max(maxContext, r.input.length + r.lookahead.length);
+  }
 
-  const encode = (lk: FeaLookup): LayoutLookup => {
-    if (lk.kind === "chain") return { type: 6, flag: lk.flag, subtables: lk.rules.map(encodeChainRule) };
+  const encode = (lk: FeaLookup, base = 0): LayoutLookup => {
+    if (lk.kind === "chain") return { type: 6, flag: lk.flag, subtables: lk.rules.map((r) => encodeChainRule(r)) };
+    if (lk.kind === "chainpos") return { type: 8, flag: lk.flag, subtables: lk.rules.map((r) => encodeChainRule(r, base)) };
+    if (lk.kind === "singlepos") return { type: 1, flag: lk.flag, subtables: encodeSinglePos(lk) };
     if (lk.kind === "pair") return { type: 2, flag: lk.flag, subtables: encodePairs(lk) };
     if (lk.kind === "alternate") return { type: 3, flag: lk.flag, subtables: encodeAlternate(lk) };
     // As feaLib promotes them: single rules join ligatures or multiple substitutions.
@@ -1022,8 +1182,12 @@ export function compileFeaLayout(
   };
 
   return {
-    gsub: lookups.GSUB.length > 0 ? encodeLayoutTable(lookups.GSUB.map(encode), featureMap.GSUB, 7) : null,
-    gpos: { lookups: lookups.GPOS.map(encode), features: featureMap.GPOS },
+    gsub: lookups.GSUB.length > 0 ? encodeLayoutTable(lookups.GSUB.map((lk) => encode(lk)), featureMap.GSUB, 7) : null,
+    gpos: {
+      count: lookups.GPOS.length,
+      encode: (base: number) => lookups.GPOS.map((lk) => encode(lk, base)),
+      features: featureMap.GPOS,
+    },
     languageSystems,
     unsupported,
     warnings,
@@ -1198,8 +1362,26 @@ function encodeAlternate(lk: AlternateLookup): Uint8Array[] {
   return encodeSequences([...lk.alternates.entries()]);
 }
 
+/** SinglePos format 2 (a value record per glyph), split to fit 16-bit offsets. */
+function encodeSinglePos(lk: SinglePosLookup): Uint8Array[] {
+  const entries = [...lk.values.entries()].sort((a, b) => a[0] - b[0]);
+  let format = 0;
+  for (const [, v] of entries) v.forEach((x, k) => (format |= x !== 0 ? 1 << k : 0));
+  const fields = [0, 1, 2, 3].filter((k) => format & (1 << k));
+  const size = fields.length * 2;
+  return splitBySize(entries, () => 2 + size, 8).map((group) => {
+    const coverage = encodeCoverage(group.map(([g]) => g));
+    const headerSize = 8 + group.length * size;
+    const w = new BinaryWriter(headerSize + coverage.length);
+    w.uint16(2).uint16(u16(headerSize, "SinglePos coverage offset")).uint16(format).uint16(group.length);
+    for (const [, v] of group) for (const k of fields) w.int16(v[k]);
+    w.bytes(coverage);
+    return w.toUint8Array();
+  });
+}
+
 /** Chaining contextual substitution, format 3: one coverage per position. */
-function encodeChainRule(rule: ChainRule): Uint8Array {
+function encodeChainRule(rule: ChainRule, base = 0): Uint8Array {
   const positions = [...[...rule.backtrack].reverse(), ...rule.input, ...rule.lookahead];
   const coverages: Uint8Array[] = [];
   const keys = new Map<string, number>();
@@ -1230,7 +1412,7 @@ function encodeChainRule(rule: ChainRule): Uint8Array {
   w.uint16(u16(rule.lookahead.length, "lookahead glyph count"));
   for (let k = nb + ni; k < positions.length; k++) w.uint16(u16(offsets[covIndex[k]], "ChainContext coverage offset"));
   w.uint16(u16(rule.lookups.length, "SequenceLookup count"));
-  for (const l of rule.lookups) w.uint16(l.at).uint16(u16(l.lookup, "lookup index"));
+  for (const l of rule.lookups) w.uint16(l.at).uint16(u16(base + l.lookup, "lookup index"));
   for (const c of coverages) w.bytes(c);
   return w.toUint8Array();
 }

@@ -672,7 +672,9 @@ function buildFeatureList(features: { tag: string; lookupIndices: number[] }[]):
 
 /** GPOS lookups compiled from feature source, to combine with those built from data. */
 export interface FeaturePositioning {
-  lookups: LayoutLookup[];
+  count: number;
+  /** The lookups, encoded to start at index `base` of the lookup list. */
+  lookups: (base: number) => LayoutLookup[];
   /** feature tag -> "script/lang" -> lookup indices (into `lookups`). */
   features: Map<string, Map<string, number[]>>;
   /** Language systems the feature source declares; data features use them too. */
@@ -725,7 +727,7 @@ export function buildOpenTypeTables(
     }
   }
 
-  if (fea && fea.lookups.length > 0) {
+  if (fea && fea.count > 0) {
     // Positioning from the feature source follows the data lookups, and every
     // feature is registered under the language systems the source declares.
     const featureMap = new Map<string, Map<string, number[]>>();
@@ -740,7 +742,7 @@ export function buildOpenTypeTables(
       }
       featureMap.set(tag, merged);
     }
-    lookups.push(...fea.lookups);
+    lookups.push(...fea.lookups(base));
     return { gdef, gpos: encodeLayoutTable(lookups, featureMap, 9), kerningPairs };
   }
 

@@ -68,10 +68,10 @@ describe("feature code compiler", () => {
     assert.deepEqual(res.unsupported, []);
     assert.equal(res.gsub, null);
     assert.equal(res.gposLookups, 1);
-    assert.equal(res.gpos.lookups[0].type, 2);
+    assert.equal(res.gpos.encode(0)[0].type, 2);
     // Glyph pairs (format 1) and one class subtable (format 2).
     assert.deepEqual(
-      res.gpos.lookups[0].subtables.map((t) => (t[0] << 8) | t[1]),
+      res.gpos.encode(0)[0].subtables.map((t) => (t[0] << 8) | t[1]),
       [1, 2]
     );
     assert.deepEqual([...res.gpos.features.keys()], ["dist"]);
@@ -83,10 +83,10 @@ describe("feature code compiler", () => {
     // [a b] and [a d] overlap: one subtable over refined classes.
     const merged = compileFeaLayout("feature cpsp { pos [a b] c -10; pos [a d] c -20; pos [a b] e -30; } cpsp;", ids);
     assert.deepEqual(merged.unsupported, []);
-    assert.equal(merged.gpos.lookups[0].subtables.length, 1);
+    assert.equal(merged.gpos.encode(0)[0].subtables.length, 1);
     // [c d] and [d e] overlap on the right only: two batches, two subtables.
     const apart = compileFeaLayout("feature cpsp { pos [a b] [c d] -10; pos [f g] [d e] -20; } cpsp;", ids);
-    assert.equal(apart.gpos.lookups[0].subtables.length, 2);
+    assert.equal(apart.gpos.encode(0)[0].subtables.length, 2);
   });
 
   it("reports what it cannot compile instead of guessing", () => {
@@ -100,7 +100,7 @@ describe("feature code compiler", () => {
         "  sub [a-c] by d;",
         "  sub a' lookup NOPE b;",
         "  pos a' b 10;",
-        "  pos a 10;",
+        "  pos a' <1 2 3 4> lookup L b;",
         "  pos a b <1 0 -10 0>;",
         "  lookupflag MarkAttachmentType @X;",
         "  pos a -10 b -20;",
@@ -118,7 +118,7 @@ describe("feature code compiler", () => {
       "sub [a-c] by d;",
       "sub a' lookup NOPE b;",
       "pos a' b 10;",
-      "pos a 10;",
+      "pos a' <1 2 3 4> lookup L b;",
       "pos a b <1 0 -10 0>;",
       "lookupflag MarkAttachmentType @X;",
       "pos a -10 b -20;",
@@ -141,6 +141,55 @@ describe("feature code compiler", () => {
     assert.ok(res.gsub);
     // ccmp: the multiple lookup (with its single rule promoted), the chain and its multiple lookup; salt: alternates.
     assert.deepEqual(lookupTypes(res.gsub), [2, 6, 2, 3]);
+  });
+
+  it("never throws on malformed feature code, and builds valid tables from what it accepts", () => {
+    const r = rng(99);
+    const vocab = [
+      "feature", "lookup", "sub", "pos", "by", "from", "ignore", "enum", "script", "language", "languagesystem",
+      "lookupflag", "IgnoreMarks", "RightToLeft", "NULL", "{", "}", ";", "[", "]", "'", ",", "<", ">", "@C", "=",
+      "a", "b", "c", "d", "e", "f", "-", "10", "-20", "0", "calt", "liga", "kern", "L1", "DFLT", "dflt", "latn",
+      "TRK", "markClass", "useExtension", "exclude_dflt", "include_dflt", "required", "table", "GDEF", "\\a",
+      "x-y", "99999", "#c",
+    ];
+    const p = project(NAMES.map((n, i) => glyph(n, 0x61 + i, [rect(0, 0, 400, 500)])));
+    for (let k = 0; k < 3000; k++) {
+      const toks: string[] = [];
+      for (let i = 0, n = 1 + Math.floor(r() * 60); i < n; i++) toks.push(vocab[Math.floor(r() * vocab.length)]);
+      const fea = toks.join(" ");
+      assert.doesNotThrow(() => compileFeaLayout(fea, ids, { positioningFromData: [] }), fea);
+      if (k % 10 === 0) assert.doesNotThrow(() => compileTTF(p, { features: fea, includeKerning: false }), fea);
+    }
+  });
+
+  it("compiles single and contextual positioning", () => {
+    const res = compileFeaLayout(
+      [
+        "languagesystem DFLT dflt;",
+        "lookup RAISE { pos [a b] <0 50 0 0>; } RAISE;",
+        "feature cpsp { pos a 20; pos [b c] <5 0 10 0>; } cpsp;",
+        "feature dist { pos a b' 30 c; pos d' lookup RAISE e; ignore pos f g'; pos f' -10 g' <0 0 -20 0>; } dist;",
+      ].join("\n"),
+      ids,
+      { positioningFromData: [] }
+    );
+    assert.deepEqual(res.unsupported, []);
+    assert.deepEqual(res.warnings, []);
+    // RAISE, cpsp's single positioning, dist's chain and the single positioning its inline values use.
+    const lookups = res.gpos.encode(3);
+    assert.deepEqual(lookups.map((l) => l.type), [1, 1, 8, 1]);
+    // The chain calls RAISE and the inline lookup at their indices in a lookup list that starts at 3.
+    const chain = lookups[2].subtables;
+    const called = chain.flatMap((st) => {
+      const v = new DataView(st.buffer, st.byteOffset, st.byteLength);
+      let p = 2 + 2 + v.getUint16(2) * 2;
+      p += 2 + v.getUint16(p) * 2;
+      p += 2 + v.getUint16(p) * 2;
+      const n = v.getUint16(p);
+      return Array.from({ length: n }, (_, k) => v.getUint16(p + 2 + k * 4 + 2));
+    });
+    assert.deepEqual(called.sort(), [3, 6, 6, 6]);
+    assert.equal(res.maxContext, 2);
   });
 
   it("leaves vertical positioning to a full compiler", () => {
@@ -195,6 +244,21 @@ function randomFea(r: () => number): string {
     lines.push(`lookup ${name} { ${flag}${rules.join(" ")} } ${name};`);
     named.push(name);
   }
+  // Named positioning lookups: single positioning only, glyphs positioned once.
+  const posNamed: string[] = [];
+  for (let k = 0; k < Math.floor(r() * 3); k++) {
+    const name = `P${k}`;
+    const used = new Set<string>();
+    const rules: string[] = [];
+    for (let n = 0; n < 1 + Math.floor(r() * 3); n++) {
+      const from = g();
+      if (used.has(from)) continue;
+      used.add(from);
+      rules.push(`pos ${from} <${Math.floor(r() * 60) - 30} ${Math.floor(r() * 60) - 30} ${Math.floor(r() * 60) - 30} 0>;`);
+    }
+    lines.push(`lookup ${name} { ${rules.join(" ")} } ${name};`);
+    posNamed.push(name);
+  }
   for (const tag of ["ccmp", "calt", "liga", "salt", "kern", "dist"]) {
     if (r() < 0.25) continue;
     const rules: string[] = [];
@@ -217,10 +281,16 @@ function randomFea(r: () => number): string {
         continue;
       }
       if (tag === "kern" || tag === "dist") {
-        if (kind < 0.1) rules.push("lookupflag IgnoreMarks;");
-        else if (kind < 0.45) rules.push(`pos ${g()} ${g()} ${Math.floor(r() * 200) - 100};`);
-        else if (kind < 0.8) rules.push(`pos ${pick([cls(), "@C1", g()])} ${pick([cls(), "@C2"])} ${Math.floor(r() * 200) - 100};`);
-        else rules.push(`enum pos ${pick(["@C1", cls()])} ${g()} ${Math.floor(r() * 200) - 100};`);
+        const v = () => Math.floor(r() * 200) - 100;
+        const record = () => (r() < 0.5 ? `${v()}` : `<${v()} ${v()} ${v()} ${r() < 0.5 ? 0 : v()}>`);
+        if (kind < 0.08) rules.push("lookupflag IgnoreMarks;");
+        else if (kind < 0.3) rules.push(`pos ${g()} ${g()} ${v()};`);
+        else if (kind < 0.5) rules.push(`pos ${pick([cls(), "@C1", g()])} ${pick([cls(), "@C2"])} ${v()};`);
+        else if (kind < 0.58) rules.push(`enum pos ${pick(["@C1", cls()])} ${g()} ${v()};`);
+        else if (kind < 0.7) rules.push(`pos ${item()} ${record()};`);
+        else if (kind < 0.82) rules.push(`pos ${r() < 0.6 ? `${item()} ` : ""}${g()}' ${record()}${r() < 0.4 ? ` ${g()}' ${record()}` : ""} ${r() < 0.5 ? item() : ""};`);
+        else if (kind < 0.92 && posNamed.length > 0) rules.push(`pos ${item()} ${g()}' lookup ${pick(posNamed)} ${r() < 0.5 ? item() : ""};`);
+        else rules.push(`ignore pos ${item()} ${g()}'${r() < 0.5 ? ` ${item()}` : ""};`);
         continue;
       }
       if (kind < 0.12) rules.push(pick(["lookupflag IgnoreMarks;", "lookupflag 0;"]));
@@ -284,7 +354,7 @@ def shape(data, text):
     buf.add_str(text)
     buf.guess_segment_properties()
     hb.shape(font, buf, {"salt": True})
-    return [(i.codepoint, i.cluster, p.x_advance, p.x_offset) for i, p in zip(buf.glyph_infos, buf.glyph_positions)]
+    return [(i.codepoint, i.cluster, p.x_advance, p.y_advance, p.x_offset, p.y_offset) for i, p in zip(buf.glyph_infos, buf.glyph_positions)]
 
 checked = skipped = changed = 0
 for case in spec["cases"]:
