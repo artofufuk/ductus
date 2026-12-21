@@ -7,7 +7,8 @@
  * included, as feaLib spells them out), feature blocks with script / language
  * (include_dflt, exclude_dflt), named lookup blocks and `lookup NAME;`
  * references, lookupflag (RightToLeft, IgnoreBaseGlyphs, IgnoreLigatures,
- * IgnoreMarks), single substitution (`sub a by b;`, `sub [a b] by [c d];`),
+ * IgnoreMarks, MarkAttachmentType, UseMarkFilteringSet), `table GDEF` with
+ * GlyphClassDef, single substitution (`sub a by b;`, `sub [a b] by [c d];`),
  * ligature substitution (`sub f i by fi;`, classes allowed in components),
  * multiple substitution and deletion (`sub a by b c;`, `sub a by NULL;`),
  * alternate substitution (`sub a from [b c];`), chaining contextual
@@ -30,7 +31,7 @@
  * mkmk and dist by default) is skipped.
  *
  * Everything else (reverse and contextual alternate substitution, aalt,
- * mark attachment classes and filtering sets, anchors with
+ * GDEF statements other than GlyphClassDef, anchors with
  * device tables, pair values beyond the first glyph's advance, contextual pair
  * positioning, table blocks, include) is reported in `unsupported` and not
  * compiled, so callers can fall back to a full FEA compiler when they need
@@ -394,8 +395,18 @@ export interface FeaLayout {
    * IgnoreMarks), or the source attaches marks or defines mark classes.
    */
   needsGlyphClasses: boolean;
-  /** GDEF glyph classes the source implies (1 base, 2 ligature, 3 mark), as feaLib infers them. */
+  /**
+   * GDEF glyph classes (1 base, 2 ligature, 3 mark, 4 component): those of a
+   * `table GDEF { GlyphClassDef ...; }` block, or else the ones the source
+   * implies, as feaLib infers them.
+   */
   glyphClasses: Map<number, number>;
+  /** The classes come from a GlyphClassDef statement. */
+  glyphClassesExplicit: boolean;
+  /** GDEF MarkAttachClassDef from `lookupflag MarkAttachmentType`. */
+  markAttachClasses: Map<number, number>;
+  /** GDEF MarkGlyphSets from `lookupflag UseMarkFilteringSet`, in index order. */
+  markFilterSets: number[][];
 }
 
 /**
@@ -1331,18 +1342,77 @@ export function compileFeaLayout(
     lk.classPairs.push({ left: [...new Set(leftIds)].sort((x, y) => x - y), right: [...new Set(rightIds)].sort((x, y) => x - y), value: value.value });
   };
 
+  // GDEF mark attachment classes and mark glyph sets, numbered as feaLib
+  // numbers them: one per distinct glyph set, in order of first use.
+  const markAttachClassIds = new Map<string, number>();
+  const markAttach = new Map<number, number>();
+  const markFilterSetIds = new Map<string, number>();
+  const markFilterSets: number[][] = [];
+  const glyphSetOf = (t: Token[], at: number): { ids: number[]; next: number } | null => {
+    const res = resolveGlyphs(t, at);
+    if (!res) return null;
+    const ids: number[] = [];
+    for (const name of res.glyphs) {
+      const id = glyphIds.get(name);
+      if (id === undefined) return null;
+      ids.push(id);
+    }
+    return { ids: [...new Set(ids)].sort((a, b) => a - b), next: res.next };
+  };
+
+  /**
+   * `lookupflag` with names (RightToLeft, IgnoreBaseGlyphs, IgnoreLigatures,
+   * IgnoreMarks, MarkAttachmentType @CLASS, UseMarkFilteringSet @CLASS) or a
+   * number up to 15. The flag a scope carries keeps the mark filtering set
+   * above bit 16, so lookups with different sets never share a lookup.
+   */
   const flagRule = (scope: Scope, rule: Statement): boolean => {
-    const t = rule.tokens.slice(1).map((x) => x.text);
+    const tokens = rule.tokens;
+    const t = tokens.slice(1).map((x) => x.text);
     if (t.length === 1 && /^\d+$/.test(t[0])) {
       const v = Number(t[0]);
-      if (v > 0xf) return false; // mark attachment and filtering need GDEF classes
+      if (v > 0xf) return false; // attachment types and filtering sets need their glyph classes
       scope.flag = v;
       return true;
     }
     let flag = 0;
-    for (const name of t) {
+    let attach: number[] | null = null;
+    let filter: number[] | null = null;
+    for (let i = 1; i < tokens.length; i++) {
+      const name = tokens[i].text;
+      if (name === "MarkAttachmentType" || name === "UseMarkFilteringSet") {
+        const set = glyphSetOf(tokens, i + 1);
+        if (!set || set.ids.length === 0) return false;
+        if (name === "MarkAttachmentType") attach = set.ids;
+        else filter = set.ids;
+        i = set.next - 1;
+        continue;
+      }
       if (!(name in LOOKUP_FLAGS)) return false;
       flag |= LOOKUP_FLAGS[name];
+    }
+    if (attach) {
+      const key = attach.join(",");
+      let id = markAttachClassIds.get(key);
+      if (id === undefined) {
+        // feaLib refuses a glyph in two attachment classes.
+        if (attach.some((g) => markAttach.has(g)) || markAttachClassIds.size >= 255) return false;
+        id = markAttachClassIds.size + 1;
+        markAttachClassIds.set(key, id);
+        for (const g of attach) markAttach.set(g, id);
+      }
+      flag |= id << 8;
+    }
+    if (filter) {
+      const key = filter.join(",");
+      let id = markFilterSetIds.get(key);
+      if (id === undefined) {
+        if (markFilterSets.length >= 0xffff) return false;
+        id = markFilterSets.length;
+        markFilterSetIds.set(key, id);
+        markFilterSets.push(filter);
+      }
+      flag = (flag | 0x10) + id * 0x10000;
     }
     scope.flag = flag;
     return true;
@@ -1458,11 +1528,56 @@ export function compileFeaLayout(
     }
   };
 
+  /** `table GDEF { GlyphClassDef [bases], [ligatures], [marks], [components]; } GDEF;` */
+  const explicitClasses = new Map<number, number>();
+  let glyphClassesExplicit = false;
+  const gdefBlock = (statements: Statement[]) => {
+    for (const st of statements) {
+      const t = st.tokens;
+      if (st.block || t[0]?.text !== "GlyphClassDef") {
+        unsupported.push(describe(st)); // Attach, LigatureCaretByPos and the like
+        continue;
+      }
+      const assigned = new Map<number, number>();
+      let i = 1;
+      let ok = true;
+      for (let cls = 1; cls <= 4 && ok; cls++) {
+        if (t[i] && t[i].text !== ",") {
+          if (t[i].text !== "[" && !t[i].text.startsWith("@")) ok = false; // a class, not a glyph name
+          const set = ok ? glyphSetOf(t, i) : null;
+          if (!set) ok = false;
+          else {
+            for (const g of set.ids) {
+              const prev = assigned.get(g) ?? explicitClasses.get(g);
+              if (prev !== undefined && prev !== cls) ok = false; // feaLib: a glyph in two classes
+              assigned.set(g, cls);
+            }
+            i = set.next;
+          }
+        }
+        if (cls < 4) {
+          if (t[i]?.text !== ",") ok = false;
+          i++;
+        }
+      }
+      if (!ok || i !== t.length) {
+        unsupported.push(describe(st));
+        continue;
+      }
+      for (const [g, cls] of assigned) explicitClasses.set(g, cls);
+      glyphClassesExplicit = true;
+    }
+  };
+
   for (const st of list) {
     if (!st.block) continue;
     const kind = st.tokens[0]?.text;
     if (kind === "lookup" && (st.tokens.length === 2 || (st.tokens.length === 3 && st.tokens[2].text === "useExtension"))) {
       lookupBlock(null, st);
+      continue;
+    }
+    if (kind === "table" && st.tokens.length === 2 && st.tokens[1].text === "GDEF" && st.trailer?.[0]?.text === "GDEF") {
+      gdefBlock(st.block);
       continue;
     }
     if (kind !== "feature" || st.tokens.length !== 2 || st.trailer?.[0]?.text !== st.tokens[1].text) {
@@ -1515,20 +1630,27 @@ export function compileFeaLayout(
   // GDEF glyph classes as feaLib infers them without a GlyphClassDef: from the
   // attachment lookups in order, then every glyph of a mark class is a mark.
   const glyphClasses = new Map<number, number>();
-  for (const lk of lookups.GPOS) {
+  for (const lk of glyphClassesExplicit ? [] : lookups.GPOS) {
     if (lk.kind === "markbase") for (const g of lk.bases.keys()) glyphClasses.set(g, 1);
     if (lk.kind === "marklig") for (const g of lk.ligatures.keys()) glyphClasses.set(g, 2);
     if (lk.kind === "markmark") for (const g of lk.bases.keys()) glyphClasses.set(g, 3);
     if (lk.kind === "markbase" || lk.kind === "marklig" || lk.kind === "markmark") for (const g of lk.marks.keys()) glyphClasses.set(g, 3);
   }
-  for (const mc of markClasses.values()) {
+  for (const mc of glyphClassesExplicit ? [] : markClasses.values()) {
     for (const name of mc.glyphs) {
       const id = glyphIds.get(name);
       if (id !== undefined) glyphClasses.set(id, 3);
     }
   }
+  for (const [g, cls] of explicitClasses) glyphClasses.set(g, cls);
 
+  /** The lookup with its filtering set taken out of the scope flag. */
   const encode = (lk: FeaLookup, base = 0): LayoutLookup => {
+    const out = encodeLookup(lk, base);
+    if (!(lk.flag & 0x10)) return { ...out, flag: lk.flag & 0xffff };
+    return { ...out, flag: lk.flag & 0xffff, markFilteringSet: Math.floor(lk.flag / 0x10000) };
+  };
+  const encodeLookup = (lk: FeaLookup, base: number): LayoutLookup => {
     if (lk.kind === "chain") return { type: 6, flag: lk.flag, subtables: lk.rules.map((r) => encodeChainRule(r)) };
     if (lk.kind === "chainpos") return { type: 8, flag: lk.flag, subtables: lk.rules.map((r) => encodeChainRule(r, base)) };
     if (lk.kind === "singlepos") return { type: 1, flag: lk.flag, subtables: encodeSinglePos(lk) };
@@ -1558,8 +1680,12 @@ export function compileFeaLayout(
     gsubLookups: lookups.GSUB.length,
     gposLookups: lookups.GPOS.length,
     maxContext,
-    needsGlyphClasses: glyphClasses.size > 0 || [...lookups.GSUB, ...lookups.GPOS].some((lk) => (lk.flag & 0xe) !== 0),
+    needsGlyphClasses:
+      glyphClasses.size > 0 || markFilterSets.length > 0 || [...lookups.GSUB, ...lookups.GPOS].some((lk) => (lk.flag & 0xff1e) !== 0),
     glyphClasses,
+    glyphClassesExplicit,
+    markAttachClasses: markAttach,
+    markFilterSets,
   };
 }
 
