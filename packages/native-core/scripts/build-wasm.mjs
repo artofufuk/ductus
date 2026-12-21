@@ -17,7 +17,13 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const sources = ["cpp/src/truetype.cpp", "cpp/src/geometry.cpp", "cpp/src/cff.cpp", "cpp/src/wasm_runtime.cpp"];
+const sources = [
+  "cpp/src/truetype.cpp",
+  "cpp/src/geometry.cpp",
+  "cpp/src/cff.cpp",
+  "cpp/src/variation.cpp",
+  "cpp/src/wasm_runtime.cpp",
+];
 const inputs = [...sources, "cpp/src/numeric.hpp", "cpp/src/curve.hpp", "cpp/include/ductus/core.h"];
 const exportsList = [
   "dt_abi_version",
@@ -33,6 +39,8 @@ const exportsList = [
   "dt_self_intersections",
   "dt_charstring_capacity",
   "dt_build_charstring",
+  "dt_iup_scratch_capacity",
+  "dt_iup_optimize",
 ];
 const generated = join(root, "src", "wasm-binary.generated.ts");
 
