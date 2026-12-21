@@ -10,8 +10,9 @@
 | Type 2 charstrings (CFF outlines) with exact bounds | `compileOTF` | `compiler/src/charstring.ts` |
 | signed area and contour nesting depth | `contourNestingDepths`, `correctDirection`, `auditGlyph` | `font-engine/src/outline.ts` |
 | self-intersection search | `findSelfIntersections`, `auditGlyph` | `font-engine/src/intersections.ts` |
+| IUP optimization of `gvar` deltas (fontTools `iup_delta_optimize`) | `compileVariableTTF` | `iupKeep` in `compiler/src/variable.ts` |
 
-On an 800-glyph test project `compileTTF` takes 14 ms instead of 54 ms and nesting depths 9 ms instead of 18 ms.
+On an 800-glyph test project `compileTTF` takes 14 ms instead of 54 ms and nesting depths 9 ms instead of 18 ms. A 614-glyph variable font with six masters takes about 120 ms instead of 225 ms with the IUP kernel. Distances in the IUP kernel are `sqrt(dx * dx + dy * dy)` on both paths rather than `Math.hypot`, whose last bit is not specified.
 
 ## contract
 
@@ -22,7 +23,7 @@ On an 800-glyph test project `compileTTF` takes 14 ms instead of 54 ms and nesti
 
 ## loading
 
-The module (about 24 KB) is embedded as base64 in `src/wasm-binary.generated.ts`, so bundlers and the CEP panel need no extra files. Node compiles it synchronously on first use. Chromium refuses synchronous compilation of modules over 4 KB on the main thread, so in the panel `preloadNativeCore()` (called when the compiler and font engine are imported) starts an asynchronous load and the TypeScript path serves the few calls made before it finishes.
+The module (about 27 KB) is embedded as base64 in `src/wasm-binary.generated.ts`, so bundlers and the CEP panel need no extra files. Node compiles it synchronously on first use. Chromium refuses synchronous compilation of modules over 4 KB on the main thread, so in the panel `preloadNativeCore()` (called when the compiler and font engine are imported) starts an asynchronous load and the TypeScript path serves the few calls made before it finishes.
 
 ## building and testing
 

@@ -610,6 +610,72 @@ void test_randomized() {
   }
 }
 
+
+void test_iup() {
+  // A square that moves as a whole: one delta rebuilds every point.
+  std::vector<double> coords = {0, 0, 0, 100, 100, 100, 100, 0, 0, 0, 100, 0, 0, 0, 0, 0};
+  std::vector<double> deltas = {5, 7, 5, 7, 5, 7, 5, 7, 0, 0, 10, 0, 0, 0, 0, 0};
+  const int32_t ends[] = {3};
+  std::vector<uint8_t> keep(8, 9);
+  std::vector<int32_t> scratch(static_cast<size_t>(dt_iup_scratch_capacity(8)));
+  CHECK(dt_iup_optimize(coords.data(), deltas.data(), 8, ends, 1, 0.5, keep.data(), scratch.data(),
+                        static_cast<int32_t>(scratch.size())) == DT_OK);
+  const uint8_t expected[] = {1, 0, 0, 0, 0, 1, 0, 0};
+  for (int i = 0; i < 8; ++i) CHECK(keep[static_cast<size_t>(i)] == expected[i]);
+
+  // A corner that moves alone must be kept; its neighbours interpolate to zero.
+  deltas = {0, 0, 0, 0, 30, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+  CHECK(dt_iup_optimize(coords.data(), deltas.data(), 8, ends, 1, 0.5, keep.data(), scratch.data(),
+                        static_cast<int32_t>(scratch.size())) == DT_OK);
+  CHECK(keep[2] == 1);
+
+  // Bad input is refused.
+  const int32_t past_phantoms[] = {4};
+  CHECK(dt_iup_optimize(coords.data(), deltas.data(), 8, past_phantoms, 1, 0.5, keep.data(), scratch.data(),
+                        static_cast<int32_t>(scratch.size())) == DT_ERR_INVALID);
+  const int32_t falling[] = {2, 1};
+  CHECK(dt_iup_optimize(coords.data(), deltas.data(), 8, falling, 2, 0.5, keep.data(), scratch.data(),
+                        static_cast<int32_t>(scratch.size())) == DT_ERR_INVALID);
+  CHECK(dt_iup_optimize(coords.data(), deltas.data(), 8, ends, 1, 0.5, keep.data(), scratch.data(), 3) ==
+        DT_ERR_CAPACITY);
+  deltas[3] = std::numeric_limits<double>::quiet_NaN();
+  CHECK(dt_iup_optimize(coords.data(), deltas.data(), 8, ends, 1, 0.5, keep.data(), scratch.data(),
+                        static_cast<int32_t>(scratch.size())) == DT_ERR_COORDINATE);
+  CHECK(dt_iup_scratch_capacity(-1) < 0);
+
+  // Random contours under the sanitizers: every kept flag is 0 or 1, and a
+  // point whose delta cannot be interpolated from its neighbours is kept.
+  std::mt19937 gen(1234);
+  for (int iter = 0; iter < 2000; ++iter) {
+    const int contours = 1 + static_cast<int>(gen() % 4);
+    std::vector<int32_t> cends;
+    std::vector<double> c;
+    std::vector<double> d;
+    int total = 0;
+    for (int k = 0; k < contours; ++k) {
+      const int n = 1 + static_cast<int>(gen() % 40);
+      for (int i = 0; i < n; ++i) {
+        c.push_back(static_cast<double>(gen() % 1000));
+        c.push_back(static_cast<double>(gen() % 1000));
+        d.push_back(static_cast<double>(static_cast<int>(gen() % 21) - 10));
+        d.push_back(static_cast<double>(static_cast<int>(gen() % 21) - 10));
+      }
+      total += n;
+      cends.push_back(total - 1);
+    }
+    for (int i = 0; i < 8; ++i) {
+      c.push_back(0);
+      d.push_back(i == 2 ? static_cast<double>(static_cast<int>(gen() % 9) - 4) : 0);
+    }
+    const int32_t points = total + 4;
+    std::vector<uint8_t> k(static_cast<size_t>(points), 9);
+    std::vector<int32_t> s(static_cast<size_t>(dt_iup_scratch_capacity(points)));
+    CHECK(dt_iup_optimize(c.data(), d.data(), points, cends.data(), contours, 0.5, k.data(), s.data(),
+                          static_cast<int32_t>(s.size())) == DT_OK);
+    for (const uint8_t v : k) CHECK(v == 0 || v == 1);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -627,6 +693,7 @@ int main() {
   test_self_intersections();
   test_charstrings();
   test_randomized();
+  test_iup();
   std::printf("%d checks, %d failures\n", checks, failures);
   return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

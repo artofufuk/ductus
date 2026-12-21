@@ -74,7 +74,7 @@ export interface SelfIntersectionResult {
 
 export type NativeCoreState = "idle" | "loading" | "ready" | "failed" | "disabled";
 
-interface WasmExports {
+interface WasmExports extends IupExports {
   memory: { buffer: ArrayBuffer };
   dt_abi_version(): number;
   dt_scratch(bytes: number): number;
@@ -129,6 +129,21 @@ interface WasmExports {
     outXy: number,
     outCapacity: number,
     outTruncated: number
+  ): number;
+}
+
+interface IupExports {
+  dt_iup_scratch_capacity(pointCount: number): number;
+  dt_iup_optimize(
+    coords: number,
+    deltas: number,
+    pointCount: number,
+    ends: number,
+    endCount: number,
+    tolerance: number,
+    keep: number,
+    scratch: number,
+    scratchCapacity: number
   ): number;
 }
 
@@ -552,5 +567,46 @@ export function selfIntersections(
     }
     const truncated = new Int32Array(ex.memory.buffer, base + truncAt, 1)[0] !== 0;
     return { hits, truncated };
+  });
+}
+
+/**
+ * IUP optimization of one gvar tuple (fontTools iup_delta_optimize for
+ * integer coordinates and deltas): 1 for every point whose delta must be
+ * stored. `coords` and `deltas` are interleaved x, y with the four phantom
+ * points last; `endPts` ends each contour before them. Same result as the
+ * compiler's TypeScript reference.
+ */
+export function iupOptimize(
+  coords: ArrayLike<number>,
+  deltas: ArrayLike<number>,
+  endPts: ArrayLike<number>,
+  tolerance: number
+): Uint8Array | null {
+  return guarded((ex) => {
+    const points = coords.length / 2;
+    const scratchInts = ex.dt_iup_scratch_capacity(points);
+    if (scratchInts < 0) return null;
+    const plan = layout([points * 16, points * 16, Math.max(1, endPts.length) * 4, points, scratchInts * 4]);
+    const base = ex.dt_scratch(plan.size);
+    if (!base) return null;
+    const [coordsAt, deltasAt, endsAt, keepAt, scratchAt] = plan.offsets;
+    const buffer = ex.memory.buffer;
+    new Float64Array(buffer, base + coordsAt, points * 2).set(coords);
+    new Float64Array(buffer, base + deltasAt, points * 2).set(deltas);
+    new Int32Array(buffer, base + endsAt, endPts.length).set(endPts);
+    const rc = ex.dt_iup_optimize(
+      base + coordsAt,
+      base + deltasAt,
+      points,
+      base + endsAt,
+      endPts.length,
+      tolerance,
+      base + keepAt,
+      base + scratchAt,
+      scratchInts
+    );
+    if (rc < 0) return null;
+    return new Uint8Array(buffer, base + keepAt, points).slice();
   });
 }
