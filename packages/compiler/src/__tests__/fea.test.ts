@@ -129,19 +129,24 @@ describe("feature code compiler", () => {
     assert.deepEqual(res.warnings, []);
   });
 
-  it("compiles multiple and alternate substitution, and leaves aalt to a full compiler", () => {
+  it("compiles multiple and alternate substitution, and aalt from the features it names", () => {
     const res = compileFeaLayout(
       [
         "feature ccmp { sub a by b c; sub d by NULL; sub e by f; sub a b' by c d; } ccmp;",
+        "feature aalt { feature salt; feature calt; sub g by h; sub a from [i]; } aalt;", // salt comes later
         "feature salt { sub a from [b c d]; sub e from [f]; } salt;",
-        "feature aalt { feature salt; } aalt;",
+        "feature calt { sub i' j by e; sub b by c; } calt;",
+        "feature rclt { rsub a [b c]' d by [e f]; rsub i by j; } rclt;",
       ].join("\n"),
       ids
     );
-    assert.deepEqual(res.unsupported, ["line 3: feature salt;"]);
+    assert.deepEqual(res.unsupported, []);
     assert.ok(res.gsub);
-    // ccmp: the multiple lookup (with its single rule promoted), the chain and its multiple lookup; salt: alternates.
-    assert.deepEqual(lookupTypes(res.gsub), [2, 6, 2, 3]);
+    // aalt first (single, then alternate), then ccmp: the multiple lookup (with its single
+    // rule promoted), the chain and its multiple lookup; salt: alternates; calt: the chain,
+    // its single lookup and a single lookup; rclt: reverse chaining.
+    assert.deepEqual(lookupTypes(res.gsub), [1, 3, 2, 6, 2, 3, 6, 1, 1, 8]);
+    assert.equal(res.maxContext, 2);
   });
 
   it("never throws on malformed feature code, and builds valid tables from what it accepts", () => {
@@ -152,7 +157,8 @@ describe("feature code compiler", () => {
       "a", "b", "c", "d", "e", "f", "-", "10", "-20", "0", "calt", "liga", "kern", "L1", "DFLT", "dflt", "latn",
       "TRK", "markClass", "useExtension", "exclude_dflt", "include_dflt", "required", "table", "GDEF", "\\a",
       "x-y", "99999", "#c", "anchor", "anchorDef", "contourpoint", "base", "mark", "ligature", "ligComponent",
-      "cursive", "@M", "A1", "70000",
+      "cursive", "@M", "A1", "70000", "rsub", "aalt", "reversesub", "GlyphClassDef", "UseMarkFilteringSet",
+      "MarkAttachmentType", "a-c", "\\12",
     ];
     const p = project(NAMES.map((n, i) => glyph(n, 0x61 + i, [rect(0, 0, 400, 500)])));
     for (let k = 0; k < 3000; k++) {
@@ -319,6 +325,16 @@ function randomFea(r: () => number): string {
         else rules.push(`ignore pos ${item()} ${g()}'${r() < 0.5 ? ` ${item()}` : ""};`);
         continue;
       }
+      if (tag === "calt" && r() < 0.25) {
+        // Reverse chaining, with classes paired in the order written.
+        const n = 1 + Math.floor(r() * 3);
+        const shuffled = () => [...NAMES].sort(() => r() - 0.5).slice(0, n);
+        const k = r();
+        if (k < 0.4) rules.push(`rsub ${r() < 0.6 ? `${item()} ` : ""}${g()}' ${r() < 0.6 ? item() : ""} by ${g()};`);
+        else if (k < 0.8) rules.push(`rsub ${r() < 0.5 ? `${item()} ` : ""}[${shuffled().join(" ")}]' ${item()} by [${shuffled().join(" ")}];`);
+        else rules.push(`reversesub ${g()} by ${g()};`);
+        continue;
+      }
       if (kind < 0.12) rules.push(pick(["lookupflag IgnoreMarks;", "lookupflag 0;"]));
       else if (kind < 0.25) rules.push(`sub ${g()} by ${g()};`);
       else if (kind < 0.4) rules.push(`sub ${item()} ${g()}${r() < 0.4 ? ` ${g()}` : ""} by ${g()};`);
@@ -328,6 +344,14 @@ function randomFea(r: () => number): string {
       else rules.push(`ignore sub ${item()} ${g()}'${r() < 0.5 ? ` ${item()}` : ""}${r() < 0.3 ? `, ${g()}' ${g()}` : ""};`);
     }
     lines.push(`feature ${tag} {`, ...rules.map((x) => `  ${x}`), `} ${tag};`);
+  }
+  if (r() < 0.5) {
+    // aalt gathers alternates from the features it names, wherever they are defined.
+    const defined = lines.filter((x) => x.startsWith("feature ")).map((x) => x.split(" ")[1]);
+    const body = defined.filter(() => r() < 0.5).map((t) => `feature ${t};`);
+    for (let n = 0; n < Math.floor(r() * 3); n++) body.push(r() < 0.5 ? `sub ${g()} by ${g()};` : `sub ${g()} from [${g()} ${g()}];`);
+    const starts = [...lines.keys()].filter((i) => lines[i].startsWith("feature ")).concat(lines.length);
+    lines.splice(pick(starts), 0, `feature aalt { ${body.join(" ")} } aalt;`);
   }
   return lines.join("\n");
 }
@@ -672,7 +696,7 @@ def shape(data, text):
     buf = hb.Buffer()
     buf.add_str(text)
     buf.guess_segment_properties()
-    hb.shape(font, buf, {"salt": True})
+    hb.shape(font, buf, {"salt": True, "aalt": True})
     return [(i.codepoint, i.cluster, p.x_advance, p.y_advance, p.x_offset, p.y_offset) for i, p in zip(buf.glyph_infos, buf.glyph_positions)]
 
 checked = skipped = changed = 0
