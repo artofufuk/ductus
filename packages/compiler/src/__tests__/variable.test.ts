@@ -6,67 +6,9 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { FontProject, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
+import type { FontProject } from "@ductus/shared";
 import { compileTTF, compileVariableTTF, IncompatibleMastersError, readSfntTables, VariationModel } from "../index.js";
-import { ellipse, glyph, needsFontTools, project, rect, rng } from "./helpers.js";
-
-function reversed(c: GlyphContour): GlyphContour {
-  return { ...c, nodes: c.nodes.slice().reverse().map((n) => ({ ...n, inX: n.outX, inY: n.outY, outX: n.inX, outY: n.inY })) };
-}
-
-/** A two-axis project: masters at both ends of wght, the low end of wdth, a corner and an intermediate. */
-function variableProject(seed: number): FontProject {
-  const r = rng(seed);
-  const p = project([]);
-  p.axes = [
-    { tag: "wght", name: "Weight", min: 100, default: 400, max: 900 },
-    { tag: "wdth", name: "Width", min: 75, default: 100, max: 100 },
-  ];
-  const metrics = p.metrics;
-  p.masters = [
-    { id: "regular", name: "Regular", location: { wght: 400, wdth: 100 }, metrics },
-    { id: "thin", name: "Thin", location: { wght: 100, wdth: 100 }, metrics },
-    { id: "black", name: "Black", location: { wght: 900, wdth: 100 }, metrics },
-    { id: "semibold", name: "SemiBold", location: { wght: 600, wdth: 100 }, metrics },
-    { id: "cond", name: "Condensed", location: { wght: 400, wdth: 75 }, metrics },
-    { id: "condblack", name: "Condensed Black", location: { wght: 900, wdth: 75 }, metrics },
-  ];
-  p.instances = [
-    { name: "Thin", location: { wght: 100 } },
-    { name: "Regular", location: { wght: 400 } },
-    { name: "Black", location: { wght: 900 } },
-    { name: "Condensed", location: { wdth: 75 } },
-    { name: "Condensed Black", location: { wght: 900, wdth: 75 } },
-  ];
-  const jitter = (v: number, k: number) => v + Math.round((r() - 0.5) * k);
-  const glyphs: GlyphData[] = [];
-  for (let n = 0; n < 12; n++) {
-    const shape = (k: number): GlyphLayer => ({
-      advanceWidth: jitter(500 + n * 10, 2 * k),
-      anchors: [],
-      contours: [
-        ellipse(jitter(250, k), jitter(300, k), jitter(200, k), jitter(280, k)),
-        reversed(ellipse(jitter(250, k), jitter(300, k), jitter(110, k), jitter(180, k))),
-        rect(jitter(40, k), jitter(-100, k), jitter(120, k), jitter(0, k)),
-      ],
-    });
-    const def = shape(0);
-    const layers: Record<string, GlyphLayer> = {};
-    for (const m of p.masters.slice(1)) layers[m.id] = shape(80);
-    glyphs.push(glyph(`g${n}`, 0x61 + n, def.contours, { advanceWidth: def.advanceWidth, layers }));
-  }
-  // A composite whose component offsets vary, and one whose advance alone varies.
-  const compLayers: Record<string, GlyphLayer> = {};
-  for (const m of p.masters.slice(1)) {
-    compLayers[m.id] = { advanceWidth: jitter(700, 100), anchors: [], contours: [], components: [{ baseGlyph: "g0", xOffset: jitter(0, 60), yOffset: jitter(200, 60) }] };
-  }
-  glyphs.push(glyph("comp", 0x41, [], { advanceWidth: 700, components: [{ baseGlyph: "g0", xOffset: 0, yOffset: 200 }], layers: compLayers }));
-  const spaceLayers: Record<string, GlyphLayer> = {};
-  for (const m of p.masters.slice(1)) spaceLayers[m.id] = { advanceWidth: jitter(250, 100), anchors: [], contours: [] };
-  glyphs.push(glyph("space", 0x20, [], { advanceWidth: 250, layers: spaceLayers }));
-  p.glyphs = Object.fromEntries(glyphs.map((g) => [g.name, g]));
-  return p;
-}
+import { needsFontTools, variableProject } from "./helpers.js";
 
 describe("variation model", () => {
   it("orders masters and computes supports as fontTools does", () => {

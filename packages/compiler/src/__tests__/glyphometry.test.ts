@@ -3,7 +3,7 @@
 // glyphometry CMake build directory (with glyphometry-glyph-info) to run it:
 //
 //   cmake -S ../glyphometry -B ../glyphometry/build -DGLYPHOMETRY_BUILD_CLI=ON
-//   cmake --build ../glyphometry/build --target glyphometry_glyph_info glyphometry_layout_info
+//   cmake --build ../glyphometry/build --target glyphometry_glyph_info glyphometry_layout_info glyphometry_cli
 //   GLYPHOMETRY_BUILD_DIR=../glyphometry/build npm test --workspace=@ductus/compiler
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -12,8 +12,9 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { FontProject, GlyphContour, GlyphData, GlyphNode } from "@ductus/shared";
-import { compileOTF, compileTTF, readSfntTables } from "../index.js";
+import { compileOTF, compileTTF, compileVariableTTF, readSfntTables } from "../index.js";
 import { resolveOrderedGlyphs } from "../glyf.js";
+import { hasPythonFontTools, variableProject } from "./helpers.js";
 
 const buildDir = process.env.GLYPHOMETRY_BUILD_DIR ? resolve(process.env.GLYPHOMETRY_BUILD_DIR) : "";
 const glyphInfo = buildDir ? join(buildDir, "glyphometry-glyph-info") : "";
@@ -24,6 +25,14 @@ const layoutOptions =
   layoutInfo !== "" && existsSync(layoutInfo)
     ? {}
     : { skip: "set GLYPHOMETRY_BUILD_DIR to a glyphometry build with glyphometry-layout-info" };
+
+const cli = buildDir ? join(buildDir, "glyphometry") : "";
+const variableOptions =
+  cli === "" || !existsSync(cli)
+    ? { skip: "set GLYPHOMETRY_BUILD_DIR to a glyphometry build with the glyphometry command" }
+    : !hasPythonFontTools()
+      ? { skip: "python3 with fontTools is not installed" }
+      : {};
 
 function line(x: number, y: number): GlyphNode {
   return { x, y, inX: x, inY: y, outX: x, outY: y, degree: 1 };
@@ -251,6 +260,92 @@ describe("glyphometry reads ductus fonts", () => {
           const advance = fields[4] === "none" ? 0 : Number(fields[6]);
           assert.equal(advance, expectedKern(a, b), `${format}: ${name(a)} ${name(b)}`);
         });
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("glyphometry reads ductus variable fonts", () => {
+  it("instances agree with fontTools' instancer: rounded exact control boxes and advances", variableOptions, () => {
+    const p = variableProject(31);
+    const dir = mkdtempSync(join(tmpdir(), "ductus-glyphometry-vf-"));
+    try {
+      const file = join(dir, "vf.ttf");
+      writeFileSync(file, compileVariableTTF(p).bytes);
+      const names = resolveOrderedGlyphs(p).map((x) => x.name);
+      // Normalized coordinates on dyadic steps, exact in F2Dot14, so that
+      // fontTools and glyphometry interpolate at the same location.
+      const locations = [
+        { wght: 400 + (500 * 3) / 8, wdth: 100 },
+        { wght: 400 - (300 * 5) / 8, wdth: 100 },
+        { wght: 400 + (500 * 7) / 16, wdth: 100 - (25 * 3) / 4 },
+        { wght: 900, wdth: 100 - 25 / 8 },
+        { wght: 400 + 500 / 4, wdth: 75 },
+      ];
+      const half = (v: [bigint, bigint]) => {
+        // round(n / d) with halves up, as fontTools' otRound
+        const [n, d] = v;
+        const q = (2n * n + d) / (2n * d);
+        return Number(2n * n + d < 0n && (2n * n + d) % (2n * d) !== 0n ? q - 1n : q);
+      };
+      const rational = (text: string): [bigint, bigint] => {
+        const [n, d] = text.split("/");
+        return [BigInt(n), BigInt(d ?? "1")];
+      };
+      const ours: string[] = [];
+      for (const loc of locations) {
+        for (let gid = 0; gid < names.length; gid++) {
+          const args = ["instance", file, String(gid), "--at", `wght=${loc.wght}`, "--at", `wdth=${loc.wdth}`, "--json"];
+          const info = JSON.parse(execFileSync(cli, args).toString()) as { advance: string; contours: string[][][][] };
+          const xs: number[] = [];
+          const ys: number[] = [];
+          for (const contour of info.contours) {
+            for (const segment of contour) {
+              for (const [x, y] of segment) {
+                xs.push(half(rational(x)));
+                ys.push(half(rational(y)));
+              }
+            }
+          }
+          const box = xs.length > 0 ? [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].join(" ") : "empty";
+          ours.push(`${loc.wght} ${loc.wdth} ${names[gid]} ${half(rational(info.advance))} ${box}`);
+        }
+      }
+      const script = `
+import sys, json
+from fontTools.ttLib import TTFont
+from fontTools.varLib.instancer import instantiateVariableFont
+path, locations = sys.argv[1], json.loads(sys.argv[2])
+for loc in locations:
+    inst = instantiateVariableFont(TTFont(path), loc)
+    glyf = inst["glyf"]
+    for name in inst.getGlyphOrder():
+        g = glyf[name]
+        g.recalcBounds(glyf)
+        box = "empty" if g.numberOfContours == 0 else "%d %d %d %d" % (g.xMin, g.yMin, g.xMax, g.yMax)
+        print("%s %s %s %d %s" % (json.dumps(loc["wght"]), json.dumps(loc["wdth"]), name, inst["hmtx"][name][0], box))
+`;
+      const theirs = execFileSync("python3", ["-c", script, file, JSON.stringify(locations)]).toString().trim().split("\n");
+      // JSON numbers print as 637.5 in both languages; integers as 900.
+      const norm = (line: string) => line.replace(/^(\S+) (\S+)/, (_, a, b) => `${Number(a)} ${Number(b)}`);
+      assert.equal(theirs.length, ours.length);
+      for (let i = 0; i < ours.length; i++) {
+        const a = norm(ours[i]).split(" ");
+        const b = norm(theirs[i]).split(" ");
+        // A composite's components are offset by rounded deltas in fontTools,
+        // so its exact box can round differently by one unit.
+        const slack = a[2] === "comp" ? 1 : 0;
+        assert.equal(a.slice(0, 4).join(" "), b.slice(0, 4).join(" "), `${ours[i]} / ${theirs[i]}`);
+        assert.equal(a.length, b.length, `${ours[i]} / ${theirs[i]}`);
+        if (a[4] === "empty" || b[4] === "empty") {
+          assert.equal(a[4], b[4], `${ours[i]} / ${theirs[i]}`);
+          continue;
+        }
+        for (let k = 4; k < a.length; k++) {
+          assert.ok(Math.abs(Number(a[k]) - Number(b[k])) <= slack, `${ours[i]} / ${theirs[i]}`);
+        }
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
