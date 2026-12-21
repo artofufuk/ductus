@@ -11,7 +11,9 @@
  * GlyphClassDef, single substitution (`sub a by b;`, `sub [a b] by [c d];`),
  * ligature substitution (`sub f i by fi;`, classes allowed in components),
  * multiple substitution and deletion (`sub a by b c;`, `sub a by NULL;`),
- * alternate substitution (`sub a from [b c];`), chaining contextual
+ * alternate substitution (`sub a from [b c];`), aalt from the features it
+ * names (`feature aalt { feature salt; sub a by b; } aalt;`), reverse
+ * chaining single substitution (`rsub a b' c by d;`), chaining contextual
  * substitution with marked input (`sub a b' c by d;`, `sub x a' y by b c;`,
  * `sub a' lookup L b' lookup M;`) and `ignore sub`.
  *
@@ -30,7 +32,7 @@
  * source implies. Positioning in the features that data covers (kern, mark,
  * mkmk and dist by default) is skipped.
  *
- * Everything else (reverse and contextual alternate substitution, aalt,
+ * Everything else (contextual alternate substitution,
  * GDEF statements other than GlyphClassDef, anchors with
  * device tables, pair values beyond the first glyph's advance, contextual pair
  * positioning, table blocks, include) is reported in `unsupported` and not
@@ -303,7 +305,15 @@ interface CursiveLookup {
   attachments: Map<number, [FeaAnchor | null, FeaAnchor | null]>;
 }
 
+/** Reverse chaining single substitution (`rsub a b' c by d;`), one subtable per rule. */
+interface ReverseLookup {
+  kind: "reverse";
+  flag: number;
+  rules: { backtrack: number[][]; lookahead: number[][]; mapping: Map<number, number> }[];
+}
+
 type FeaLookup =
+  | ReverseLookup
   | SubstLookup
   | AlternateLookup
   | ChainLookup
@@ -338,6 +348,8 @@ function emptyLookup(kind: FeaLookup["kind"], flag: number): FeaLookup {
       return { kind, flag, marks: new Map(), ligatures: new Map() };
     case "cursive":
       return { kind, flag, attachments: new Map() };
+    case "reverse":
+      return { kind, flag, rules: [] };
   }
 }
 
@@ -873,12 +885,42 @@ export function compileFeaLayout(
     lk.alternates.set(a, ids);
   };
 
+  /**
+   * `rsub` as feaLib reads it: one replaced glyph or class (the marked one, or
+   * the whole input when nothing is marked) and one replacement glyph or class,
+   * paired in the order written.
+   */
+  const reverseRule = (scope: Scope, rule: Statement) => {
+    const t = rule.tokens;
+    const fail = () => {
+      unsupported.push(describe(rule));
+    };
+    const byAt = t.findIndex((x) => x.text === "by");
+    if (byAt < 0 || t[byAt + 1]?.text === "NULL") return fail();
+    const items = parseItems(t, 1, byAt);
+    if (!items || items.length === 0 || items.some((x) => x.lookups.length > 0)) return fail();
+    const ctx = items.some((x) => x.marked) ? contextOf(items) : { backtrack: [], input: items, lookahead: [] };
+    if (!ctx || ctx.input.length !== 1) return fail();
+    const out = resolveGlyphs(t, byAt + 1);
+    if (!out || out.next !== t.length) return fail();
+    const glyphs = ctx.input[0].glyphs;
+    let replacements = out.glyphs;
+    if (replacements.length === 1) replacements = glyphs.map(() => replacements[0]);
+    if (glyphs.length === 0 || glyphs.length !== replacements.length) return fail();
+    const from = gids(glyphs, rule);
+    const to = gids(replacements, rule);
+    const backtrack = glyphSets(ctx.backtrack, rule);
+    const lookahead = glyphSets(ctx.lookahead, rule);
+    if (!from || !to || !backtrack || !lookahead) return;
+    const lk = lookupFor(scope, "reverse");
+    if (!lk) return fail();
+    const mapping = new Map<number, number>();
+    from.forEach((g, k) => mapping.set(g, to[k]));
+    lk.rules.push({ backtrack, lookahead, mapping });
+  };
+
   const substRule = (scope: Scope, rule: Statement) => {
     const t = rule.tokens;
-    if (scope.feature === "aalt") {
-      unsupported.push(describe(rule)); // aalt gathers alternates from other features
-      return;
-    }
     const fromAt = t.findIndex((x) => x.text === "from");
     if (fromAt >= 0) {
       alternateRule(scope, rule, fromAt);
@@ -1418,6 +1460,45 @@ export function compileFeaLayout(
     return true;
   };
 
+  /**
+   * aalt, as feaLib builds it: `feature TAG;` names features whose alternates
+   * it gathers, and its own `sub a by b;` and `sub a from [b c];` come first.
+   */
+  const aalt = { defined: false, features: [] as string[], alternates: new Map<number, number[]>() };
+  const addAlternates = (into: Map<number, number[]>, glyph: number, alts: number[]) => {
+    let list = into.get(glyph);
+    if (!list) {
+      list = [];
+      into.set(glyph, list);
+    }
+    for (const a of alts) if (!list.includes(a)) list.push(a);
+  };
+  const aaltRule = (rule: Statement) => {
+    const t = rule.tokens;
+    const head = t[0]?.text;
+    if (head === "feature" && t.length === 2 && !rule.block) {
+      aalt.features.push(tag4(t[1].text));
+      return;
+    }
+    if ((head === "sub" || head === "substitute") && !rule.block && !t.some((x) => x.text === "'")) {
+      const from = resolveGlyphs(t, 1);
+      const keyword = from ? t[from.next]?.text : undefined;
+      const to = from && (keyword === "by" || keyword === "from") ? resolveGlyphs(t, from.next + 1) : null;
+      if (from && to && to.next === t.length) {
+        const ok = keyword === "from" ? from.glyphs.length === 1 : to.glyphs.length === 1 || to.glyphs.length === from.glyphs.length;
+        if (ok) {
+          const a = gids(from.glyphs, rule);
+          const b = gids(to.glyphs, rule);
+          if (!a || !b) return;
+          if (keyword === "from") addAlternates(aalt.alternates, a[0], b);
+          else a.forEach((g, k) => addAlternates(aalt.alternates, g, [b.length === 1 ? b[0] : b[k]]));
+          return;
+        }
+      }
+    }
+    unsupported.push(describe(rule)); // aalt takes feature references and substitutions only
+  };
+
   /** Rules of a feature or lookup block. */
   const runRules = (scope: Scope, rules: Statement[]) => {
     const setLanguage = (lang: string, includeDefault: boolean) => {
@@ -1441,6 +1522,10 @@ export function compileFeaLayout(
     for (const rule of rules) {
       const t = rule.tokens;
       const head = t[0]?.text;
+      if (scope.feature === "aalt" && scope.lookupName === null) {
+        aaltRule(rule);
+        continue;
+      }
       if (rule.block) {
         if (head === "lookup" && (t.length === 2 || (t.length === 3 && t[2].text === "useExtension")) && scope.lookupName === null) {
           lookupBlock(scope, rule);
@@ -1486,6 +1571,10 @@ export function compileFeaLayout(
       }
       if (head === "sub" || head === "substitute") {
         substRule(scope, rule);
+        continue;
+      }
+      if (head === "rsub" || head === "reversesub") {
+        reverseRule(scope, rule);
         continue;
       }
       if (head === "ignore") {
@@ -1580,11 +1669,13 @@ export function compileFeaLayout(
       gdefBlock(st.block);
       continue;
     }
-    if (kind !== "feature" || st.tokens.length !== 2 || st.trailer?.[0]?.text !== st.tokens[1].text) {
+    const aaltExtension = kind === "feature" && st.tokens.length === 3 && st.tokens[1].text === "aalt" && st.tokens[2].text === "useExtension";
+    if (kind !== "feature" || (st.tokens.length !== 2 && !aaltExtension) || st.trailer?.[0]?.text !== st.tokens[1].text) {
       unsupported.push(describe(st));
       continue;
     }
     const featureTag = tag4(st.tokens[1].text);
+    if (featureTag === "aalt") aalt.defined = true;
     // As in feaLib, a feature block registers lookups in a fresh table (so
     // `language` only inherits default lookups of the same block), merged into
     // the feature's registrations when the block ends.
@@ -1612,11 +1703,74 @@ export function compileFeaLayout(
     }
   }
 
+  /** Alternates a GSUB lookup offers, as feaLib's getAlternateGlyphs gives them. */
+  const alternatesOf = (index: number, visiting: Set<number>): Map<number, number[]> => {
+    const out = new Map<number, number[]>();
+    const lk = lookups.GSUB[index];
+    if (!lk || visiting.has(index)) return out;
+    if (lk.kind === "subst") {
+      for (const r of lk.rules.values()) if (r.input.length === 1 && r.output.length === 1) out.set(r.input[0], [r.output[0]]);
+    } else if (lk.kind === "alternate") {
+      for (const [g, alts] of lk.alternates) out.set(g, [...alts]);
+    } else if (lk.kind === "chain") {
+      visiting.add(index);
+      for (const rule of lk.rules) {
+        for (const ref of rule.lookups) {
+          for (const [g, alts] of alternatesOf(ref.lookup, visiting)) addAlternates(out, g, alts);
+        }
+      }
+      visiting.delete(index);
+    }
+    return out;
+  };
+
+  /**
+   * The aalt lookups go first in GSUB: a single substitution for glyphs with
+   * one alternate and an alternate substitution for the rest, registered under
+   * every declared language system.
+   */
+  const buildAalt = () => {
+    const alternates = new Map<number, number[]>();
+    for (const [g, alts] of aalt.alternates) addAlternates(alternates, g, alts);
+    for (const tag of aalt.features) {
+      const byLangSys = featureMap.GSUB.get(tag);
+      if (!byLangSys && !featureMap.GPOS.has(tag)) {
+        warnings.push(`aalt names feature '${tag.trim()}', which is not defined`);
+        continue;
+      }
+      for (const indices of byLangSys?.values() ?? []) {
+        for (const index of indices) {
+          for (const [g, alts] of alternatesOf(index, new Set())) addAlternates(alternates, g, alts);
+        }
+      }
+    }
+    const added: FeaLookup[] = [];
+    const single = [...alternates].filter(([, alts]) => alts.length === 1);
+    const multi = [...alternates].filter(([, alts]) => alts.length > 1);
+    if (single.length > 0) {
+      added.push({ kind: "subst", flag: 0, rules: new Map(single.map(([g, [alt]]) => [String(g), { input: [g], output: [alt] }])) });
+    }
+    if (multi.length > 0) added.push({ kind: "alternate", flag: 0, alternates: new Map(multi) });
+    featureMap.GSUB.delete("aalt");
+    if (added.length === 0) return;
+    const shift = added.length;
+    for (const lk of lookups.GSUB) {
+      if (lk.kind === "chain") for (const rule of lk.rules) for (const ref of rule.lookups) ref.lookup += shift;
+    }
+    for (const byLangSys of featureMap.GSUB.values()) {
+      for (const [key, indices] of byLangSys) byLangSys.set(key, indices.map((i) => i + shift));
+    }
+    lookups.GSUB.unshift(...added);
+    featureMap.GSUB.set("aalt", new Map(languageSystems.map((key) => [key, added.map((_, i) => i)])));
+  };
+  if (aalt.defined) buildAalt();
+
   let maxContext = 0;
   for (const lk of lookups.GSUB) {
     if (lk.kind === "subst") for (const r of lk.rules.values()) maxContext = Math.max(maxContext, r.input.length);
     if (lk.kind === "alternate" && lk.alternates.size > 0) maxContext = Math.max(maxContext, 1);
     if (lk.kind === "chain") for (const r of lk.rules) maxContext = Math.max(maxContext, r.input.length + r.lookahead.length);
+    if (lk.kind === "reverse") for (const r of lk.rules) maxContext = Math.max(maxContext, 1 + r.lookahead.length);
   }
   for (const lk of lookups.GPOS) {
     if (lk.kind === "pair") maxContext = Math.max(maxContext, 2);
@@ -1660,6 +1814,7 @@ export function compileFeaLayout(
     if (lk.kind === "marklig") return { type: 5, flag: lk.flag, subtables: encodeMarkLigature(lk) };
     if (lk.kind === "markmark") return { type: 6, flag: lk.flag, subtables: encodeMarkAttachment(lk.marks, lk.bases) };
     if (lk.kind === "alternate") return { type: 3, flag: lk.flag, subtables: encodeAlternate(lk) };
+    if (lk.kind === "reverse") return { type: 8, flag: lk.flag, subtables: lk.rules.map(encodeReverseRule) };
     // As feaLib promotes them: single rules join ligatures or multiple substitutions.
     const rules = [...lk.rules.values()];
     if (rules.some((r) => r.input.length > 1)) return { type: 4, flag: lk.flag, subtables: encodeLigature(lk) };
@@ -1880,6 +2035,29 @@ function encodeCursive(lk: CursiveLookup): Uint8Array[] {
     w.bytes(coverage).bytes(data);
     return w.toUint8Array();
   });
+}
+
+/** ReverseChainSingleSubst format 1; backtrack coverages run from the nearest glyph back. */
+function encodeReverseRule(rule: ReverseLookup["rules"][number]): Uint8Array {
+  const keys = [...rule.mapping.keys()].sort((a, b) => a - b);
+  const coverages = [keys, ...[...rule.backtrack].reverse(), ...rule.lookahead].map(encodeCoverage);
+  const header = 6 + rule.backtrack.length * 2 + 2 + rule.lookahead.length * 2 + 2 + keys.length * 2;
+  const w = new BinaryWriter(header + coverages.reduce((n, c) => n + c.length, 0));
+  const offsets: number[] = [];
+  let next = header;
+  for (const c of coverages) {
+    offsets.push(u16(next, "reverse chaining coverage offset"));
+    next += c.length;
+  }
+  w.uint16(1).uint16(offsets[0]);
+  w.uint16(rule.backtrack.length);
+  for (let i = 0; i < rule.backtrack.length; i++) w.uint16(offsets[1 + i]);
+  w.uint16(rule.lookahead.length);
+  for (let i = 0; i < rule.lookahead.length; i++) w.uint16(offsets[1 + rule.backtrack.length + i]);
+  w.uint16(keys.length);
+  for (const k of keys) w.uint16(rule.mapping.get(k)!);
+  for (const c of coverages) w.bytes(c);
+  return w.toUint8Array();
 }
 
 function encodeSinglePairs(pairs: [number, number][]): Uint8Array {

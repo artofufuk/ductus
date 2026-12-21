@@ -631,7 +631,7 @@ describe("compileAllFormats with the built-in compiler", () => {
       "a.alt": makeGlyph("a.alt", null, 500, box)
     });
     project.features = [
-      { tag: "calt", title: "Contextual", enabled: true, autoGenerate: false, code: "sub a' b by a.alt;\nrsub b' a by a.alt;" }
+      { tag: "calt", title: "Contextual", enabled: true, autoGenerate: false, code: "sub a' b by a.alt;\nsub b' a from [a.alt];" }
     ];
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "ductus-builtin-"));
     try {
@@ -644,7 +644,7 @@ describe("compileAllFormats with the built-in compiler", () => {
         assert.ok(r?.ok, `${fmt}: ${r?.error ?? ""}`);
         assert.equal(r.compiler, "ductus");
         assert.ok(
-          (r.warnings ?? []).some((w) => /skipped feature statements: .*rsub b' a by a\.alt/.test(w) && !/sub a' b/.test(w)),
+          (r.warnings ?? []).some((w) => /skipped feature statements: .*sub b' a from \[a\.alt\]/.test(w) && !/sub a' b/.test(w)),
           `${fmt} warnings: ${JSON.stringify(r.warnings)}`
         );
         const bytes = await fs.readFile(r.outputPath);
