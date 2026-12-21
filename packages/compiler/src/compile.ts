@@ -70,9 +70,10 @@ function compileFeatures(
 }
 
 function feaPositioning(layout: FeaLayout | null) {
-  if (!layout || (layout.gpos.lookups.length === 0 && !layout.needsGlyphClasses)) return undefined;
+  if (!layout || (layout.gpos.count === 0 && !layout.needsGlyphClasses)) return undefined;
   return {
-    lookups: layout.gpos.lookups,
+    count: layout.gpos.count,
+    lookups: layout.gpos.encode,
     features: layout.gpos.features,
     languageSystems: layout.languageSystems,
     needsGlyphClasses: layout.needsGlyphClasses,
