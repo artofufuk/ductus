@@ -1,0 +1,133 @@
+/** Generated feature code, compiled with fontTools feaLib. */
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { describe, it } from "node:test";
+import { promisify } from "node:util";
+import { generateFeatures } from "../index.js";
+import { makeBaseProject, makeGlyph, needsFontTools, rectCCW } from "./helpers.js";
+
+const execFileAsync = promisify(execFile);
+
+describe("generateFeatures single substitutions", () => {
+  it("substitutes a glyph at most once per lookup and prefers an explicit .c2sc glyph", () => {
+    const box = [rectCCW(50, 0, 450, 700)];
+    const project = makeBaseProject({
+      ".notdef": makeGlyph(".notdef", null, 500, box),
+      A: makeGlyph("A", 0x41, 600, box),
+      B: makeGlyph("B", 0x42, 600, box),
+      a: makeGlyph("a", 0x61, 500, box),
+      b: makeGlyph("b", 0x62, 500, box),
+      "a.sc": makeGlyph("a.sc", null, 500, box),
+      "a.smcp": makeGlyph("a.smcp", null, 500, box),
+      "b.sc": makeGlyph("b.sc", null, 500, box),
+      "A.c2sc": makeGlyph("A.c2sc", null, 500, box)
+    });
+    const fea = generateFeatures(project);
+
+    const c2sc = /feature c2sc \{([\s\S]*?)\} c2sc;/.exec(fea);
+    assert.ok(c2sc, fea);
+    assert.match(c2sc[1], /sub A by A\.c2sc;/);
+    assert.doesNotMatch(c2sc[1], /sub A by a\./);
+    assert.match(c2sc[1], /sub B by b\.sc;/);
+
+    // Within one feature and one script or language section, no glyph is the
+    // input of two single substitutions (feaLib rejects such a file).
+    for (const block of fea.matchAll(/feature (\w+) \{([\s\S]*?)\} \1;/g)) {
+      let seen = new Set<string>();
+      for (const raw of block[2].split("\n")) {
+        const line = raw.trim();
+        if (/^(script|language) /.test(line)) seen = new Set<string>();
+        const m = /^sub (\S+) by \S+;$/.exec(line);
+        if (!m) continue;
+        assert.ok(!seen.has(m[1]), `${block[1]}: ${m[1]} substituted twice`);
+        seen.add(m[1]);
+      }
+    }
+  });
+});
+
+describe("OpenType FEA generation + fontTools.feaLib validation", () => {
+  it("generates complete FEA that compiles cleanly with fontTools.feaLib", needsFontTools, async () => {
+    const project = makeBaseProject({
+      ".notdef": makeGlyph(".notdef", null, 500, [rectCCW(50, 0, 450, 700)]),
+      space: makeGlyph("space", 0x20, 250, []),
+      A: makeGlyph("A", 0x41, 600, [rectCCW(50, 0, 550, 700)], {
+        anchors: [{ name: "top", x: 300, y: 720 }]
+      }),
+      V: makeGlyph("V", 0x56, 600, [rectCCW(50, 0, 550, 700)]),
+      f: makeGlyph("f", 0x66, 350, [rectCCW(40, 0, 310, 700)]),
+      i: makeGlyph("i", 0x69, 250, [rectCCW(60, 0, 190, 500)]),
+      "i.loclTRK": makeGlyph("i.loclTRK", null, 250, [rectCCW(60, 0, 190, 500)]),
+      fi: makeGlyph("fi", 0xfb01, 550, [rectCCW(40, 0, 510, 700)]),
+      a: makeGlyph("a", 0x61, 500, [rectCCW(40, 0, 460, 500)]),
+      "a.smcp": makeGlyph("a.smcp", null, 520, [rectCCW(40, 0, 480, 540)]),
+      "a.ss01": makeGlyph("a.ss01", null, 500, [rectCCW(40, 0, 460, 500)]),
+      zero: makeGlyph("zero", 0x30, 550, [rectCCW(50, 0, 500, 700)]),
+      "zero.zero": makeGlyph("zero.zero", null, 550, [rectCCW(50, 0, 500, 700)]),
+      acutecomb: makeGlyph("acutecomb", 0x0301, 0, [rectCCW(0, 740, 120, 840)], {
+        anchors: [{ name: "_top", x: 60, y: 720 }]
+      })
+    });
+
+    project.kerningClasses = {
+      left: { "@MMK_L_A": ["A"] },
+      right: { "@MMK_R_V": ["V"] }
+    };
+    project.kerning = [
+      { left: "@MMK_L_A", right: "@MMK_R_V", value: -60 },
+      { left: "A", right: "V", value: -75 }
+    ];
+    project.features = [
+      {
+        tag: "salt",
+        title: "Stylistic Alternates",
+        enabled: true,
+        autoGenerate: false,
+        code: "sub a by a.ss01;"
+      }
+    ];
+
+    const fea = generateFeatures(project);
+    assert.ok(fea.includes("languagesystem latn TRK;"));
+    assert.ok(fea.includes("feature locl {"));
+    assert.ok(fea.includes("feature liga {"));
+    assert.ok(fea.includes("feature smcp {"));
+    assert.ok(fea.includes("feature ss01 {"));
+    assert.ok(fea.includes("feature zero {"));
+    assert.ok(fea.includes("feature mark {"));
+    assert.ok(fea.includes("feature kern {"));
+    assert.ok(fea.includes("feature salt {"));
+
+    const glyphNames = Object.keys(project.glyphs);
+    const pyCheck = `
+import sys, json
+from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.ttGlyphPen import TTGlyphPen
+from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
+
+glyphs = json.loads(sys.argv[1])
+fea_text = sys.argv[2]
+fb = FontBuilder(1000, isTTF=True)
+fb.setupGlyphOrder(glyphs)
+fb.setupCharacterMap({})
+fb.setupGlyf({g: TTGlyphPen(None).glyph() for g in glyphs})
+fb.setupHorizontalMetrics({g: (500, 0) for g in glyphs})
+fb.setupHorizontalHeader(ascent=800, descent=-200)
+fb.setupNameTable({"familyName": "T", "styleName": "R"})
+fb.setupOS2()
+fb.setupPost()
+fb.setupMaxp()
+addOpenTypeFeaturesFromString(fb.font, fea_text)
+assert "GSUB" in fb.font
+assert "GPOS" in fb.font
+print("FEA_OK")
+`;
+    const { stdout } = await execFileAsync("python3", [
+      "-c",
+      pyCheck,
+      JSON.stringify(glyphNames),
+      fea
+    ]);
+    assert.ok(stdout.includes("FEA_OK"));
+  });
+});
