@@ -38,6 +38,29 @@ ductus uses a layered architecture where adobe illustrator provides the vector d
 +-----------------------------------------------------------------------+
 ```
 
+## modules
+
+each package uses only the ones above it in this list, through their entry points (`npm run check:boundaries`).
+
+| package | module | holds |
+| --- | --- | --- |
+| `native-core` | `cpp/src` | the c++ kernels; `outline.hpp` describes a contour for all of them |
+| | `loader`, `memory`, `exports` | loading the wasm module, its buffers and its typed interface |
+| | `glyphs`, `geometry` | the kernels as typescript functions |
+| `compiler` | `compile`, `variable/` | entry points: static ttf and otf, variable ttf |
+| | `static-font` | the pipeline that both formats and every master go through: subset, glyph order, features, tables, validation |
+| | `glyphs/` | glyph order, outlines, components, `glyf` records and cff charstrings |
+| | `tables/` | the tables besides outlines and layout: `cmap`, `name`, `os/2`, `post`, `cff`, metrics |
+| | `fea/` | feature code: lexer and statements, then one module for each kind of rule |
+| | `otl/` | opentype layout encoders (coverage, pairs, attachment, chaining, `gdef`) used by both `fea/` and `positioning/` |
+| | `positioning/` | kerning and marks from project data |
+| | `subset`, `limits`, `validate/`, `woff2/` | closure and pruning, values that do not fit a table, the structural validator, the woff2 encoder |
+| `font-engine` | `outline/`, `intersections`, `components`, `convert` | contour geometry, composites, illustrator drawings |
+| | `metrics/`, `kerning`, `features/`, `interpolation/` | spacing, kerning classes, generated feature code, design space |
+| | `ufo/`, `node/` | ufo and designspace as text, and on disk with the exporters |
+| | `audit` | preflight checks |
+| `mcp-server` | `bridge`, `project`, `tools/` | the websocket to the panel, the active project, the tools |
+
 ## coordinate conversion
 
 illustrator uses screen-oriented points with artboard-relative origins, while opentype uses y-up font units (typically `1000 upm` or `2048 upm`) with `y = 0` at the baseline.
