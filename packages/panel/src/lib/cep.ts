@@ -170,7 +170,7 @@ export async function createGlyphArtboardsInIllustrator(opts: {
   );
 }
 
-export async function initMegaBoardInIllustrator(opts: {
+export async function prepareDocumentInIllustrator(opts: {
   familyName: string;
   layerName?: string;
 }): Promise<{ createdDoc: boolean; documentName: string; artboardCount: number }> {
@@ -178,7 +178,7 @@ export async function initMegaBoardInIllustrator(opts: {
     createdDoc: boolean;
     documentName: string;
     artboardCount: number;
-  }>(`DuctusHost.initMegaBoard(${JSON.stringify(opts)})`);
+  }>(`DuctusHost.prepareDocument(${JSON.stringify(opts)})`);
 }
 
 export async function openOrCreateGlyphArtboardInIllustrator(opts: {
