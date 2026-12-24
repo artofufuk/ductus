@@ -1,0 +1,121 @@
+/** Glyphs and whole projects at a location between the masters. */
+import type { FontMaster, FontProject, FontVerticalMetrics, GlyphData, GlyphLayer } from "@ductus/shared";
+import { defaultLayer, defaultMasterId, masterLayer, normalizeLocation } from "./masters.js";
+import { masterWeights } from "./weights.js";
+
+type Location = Record<string, number>;
+
+const TRANSFORM_FIELDS = [
+  ["xScale", 1],
+  ["yScale", 1],
+  ["xyScale", 0],
+  ["yxScale", 0],
+] as const;
+
+function haveSameNodes(a: GlyphLayer, b: GlyphLayer): boolean {
+  return a.contours.length === b.contours.length && a.contours.every(({ nodes }, i) => nodes.length === b.contours[i].nodes.length);
+}
+
+/** The weighted sum of `layers`, which have the nodes of `base`. */
+function mixLayers(base: GlyphLayer, layers: GlyphLayer[], weights: number[]): GlyphLayer {
+  const mix = (valueOf: (layer: GlyphLayer) => number) => layers.reduce((sum, layer, i) => sum + weights[i] * valueOf(layer), 0);
+  return {
+    advanceWidth: mix((layer) => layer.advanceWidth),
+    contours: base.contours.map(({ closed, nodes }, c) => ({
+      closed,
+      nodes: nodes.map(({ degree, smooth }, n) => {
+        const coordinate = (field: "x" | "y" | "inX" | "inY" | "outX" | "outY") => mix((layer) => layer.contours[c].nodes[n][field]);
+        return {
+          x: coordinate("x"),
+          y: coordinate("y"),
+          inX: coordinate("inX"),
+          inY: coordinate("inY"),
+          outX: coordinate("outX"),
+          outY: coordinate("outY"),
+          degree,
+          ...(smooth !== undefined && { smooth }),
+        };
+      }),
+    })),
+    // A master without the anchor, or with another component in its place, counts as the default one.
+    anchors: base.anchors.map((anchor) => {
+      const inLayer = (layer: GlyphLayer) => layer.anchors.find(({ name }) => name === anchor.name) ?? anchor;
+      return { name: anchor.name, x: mix((layer) => inLayer(layer).x), y: mix((layer) => inLayer(layer).y) };
+    }),
+    components: (base.components ?? []).map((component, i) => {
+      const inLayer = (layer: GlyphLayer) => {
+        const other = layer.components?.[i];
+        return other?.baseGlyph === component.baseGlyph ? other : component;
+      };
+      const isTransformed = layers.some((layer) => TRANSFORM_FIELDS.some(([field]) => inLayer(layer)[field] !== undefined));
+      const transform = TRANSFORM_FIELDS.map(([field, standard]) => [field, mix((layer) => inLayer(layer)[field] ?? standard)]);
+      return {
+        baseGlyph: component.baseGlyph,
+        xOffset: mix((layer) => inLayer(layer).xOffset),
+        yOffset: mix((layer) => inLayer(layer).yOffset),
+        ...(isTransformed && Object.fromEntries(transform)),
+      };
+    }),
+  };
+}
+
+/**
+ * Interpolates a glyph at the given user-space location using fontTools VariationModel semantics.
+ */
+export function interpolateGlyph(project: FontProject, glyphName: string, location: Location): GlyphLayer | null {
+  const glyph = project.glyphs[glyphName];
+  if (!glyph) return null;
+  const { axes, masters } = project;
+  const base = defaultLayer(glyph);
+  if (axes.length === 0 || masters.length <= 1) return structuredClone({ ...base, components: base.components ?? [] });
+
+  const defaultId = defaultMasterId(project);
+  const sources = masters.flatMap(({ id, location: at }) => {
+    const layer = masterLayer(project, glyphName, id);
+    if (!layer || (id !== defaultId && !haveSameNodes(base, layer))) return [];
+    return [{ layer, location: normalizeLocation(at, axes) }];
+  });
+  const weights = masterWeights(sources.map((source) => source.location), normalizeLocation(location, axes));
+  return mixLayers(base, sources.map(({ layer }) => layer), weights);
+}
+
+function interpolateMetrics({ axes, masters, metrics }: FontProject, location: Location): FontVerticalMetrics {
+  if (masters.length === 0) return { ...metrics };
+  const weights = masterWeights(masters.map((master) => normalizeLocation(master.location, axes)), normalizeLocation(location, axes));
+  const mix = (field: keyof FontVerticalMetrics) => masters.reduce((sum, master, i) => sum + weights[i] * master.metrics[field], 0);
+  const rounded = (field: keyof FontVerticalMetrics) => Math.round(mix(field));
+  return {
+    unitsPerEm: metrics.unitsPerEm,
+    ascender: rounded("ascender"),
+    descender: rounded("descender"),
+    capHeight: rounded("capHeight"),
+    xHeight: rounded("xHeight"),
+    baseline: rounded("baseline"),
+    italicAngle: mix("italicAngle"),
+    lineGap: rounded("lineGap"),
+  };
+}
+
+/**
+ * Instantiates a static single-master FontProject at the specified design-space location.
+ */
+export function instantiateProject(project: FontProject, location: Location, styleName = project.styleName): FontProject {
+  const metrics = interpolateMetrics(project, location);
+  const master: FontMaster = { id: "static", name: styleName, location: { ...location }, metrics };
+  const glyphs = Object.entries(project.glyphs).map(([name, glyph]): [string, GlyphData] => {
+    const { advanceWidth, contours, anchors, components = [] } = interpolateGlyph(project, name, location) ?? glyph;
+    return [name, { ...glyph, advanceWidth: Math.round(advanceWidth), contours, anchors, components, layers: undefined }];
+  });
+  const lettersAndDigits = (name: string) => name.replace(/[^A-Za-z0-9]/g, "");
+  return {
+    ...project,
+    styleName,
+    postscriptName: `${lettersAndDigits(project.familyName)}-${lettersAndDigits(styleName) || "Regular"}`,
+    metrics,
+    axes: [],
+    masters: [master],
+    activeMasterId: master.id,
+    instances: undefined,
+    glyphs: Object.fromEntries(glyphs),
+  };
+}

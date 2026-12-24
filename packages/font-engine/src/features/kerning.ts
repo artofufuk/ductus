@@ -1,0 +1,41 @@
+/** Kerning classes and kern rules from the project's kerning. */
+import type { FontProject } from "@ductus/shared";
+import { isLeftClass, isRightClass } from "../kerning.js";
+import { feaIdentifier } from "./names.js";
+
+interface KerningRules {
+  /** Glyph class definitions; written even when kern is not generated, for hand-written code to use. */
+  classes: string[];
+  kern: string[];
+}
+
+export function kerningRules({ kerning, kerningClasses }: FontProject, exported: ReadonlySet<string>): KerningRules {
+  const classes: string[] = [];
+  /** The names in feature code of the classes of one side that have glyphs. */
+  const define = (groups: Record<string, string[]>) => {
+    const names = new Map<string, string>();
+    for (const [group, members] of Object.entries(groups)) {
+      const glyphs = members.filter((glyph) => exported.has(glyph));
+      if (glyphs.length === 0) continue;
+      names.set(group, `@${feaIdentifier(group)}`);
+      classes.push(`${names.get(group)} = [${glyphs.join(" ")}];`);
+    }
+    return names;
+  };
+  const leftNames = define(kerningClasses.left);
+  const rightNames = define(kerningClasses.right);
+
+  // Pairs with a class on neither side, on the right, on the left and on both: exceptions come first.
+  const rules: [string[], string[], string[], string[]] = [[], [], [], []];
+  for (const { left, right, value } of kerning) {
+    const amount = Math.round(value);
+    const leftClass = isLeftClass(left);
+    const rightClass = isRightClass(right);
+    const first = leftClass ? leftNames.get(left) : exported.has(left) && left;
+    const second = rightClass ? rightNames.get(right) : exported.has(right) && right;
+    if (amount === 0 || !first || !second) continue;
+    const enumerated = leftClass !== rightClass ? "enum " : "";
+    rules[(leftClass ? 2 : 0) + (rightClass ? 1 : 0)].push(`${enumerated}pos ${first} ${second} ${amount};`);
+  }
+  return { classes, kern: rules.flat() };
+}

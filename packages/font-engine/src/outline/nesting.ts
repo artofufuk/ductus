@@ -1,0 +1,80 @@
+/** Which contours lie inside others, and the directions that follow from it. */
+import type { GlyphContour } from "@ductus/shared";
+import { nestingDepths as nestingDepthsNative } from "@ductus/native-core";
+import { cloneContour, contourArea, contoursBounds, flattenContour, reverseContour } from "./contour.js";
+
+/** Line segments per curve in the point-in-polygon test. */
+const STEPS_PER_CURVE = 16;
+
+interface Nesting {
+  depths: ArrayLike<number>;
+  /** Signed; positive is counter-clockwise. */
+  areas: ArrayLike<number>;
+}
+
+/** Ray-casting point-in-polygon test. */
+export function pointInPolygon(px: number, py: number, polygon: [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const [xi, yi] = polygon[i];
+    const [xj, yj] = polygon[j];
+    if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * TypeScript reference for nesting depths and signed areas; the native core
+ * (packages/native-core/cpp/src/geometry.cpp) mirrors it operation by operation.
+ */
+function nestingTS(contours: GlyphContour[]): Nesting {
+  const shapes = contours.map((contour) => ({
+    polygon: contour.closed && contour.nodes.length >= 2 ? flattenContour(contour, STEPS_PER_CURVE) : [],
+    area: contourArea(contour),
+    box: contoursBounds([contour]),
+  }));
+  const depths = shapes.map((inner) => {
+    if (inner.polygon.length < 2) return 0;
+    const [px, py] = inner.polygon[0];
+    return shapes.filter((outer) => {
+      const { polygon, area, box } = outer;
+      // Only a strictly larger contour can enclose this one.
+      if (outer === inner || polygon.length < 3 || !box || Math.abs(area) <= Math.abs(inner.area) + 1e-6) return false;
+      if (px < box.xMin || px > box.xMax || py < box.yMin || py > box.yMax) return false;
+      return pointInPolygon(px, py, polygon);
+    }).length;
+  });
+  return { depths, areas: shapes.map(({ area }) => area) };
+}
+
+/** Nesting depths and signed areas, from the native core when it is loaded. */
+function nesting(contours: GlyphContour[]): Nesting {
+  if (contours.length === 0) return { depths: [], areas: [] };
+  return nestingDepthsNative(contours, STEPS_PER_CURVE) ?? nestingTS(contours);
+}
+
+/**
+ * Computes nesting depth for each contour in a glyph.
+ * Even depth = outer (should be CCW, area > 0); odd depth = counter (should be CW, area < 0).
+ */
+export function contourNestingDepths(contours: GlyphContour[]): number[] {
+  return Array.from(nesting(contours).depths);
+}
+
+/** @internal TypeScript reference of contourNestingDepths(), for differential tests. */
+export function contourNestingDepthsTS(contours: GlyphContour[]): number[] {
+  return Array.from(nestingTS(contours).depths);
+}
+
+/**
+ * Corrects contour winding directions to PostScript convention
+ * (even nesting depth = CCW / positive area, odd depth = CW / negative area).
+ */
+export function correctDirection(contours: GlyphContour[]): GlyphContour[] {
+  const { depths, areas } = nesting(contours);
+  return contours.map((contour, i) => {
+    const hasDirection = contour.closed && contour.nodes.length >= 2 && !(Math.abs(areas[i]) < 1e-9);
+    const isRight = !hasDirection || areas[i] > 0 === (depths[i] % 2 === 0);
+    return isRight ? cloneContour(contour) : reverseContour(contour);
+  });
+}
