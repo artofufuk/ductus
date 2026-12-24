@@ -12,7 +12,7 @@ import {
 import {
   detectIllustratorTheme,
   getDocumentSignatureFromIllustrator,
-  initMegaBoardInIllustrator,
+  prepareDocumentInIllustrator,
   insertLiveTypeSampleInIllustrator,
   isRunningInIllustrator,
   openOrCreateGlyphArtboardInIllustrator,
@@ -84,7 +84,7 @@ function StudioShell() {
     const activeMaster = projectRef.current.masters.find(
       (m) => m.id === projectRef.current.activeMasterId
     );
-    initMegaBoardInIllustrator({
+    prepareDocumentInIllustrator({
       familyName: projectRef.current.familyName,
       layerName: activeMaster?.illustratorLayerName
     })
