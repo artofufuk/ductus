@@ -1,0 +1,251 @@
+/**
+ * Built-in compiler for OpenType feature syntax (FEA): the subset that
+ * @ductus/font-engine generateFeatures() emits and that hand-written features
+ * commonly use.
+ *
+ * GSUB: languagesystem, glyph classes (ranges such as `[a-z]` and CIDs
+ * included, as feaLib spells them out), feature blocks with script / language
+ * (include_dflt, exclude_dflt), named lookup blocks and `lookup NAME;`
+ * references, lookupflag (RightToLeft, IgnoreBaseGlyphs, IgnoreLigatures,
+ * IgnoreMarks, MarkAttachmentType, UseMarkFilteringSet), `table GDEF` with
+ * GlyphClassDef, single substitution (`sub a by b;`, `sub [a b] by [c d];`),
+ * ligature substitution (`sub f i by fi;`, classes allowed in components),
+ * multiple substitution and deletion (`sub a by b c;`, `sub a by NULL;`),
+ * alternate substitution (`sub a from [b c];`), aalt from the features it
+ * names (`feature aalt { feature salt; sub a by b; } aalt;`), reverse
+ * chaining single substitution (`rsub a b' c by d;`), chaining contextual
+ * substitution with marked input (`sub a b' c by d;`, `sub x a' y by b c;`,
+ * `sub a' lookup L b' lookup M;`) and `ignore sub`.
+ *
+ * GPOS: single positioning with full value records (`pos a 20;`,
+ * `pos [a b] <0 50 0 0>;`), pair positioning with values for either glyph
+ * (`pos a b -40;`, `pos @A [b c] -40;`, `enum pos @A b -40;`,
+ * `pos a <0 0 -40 0> b <NULL>;`, `pos a <-20 0 -20 0> b <10 0 0 0>;`),
+ * chaining contextual positioning with values after marked glyphs
+ * (`pos a b' 30 c;`), lookup calls (`pos a' lookup L b;`) or `ignore pos`, and
+ * cursive, mark-to-base, mark-to-ligature and
+ * mark-to-mark attachment from `markClass` and `anchorDef` definitions
+ * (`pos cursive a <anchor 0 0> <anchor 500 0>;`, `pos base a <anchor 250 500>
+ * mark @TOP;`, `pos ligature f_i <anchor 100 700> mark @TOP ligComponent
+ * <anchor NULL>;`, `pos mark acute <anchor 0 800> mark @TOP;`, anchors in
+ * formats 1 and 2), returned as lookups for the caller to combine with the
+ * positioning it builds from project data, with the GDEF glyph classes the
+ * source implies. Positioning in the features that data covers (kern, mark,
+ * mkmk and dist by default) is skipped.
+ *
+ * Everything else (contextual alternate substitution, GDEF statements other
+ * than GlyphClassDef, anchors and value records with device tables, named
+ * value records, contextual pair positioning, table blocks, include) is
+ * reported in `unsupported` and not compiled, so callers can fall back to a
+ * full FEA compiler when they need exact parity.
+ *
+ * Lookup and language-system semantics follow fontTools feaLib: rules before
+ * the first `script` statement apply to every declared language system;
+ * `script` selects its default language and resets the lookup flag;
+ * `language` starts from the script's default lookups so far, or from none
+ * with `exclude_dflt`; consecutive rules share a lookup while their type and
+ * flag stay the same, and a new lookup starts after `script`, `language` or a
+ * `lookup` reference. A named lookup holds rules of one type and flag only.
+ */
+import { encodeLayoutTable, type LayoutLookup } from "../otl/layout.js";
+import { BlockCompiler } from "./blocks.js";
+import { LookupBuilder, tag4, type LangSysKey, type Registrations } from "./builder.js";
+import type { FeaContext } from "./context.js";
+import { Diagnostics, type Outcome } from "./diagnostics.js";
+import { encodeLookup } from "./encode.js";
+import { glyphClassDef, inferGlyphClasses, type GlyphClasses } from "./gdef.js";
+import { GlyphScope } from "./glyphs.js";
+import { contextLength, GDEF_FLAG_BITS, substitutionsOf, type Substitution } from "./lookups.js";
+import { parseFea, type Statement } from "./statements.js";
+
+export { glyphRange } from "./ranges.js";
+
+/** Features whose positioning compileTTF builds from the project's kerning and anchors. */
+const POSITIONING_FROM_DATA = ["kern", "mark", "mkmk", "dist"];
+
+export interface FeaLayoutOptions {
+  /**
+   * Feature tags whose positioning rules are left out because the caller
+   * builds them from project data (default kern, mark, mkmk and dist, as
+   * compileTTF does). Positioning in any other feature is compiled into GPOS.
+   */
+  positioningFromData?: Iterable<string>;
+  /**
+   * Glyphs a subset left out of the font. Rules and glyph classes that
+   * mention them are pruned without warnings: a class loses the glyph, a
+   * glyph-to-glyph pair or a ligature that uses it is dropped, and a rule
+   * left with an empty position is skipped.
+   */
+  omitGlyphs?: Iterable<string>;
+}
+
+export interface FeaLayout {
+  /** Encoded GSUB table, or null when no substitution was compiled. */
+  gsub: Uint8Array | null;
+  /** GPOS lookups compiled from the feature source, and where features use them. */
+  gpos: {
+    /** Number of GPOS lookups compiled from the feature source. */
+    count: number;
+    /**
+     * The lookups, encoded for a GPOS whose lookup list puts them from index
+     * `base` on (contextual positioning refers to other lookups by index).
+     */
+    encode(base: number): LayoutLookup[];
+    /** Feature tag -> language system -> indices into the lookups. */
+    features: Map<string, Registrations>;
+  };
+  /** Language systems declared by the source (DFLT/dflt when none). */
+  languageSystems: LangSysKey[];
+  /** Statements that were not compiled, with their line numbers. */
+  unsupported: string[];
+  /** Non-fatal problems (unknown glyphs, conflicting rules). */
+  warnings: string[];
+  gsubLookups: number;
+  gposLookups: number;
+  /** Longest context of any compiled rule (for OS/2 usMaxContext). */
+  maxContext: number;
+  /**
+   * Every substitution the GSUB lookups can make, context left aside (input
+   * glyph IDs to output glyph IDs; one entry per alternate), for closures.
+   */
+  substitutions: Substitution[];
+  /**
+   * Some lookup skips glyphs by GDEF class (IgnoreBaseGlyphs, IgnoreLigatures,
+   * IgnoreMarks), or the source attaches marks or defines mark classes.
+   */
+  needsGlyphClasses: boolean;
+  /**
+   * GDEF glyph classes (1 base, 2 ligature, 3 mark, 4 component): those of a
+   * `table GDEF { GlyphClassDef ...; }` block, or else the ones the source
+   * implies, as feaLib infers them.
+   */
+  glyphClasses: Map<number, number>;
+  /** The classes come from a GlyphClassDef statement. */
+  glyphClassesExplicit: boolean;
+  /** GDEF MarkAttachClassDef from `lookupflag MarkAttachmentType`. */
+  markAttachClasses: Map<number, number>;
+  /** GDEF MarkGlyphSets from `lookupflag UseMarkFilteringSet`, in index order. */
+  markFilterSets: number[][];
+}
+
+/**
+ * Compiles the layout rules of `fea` for a font whose glyph IDs are given by
+ * `glyphIds`: GSUB in full, and GPOS lookups for the caller to combine with
+ * the positioning it builds itself.
+ */
+export function compileFeaLayout(fea: string, glyphIds: Map<string, number>, options: FeaLayoutOptions = {}): FeaLayout {
+  const statements = parseFea(fea);
+  const diagnostics = new Diagnostics();
+  const glyphs = new GlyphScope(glyphIds, options.omitGlyphs ?? [], diagnostics);
+  const builder = new LookupBuilder();
+  const positioningFromData = new Set([...(options.positioningFromData ?? POSITIONING_FROM_DATA)].map(tag4));
+  const ctx: FeaContext = { glyphs, builder, diagnostics, positioningFromData };
+
+  // Language systems, classes and anchors first, as FEA requires them, with
+  // the mark classes that blocks define.
+  const languageSystems: LangSysKey[] = [];
+  for (const statement of statements) {
+    if (!statement.block) diagnostics.record(statement, definition(ctx, languageSystems, statement));
+  }
+  if (languageSystems.length === 0) languageSystems.push("DFLT/dflt");
+  for (const statement of statements) defineNestedMarkClasses(ctx, statement.block ?? []);
+
+  const blocks = new BlockCompiler(ctx, languageSystems);
+  const declaredClasses: GlyphClasses = new Map();
+  let glyphClassesExplicit = false;
+  for (const statement of statements) {
+    if (!statement.block) continue;
+    const t = statement.tokens;
+    if (t[0]?.text === "lookup") {
+      diagnostics.record(statement, blocks.lookupBlock(null, statement));
+    } else if (t[0]?.text === "feature") {
+      diagnostics.record(statement, blocks.featureBlock(statement));
+    } else if (t[0]?.text === "table" && t.length === 2 && t[1].text === "GDEF" && statement.trailer?.[0]?.text === "GDEF") {
+      for (const inner of statement.block) {
+        const outcome = glyphClassDef(glyphs, inner, declaredClasses);
+        diagnostics.record(inner, outcome);
+        if (outcome === "done") glyphClassesExplicit = true;
+      }
+    } else {
+      diagnostics.record(statement, "unsupported");
+    }
+  }
+  blocks.finish();
+
+  const { GSUB, GPOS } = builder.lookups;
+  const all = [...GSUB, ...GPOS];
+  const { attachClasses: markAttachClasses, filterSets: markFilterSets } = blocks.markSets;
+  const glyphClasses = glyphClassesExplicit ? declaredClasses : inferGlyphClasses(GPOS, glyphs.markGlyphIds());
+  return {
+    gsub: GSUB.length > 0 ? encodeLayoutTable(GSUB.map((lookup) => encodeLookup(lookup)), builder.features.GSUB, 7) : null,
+    gpos: {
+      count: GPOS.length,
+      encode: (base) => GPOS.map((lookup) => encodeLookup(lookup, base)),
+      features: builder.features.GPOS,
+    },
+    languageSystems,
+    unsupported: diagnostics.unsupported,
+    warnings: diagnostics.warnings,
+    gsubLookups: GSUB.length,
+    gposLookups: GPOS.length,
+    maxContext: Math.max(0, ...all.map(contextLength)),
+    substitutions: GSUB.flatMap(substitutionsOf),
+    needsGlyphClasses: glyphClasses.size > 0 || markFilterSets.length > 0 || all.some(({ flags }) => (flags.bits & GDEF_FLAG_BITS) !== 0),
+    glyphClasses,
+    glyphClassesExplicit,
+    markAttachClasses,
+    markFilterSets,
+  };
+}
+
+/** A statement outside any block. */
+function definition({ glyphs }: FeaContext, languageSystems: LangSysKey[], statement: Statement): Outcome {
+  const t = statement.tokens;
+  const head = t[0]?.text;
+  if (head === "languagesystem" && t.length === 3) {
+    const key = `${tag4(t[1].text)}/${tag4(t[2].text)}`;
+    if (!languageSystems.includes(key)) languageSystems.push(key);
+    return "done";
+  }
+  if (head?.startsWith("@") && t[1]?.text === "=") return glyphs.defineClass(statement);
+  if (head === "markClass") return glyphs.defineMarkClass(statement);
+  if (head === "anchorDef") return glyphs.defineAnchor(statement);
+  return "unsupported";
+}
+
+function defineNestedMarkClasses(ctx: FeaContext, statements: Statement[]): void {
+  for (const statement of statements) {
+    if (statement.block) defineNestedMarkClasses(ctx, statement.block);
+    else if (statement.tokens[0]?.text === "markClass") ctx.diagnostics.record(statement, ctx.glyphs.defineMarkClass(statement));
+  }
+}
+
+export interface GsubBuildResult {
+  /** Encoded GSUB table, or null when no substitution was compiled. */
+  gsub: Uint8Array | null;
+  /** Statements that were not compiled, with their line numbers. */
+  unsupported: string[];
+  /** Non-fatal problems (unknown glyphs, conflicting substitutions). */
+  warnings: string[];
+  lookupCount: number;
+  /** Longest input sequence of any compiled rule (for OS/2 usMaxContext). */
+  maxContext: number;
+}
+
+/**
+ * Compiles the substitution rules of `fea` into a GSUB table. Positioning
+ * outside kern, mark, mkmk and dist is reported as unsupported here; use
+ * compileFeaLayout() to get it as GPOS lookups.
+ */
+export function buildGsubFromFea(fea: string, glyphIds: Map<string, number>): GsubBuildResult {
+  const layout = compileFeaLayout(fea, glyphIds);
+  const unsupported = [...layout.unsupported];
+  if (layout.gposLookups > 0) unsupported.push("positioning rules outside kern, mark, mkmk and dist (compiled by compileFeaLayout)");
+  return {
+    gsub: layout.gsub,
+    unsupported,
+    warnings: layout.warnings,
+    lookupCount: layout.gsubLookups,
+    maxContext: layout.maxContext,
+  };
+}
