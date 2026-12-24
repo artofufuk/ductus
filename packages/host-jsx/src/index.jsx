@@ -391,7 +391,7 @@ var DuctusHost = (function () {
       }
     },
 
-    initMegaBoard: function (opts) {
+    prepareDocument: function (opts) {
       try {
         var doc;
         var createdDoc = false;
