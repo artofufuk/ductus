@@ -1,7 +1,14 @@
 {
   "name": "@ductus/panel",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
+  "description": "The Ductus panel for Adobe Illustrator",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/artofufuk/ductus.git",
+    "directory": "packages/panel"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",

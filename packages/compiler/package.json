@@ -1,6 +1,13 @@
 {
   "name": "@ductus/compiler",
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "description": "Compiles Ductus projects to TTF, OTF, WOFF2 and variable fonts, without dependencies",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/artofufuk/ductus.git",
+    "directory": "packages/compiler"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

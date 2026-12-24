@@ -1,10 +1,10 @@
 /**
- * Ductus: Adobe Illustrator ExtendScript (ES3) Host Bridge
+ * The part of Ductus that runs inside Illustrator, as ExtendScript (ES3).
  *
- * Extracts vector geometry in the exact drawing schema accepted by
- * artofufuk/glyphometry (origin, unitsPerPoint, yDown, paths[].pathPoints[]),
- * manages metric guide layers, batch-imports named glyph artboards, creates
- * glyph artboard grids, and writes UPM glyph contours back to Illustrator.
+ * It reads paths in the drawing schema that glyphometry uses (origin,
+ * unitsPerPoint, yDown, paths[].pathPoints[]), draws metric guides, makes one
+ * artboard per glyph, and writes contours back. The panel calls it through
+ * evalScript; every method returns JSON, { ok, result } or { ok, error }.
  */
 
 var DuctusHost = (function () {
@@ -206,7 +206,7 @@ var DuctusHost = (function () {
       try {
         if (app.documents.length === 0) return ok({ sig: "empty" });
         var doc = app.activeDocument;
-        // Ignore the dedicated Kerning preview document so it never overwrites the font document
+        // The kerning preview is a document of its own and never the font
         if (String(doc.name).indexOf("Ductus_Kerning") === 0) {
           return ok({ sig: "" });
         }
@@ -257,7 +257,7 @@ var DuctusHost = (function () {
         var unitsPerEm = opts && opts.unitsPerEm ? opts.unitsPerEm : 1000;
         var descender = opts && opts.descender !== undefined ? opts.descender : -200;
 
-        // Collect vector paths from ALL visible, unlocked drawing layers (ignoring Ductus system layers)
+        // Paths on every visible, unlocked layer except the ones Ductus draws on
         var candidatePaths = [];
         for (var li = 0; li < doc.layers.length; li++) {
           var layer = doc.layers[li];
@@ -396,7 +396,6 @@ var DuctusHost = (function () {
         var doc;
         var createdDoc = false;
         if (app.documents.length === 0) {
-          // Create a large canvas font workspace document (10000 x 10000 pt Mega Board)
           var preset = new DocumentPreset();
           preset.title = (opts && opts.familyName) ? String(opts.familyName) + " (Ductus)" : "Ductus Font";
           preset.width = 240;
@@ -456,7 +455,7 @@ var DuctusHost = (function () {
         var gapPt = Math.round(cellSizePt * 0.25);
         var columns = 10;
 
-        // 1. Check if an artboard for this glyph already exists
+        // Go to the artboard of this glyph if there is one
         for (var i = 0; i < doc.artboards.length; i++) {
           if (doc.artboards[i].name === glyphName) {
             doc.artboards.setActiveArtboardIndex(i);
@@ -465,7 +464,7 @@ var DuctusHost = (function () {
           }
         }
 
-        // 2. Anchor the Mega Board grid to the true top-left corner of Illustrator's canvas
+        // The grid of artboards starts in the top left corner of the canvas
         var reused = false;
         var ab;
         var abRect;
@@ -475,7 +474,7 @@ var DuctusHost = (function () {
           doc.pageItems.length === 0
         ) {
           ab = doc.artboards[0];
-          // Probe from true top-left corner (-7950, +7950) inward so it lands right at the red-marked corner
+          // How far out the canvas goes depends on the document, so try from the corner inwards
           var candidates = [-7950, -7800, -7400, -6800, -5600, -3600, 0];
           var placed = false;
           for (var ci0 = 0; ci0 < candidates.length; ci0++) {
@@ -511,7 +510,7 @@ var DuctusHost = (function () {
         if (reused) abIndex = 0;
         doc.artboards.setActiveArtboardIndex(abIndex);
 
-        // 3. Draw metric guides on locked Ductus_Metrics layer
+        // Metric guides, on a locked layer
         var scale = cellSizePt / (metrics.unitsPerEm || 1000);
         var guideLayer = getOrCreateLayer(doc, "Ductus_Metrics");
         guideLayer.locked = false;
@@ -537,7 +536,7 @@ var DuctusHost = (function () {
         }
         guideLayer.locked = true;
 
-        // 3b. Draw translucent reference ghost character centered horizontally and locked to baseline
+        // A faint reference character, centered on the artboard and standing on the baseline
         var ghostChar = (opts && opts.glyphChar) ? String(opts.glyphChar) : "";
         var abCenterX = (abRect[0] + abRect[2]) / 2;
         if (ghostChar && ghostChar !== " ") {
@@ -554,7 +553,7 @@ var DuctusHost = (function () {
             ghostColor.blue = 140;
             tf.textRange.characterAttributes.fillColor = ghostColor;
             tf.opacity = 16;
-            // Convert to outline on ghost layer so geometricBounds align pixel-exact to baseline & center
+            // Only outlines have the bounds of the drawn shape
             var outlined = tf.createOutline();
             var gb = outlined.geometricBounds; // [left, top, right, bottom]
             var gW = gb[2] - gb[0];
@@ -568,13 +567,13 @@ var DuctusHost = (function () {
           }
         }
 
-        // 4. Ensure an unlocked drawing layer is active
+        // Leave a layer active that can be drawn on
         var drawLayerName = (opts && opts.layerName) ? String(opts.layerName) : "Master_Regular";
         var drawLayer = getOrCreateLayer(doc, drawLayerName);
         drawLayer.locked = false;
         doc.activeLayer = drawLayer;
 
-        // 5. If existing contours were passed, center them horizontally on the exact same artboard center
+        // Contours the glyph already has, centered on the artboard
         var contours = (opts && opts.contours) || [];
         if (contours.length > 0) {
           var minX = 1e9;
@@ -731,7 +730,7 @@ var DuctusHost = (function () {
         var boardW = Math.max(920, Math.round(totalRunPt + 140));
         var boardH = 320;
 
-        // Find or create a SEPARATE Illustrator document/window for Kerning
+        // Kerning is shown in a document of its own
         var kernDoc = null;
         for (var di = 0; di < app.documents.length; di++) {
           if (String(app.documents[di].name).indexOf("Ductus_Kerning") === 0) {
@@ -765,7 +764,7 @@ var DuctusHost = (function () {
         var baselineY = abRect[3] + 85;
         var startX = abRect[0] + 60;
 
-        // Baseline rule
+        // Baseline
         var baseLine = layer.pathItems.add();
         baseLine.setEntirePath([[abRect[0] + 20, baselineY], [abRect[2] - 20, baselineY]]);
         baseLine.filled = false;
@@ -785,7 +784,7 @@ var DuctusHost = (function () {
           var gx = startX + it.x * scale;
           var advPt = (it.advance || 600) * scale;
 
-          // Subtle vertical advance guide line
+          // Where the glyph starts
           var vLine = layer.pathItems.add();
           vLine.setEntirePath([[gx, abRect[1] - 24], [gx, abRect[3] + 24]]);
           vLine.filled = false;
@@ -794,7 +793,7 @@ var DuctusHost = (function () {
           vLine.strokeColor = cyan;
           vLine.opacity = 35;
 
-          // Active kerning pair band + numeric label directly on the artboard
+          // The kerning of the selected pair, as a band with its value
           if (k === selectedIndex) {
             var bandW = Math.max(Math.abs(activeKernValue) * scale, 10);
             var band = layer.pathItems.rectangle(abRect[1] - 30, gx - bandW / 2, bandW, boardH - 60);
@@ -810,7 +809,6 @@ var DuctusHost = (function () {
             lbl.position = [gx - 10, baselineY - 18];
           }
 
-          // Draw glyph contours
           var contours = it.contours || [];
           if (contours.length > 0) {
             var grp = layer.groupItems.add();

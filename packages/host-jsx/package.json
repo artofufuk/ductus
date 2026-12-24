@@ -1,0 +1,19 @@
+{
+  "name": "@ductus/host-jsx",
+  "version": "0.2.0",
+  "private": true,
+  "description": "ExtendScript that runs inside Illustrator for the Ductus panel",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/artofufuk/ductus.git",
+    "directory": "packages/host-jsx"
+  },
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2"
+  }
+}
