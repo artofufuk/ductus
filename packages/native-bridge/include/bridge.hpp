@@ -37,8 +37,8 @@ std::vector<AnchorNode> normalize_illustrator_contour(
 
 /**
  * Computes signed shoelace area on polygonized anchors.
- * Positive => counter-clockwise (hole in PostScript/OTF),
- * Negative => clockwise (exterior in PostScript/OTF).
+ * Positive => counter-clockwise (outer contour in PostScript/OTF),
+ * Negative => clockwise (counter in PostScript/OTF).
  */
 double signed_contour_area(const std::vector<AnchorNode>& contour);
 
