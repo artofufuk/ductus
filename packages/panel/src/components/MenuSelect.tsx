@@ -1,14 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
 
-export interface AiMenuOption {
+export interface MenuOption {
   value: string;
   label: string;
   dividerBefore?: boolean;
 }
 
-interface AiMenuSelectProps {
+interface MenuSelectProps {
   value: string;
-  options: AiMenuOption[];
+  options: MenuOption[];
   onChange: (value: string) => void;
   width?: number | string;
   align?: "left" | "right";
@@ -19,14 +19,14 @@ interface AiMenuSelectProps {
  * Custom Adobe Illustrator-style popover dropdown matching Illustrator's
  * dark #484848 menu list with checkmark and #53a4f5 selected accent.
  */
-export function AiMenuSelect({
+export function MenuSelect({
   value,
   options,
   onChange,
   width = 160,
   align = "left",
   direction = "down"
-}: AiMenuSelectProps) {
+}: MenuSelectProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
 

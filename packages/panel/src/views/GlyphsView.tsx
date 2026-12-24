@@ -1,8 +1,8 @@
 import React, { useMemo } from "react";
 import { decomposeGlyph, glyphNameForCodepoint } from "@ductus/font-engine";
-import { expandBlockCodepoints } from "../data/unicodeBlocks";
-import { getActiveGlyphLayer, useStudio } from "../state/projectStore";
-import { contoursToSvgPath } from "../lib/svgPath";
+import { expandBlockCodepoints } from "../data/unicode-blocks";
+import { getActiveGlyphLayer, useStudio } from "../state/project-store";
+import { contoursToSvgPath } from "../lib/svg-path";
 
 export interface GlyphSlot {
   name: string;
