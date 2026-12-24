@@ -53,6 +53,7 @@ import {
 import {
   compileAllFormats,
   compileStaticFont,
+  compileVariableFont,
   readDesignspace,
   readUfoDirectory,
   writeUfoSources
@@ -1017,6 +1018,94 @@ print("ALL_FONTS_OK")
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("interpolation follows the variable font", () => {
+  /** A design space of `count` masters at random corners and midpoints, with one glyph whose width differs. */
+  function randomSpace(random: () => number) {
+    const axes = ["wght", "wdth", "opsz"].slice(0, 1 + Math.floor(random() * 3)).map((tag) => ({ tag, name: tag, min: 100, default: 400, max: 900 }));
+    const places = [100, 400, 650, 900];
+    const locations = new Map([[axes.map(() => 400).join(), axes.map(() => 400)]]);
+    for (let i = 0; i < 6; i++) {
+      const location = axes.map(() => places[Math.floor(random() * places.length)]);
+      locations.set(location.join(), location);
+    }
+    const metrics = { unitsPerEm: 1000, ascender: 800, descender: -200, capHeight: 700, xHeight: 500, baseline: 0, italicAngle: 0, lineGap: 0 };
+    const masters = [...locations.values()].map((location, i) => ({
+      id: `m${i}`,
+      name: `Master ${i}`,
+      location: Object.fromEntries(axes.map(({ tag }, k) => [tag, location[k]])),
+      metrics,
+    }));
+    const layer = () => ({ advanceWidth: Math.round(random() * 1000), contours: [], anchors: [], components: [] });
+    const layers = Object.fromEntries(masters.slice(1).map(({ id }) => [id, layer()]));
+    const project: FontProject = {
+      schemaVersion: "1.0",
+      id: "space",
+      familyName: "Space",
+      styleName: "Regular",
+      postscriptName: "Space-Regular",
+      versionMajor: 1,
+      versionMinor: 0,
+      metrics,
+      axes,
+      masters,
+      activeMasterId: "m0",
+      glyphs: { x: { name: "x", unicode: 0x78, status: "draft", ...layer(), layers } },
+      kerning: [],
+      kerningClasses: { left: {}, right: {} },
+      features: [],
+    };
+    return project;
+  }
+
+  it("gives the widths that fontTools computes from the compiled font", needsFontTools, async () => {
+    let state = 11;
+    const random = () => (state = (state * 48271) % 2147483647) / 2147483647;
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "ductus-model-"));
+    const cases = Array.from({ length: 25 }, (_, i) => {
+      const project = randomSpace(random);
+      const file = path.join(directory, `${i}.ttf`);
+      const places = Array.from({ length: 6 }, () => Object.fromEntries(project.axes.map(({ tag }) => [tag, 100 + Math.round(random() * 800)])));
+      const masters = project.masters.length;
+      return { project, file, masters, locations: [...places, ...project.masters.map(({ location }) => location)] };
+    });
+    for (const { project, file } of cases) {
+      if (project.masters.length > 1) await fs.writeFile(file, compileVariableFont(project).bytes);
+    }
+    const script = `
+import json, sys
+from fontTools.ttLib import TTFont
+out = []
+for file, locations in json.loads(sys.stdin.read()):
+    font = TTFont(file)
+    widths = [font.getGlyphSet(location=location)["x"].width for location in locations]
+    out.append(widths)
+print(json.dumps(out))`;
+    const varied = cases.filter(({ masters }) => masters > 1);
+    const input = JSON.stringify(varied.map(({ file, locations }) => [file, locations]));
+    const expected: number[][] = JSON.parse(execFileSync("python3", ["-c", script], { input, encoding: "utf8" }));
+    varied.forEach(({ project, masters, locations }, i) => {
+      locations.forEach((location, k) => {
+        const { advanceWidth } = interpolateGlyph(project, "x", location)!;
+        // Every delta of the font is rounded to a whole unit.
+        assert.ok(Math.abs(advanceWidth - expected[i][k]) <= masters / 2 + 1, `${JSON.stringify(location)}: ${advanceWidth}, font ${expected[i][k]}`);
+      });
+    });
+    assert.ok(varied.length > 20);
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+
+  it("copes with masters that share a location or miss the default", () => {
+    let state = 3;
+    const project = randomSpace(() => (state = (state * 48271) % 2147483647) / 2147483647);
+    const [regular] = project.masters;
+    const twin = { ...regular, id: "twin" };
+    const width = project.glyphs["x"].advanceWidth;
+    assert.equal(interpolateGlyph({ ...project, masters: [regular, twin] }, "x", regular.location)?.advanceWidth, width);
+    const away = { ...regular, location: Object.fromEntries(project.axes.map(({ tag }) => [tag, 900])) };
+    assert.equal(interpolateGlyph({ ...project, masters: [away, { ...twin, location: { wght: 100 } }] }, "x", regular.location)?.advanceWidth, width);
   });
 });
 
