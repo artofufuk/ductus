@@ -18,13 +18,13 @@ export function buildPostTable(project: FontProject, glyphs: readonly CompiledGl
 
   // Names outside the standard ones follow the indices, each written once.
   const ownNames = new Map<string, number>();
-  for (const { name } of glyphs) {
+  for (const { fontName: name } of glyphs) {
     const standard = MAC_NAME_INDEX.get(name);
     if (standard === undefined && !ownNames.has(name)) ownNames.set(name, MAC_STANDARD_NAMES.length + ownNames.size);
     w.uint16(standard ?? ownNames.get(name)!);
   }
   for (const name of ownNames.keys()) {
-    const ascii = encodeAscii(name.slice(0, 255));
+    const ascii = encodeAscii(name);
     w.uint8(ascii.length).bytes(ascii);
   }
   return w.toUint8Array();

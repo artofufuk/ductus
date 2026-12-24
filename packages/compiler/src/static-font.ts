@@ -47,7 +47,7 @@ export function buildStaticFont<O extends CompiledOutlines>(
   const layout = compileFeatures(features, outlines, sources, subset?.omitted ?? [], warnings);
   const { gdef, gpos, kerningPairs } = buildPositioning(project, outlines, sources, layout, options.anchorVariations);
 
-  const codepoints = collectCodepointMap(outlines.glyphs);
+  const codepoints = collectCodepointMap(outlines.glyphs, warnings);
   const maxContext = Math.max(gpos ? 2 : 0, layout?.maxContext ?? 0);
   const layoutTables = { GDEF: gdef, GPOS: gpos, GSUB: layout?.gsub ?? null };
   return {
@@ -59,7 +59,7 @@ export function buildStaticFont<O extends CompiledOutlines>(
       { tag: "hmtx", data: outlines.hmtx },
       { tag: "OS/2", data: buildOS2Table(project, outlines, codepoints, maxContext) },
       { tag: "cmap", data: buildCmapTable(codepoints, warnings) },
-      { tag: "name", data: buildNameTable(project) },
+      { tag: "name", data: buildNameTable(project, warnings) },
       { tag: "post", data: buildPostTable(project, outlines.glyphs) },
       ...Object.entries(layoutTables).flatMap(([tag, data]) => (data ? { tag, data } : [])),
     ],

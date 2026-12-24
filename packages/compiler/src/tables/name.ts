@@ -41,9 +41,25 @@ function projectNames(project: FontProject): NameRecord[] {
   return names.flatMap(([nameID, value]) => (value ? { nameID, value } : []));
 }
 
+/** Lengths and offsets of the strings have 16 bits. */
+const MAX_STORAGE = 0xffff;
+
+/** Leaves out the longest records until the strings fit the table. */
+function fittingRecords(records: NameRecord[], warnings: string[]): NameRecord[] {
+  const kept = [...records];
+  let size = kept.reduce((sum, { value }) => sum + value.length * 2, 0);
+  while (size > MAX_STORAGE) {
+    const longest = kept.reduce((a, b) => (b.value.length > a.value.length ? b : a));
+    kept.splice(kept.indexOf(longest), 1);
+    size -= longest.value.length * 2;
+    warnings.push(`name: the strings need more than 64 KB; name ID ${longest.nameID} (${longest.value.length} characters) is left out`);
+  }
+  return kept;
+}
+
 /** `extra` adds records such as the axis and instance names of a variable font (name IDs 256 and up). */
-export function buildNameTable(project: FontProject, extra: readonly NameRecord[] = []): Uint8Array {
-  const records = [...projectNames(project), ...extra].sort((a, b) => a.nameID - b.nameID);
+export function buildNameTable(project: FontProject, warnings: string[], extra: readonly NameRecord[] = []): Uint8Array {
+  const records = fittingRecords([...projectNames(project), ...extra], warnings).sort((a, b) => a.nameID - b.nameID);
   const storageOffset = 6 + records.length * 12;
   const storage = new BinaryWriter(256);
   const w = new BinaryWriter(storageOffset + 256);

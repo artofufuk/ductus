@@ -190,11 +190,11 @@ export interface TrueTypeOutlines extends CompiledOutlines {
 
 /** Compiles a project's glyphs, with curves within `tolerance` font units of the drawing. */
 export function compileTrueTypeOutlines(project: FontProject, tolerance: number, warnings: string[]): TrueTypeOutlines {
-  const order = orderGlyphs(project);
+  const order = orderGlyphs(project, warnings);
   const records = order.glyphs.map((glyph) => glyphRecord(glyph, order, tolerance, warnings));
   const stats = resolveStats(records);
 
-  const metrics = new MetricsBuilder(records.length);
+  const metrics = new MetricsBuilder(order);
   const glyfWriter = new BinaryWriter(records.length * 64);
   const locaWriter = new BinaryWriter((records.length + 1) * 4);
   records.forEach((record, gid) => {
