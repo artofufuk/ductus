@@ -146,7 +146,7 @@ export function registerProjectTools(server: McpServer, workspace: Workspace): v
     "studio_interpolate",
     "Interpolate a glyph at a variable axis location or instantiate a static project.",
     {
-      location: z.record(z.number()),
+      location: z.record(z.string(), z.number()),
       glyphName: z.string().optional(),
       instantiateStyleName: z.string().optional(),
     },
