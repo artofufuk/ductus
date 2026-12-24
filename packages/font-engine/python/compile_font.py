@@ -1,10 +1,7 @@
-/**
- * Bundled Python fontTools compiler for static TTF, CFF OTF, WOFF2 and
- * variable TTF. Uses only standard fontTools 4.x modules: ufoLib,
- * designspaceLib, fontBuilder, pens (cu2quPen, t2CharStringPen, ttGlyphPen,
- * reverseContourPen, recordingPen), feaLib and varLib.
- */
-export const FONTTOOLS_COMPILER_SCRIPT = `
+"""Compiles UFO sources with fontTools to a static TTF, OTF or WOFF2, or a variable TTF.
+
+The argument is a job as JSON; see FontToolsJob in src/node/external.ts.
+"""
 import os
 import sys
 import json
@@ -389,4 +386,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-`;
