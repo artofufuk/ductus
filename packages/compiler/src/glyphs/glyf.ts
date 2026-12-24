@@ -1,10 +1,11 @@
 /** TrueType outlines: the glyf, loca and maxp tables. */
 import type { FontProject, GlyphComponent, GlyphData } from "@ductus/shared";
 import { BinaryWriter, fitsF2Dot14, fitsInt16 } from "../binary.js";
-import { componentTransform, decomposedContours, transformBBox } from "./components.js";
+import { apply, componentTransform, compose, decomposedContours, isTurned, transformBBox, type Affine } from "./components.js";
 import { MetricsBuilder, type CompiledOutlines } from "./extents.js";
 import { orderGlyphs, type GlyphOrder } from "./order.js";
-import { mergeBBox, type BBox } from "./outline.js";
+import { mergeBBox, pointsBBox, type BBox } from "./outline.js";
+import { Cursor, readSimplePoints, viewOf } from "./records.js";
 import { buildSimpleGlyph, type SimpleGlyph } from "./simple.js";
 
 const COMPONENT_FLAG = {
@@ -16,6 +17,9 @@ const COMPONENT_FLAG = {
   HasXAndYScale: 0x0040,
   HasTwoByTwo: 0x0080,
 } as const;
+
+/** numberOfContours and the bounding box. */
+const GLYPH_HEADER_SIZE = 10;
 
 interface PlacedComponent {
   component: GlyphComponent;
@@ -104,13 +108,29 @@ function resolveStats(records: GlyphRecord[]): GlyphStats[] {
     const total: GlyphStats = { ...NO_STATS };
     for (const { component, gid } of record.components) {
       const part = statsOf(gid);
-      if (part.bbox) total.bbox = mergeBBox(total.bbox, transformBBox(part.bbox, componentTransform(component)));
+      const transform = componentTransform(component);
+      const bbox = isTurned(transform) ? pointsBBox(pointsOf(gid, transform)) : part.bbox && transformBBox(part.bbox, transform);
+      total.bbox = mergeBBox(total.bbox, bbox);
       total.points += part.points;
       total.contours += part.contours;
       total.depth = Math.max(total.depth, part.depth);
     }
     total.depth++;
     return total;
+  };
+  /** The points of a glyph where `transform` puts them. */
+  const pointsOf = (gid: number, transform: Affine): { x: number; y: number }[] => {
+    const record = records[gid];
+    if (record.kind === "empty") return [];
+    if (record.kind === "composite") {
+      return record.components.flatMap(({ component, gid: base }) => pointsOf(base, compose(transform, componentTransform(component))));
+    }
+    const { bytes, contourCount } = record.glyph;
+    const { xs, ys } = readSimplePoints(new Cursor(viewOf(bytes), GLYPH_HEADER_SIZE), contourCount);
+    return xs.map((xValue, i) => {
+      const [x, y] = apply(transform, xValue, ys[i]);
+      return { x: Math.round(x), y: Math.round(y) };
+    });
   };
   return records.map((_, gid) => statsOf(gid));
 }
