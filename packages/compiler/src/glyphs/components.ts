@@ -26,7 +26,7 @@ export function componentTransform(c: GlyphComponent): Affine {
 }
 
 /** The transform that applies `inner` and then `outer`. */
-function compose(outer: Affine, inner: Affine): Affine {
+export function compose(outer: Affine, inner: Affine): Affine {
   return {
     xx: outer.xx * inner.xx + outer.yx * inner.xy,
     yx: outer.xx * inner.yx + outer.yx * inner.yy,
@@ -37,8 +37,13 @@ function compose(outer: Affine, inner: Affine): Affine {
   };
 }
 
-function apply(m: Affine, x: number, y: number): [number, number] {
+export function apply(m: Affine, x: number, y: number): [number, number] {
   return [m.xx * x + m.yx * y + m.dx, m.xy * x + m.yy * y + m.dy];
+}
+
+/** Whether `m` turns or slants, so that a box does not stay a box. */
+export function isTurned({ xy, yx }: Affine): boolean {
+  return xy !== 0 || yx !== 0;
 }
 
 /** The box around the transformed corners of `box`, rounded. */
