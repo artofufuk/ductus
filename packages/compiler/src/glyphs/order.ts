@@ -85,10 +85,11 @@ export interface GlyphOrder {
 export function orderGlyphs(project: FontProject, warnings: string[]): GlyphOrder {
   const glyphs = resolveOrderedGlyphs(project);
   if (glyphs.length > MAX_GLYPHS) throw new Error(`Font has ${glyphs.length} glyphs; OpenType allows at most ${MAX_GLYPHS}`);
-  return {
-    glyphs,
-    ids: new Map(glyphs.map((glyph, gid) => [glyph.name, gid])),
-    fontNames: fontGlyphNames(glyphs, warnings),
-    byName: new Map([...Object.entries(project.glyphs), ...glyphs.map((glyph) => [glyph.name, glyph] as const)]),
-  };
+  const ids = new Map<string, number>();
+  const byName = new Map(Object.entries(project.glyphs));
+  glyphs.forEach((glyph, gid) => {
+    ids.set(glyph.name, gid);
+    byName.set(glyph.name, glyph);
+  });
+  return { glyphs, ids, byName, fontNames: fontGlyphNames(glyphs, warnings) };
 }
