@@ -11,6 +11,12 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(DUCTUS_CORE_TESTS "Build the native-core tests" ON)
 option(DUCTUS_CORE_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
+# Before the targets: they take the options that are set when they are added.
+if(DUCTUS_CORE_SANITIZE)
+  add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+
 add_library(ductus_core STATIC
   src/truetype.cpp
   src/geometry.cpp
@@ -32,11 +38,6 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     -Wnull-dereference -Wundef -Werror)
 elseif(MSVC)
   target_compile_options(ductus_core PRIVATE /fp:precise /W4 /WX)
-endif()
-
-if(DUCTUS_CORE_SANITIZE)
-  add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
-  add_link_options(-fsanitize=address,undefined)
 endif()
 
 if(DUCTUS_CORE_TESTS)
