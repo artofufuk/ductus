@@ -1,21 +1,30 @@
 {
   "name": "ductus",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Open-source font production plugin for Adobe Illustrator with native Spectrum UI, glyphometry C++20 geometry core, fontc compiler, and local MCP server.",
+  "description": "Type design in Adobe Illustrator: a panel, a font compiler and a local MCP server",
+  "license": "MIT",
+  "homepage": "https://github.com/artofufuk/ductus#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/artofufuk/ductus.git"
+  },
+  "bugs": "https://github.com/artofufuk/ductus/issues",
   "workspaces": [
     "packages/shared",
     "packages/native-core",
-    "packages/font-engine",
     "packages/compiler",
-    "packages/panel",
-    "packages/mcp-server"
+    "packages/font-engine",
+    "packages/mcp-server",
+    "packages/host-jsx",
+    "packages/panel"
   ],
   "scripts": {
     "build": "npm run build --workspace=@ductus/shared && npm run build --workspace=@ductus/native-core && npm run build --workspace=@ductus/compiler && npm run build --workspace=@ductus/font-engine && npm run build --workspace=@ductus/mcp-server && npm run build --workspace=@ductus/panel",
-    "test": "npm run test --workspace=@ductus/native-core && npm run test --workspace=@ductus/compiler && npm run test --workspace=@ductus/font-engine && npm run test --workspace=@ductus/mcp-server",
-    "check": "npm run check:boundaries && npm run check:wasm --workspace=@ductus/native-core && npm run build && npm run typecheck && npm test",
+    "test": "npm run test --workspace=@ductus/native-core && npm run test --workspace=@ductus/compiler && npm run test --workspace=@ductus/font-engine && npm run test --workspace=@ductus/mcp-server && npm run test --workspace=@ductus/host-jsx",
+    "check": "npm run check:boundaries && npm run check:project && npm run check:wasm --workspace=@ductus/native-core && npm run build && npm run typecheck && npm test",
     "check:boundaries": "node scripts/check-boundaries.mjs",
+    "check:project": "node scripts/check-project.mjs",
     "dev:panel": "npm run dev --workspace=@ductus/panel",
     "dev:mcp": "npm run dev --workspace=@ductus/mcp-server",
     "typecheck": "npm run typecheck --workspaces --if-present",
@@ -23,6 +32,5 @@
   },
   "engines": {
     "node": ">=20.0.0"
-  },
-  "license": "MIT"
+  }
 }
