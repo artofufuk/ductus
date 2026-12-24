@@ -22,16 +22,22 @@ import type { Workspace } from "../project.js";
 import { json, text } from "./result.js";
 
 export function registerProjectTools(server: McpServer, workspace: Workspace): void {
-  server.tool("studio_open_ufo", "Load a UFO v3 directory into the active Ductus project.", { ufoDir: z.string().min(1) }, async ({ ufoDir }) => {
-    workspace.project = await readUfoDirectory(path.resolve(ufoDir));
-    const { familyName, glyphs } = workspace.project;
-    return json({ familyName, glyphCount: Object.keys(glyphs).length });
-  });
+  server.registerTool(
+    "studio_open_ufo",
+    {
+      description: "Load a UFO v3 directory into the active Ductus project.",
+      inputSchema: { ufoDir: z.string().min(1) },
+    },
+    async ({ ufoDir }) => {
+      workspace.project = await readUfoDirectory(path.resolve(ufoDir));
+      const { familyName, glyphs } = workspace.project;
+      return json({ familyName, glyphCount: Object.keys(glyphs).length });
+    }
+  );
 
-  server.tool(
+  server.registerTool(
     "studio_get_project",
-    "Inspect the current Ductus project metadata, axes, masters, glyph inventory, kerning pairs, and OpenType features.",
-    {},
+    { description: "Inspect the current Ductus project metadata, axes, masters, glyph inventory, kerning pairs, and OpenType features." },
     async () => {
       const { familyName, styleName, postscriptName, metrics, axes, masters, glyphs, kerning, features } = workspace.project;
       const glyphNames = Object.keys(glyphs);
@@ -50,10 +56,12 @@ export function registerProjectTools(server: McpServer, workspace: Workspace): v
     }
   );
 
-  server.tool(
+  server.registerTool(
     "studio_audit_project",
-    "Run full geometric QA and master compatibility checks across the entire project or a single glyph.",
-    { glyphName: z.string().optional() },
+    {
+      description: "Run full geometric QA and master compatibility checks across the entire project or a single glyph.",
+      inputSchema: { glyphName: z.string().optional() },
+    },
     async ({ glyphName }) => {
       if (glyphName) {
         const diagnostics = [...auditGlyph(workspace.glyph(glyphName)), ...checkCompatibility(workspace.project, glyphName)];
@@ -64,10 +72,12 @@ export function registerProjectTools(server: McpServer, workspace: Workspace): v
     }
   );
 
-  server.tool(
+  server.registerTool(
     "studio_fix_outline",
-    "Normalize contour direction (PostScript winding) and insert missing cubic extrema on a glyph.",
-    { glyphName: z.string().min(1) },
+    {
+      description: "Normalize contour direction (PostScript winding) and insert missing cubic extrema on a glyph.",
+      inputSchema: { glyphName: z.string().min(1) },
+    },
     async ({ glyphName }) => {
       const glyph = workspace.glyph(glyphName);
       const fixed = { ...glyph, contours: addExtremes(correctDirection(glyph.contours)) };
@@ -76,14 +86,16 @@ export function registerProjectTools(server: McpServer, workspace: Workspace): v
     }
   );
 
-  server.tool(
+  server.registerTool(
     "studio_set_metrics",
-    "Update glyph sidebearings (LSB / RSB) or apply metrics keys across the project.",
     {
-      glyphName: z.string().optional(),
-      lsb: z.number().int().optional(),
-      rsb: z.number().int().optional(),
-      applyKeys: z.boolean().default(false),
+      description: "Update glyph sidebearings (LSB / RSB) or apply metrics keys across the project.",
+      inputSchema: {
+        glyphName: z.string().optional(),
+        lsb: z.number().int().optional(),
+        rsb: z.number().int().optional(),
+        applyKeys: z.boolean().default(false),
+      },
     },
     async ({ glyphName, lsb, rsb, applyKeys }) => {
       if (glyphName && (lsb !== undefined || rsb !== undefined)) {
@@ -96,10 +108,12 @@ export function registerProjectTools(server: McpServer, workspace: Workspace): v
     }
   );
 
-  server.tool(
+  server.registerTool(
     "studio_build_composites",
-    "Automatically build accented and composite glyphs (Latin-1 + Latin Extended-A including Turkish) using anchor attachment.",
-    { overwrite: z.boolean().default(false) },
+    {
+      description: "Automatically build accented and composite glyphs (Latin-1 + Latin Extended-A including Turkish) using anchor attachment.",
+      inputSchema: { overwrite: z.boolean().default(false) },
+    },
     async ({ overwrite }) => {
       const { project, built, skipped } = buildAllComposites(workspace.project, { overwrite });
       workspace.project = project;
@@ -107,13 +121,15 @@ export function registerProjectTools(server: McpServer, workspace: Workspace): v
     }
   );
 
-  server.tool(
+  server.registerTool(
     "studio_set_kerning",
-    "Add, update, or remove (value = 0) a horizontal kerning pair or kerning class pair.",
     {
-      left: z.string().min(1),
-      right: z.string().min(1),
-      value: z.number().int().min(-4000).max(4000),
+      description: "Add, update, or remove (value = 0) a horizontal kerning pair or kerning class pair.",
+      inputSchema: {
+        left: z.string().min(1),
+        right: z.string().min(1),
+        value: z.number().int().min(-4000).max(4000),
+      },
     },
     async ({ left, right, value }) => {
       workspace.project = setKerningPair(workspace.project, left, right, value);
@@ -121,13 +137,15 @@ export function registerProjectTools(server: McpServer, workspace: Workspace): v
     }
   );
 
-  server.tool(
+  server.registerTool(
     "studio_set_kerning_class",
-    "Create or update a left or right kerning class.",
     {
-      side: z.enum(["left", "right"]),
-      className: z.string().min(1),
-      glyphNames: z.array(z.string().min(1)),
+      description: "Create or update a left or right kerning class.",
+      inputSchema: {
+        side: z.enum(["left", "right"]),
+        className: z.string().min(1),
+        glyphNames: z.array(z.string().min(1)),
+      },
     },
     async ({ side, className, glyphNames }) => {
       workspace.project = setGlyphClass(workspace.project, side, className, glyphNames);
@@ -135,20 +153,21 @@ export function registerProjectTools(server: McpServer, workspace: Workspace): v
     }
   );
 
-  server.tool(
+  server.registerTool(
     "studio_generate_features",
-    "Generate complete Adobe FEA feature code from project kerning, anchors, and glyph names.",
-    {},
+    { description: "Generate complete Adobe FEA feature code from project kerning, anchors, and glyph names." },
     async () => text(generateFeatures(workspace.project))
   );
 
-  server.tool(
+  server.registerTool(
     "studio_interpolate",
-    "Interpolate a glyph at a variable axis location or instantiate a static project.",
     {
-      location: z.record(z.string(), z.number()),
-      glyphName: z.string().optional(),
-      instantiateStyleName: z.string().optional(),
+      description: "Interpolate a glyph at a variable axis location or instantiate a static project.",
+      inputSchema: {
+        location: z.record(z.string(), z.number()),
+        glyphName: z.string().optional(),
+        instantiateStyleName: z.string().optional(),
+      },
     },
     async ({ location, glyphName, instantiateStyleName }) => {
       if (instantiateStyleName) {
