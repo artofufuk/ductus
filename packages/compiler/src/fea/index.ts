@@ -47,7 +47,8 @@
  * flag stay the same, and a new lookup starts after `script`, `language` or a
  * `lookup` reference. A named lookup holds rules of one type and flag only.
  */
-import { encodeLayoutTable, type LayoutLookup } from "../otl/layout.js";
+import { encodeLayoutTable } from "../otl/features.js";
+import type { LayoutLookup } from "../otl/layout.js";
 import { BlockCompiler } from "./blocks.js";
 import { LookupBuilder, tag4, type LangSysKey, type Registrations } from "./builder.js";
 import type { FeaContext } from "./context.js";
@@ -177,7 +178,7 @@ export function compileFeaLayout(fea: string, glyphIds: Map<string, number>, opt
   const { attachClasses: markAttachClasses, filterSets: markFilterSets } = blocks.markSets;
   const glyphClasses = glyphClassesExplicit ? declaredClasses : inferGlyphClasses(GPOS, glyphs.markGlyphIds());
   return {
-    gsub: GSUB.length > 0 ? encodeLayoutTable(GSUB.map((lookup) => encodeLookup(lookup)), builder.features.GSUB, 7) : null,
+    gsub: GSUB.length > 0 ? encodeLayoutTable(GSUB.map((lookup) => encodeLookup(lookup)), builder.features.GSUB, "GSUB") : null,
     gpos: {
       count: GPOS.length,
       encode: (base) => GPOS.map((lookup) => encodeLookup(lookup, base)),
