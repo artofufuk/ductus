@@ -1,6 +1,6 @@
 /** TrueType outlines: the glyf, loca and maxp tables. */
 import type { FontProject, GlyphComponent, GlyphData } from "@ductus/shared";
-import { BinaryWriter } from "../binary.js";
+import { BinaryWriter, fitsF2Dot14, fitsInt16 } from "../binary.js";
 import { componentTransform, decomposedContours, transformBBox } from "./components.js";
 import { MetricsBuilder, type CompiledOutlines } from "./extents.js";
 import { orderGlyphs, type GlyphOrder } from "./order.js";
@@ -28,21 +28,50 @@ type GlyphRecord = { kind: "simple"; glyph: SimpleGlyph } | { kind: "composite";
 const EMPTY: GlyphRecord = { kind: "empty" };
 
 function glyphRecord(glyph: GlyphData, order: GlyphOrder, tolerance: number, warnings: string[]): GlyphRecord {
-  if (glyph.contours.length === 0) {
+  if (glyph.contours.length === 0 && canStayComposite(glyph, order)) {
     const components = placedComponents(glyph, order, warnings);
     return components.length > 0 ? { kind: "composite", components } : EMPTY;
   }
-  // A glyf record has contours or components: a glyph with both is drawn out.
   const contours = glyph.components.length > 0 ? decomposedContours(glyph, order.byName, warnings) : glyph.contours;
   const simple = buildSimpleGlyph(glyph.name, contours, tolerance, warnings);
   return simple ? { kind: "simple", glyph: simple } : EMPTY;
+}
+
+/**
+ * Whether a glyf record can refer to the glyph's components. It has no room
+ * for scales of 2 and more or offsets beyond 16 bits, cannot use a glyph that
+ * is not exported, and must not lead back to itself. Such a glyph is drawn
+ * out, like one that has contours too.
+ */
+function canStayComposite(glyph: GlyphData, { ids, byName }: GlyphOrder): boolean {
+  const fits = glyph.components.every((component) => {
+    const isHelper = byName.has(component.baseGlyph) && !ids.has(component.baseGlyph);
+    if (isHelper) return false;
+    const { xx, xy, yx, yy, dx, dy } = componentTransform(component);
+    return [xx, xy, yx, yy].every(fitsF2Dot14) && [dx, dy].every((offset) => fitsInt16(Math.round(offset)));
+  });
+  return fits && !isCircular(glyph, byName);
+}
+
+/** Whether following the components of `glyph` leads back to it. */
+function isCircular(glyph: GlyphData, byName: ReadonlyMap<string, GlyphData>): boolean {
+  const seen = new Set<string>();
+  const leadsBack = ({ components }: GlyphData): boolean =>
+    components.some(({ baseGlyph }) => {
+      if (baseGlyph === glyph.name) return true;
+      if (seen.has(baseGlyph)) return false;
+      seen.add(baseGlyph);
+      const base = byName.get(baseGlyph);
+      return base !== undefined && leadsBack(base);
+    });
+  return leadsBack(glyph);
 }
 
 function placedComponents(glyph: GlyphData, order: GlyphOrder, warnings: string[]): PlacedComponent[] {
   return glyph.components.flatMap((component) => {
     const gid = order.ids.get(component.baseGlyph);
     if (gid !== undefined) return { component, gid };
-    warnings.push(`Composite glyph '${glyph.name}' references missing or non-exported glyph '${component.baseGlyph}'`);
+    warnings.push(`Composite glyph '${glyph.name}' references missing glyph '${component.baseGlyph}'`);
     return [];
   });
 }
@@ -58,38 +87,28 @@ interface GlyphStats {
 
 const NO_STATS: GlyphStats = { bbox: null, points: 0, contours: 0, depth: 0 };
 
-function resolveStats(records: GlyphRecord[], order: GlyphOrder, warnings: string[]): GlyphStats[] {
+/** The stats of every glyph, in glyph ID order. No record refers to itself, directly or not. */
+function resolveStats(records: GlyphRecord[]): GlyphStats[] {
   const known = new Map<number, GlyphStats>();
-  const visiting = new Set<number>();
   const statsOf = (gid: number): GlyphStats => {
-    const done = known.get(gid);
-    if (done) return done;
-    const stats = compute(gid);
-    if (stats !== null) known.set(gid, stats);
-    return stats ?? NO_STATS;
+    const stats = known.get(gid) ?? compute(records[gid]);
+    known.set(gid, stats);
+    return stats;
   };
-  /** Null when the glyph is being computed already. */
-  const compute = (gid: number): GlyphStats | null => {
-    const record = records[gid];
+  const compute = (record: GlyphRecord): GlyphStats => {
     if (record.kind === "empty") return NO_STATS;
     if (record.kind === "simple") {
       const { bbox, pointCount: points, contourCount: contours } = record.glyph;
       return { bbox, points, contours, depth: 0 };
     }
-    if (visiting.has(gid)) {
-      warnings.push(`Circular composite reference detected in '${order.glyphs[gid].name}'`);
-      return null;
-    }
-    visiting.add(gid);
     const total: GlyphStats = { ...NO_STATS };
-    for (const { component, gid: base } of record.components) {
-      const part = statsOf(base);
+    for (const { component, gid } of record.components) {
+      const part = statsOf(gid);
       if (part.bbox) total.bbox = mergeBBox(total.bbox, transformBBox(part.bbox, componentTransform(component)));
       total.points += part.points;
       total.contours += part.contours;
       total.depth = Math.max(total.depth, part.depth);
     }
-    visiting.delete(gid);
     total.depth++;
     return total;
   };
@@ -153,7 +172,7 @@ export interface TrueTypeOutlines extends CompiledOutlines {
 export function compileTrueTypeOutlines(project: FontProject, tolerance: number, warnings: string[]): TrueTypeOutlines {
   const order = orderGlyphs(project);
   const records = order.glyphs.map((glyph) => glyphRecord(glyph, order, tolerance, warnings));
-  const stats = resolveStats(records, order, warnings);
+  const stats = resolveStats(records);
 
   const metrics = new MetricsBuilder(records.length);
   const glyfWriter = new BinaryWriter(records.length * 64);
