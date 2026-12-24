@@ -10,6 +10,7 @@ ductus turns illustrator's native vector canvas into a typeface workspace backed
 - [ui kit](docs/ui-kit.md)
 - [mcp server](docs/mcp.md)
 - [native core](docs/native-core.md)
+- [changes](CHANGELOG.md)
 - [contributing](CONTRIBUTING.md)
 
 ## capabilities
@@ -21,6 +22,7 @@ ductus turns illustrator's native vector canvas into a typeface workspace backed
 - **dedicated kerning window:** auto-generates kerning pairs from drawn glyphs and renders them live in a separate `Ductus_Kerning` illustrator tab with advance lines and active pair spacing guides.
 - **production outputs:** exports `.ttf`, `.otf` (cff), `.woff2`, variable `.ttf`, `.ufo`, and `.designspace` without python, alongside opentype feature editing (gsub and pair positioning, contextual rules and named lookups included, compiled in-house) and preflight checks.
 - **c++ core:** outline conversion, glyf and cff encoding, winding and self-intersection checks run as c++20 compiled to webassembly, with byte-identical typescript fallbacks.
+- **subsetting and validation:** export only the characters a page or proof needs, with components and feature closures kept; every compiled font is checked by a built-in structural validator before it is handed back.
 - **preflight:** open contours, winding, extrema, zero-length segments, off-grid points, self-intersecting contours, interpolation compatibility, and invalid or out-of-range coordinates.
 
 ## repository layout
