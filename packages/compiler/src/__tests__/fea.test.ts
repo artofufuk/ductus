@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GlyphAnchor } from "@ductus/shared";
 import { compileFeaLayout, compileOTF, compileTTF, glyphRange } from "../index.js";
-import { glyph, needsFontTools, project, rect, rng } from "./helpers.js";
+import { glyph, needsHarfBuzz, project, rect, rng } from "./helpers.js";
 
 const NAMES = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
 const ids = new Map([...NAMES, "m1", "m2"].map((g, i) => [g, i + 2]));
@@ -500,7 +500,7 @@ describe("mark and cursive attachment from feature code", () => {
     assert.deepEqual(flags, [[0x100, null], [0x10, 0], [0x14, 1], [0x10, 0]]);
   });
 
-  it("attaches marks and joins cursive glyphs exactly as feaLib's tables do", needsFontTools, () => {
+  it("attaches marks and joins cursive glyphs exactly as feaLib's tables do", needsHarfBuzz, () => {
     const r = rng(1221);
     const glyphs = NAMES.map((n, i) => glyph(n, 0x61 + i, [rect(40, 0, 460 + i * 10, 500)]));
     for (const [k, m] of ["m1", "m2", "m3", "m4"].entries()) {
@@ -592,11 +592,7 @@ import sys, json, os, io
 from fontTools.ttLib import TTFont
 from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
 from fontTools.feaLib.error import FeatureLibError
-try:
-    import uharfbuzz as hb
-except ImportError:
-    print("MARKS_SKIP")
-    sys.exit(0)
+import uharfbuzz as hb
 
 d = sys.argv[1]
 spec = json.load(open(os.path.join(d, "cases.json")))
@@ -640,7 +636,6 @@ for case in spec["cases"]:
 print("MARKS_OK", checked, moved)
 `;
       const out = execFileSync("python3", ["-c", script, dir], { encoding: "utf8", maxBuffer: 1 << 26 });
-      if (out.includes("MARKS_SKIP")) return; // uharfbuzz is not installed
       const m = /MARKS_OK (\d+) (\d+)/.exec(out);
       assert.ok(m, out);
       assert.ok(Number(m[1]) >= 100, out);
@@ -652,7 +647,7 @@ print("MARKS_OK", checked, moved)
 });
 
 describe("feature code against feaLib", () => {
-  it("shapes random text exactly as feaLib's tables do", needsFontTools, () => {
+  it("shapes random text exactly as feaLib's tables do", needsHarfBuzz, () => {
     const r = rng(20261221);
     const p = diffProject();
     const dir = mkdtempSync(join(tmpdir(), "ductus-fea-"));
@@ -684,11 +679,7 @@ import sys, json, os, io
 from fontTools.ttLib import TTFont
 from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
 from fontTools.feaLib.error import FeatureLibError
-try:
-    import uharfbuzz as hb
-except ImportError:
-    print("FEA_SKIP")
-    sys.exit(0)
+import uharfbuzz as hb
 
 d = sys.argv[1]
 spec = json.load(open(os.path.join(d, "cases.json")))
@@ -728,7 +719,6 @@ for case in spec["cases"]:
 print("FEA_OK", checked, skipped, changed)
 `;
       const out = execFileSync("python3", ["-c", script, dir], { encoding: "utf8", maxBuffer: 1 << 26 });
-      if (out.includes("FEA_SKIP")) return; // uharfbuzz is not installed
       const m = /FEA_OK (\d+) (\d+) (\d+)/.exec(out);
       assert.ok(m, out);
       // Most cases compile in both, and the rules change the shaped text.

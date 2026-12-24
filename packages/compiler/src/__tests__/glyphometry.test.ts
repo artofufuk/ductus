@@ -14,7 +14,7 @@ import { join, resolve } from "node:path";
 import type { FontProject, GlyphContour, GlyphData, GlyphNode } from "@ductus/shared";
 import { compileOTF, compileTTF, compileVariableTTF, readSfntTables } from "../index.js";
 import { resolveOrderedGlyphs } from "../glyphs/order.js";
-import { hasPythonFontTools, variableProject } from "./helpers.js";
+import { needsFontTools, variableProject } from "./helpers.js";
 
 const buildDir = process.env.GLYPHOMETRY_BUILD_DIR ? resolve(process.env.GLYPHOMETRY_BUILD_DIR) : "";
 const glyphInfo = buildDir ? join(buildDir, "glyphometry-glyph-info") : "";
@@ -30,7 +30,7 @@ const cli = buildDir ? join(buildDir, "glyphometry") : "";
 const variableOptions =
   cli === "" || !existsSync(cli)
     ? { skip: "set GLYPHOMETRY_BUILD_DIR to a glyphometry build with the glyphometry command" }
-    : !hasPythonFontTools()
+    : needsFontTools.skip
       ? { skip: "python3 with fontTools is not installed" }
       : {};
 

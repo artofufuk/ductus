@@ -2,17 +2,19 @@
 import { execFileSync } from "node:child_process";
 import type { FontProject, GlyphContour, GlyphData, GlyphLayer, GlyphNode } from "@ductus/shared";
 
-export function hasPythonFontTools(): boolean {
+function pythonHas(modules: string): boolean {
   try {
-    execFileSync("python3", ["-c", "import fontTools"], { stdio: "ignore" });
+    execFileSync("python3", ["-c", `import ${modules}`], { stdio: "ignore" });
     return true;
   } catch {
     return false;
   }
 }
-const FONTTOOLS = hasPythonFontTools();
+
 /** Test options that skip a test when python3 with fontTools is missing. */
-export const needsFontTools = FONTTOOLS ? {} : { skip: "python3 with fontTools is not installed" };
+export const needsFontTools = pythonHas("fontTools") ? {} : { skip: "python3 with fontTools is not installed" };
+/** The same for tests that shape text with fontTools' fonts in HarfBuzz. */
+export const needsHarfBuzz = pythonHas("fontTools, uharfbuzz") ? {} : { skip: "python3 with fontTools and uharfbuzz is not installed" };
 
 export function rng(seed: number): () => number {
   let s = seed >>> 0;
