@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { encodeWoff2, type CompileResult as CompiledFont, type SubsetOptions } from "@ductus/compiler";
 import type { FontProject } from "@ductus/shared";
+import { defaultMasterId } from "../interpolation/index.js";
 import { compileStaticFont, compileVariableFont, woff2Brotli } from "./compile.js";
 import { compileWithFontc, compileWithFontTools } from "./external.js";
 import { writeUfoSources } from "./ufo.js";
@@ -146,7 +147,8 @@ export async function compileAllFormats(
   { externalForUnsupportedFeatures = false, subset }: CompileAllFormatsOptions = {}
 ): Promise<MultiFormatExportResult[]> {
   const { designspacePath, ufoDirs } = await writeUfoSources(project, outputDir);
-  const sources: Sources = { designspacePath, defaultUfoPath: ufoDirs[0] ?? designspacePath };
+  const defaultIndex = project.masters.findIndex(({ id }) => id === defaultMasterId(project));
+  const sources: Sources = { designspacePath, defaultUfoPath: ufoDirs[Math.max(defaultIndex, 0)] };
   const allowExternal = externalForUnsupportedFeatures && subset === undefined;
   const results: MultiFormatExportResult[] = [];
   for (const format of formats) {
