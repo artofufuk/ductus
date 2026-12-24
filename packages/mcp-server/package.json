@@ -9,10 +9,10 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "dev": "tsx src/index.ts",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.json && node --test dist/__tests__/*.test.js"
   },
   "dependencies": {
-    "@ductus/compiler": "*",
     "@ductus/font-engine": "*",
     "@ductus/shared": "*",
     "@modelcontextprotocol/sdk": "^1.12.0",
