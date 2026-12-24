@@ -73,15 +73,20 @@ export function interpolateGlyph(project: FontProject, glyphName: string, locati
   const sources = masters.flatMap(({ id, location: at }) => {
     const layer = masterLayer(project, glyphName, id);
     if (!layer || (id !== defaultId && !haveSameNodes(base, layer))) return [];
-    return [{ layer, location: normalizeLocation(at, axes) }];
+    return [{ id, layer, location: normalizeLocation(at, axes) }];
   });
-  const weights = masterWeights(sources.map((source) => source.location), normalizeLocation(location, axes));
+  const defaultIndex = sources.findIndex(({ id }) => id === defaultId);
+  const weights = masterWeights(sources.map((source) => source.location), defaultIndex, normalizeLocation(location, axes));
   return mixLayers(base, sources.map(({ layer }) => layer), weights);
 }
 
-function interpolateMetrics({ axes, masters, metrics }: FontProject, location: Location): FontVerticalMetrics {
+function interpolateMetrics(project: FontProject, location: Location): FontVerticalMetrics {
+  const { axes, masters, metrics } = project;
+  const defaultId = defaultMasterId(project);
   if (masters.length === 0) return { ...metrics };
-  const weights = masterWeights(masters.map((master) => normalizeLocation(master.location, axes)), normalizeLocation(location, axes));
+  const locations = masters.map((master) => normalizeLocation(master.location, axes));
+  const defaultIndex = masters.findIndex(({ id }) => id === defaultId);
+  const weights = masterWeights(locations, defaultIndex, normalizeLocation(location, axes));
   const mix = (field: keyof FontVerticalMetrics) => masters.reduce((sum, master, i) => sum + weights[i] * master.metrics[field], 0);
   const rounded = (field: keyof FontVerticalMetrics) => Math.round(mix(field));
   return {
