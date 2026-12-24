@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FontProject } from "@ductus/shared";
 import { compileTTF, compileVariableTTF, IncompatibleMastersError, readSfntTables, VariationModel } from "../index.js";
-import { needsFontTools, variableProject } from "./helpers.js";
+import { needsFontTools, needsHarfBuzz, variableProject } from "./helpers.js";
 
 /** One master of `p` on its own, as a static project. */
 function staticMaster(p: FontProject, id: string): FontProject {
@@ -198,7 +198,7 @@ print("MASTERS_OK", worst)
     }
   });
 
-  it("moves marks with their anchors across the design space, as varLib's GPOS merger does", needsFontTools, () => {
+  it("moves marks with their anchors across the design space, as varLib's GPOS merger does", needsHarfBuzz, () => {
     const dir = mkdtempSync(join(tmpdir(), "ductus-vf-marks-"));
     try {
       const seeds = [31, 32, 33];
