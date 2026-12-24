@@ -3,7 +3,8 @@
  * OpenType fonts with PostScript outlines. One font, Type 2 charstrings,
  * format 0 charset, no subroutines, standard encoding.
  */
-import { BinaryWriter } from "./binary.js";
+import { BinaryWriter } from "../binary.js";
+import type { BBox } from "../glyphs/outline.js";
 import { CFF_STANDARD_STRINGS } from "./cff-strings.js";
 
 const STANDARD_SID = new Map<string, number>(CFF_STANDARD_STRINGS.map((s, i) => [s, i]));
@@ -18,7 +19,7 @@ export interface CffFontInfo {
   italicAngle: number;
   underlinePosition: number;
   underlineThickness: number;
-  fontBBox: [number, number, number, number];
+  fontBBox: BBox;
   /** Glyph names in glyph ID order; index 0 must be ".notdef". */
   glyphNames: string[];
   /** Type 2 charstrings in glyph ID order. */
@@ -134,7 +135,8 @@ export function buildCffTable(info: CffFontInfo): Uint8Array {
       const s = 1 / info.unitsPerEm;
       bytes.push(...dictReal(s), ...dictInt(0), ...dictInt(0), ...dictReal(s), ...dictInt(0), ...dictInt(0), ...op(1207));
     }
-    for (const v of info.fontBBox) bytes.push(...dictInt(v));
+    const { xMin, yMin, xMax, yMax } = info.fontBBox;
+    for (const v of [xMin, yMin, xMax, yMax]) bytes.push(...dictInt(v));
     bytes.push(...op(5));
     bytes.push(...dictInt32(charsetOffset), ...op(15));
     bytes.push(...dictInt32(charStringsOffset), ...op(17));

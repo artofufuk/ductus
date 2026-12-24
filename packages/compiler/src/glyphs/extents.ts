@@ -1,0 +1,75 @@
+/** Glyph metrics, and the font-wide extremes that head, hhea and OS/2 record. */
+import type { GlyphData } from "@ductus/shared";
+import { BinaryWriter } from "../binary.js";
+import type { TableEntry } from "../sfnt.js";
+import { mergeBBox, type BBox } from "./outline.js";
+
+export interface CompiledGlyph {
+  gid: number;
+  name: string;
+  glyph: GlyphData;
+  advanceWidth: number;
+}
+
+export interface FontExtents {
+  /** Box around every glyph; all zeros when nothing is drawn. */
+  bbox: BBox;
+  advanceWidthMax: number;
+  minLeftSideBearing: number;
+  minRightSideBearing: number;
+  xMaxExtent: number;
+}
+
+/** The outlines of a font, whatever their format. */
+export interface CompiledOutlines {
+  /** In glyph ID order. */
+  glyphs: CompiledGlyph[];
+  glyphIds: ReadonlyMap<string, number>;
+  extents: FontExtents;
+  hmtx: Uint8Array;
+  /** The tables of the outline format: glyf, loca and maxp, or CFF and maxp. */
+  tables: TableEntry[];
+}
+
+/** Collects metrics in glyph ID order. */
+export class MetricsBuilder {
+  private readonly glyphs: CompiledGlyph[] = [];
+  private readonly hmtx: BinaryWriter;
+  private bbox: BBox | null = null;
+  private advanceWidthMax = 0;
+  private minLeftSideBearing = Infinity;
+  private minRightSideBearing = Infinity;
+
+  constructor(glyphCount: number) {
+    this.hmtx = new BinaryWriter(glyphCount * 4);
+  }
+
+  /** `bbox` is null for a glyph that draws nothing. */
+  add(glyph: GlyphData, advanceWidth: number, bbox: BBox | null): void {
+    const leftSideBearing = bbox?.xMin ?? 0;
+    this.hmtx.uint16(advanceWidth).int16(leftSideBearing);
+    this.advanceWidthMax = Math.max(this.advanceWidthMax, advanceWidth);
+    if (bbox) {
+      this.bbox = mergeBBox(this.bbox, bbox);
+      this.minLeftSideBearing = Math.min(this.minLeftSideBearing, leftSideBearing);
+      this.minRightSideBearing = Math.min(this.minRightSideBearing, advanceWidth - bbox.xMax);
+    }
+    this.glyphs.push({ gid: this.glyphs.length, name: glyph.name, glyph, advanceWidth });
+  }
+
+  finish(): Pick<CompiledOutlines, "glyphs" | "extents" | "hmtx"> {
+    const drawn = this.bbox !== null;
+    const bbox = this.bbox ?? { xMin: 0, yMin: 0, xMax: 0, yMax: 0 };
+    return {
+      glyphs: this.glyphs,
+      hmtx: this.hmtx.toUint8Array(),
+      extents: {
+        bbox,
+        advanceWidthMax: this.advanceWidthMax,
+        minLeftSideBearing: drawn ? this.minLeftSideBearing : 0,
+        minRightSideBearing: drawn ? this.minRightSideBearing : 0,
+        xMaxExtent: bbox.xMax,
+      },
+    };
+  }
+}

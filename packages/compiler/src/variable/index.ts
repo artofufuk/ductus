@@ -1,0 +1,164 @@
+/**
+ * Variable TrueType fonts (fvar, gvar, HVAR, MVAR, STAT) from a project's
+ * masters, without fontc or fontTools.
+ *
+ * The approach is the one fontmake takes with fontTools varLib: every master
+ * is compiled as a static TrueType font, and the variation tables record how
+ * each point moves from the default master to the others. To make the masters
+ * point-compatible, each cubic segment is converted to quadratics with the
+ * number of pieces its worst master needs, so every master gets the same
+ * points (like cu2qu's multi-master mode).
+ *
+ * Master locations are normalized and quantized to F2Dot14, and VariationModel
+ * gives the deltas varLib writes. A glyph that a master does not draw (no
+ * layer, or an empty layer where the default master has an outline) is left
+ * out of that glyph's model, as varLib treats sparse masters. Deltas that
+ * interpolation of untouched points (IUP) rebuilds within half a unit are left
+ * out, as varLib does by default.
+ *
+ * Font-wide metrics that differ between masters go to MVAR. Mark and
+ * mark-to-mark anchors that move between masters get device tables pointing
+ * into an ItemVariationStore in GDEF, as varLib's GPOS merger writes them, so
+ * marks follow their bases across the design space.
+ *
+ * Out of scope for now: avar (axis mappings), varying kerning (the project
+ * keeps one kerning table for all masters), cvar and hinting.
+ */
+import type { FontProject } from "@ductus/shared";
+import { curveTolerance } from "../compile.js";
+import { compileTrueTypeOutlines } from "../glyphs/glyf.js";
+import { compileResult, type CompileOptions, type CompileReport, type CompileResult } from "../options.js";
+import { assembleSfnt } from "../sfnt.js";
+import { buildStaticFont, requestedSubset } from "../static-font.js";
+import { buildNameTable } from "../tables/name.js";
+import { anchorVariations } from "./anchors.js";
+import { advanceOf, readGlyphPoints, type GlyphPoints } from "./glyph-points.js";
+import { encodeGvar, optimizeTuple, type TupleVariation } from "./gvar.js";
+import { encodeHvar, encodeMvar } from "./item-variations.js";
+import { IncompatibleMastersError, masterProjects, resolveDesignSpace, throwIfAny, type DesignSpace } from "./masters.js";
+import { metricVariations } from "./metrics.js";
+import { VariationModel, type RegionDelta } from "./model.js";
+import { buildAxisTables } from "./names.js";
+
+export interface VariableCompileOptions extends Omit<CompileOptions, "format"> {
+  /**
+   * Leave out deltas that interpolation of untouched points (IUP) rebuilds
+   * within half a unit, as fontTools varLib does by default. Default true.
+   */
+  optimizeDeltas?: boolean;
+}
+
+export interface VariableCompileReport extends CompileReport {
+  axes: number;
+  masters: number;
+  /** Named instances written to fvar. */
+  instances: number;
+  /** Glyphs with at least one variation in gvar. */
+  variedGlyphs: number;
+}
+
+/**
+ * Compiles the project's masters into a variable TrueType font. Throws
+ * IncompatibleMastersError when the masters cannot be interpolated.
+ */
+export function compileVariableTTF(source: FontProject, options: VariableCompileOptions = {}): CompileResult<VariableCompileReport> {
+  const subset = requestedSubset(source, options);
+  const space = resolveDesignSpace(subset?.project ?? source);
+  const { masters, defaultIndex } = space;
+  const model = variationModel(space);
+  const tolerance = options.quadraticTolerance ?? 1;
+  const problems: string[] = [];
+  const mastered = masterProjects(subset?.project ?? source, space, tolerance, problems);
+  throwIfAny(problems);
+
+  // The default master is the font; the others contribute outlines, metrics
+  // and anchor positions.
+  const defaultProject = mastered.projects[defaultIndex];
+  const anchorWarnings: string[] = [];
+  const base = buildStaticFont(
+    defaultProject,
+    {
+      ...options,
+      subsetResult: subset && { ...subset, project: defaultProject },
+      anchorVariations: anchorVariations(mastered, space, model, anchorWarnings),
+    },
+    (project, warnings) => compileTrueTypeOutlines(project, curveTolerance(options, warnings), warnings)
+  );
+  const { warnings } = base.report;
+  warnings.push(...anchorWarnings);
+  const compiled = mastered.projects.map((project, i) => {
+    if (i === defaultIndex) return { project, outlines: base.outlines };
+    const own: string[] = [];
+    const outlines = compileTrueTypeOutlines(project, tolerance, own);
+    warnings.push(...own.map((warning) => `master '${masters[i].name}': ${warning}`));
+    return { project, outlines };
+  });
+
+  const points = compiled.map(({ outlines }) => readGlyphPoints(outlines));
+  const glyphs = base.outlines.glyphs.map(({ gid, name }) => {
+    const drawn = mastered.present.get(name); // undefined for a synthesized .notdef or space
+    const items = points.map((master, i) => (drawn?.[i] === false ? null : master[gid]));
+    return glyphVariation(name, items, model, options.optimizeDeltas ?? true, problems);
+  });
+  throwIfAny(problems);
+
+  const { axisOrder } = model;
+  const metrics = metricVariations(compiled, model);
+  const axes = buildAxisTables(space.axes, defaultProject.instances ?? [], warnings);
+  const tables = [
+    ...base.tables.filter(({ tag }) => tag !== "name"),
+    { tag: "name", data: buildNameTable(defaultProject, axes.names) },
+    { tag: "fvar", data: axes.fvar },
+    { tag: "gvar", data: encodeGvar(glyphs.map(({ tuples }) => tuples), axisOrder) },
+    { tag: "HVAR", data: encodeHvar(glyphs.map(({ advance }) => advance), axisOrder) },
+    ...(metrics.length > 0 ? [{ tag: "MVAR", data: encodeMvar(metrics, axisOrder) }] : []),
+    { tag: "STAT", data: axes.stat },
+  ];
+  const report: VariableCompileReport = {
+    ...base.report,
+    axes: space.axes.length,
+    masters: masters.length,
+    instances: axes.instanceCount,
+    variedGlyphs: glyphs.filter(({ tuples }) => tuples.length > 0).length,
+  };
+  return compileResult(assembleSfnt(tables), report, options.validate);
+}
+
+function variationModel({ axes, masters }: DesignSpace): VariationModel {
+  try {
+    return new VariationModel(masters.map(({ location }) => location), axes.map(({ tag }) => tag));
+  } catch (error) {
+    throw new IncompatibleMastersError([(error as Error).message]);
+  }
+}
+
+interface GlyphVariation {
+  tuples: TupleVariation[];
+  /** Advance deltas as varLib computes them for HVAR: a model of the advances alone. */
+  advance: RegionDelta[];
+}
+
+/** How one glyph varies; `masters` holds null for masters that do not draw it. */
+function glyphVariation(
+  name: string,
+  masters: (GlyphPoints | null)[],
+  model: VariationModel,
+  optimize: boolean,
+  problems: string[]
+): GlyphVariation {
+  const { model: sub, items } = model.subModel(masters);
+  const [reference] = items;
+  if (items.some(({ structure }) => structure !== reference.structure)) {
+    problems.push(
+      `glyph '${name}' compiles to different point structures in its masters (an on-curve point that falls exactly halfway between two off-curve points in only some masters, or duplicate points)`
+    );
+    return { tuples: [], advance: [] };
+  }
+  const [defaults, ...deltas] = sub.getDeltas(items.map(({ coords }) => coords));
+  const tuples = deltas.flatMap((moves, i): TupleVariation[] => {
+    if (moves.every((v) => v === 0)) return [];
+    const tuple: TupleVariation = { support: sub.supports[i + 1], deltas: moves, points: null };
+    return [optimize ? optimizeTuple(tuple, defaults, reference.endPts) : tuple];
+  });
+  return { tuples, advance: sub.regionDeltas(items.map(advanceOf)) };
+}

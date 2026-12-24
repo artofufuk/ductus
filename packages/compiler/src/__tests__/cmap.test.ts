@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GlyphData } from "@ductus/shared";
 import { compileTTF, readSfntTables } from "../index.js";
-import { resolveOrderedGlyphs } from "../glyf.js";
+import { resolveOrderedGlyphs } from "../glyphs/order.js";
 import { glyph, needsFontTools, project, rect, rng } from "./helpers.js";
 
 /** A font whose glyphs map `codepoints`, inserted in shuffled order. */

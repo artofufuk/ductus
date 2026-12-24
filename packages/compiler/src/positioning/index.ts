@@ -1,7 +1,7 @@
 /** GDEF and GPOS from the project's kerning and anchors, combined with positioning from feature code. */
 import type { FontProject } from "@ductus/shared";
 import type { FeaLayout } from "../fea/index.js";
-import type { CompiledGlyphInfo } from "../glyf.js";
+import type { CompiledGlyph, CompiledOutlines } from "../glyphs/extents.js";
 import { encodeLayoutTable, encodeUniformLayoutTable } from "../otl/features.js";
 import { encodeGdef } from "../otl/gdef.js";
 import type { LayoutLookup } from "../otl/layout.js";
@@ -25,8 +25,7 @@ export interface PositioningTables {
 
 export function buildPositioning(
   project: FontProject,
-  glyphs: CompiledGlyphInfo[],
-  glyphIds: ReadonlyMap<string, number>,
+  { glyphs, glyphIds }: CompiledOutlines,
   sources: PositioningSources,
   layout: FeaLayout | null,
   variations?: AnchorVariations
@@ -73,7 +72,7 @@ function mergeFeatures(fromData: { tag: string; lookups: number[] }[], fea: FeaL
 }
 
 /** Glyph classes from the anchors win over those the feature code implies, and its GlyphClassDef over both. */
-function buildGdef(glyphs: CompiledGlyphInfo[], fea: FeaLayout | null, variationStore: Uint8Array | undefined): Uint8Array | null {
+function buildGdef(glyphs: CompiledGlyph[], fea: FeaLayout | null, variationStore: Uint8Array | undefined): Uint8Array | null {
   const fromAnchors = glyphClassesFromAnchors(glyphs);
   const fromCode = fea?.glyphClasses ?? new Map<number, number>();
   return encodeGdef({

@@ -32,19 +32,6 @@ function splinePieceCount(p0: Pt, p1: Pt, p2: Pt, p3: Pt, tol: number): number {
 }
 
 /**
- * Evaluate a cubic Bezier at parameter t in [0, 1].
- */
-function evalCubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, t: number): Pt {
-  const mt = 1 - t;
-  const mt2 = mt * mt;
-  const t2 = t * t;
-  return {
-    x: mt2 * mt * p0.x + 3 * mt2 * t * p1.x + 3 * mt * t2 * p2.x + t2 * t * p3.x,
-    y: mt2 * mt * p0.y + 3 * mt2 * t * p1.y + 3 * mt * t2 * p2.y + t2 * t * p3.y,
-  };
-}
-
-/**
  * Extract the sub-cubic on parameter interval [t0, t1] using de Casteljau subdivision.
  */
 function subCubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, t0: number, t1: number): [Pt, Pt, Pt, Pt] {
@@ -82,7 +69,7 @@ function subCubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, t0: number, t1: number): [Pt, 
  * Split a cubic Bezier segment into n quadratic Bezier off-curve control points
  * whose implied midpoints form a C1-continuous TrueType spline within `tolerance`.
  */
-export function approximateCubicWithQuadratics(
+function approximateCubicWithQuadratics(
   p0: Pt,
   p1: Pt,
   p2: Pt,
@@ -344,6 +331,3 @@ export function contourToTrueTypePoints(contour: GlyphContour, tolerance: number
 
   return cleaned.length >= 2 ? cleaned : [];
 }
-
-// Re-export evalCubic for internal testing/verification if needed
-export { evalCubic };
