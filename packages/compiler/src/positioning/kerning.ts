@@ -42,8 +42,15 @@ class KerningGroups {
 /** A pair of glyph or class IDs as one number. */
 const idPair = (left: number, right: number) => left * 0x10000 + right;
 
-/** The kerning of a pair, on its first glyph. */
-const advance = (value: number): PairValue => ({ format: X_ADVANCE, v: [0, 0, value, 0] });
+/** Kerning values as they stand on a pair's first glyph; pairs of the same value share one, as there can be many. */
+function advances(): (value: number) => PairValue {
+  const known = new Map<number, PairValue>();
+  return (value) => {
+    let made = known.get(value);
+    if (!made) known.set(value, (made = { format: X_ADVANCE, v: [0, 0, value, 0] }));
+    return made;
+  };
+}
 
 export interface KerningSubtables {
   subtables: Uint8Array[];
@@ -101,6 +108,7 @@ export function kerningSubtables(project: FontProject, glyphIds: ReadonlyMap<str
       value !== 0 || exception || cells.has(idPair(class1.byGlyph.get(first) ?? 0, class2.byGlyph.get(second) ?? 0))
   );
 
+  const advance = advances();
   const subtables = [
     ...encodeGlyphPairs(glyphPairs.map(({ first, second, value }) => ({ first, second, v1: advance(value), v2: null })), encodeCoverageList),
     ...encodeClassMatrix(

@@ -108,16 +108,16 @@ export function withinLimits(project: FontProject, warnings: string[]): FontProj
   const check = new LimitCheck(warnings);
   const masters = project.masters ?? [];
   const before = warnings.length;
+  const glyphs: [string, GlyphData][] = [];
+  for (const name of Object.keys(project.glyphs)) glyphs.push([name, check.glyph(project.glyphs[name], masters)]);
   const fitted = {
-    ...project,
     metrics: check.metrics(project.metrics, "Font metric "),
     masters: masters.map((master) => {
       // The masters of a project with one of them hold the same metrics as the project.
       const metrics = master.metrics && masters.length > 1 ? check.metrics(master.metrics, `Master '${master.name || master.id}': metric `) : master.metrics;
       return metrics === master.metrics ? master : { ...master, metrics };
     }),
-    glyphs: Object.fromEntries(Object.entries(project.glyphs).map(([name, glyph]) => [name, check.glyph(glyph, masters)])),
     kerning: check.kerning(project.kerning ?? []),
   };
-  return warnings.length === before ? project : fitted;
+  return warnings.length === before ? project : { ...project, ...fitted, glyphs: Object.fromEntries(glyphs) };
 }
