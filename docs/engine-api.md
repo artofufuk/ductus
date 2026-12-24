@@ -15,7 +15,7 @@ Binding interface between `@ductus/font-engine`, `@ductus/compiler`, `@ductus/na
 ## @ductus/font-engine (pure)
 
 ```ts
-// outline.ts (nesting depth and signed areas come from the native core when it is loaded)
+// outline/ (nesting depth and signed areas come from the native core when it is loaded)
 export type Matrix = [number, number, number, number, number, number]; // a b c d e f
 export function contourArea(contour: GlyphContour): number;            // signed, curve-aware; > 0 counter-clockwise
 export function reverseContour(contour: GlyphContour): GlyphContour;
@@ -35,7 +35,7 @@ export const DIACRITIC_RECIPES: DiacriticRecipe[]; // Latin-1 Supplement + Latin
 export function buildComposite(project: FontProject, recipe: DiacriticRecipe): GlyphData | null;   // anchor based placement
 export function buildAllComposites(project: FontProject, opts?: { overwrite?: boolean }): { project: FontProject; built: string[]; skipped: string[] };
 
-// metrics.ts
+// metrics/
 export function glyphBounds(project: FontProject, glyphName: string, masterId?: string): { xMin: number; yMin: number; xMax: number; yMax: number } | null;
 export function getSidebearings(project: FontProject, glyphName: string, masterId?: string): { lsb: number; rsb: number; advanceWidth: number };
 export function setSidebearings(project: FontProject, glyphName: string, values: { lsb?: number; rsb?: number }, masterId?: string): FontProject;
@@ -51,15 +51,15 @@ export function setKerningPair(project: FontProject, left: string, right: string
 export function flattenKerning(project: FontProject): { left: string; right: string; value: number }[];       // glyph-level pairs, non-zero only
 export function setGlyphClass(project: FontProject, side: "left" | "right", className: string, glyphNames: string[]): FontProject;
 
-// interpolation.ts
+// interpolation/
 export function defaultMasterId(project: FontProject): string;
 export function masterLayer(project: FontProject, glyphName: string, masterId: string): GlyphLayer | null;
 export function checkCompatibility(project: FontProject, glyphName: string): QADiagnostic[];
 export function normalizeLocation(location: Record<string, number>, axes: DesignAxis[]): Record<string, number>;
-export function interpolateGlyph(project: FontProject, glyphName: string, location: Record<string, number>): GlyphLayer | null; // fontTools VariationModel semantics
+export function interpolateGlyph(project: FontProject, glyphName: string, location: Record<string, number>): GlyphLayer | null; // with the compiler's VariationModel, so a preview looks like the font
 export function instantiateProject(project: FontProject, location: Record<string, number>, styleName?: string): FontProject;   // static single-master project
 
-// features.ts
+// features/
 export function generateFeatures(project: FontProject): string; // complete Adobe FEA: classes, kern, mark, mkmk, liga, dlig, smcp, c2sc, ssXX, locl TRK/AZE, frac, case, tnum, onum, sups, subs, ordn, zero, plus manual features (autoGenerate=false)
 
 // intersections.ts (native core with an identical TypeScript fallback)
@@ -72,7 +72,7 @@ export function findSelfIntersections(contours: GlyphContour[], steps?: number, 
 export function auditGlyph(glyph: GlyphData): QADiagnostic[];
 export function auditProject(project: FontProject): QADiagnostic[];
 
-// ufo.ts (pure: path -> text maps)
+// ufo/ (pure: path -> text maps)
 export function serializeUfoSources(project: FontProject): Map<string, string>; // "<Family>-<Master>.ufo/..." files plus "<Family>.designspace"
 export function parseUfo(files: Map<string, string>): FontProject;               // keys relative to the .ufo root ("fontinfo.plist", "glyphs/A_.glif", ...)
 export function parseDesignspace(designspaceXml: string, ufos: Map<string, Map<string, string>>): FontProject;
@@ -94,7 +94,7 @@ export async function readUfoDirectory(ufoDir: string): Promise<FontProject>;
 export async function readDesignspace(designspacePath: string): Promise<FontProject>;
 export async function compileWithFontc(designspacePath: string, outputFontPath: string, fontcBin?: string): Promise<CompileResult>;
 export function compileVariableFont(project: FontProject, options?: { subset?: SubsetOptions }): { bytes: Uint8Array; report: CompileReport }; // built-in variable TTF, same feature handling as compileStaticFont; throws IncompatibleMastersError
-export function compileStaticFont(project: FontProject, format: "ttf" | "otf" | "woff2", options?: { subset?: SubsetOptions }): { bytes: Uint8Array; report: CompileReport }; // built-in, features from generateFeatures(); kern/mark/mkmk come from project data while enabled and auto-generated, hand-written feature code (pos included) is compiled from FEA
+export function compileStaticFont(project: FontProject, format: "ttf" | "otf" | "woff2", options?: { subset?: SubsetOptions; quadraticTolerance?: number }): { bytes: Uint8Array; report: CompileReport }; // built-in, features from generateFeatures(); kern/mark/mkmk come from project data while enabled and auto-generated, hand-written feature code (pos included) is compiled from FEA
 export function woff2Brotli(data: Uint8Array): Uint8Array; // node:zlib Brotli in font mode, for encodeWoff2
 export async function compileAllFormats(
   project: FontProject,
@@ -150,7 +150,7 @@ export function compileOTF(project: FontProject, options?: { includeKerning?: bo
 export function compileVariableTTF(project: FontProject, options?: Omit<CompileOptions, "format"> & { optimizeDeltas?: boolean }): { bytes: Uint8Array; report: CompileReport & { axes: number; masters: number; instances: number; variedGlyphs: number } }; // fvar, gvar, HVAR, MVAR, STAT from project.axes / masters / instances
 export function iupKeep(coords: ArrayLike<number>, deltas: ArrayLike<number>, endPts: number[], tolerance?: number): Uint8Array; // 1 per point whose gvar delta must be stored (native core when loaded)
 export class IncompatibleMastersError extends Error { problems: string[] } // one line per glyph and master that cannot be merged
-export class VariationModel { constructor(locations: Record<string, number>[], axisOrder: string[]); locations; supports; getDeltas(masterValues: number[][]): number[][] } // port of fontTools.varLib.models.VariationModel
+export class VariationModel { constructor(locations: Record<string, number>[], axisOrder: string[]); locations; supports; getDeltas(masterValues: number[][]): number[][]; masterScalars(location: Record<string, number>): number[] } // port of fontTools.varLib.models.VariationModel
 export function cubicToQuadratic(contour: GlyphContour, tolerance: number): GlyphContour; // degree 3 segments become chains of degree 2
 export function compileFeaLayout(fea: string, glyphIds: Map<string, number>, options?: { positioningFromData?: Iterable<string>; omitGlyphs?: Iterable<string> }): FeaLayout; // GSUB table + GPOS lookups; positioningFromData defaults to kern, mark, mkmk, dist; rules on omitGlyphs are pruned without warnings
 export function subsetProject(project: FontProject, subset: SubsetOptions, features?: string): { project: FontProject; omitted: string[]; features: string | undefined; report: SubsetReport; warnings: string[] }; // what compile* run for `subset`
@@ -166,6 +166,8 @@ export function buildGsubFromFea(fea: string, glyphIds: Map<string, number>): { 
 export function encodeWoff2(font: Uint8Array, compress: (data: Uint8Array) => Uint8Array, options?: { transformGlyf?: boolean }): Uint8Array; // glyf transform for TrueType (default), null transform otherwise; caller supplies Brotli
 export function readSfntTables(font: Uint8Array): { flavor: number; tables: { tag: string; data: Uint8Array }[] };
 ```
+
+What a font cannot store does not end in a broken file. Advances, metrics and kerning outside their field are clamped, names and code points that cannot be written are replaced or left out, and components that a glyf record cannot refer to (a scale of 2 or more, an offset beyond int16, a glyph that is not exported, a cycle) are drawn as outlines; each case is in `report.warnings`. More than 65535 glyphs throws.
 
 GPOS and GSUB of any size stay valid: subtables are split, and lookups move behind Extension lookups (32-bit offsets) when 16-bit offsets would not reach.
 
