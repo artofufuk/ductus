@@ -11,7 +11,7 @@ import {
   type CompiledGlyphInfo,
   type GlyfBuildResult,
 } from "./glyf.js";
-import { compileFeaLayout, type FeaLayout } from "./fea.js";
+import { compileFeaLayout, type FeaLayout } from "./fea/index.js";
 import { buildOpenTypeTables, type AnchorVariations } from "./opentype.js";
 import { validateFont, type ValidationReport } from "./validate.js";
 import { subsetProject, type SubsetOptions, type SubsetReport, type SubsetResult } from "./subset.js";

@@ -11,7 +11,7 @@
  * compiled font holds no empty lookup, class or coverage.
  */
 import type { FontProject, GlyphData, KerningClasses } from "@ductus/shared";
-import { compileFeaLayout } from "./fea.js";
+import { compileFeaLayout } from "./fea/index.js";
 import { resolveOrderedGlyphs } from "./glyf.js";
 
 export interface SubsetOptions {
