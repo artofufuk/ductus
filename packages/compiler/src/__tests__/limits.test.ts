@@ -1,9 +1,10 @@
 // Input that does not fit a font: it has to be reported, and the font has to be valid all the same.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { describe, it } from "node:test";
 import type { FontProject } from "@ductus/shared";
 import { compileOTF, compileTTF, compileVariableTTF, readSfntTables, validateFont, type CompileResult } from "../index.js";
-import { glyph, project, rect, variableProject } from "./helpers.js";
+import { ellipse, glyph, needsFontTools, project, rect, rng, variableProject } from "./helpers.js";
 
 const FORMATS: [string, (p: FontProject) => CompileResult][] = [
   ["ttf", (p) => compileTTF(p)],
@@ -121,6 +122,35 @@ describe("components that glyf cannot store", () => {
     const [ttf] = compileAll(p);
     assert.deepEqual(ttf.report.warnings, []);
     assert.deepEqual(drawn(ttf, B), { composite: false, box: [0, 0, 500, 700] });
+  });
+
+  it("gives turned and nested components the box of their points", needsFontTools, () => {
+    const random = rng(7);
+    const parts = () => {
+      const [turn, scale] = [random() * 6.3, 0.3 + random()];
+      const [cos, sin] = [Math.cos(turn) * scale, Math.sin(turn) * scale];
+      return { xOffset: Math.round(random() * 400), yOffset: Math.round(random() * 400), xScale: cos, yScale: cos, xyScale: sin, yxScale: -sin };
+    };
+    const p = project([
+      glyph("O", 0x4f, [ellipse(300, 300, 300, 250)]),
+      ...Array.from({ length: 30 }, (_, i) => glyph(`c${i}`, null, [], { components: [part("O", parts()), part(i > 0 ? `c${i - 1}` : "O", i % 3 === 0 ? parts() : {})].slice(0, 1 + (i % 2)) })),
+    ]);
+    const [ttf] = compileAll(p);
+    const script = `
+import io, sys
+from fontTools.ttLib import TTFont
+font = TTFont(io.BytesIO(sys.stdin.buffer.read()))
+glyf = font["glyf"]
+worst = 0
+for name in glyf.keys():
+    glyph = glyf[name]
+    if not glyph.isComposite(): continue
+    stored = [glyph.xMin, glyph.yMin, glyph.xMax, glyph.yMax]
+    glyph.recalcBounds(glyf)
+    worst = max(worst, *(abs(a - b) for a, b in zip(stored, [glyph.xMin, glyph.yMin, glyph.xMax, glyph.yMax])))
+print(worst)`;
+    // Scales are stored with 14 bits after the point, which can move a point across a rounding boundary.
+    assert.ok(Number(execFileSync("python3", ["-c", script], { input: ttf.bytes })) <= 1);
   });
 
   it("finds composites in a font that contain each other", () => {

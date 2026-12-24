@@ -1,5 +1,6 @@
 /** Reads compiled glyf records back as the points that gvar moves. */
 import type { TrueTypeOutlines } from "../glyphs/glyf.js";
+import { Cursor, readSimplePoints, viewOf } from "../glyphs/records.js";
 
 export interface GlyphPoints {
   /** x0, y0, x1, y1, ... with the four phantom points last. */
@@ -19,7 +20,6 @@ export function advanceOf({ coords }: GlyphPoints): number {
   return coords[origin + 2] - coords[origin];
 }
 
-const FLAG = { onCurve: 0x01, xShort: 0x02, yShort: 0x04, repeat: 0x08, xSameOrPositive: 0x10, ySameOrPositive: 0x20 } as const;
 const COMPONENT_MORE = 0x0020;
 /** F2Dot14 values of a component's transform, by its flag. */
 const TRANSFORM_VALUES = [
@@ -28,64 +28,12 @@ const TRANSFORM_VALUES = [
   [0x0080, 4],
 ] as const;
 
-/** Reads big-endian values one after another. */
-class Cursor {
-  constructor(
-    private readonly view: DataView,
-    private at: number
-  ) {}
-
-  uint8(): number {
-    return this.view.getUint8(this.at++);
-  }
-
-  uint16(): number {
-    this.at += 2;
-    return this.view.getUint16(this.at - 2);
-  }
-
-  int16(): number {
-    this.at += 2;
-    return this.view.getInt16(this.at - 2);
-  }
-
-  skip(bytes: number): void {
-    this.at += bytes;
-  }
-}
-
-const viewOf = (data: Uint8Array) => new DataView(data.buffer, data.byteOffset, data.byteLength);
-
-function readFlags(cursor: Cursor, count: number): number[] {
-  const flags: number[] = [];
-  while (flags.length < count) {
-    const flag = cursor.uint8();
-    const repeat = flag & FLAG.repeat ? cursor.uint8() : 0;
-    for (let i = 0; i <= repeat; i++) flags.push(flag);
-  }
-  return flags;
-}
-
-/** The positions on one axis, from their deltas. */
-function readAxis(cursor: Cursor, flags: number[], short: number, sameOrPositive: number): number[] {
-  let value = 0;
-  return flags.map((flag) => {
-    if (flag & short) value += flag & sameOrPositive ? cursor.uint8() : -cursor.uint8();
-    else if (!(flag & sameOrPositive)) value += cursor.int16();
-    return value;
-  });
-}
-
 function readSimple(cursor: Cursor, contourCount: number): GlyphPoints {
-  const endPts = Array.from({ length: contourCount }, () => cursor.uint16());
-  cursor.skip(cursor.uint16()); // instructions
-  const flags = readFlags(cursor, (endPts[endPts.length - 1] ?? -1) + 1);
-  const xs = readAxis(cursor, flags, FLAG.xShort, FLAG.xSameOrPositive);
-  const ys = readAxis(cursor, flags, FLAG.yShort, FLAG.ySameOrPositive);
+  const { xs, ys, onCurve, endPts } = readSimplePoints(cursor, contourCount);
   return {
     coords: xs.flatMap((x, i) => [x, ys[i]]),
     endPts,
-    structure: `simple ${endPts.join(",")} ${flags.map((flag) => flag & FLAG.onCurve).join("")}`,
+    structure: `simple ${endPts.join(",")} ${onCurve.map(Number).join("")}`,
   };
 }
 
