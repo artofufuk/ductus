@@ -1,22 +1,23 @@
 # ui kit
 
-ductus follows adobe illustrator's native panel anatomy and spectrum styling across all interface brightness settings.
+The panel looks like one of Illustrator's own, in each of its four brightness settings.
 
-## host theme synchronization
+## theme
 
-on startup, `packages/panel/src/lib/cep.ts` reads `appSkinInfo.panelBackgroundColor.color` from `CSInterface` and listens to `com.adobe.csxs.events.ThemeColorChanged`. `packages/panel/src/styles/illustrator-spectrum.css` maps host luminance to illustrator's panel surface, well, border, and control tokens:
+`packages/panel/src/lib/cep.ts` reads the panel color of the host from `appSkinInfo` at startup and again on every `com.adobe.csxs.events.ThemeColorChanged`. Its luminance picks one of the four themes in `packages/panel/src/styles/illustrator-spectrum.css`; the panel surface, wells and borders then take shades of the exact host color.
 
-| illustrator theme | panel surface | well | control | border | text | accent |
+| Theme | Panel | Well | Control | Border | Text | Accent |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| darkest | `#323232` | `#262626` | `#2b2b2b` | `#1e1e1e` | `#e3e3e3` | `#2680eb` |
-| medium dark | `#535353` | `#464646` | `#454545` | `#3b3b3b` | `#ececec` | `#2680eb` |
-| medium light | `#b8b8b8` | `#a8a8a8` | `#c4c4c4` | `#949494` | `#1c1c1c` | `#1473e6` |
-| lightest | `#f0f0f0` | `#e3e3e3` | `#ffffff` | `#d0d0d0` | `#222222` | `#1473e6` |
+| Darkest | `#323232` | `#292929` | `#242424` | `#202020` | `#e0e0e0` | `#4b9cf5` |
+| Medium dark | `#535353` | `#474747` | `#3e3e3e` | `#383838` | `#e4e4e4` | `#4b9cf5` |
+| Medium light | `#b8b8b8` | `#ababab` | `#c6c6c6` | `#949494` | `#1f1f1f` | `#1473e6` |
+| Lightest | `#f0f0f0` | `#e4e4e4` | `#ffffff` | `#cfcfcf` | `#222222` | `#1473e6` |
 
-## panel anatomy
+## layout
 
-- **top bar:** `Show:` script filter dropdown (`AiMenuSelect`), live hover `U+XXXX` unicode readout, and native flyout menu (`≡`).
-- **glyph sheet:** 6-column blank-first white metric grid showing dashed sidebearing/baseline guides and drawn outlines.
-- **footer toolbar:** compact status readout on the left and borderless action icons on the right (`+`, sync, live type `T`, kerning `AV`, quick export `.ttf`).
-- **right drawers:** expand horizontally to `620px` for `Kerning` (auto-generated pairs list + groups), `Font Info & OpenType`, and `Export & Preflight`.
-- **controls:** `2px` control radius, `15px` illustrator scrollbars with top/bottom arrows, `11px-12px` regular/medium typography without uppercase tracking.
+- **Top bar:** the `Show:` menu with the character ranges, the code point under the pointer, and the panel menu.
+- **Glyph sheet:** six columns of white cells with sidebearings, baseline and the drawn outline.
+- **Footer:** the status line on the left; add a character, sync, live type, kerning and export TTF on the right.
+- **Drawer:** kerning, font info and OpenType, or export and preflight. The panel widens from 360 to 620 px while one is open.
+
+Controls have 2 px corners, scroll bars are 15 px wide with arrows, and text is 11 px for the most part, never in capitals only.
