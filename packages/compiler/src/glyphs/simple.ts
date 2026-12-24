@@ -1,7 +1,7 @@
 /** Simple glyf records: contours as TrueType quadratics. */
 import type { GlyphContour } from "@ductus/shared";
 import { buildSimpleGlyph as buildSimpleGlyphNative } from "@ductus/native-core";
-import { BinaryWriter } from "../binary.js";
+import { BinaryWriter, fitsInt16 } from "../binary.js";
 import {
   hasValidCoordinates,
   MAX_GLYPH_CONTOURS,
@@ -33,8 +33,6 @@ const REPEAT_FLAG = 0x08;
 /** Flag bits of the x and y deltas: stored in one byte; zero when not short, positive when short. */
 const X_FLAGS = { short: 0x02, sameOrPositive: 0x10 };
 const Y_FLAGS = { short: 0x04, sameOrPositive: 0x20 };
-
-const fitsInt16 = (v: number) => v >= -32768 && v <= 32767;
 
 /** The deltas of one axis as they are stored, with their flags. */
 class DeltaWriter {
