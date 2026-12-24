@@ -13,6 +13,7 @@ import {
 } from "./glyf.js";
 import { compileFeaLayout, type FeaLayout } from "./fea.js";
 import { buildOpenTypeTables, type AnchorVariations } from "./opentype.js";
+import { validateFont, type ValidationReport } from "./validate.js";
 import { subsetProject, type SubsetOptions, type SubsetReport, type SubsetResult } from "./subset.js";
 import {
   buildCmapTable,
@@ -47,6 +48,8 @@ export interface CompileOptions {
    * (components, GSUB outputs while features are kept); see subsetProject().
    */
   subset?: SubsetOptions;
+  /** Check the compiled font with validateFont(); see CompileReport.validation. Default true. */
+  validate?: boolean;
 }
 
 export interface CompileReport {
@@ -61,6 +64,17 @@ export interface CompileReport {
   unsupportedFeatures: string[];
   /** What a `subset` kept and left out; absent without one. */
   subset?: SubsetReport;
+  /** validateFont() on the compiled bytes; absent with `validate: false`. */
+  validation?: ValidationReport;
+}
+
+/** Adds validateFont()'s result to the report unless `validate` is false. */
+export function withValidation<R extends CompileReport>(
+  result: { bytes: Uint8Array; report: R },
+  validate: boolean | undefined
+): { bytes: Uint8Array; report: R } {
+  if (validate === false) return result;
+  return { bytes: result.bytes, report: { ...result.report, validation: validateFont(result.bytes) } };
 }
 
 /** Compiles `features`, leaving out positioning the data-driven GPOS provides. */
@@ -243,7 +257,7 @@ export function compileTTFWithVariations(
 
   const bytes = assembleSfnt(tables);
 
-  return {
+  return withValidation({
     bytes,
     report: {
       glyphCount: glyfResult.glyphs.length,
@@ -254,7 +268,7 @@ export function compileTTFWithVariations(
       unsupportedFeatures: fea?.unsupported ?? [],
       ...(sub ? { subset: sub.report } : {}),
     },
-  };
+  }, options?.validate);
 }
 
 export interface CompileOTFOptions {
@@ -265,6 +279,8 @@ export interface CompileOTFOptions {
   features?: string;
   /** Compile only these characters and glyphs; see CompileOptions.subset. */
   subset?: SubsetOptions;
+  /** Check the compiled font; see CompileOptions.validate. Default true. */
+  validate?: boolean;
 }
 
 /** maxp version 0.5, the form used by fonts with CFF outlines. */
@@ -433,7 +449,7 @@ export function compileOTF(
   if (otResult.gpos) tables.push({ tag: "GPOS", data: otResult.gpos });
   if (fea?.gsub) tables.push({ tag: "GSUB", data: fea.gsub });
 
-  return {
+  return withValidation({
     bytes: assembleSfnt(tables, 0x4f54544f),
     report: {
       glyphCount: glyphs.length,
@@ -444,5 +460,5 @@ export function compileOTF(
       unsupportedFeatures: fea?.unsupported ?? [],
       ...(sub ? { subset: sub.report } : {}),
     },
-  };
+  }, options?.validate);
 }
