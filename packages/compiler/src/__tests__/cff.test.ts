@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { GlyphContour, GlyphNode } from "@ductus/shared";
 import { setNativeCoreEnabled } from "@ductus/native-core";
 import { compileOTF, readSfntTables } from "../index.js";
-import { buildCharstring, buildCharstringTS } from "../charstring.js";
+import { buildCharstring, buildCharstringTS } from "../glyphs/charstring.js";
 import { FEA, needsFontTools, rect, rng, sampleProject } from "./helpers.js";
 
 describe("CFF charstrings", () => {

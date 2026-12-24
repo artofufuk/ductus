@@ -1,7 +1,7 @@
 /** Mark attachment from glyph anchors, as generateFeatures() writes the mark and mkmk features. */
 import type { GlyphAnchor } from "@ductus/shared";
-import type { CompiledGlyphInfo } from "../glyf.js";
-import { type Anchor, type AnchorVariation } from "../otl/anchors.js";
+import type { CompiledGlyph } from "../glyphs/extents.js";
+import type { Anchor, AnchorVariation } from "../otl/anchors.js";
 import { encodeMarkAttachment } from "../otl/attachment.js";
 import { encodeCoverageList } from "../otl/coverage.js";
 import { GLYPH_CLASS } from "../otl/gdef.js";
@@ -46,7 +46,7 @@ function groupClasses(classes: string[], marks: AnchorsByClass): string[][] {
  * anchor `x` on a glyph without `_` anchors is a base attachment point; on a
  * mark glyph it is where other marks of class x attach.
  */
-export function markSubtables(glyphs: CompiledGlyphInfo[], target: "base" | "mark", variations?: AnchorVariations): Uint8Array[] {
+export function markSubtables(glyphs: CompiledGlyph[], target: "base" | "mark", variations?: AnchorVariations): Uint8Array[] {
   const marks: AnchorsByClass = new Map();
   const bases: AnchorsByClass = new Map();
   for (const { gid, name, glyph } of glyphs) {
@@ -74,7 +74,7 @@ export function markSubtables(glyphs: CompiledGlyphInfo[], target: "base" | "mar
 }
 
 /** GDEF glyph classes that anchors imply: marks, ligatures (`f_i`, or anchors such as `top_2`) and bases. */
-export function glyphClassesFromAnchors(glyphs: CompiledGlyphInfo[]): Map<number, number> {
+export function glyphClassesFromAnchors(glyphs: CompiledGlyph[]): Map<number, number> {
   const classes = new Map<number, number>();
   for (const { gid, name, glyph } of glyphs) {
     const anchors = glyph.anchors ?? [];

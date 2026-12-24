@@ -12,7 +12,8 @@
  */
 import type { FontProject, GlyphData, KerningClasses } from "@ductus/shared";
 import { compileFeaLayout } from "./fea/index.js";
-import { resolveOrderedGlyphs } from "./glyf.js";
+import { resolveOrderedGlyphs } from "./glyphs/order.js";
+import { codepointsOf } from "./tables/cmap.js";
 
 export interface SubsetOptions {
   /** Unicode code points to keep, with the glyphs they map to. */
@@ -49,13 +50,6 @@ export interface SubsetResult {
   features: string | undefined;
   report: SubsetReport;
   warnings: string[];
-}
-
-function codepointsOf(g: GlyphData): number[] {
-  const out: number[] = [];
-  if (typeof g.unicode === "number") out.push(g.unicode);
-  for (const u of g.unicodes ?? []) out.push(u);
-  return out;
 }
 
 function componentNames(g: GlyphData): string[] {
