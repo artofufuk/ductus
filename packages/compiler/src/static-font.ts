@@ -2,6 +2,7 @@
 import type { FontProject } from "@ductus/shared";
 import { compileFeaLayout, type FeaLayout } from "./fea/index.js";
 import type { CompiledOutlines } from "./glyphs/extents.js";
+import { withinLimits } from "./limits.js";
 import type { CompileOTFOptions, CompileReport } from "./options.js";
 import { buildPositioning, type AnchorVariations, type PositioningSources } from "./positioning/index.js";
 import type { TableEntry } from "./sfnt.js";
@@ -37,9 +38,9 @@ export function buildStaticFont<O extends CompiledOutlines>(
   compileOutlines: (project: FontProject, warnings: string[]) => O
 ): StaticFont<O> {
   const subset = options.subsetResult ?? requestedSubset(source, options);
-  const project = subset?.project ?? source;
   const features = subset ? subset.features : options.features;
   const warnings = [...(subset?.warnings ?? [])];
+  const project = withinLimits(subset?.project ?? source, warnings);
 
   const outlines = compileOutlines(project, warnings);
   const sources = positioningSources(options);
