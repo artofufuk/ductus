@@ -190,6 +190,23 @@ export class VariationModel {
     return deltas;
   }
 
+  /**
+   * How much each master given contributes at `location`: the sum of their
+   * values by these weights is what a renderer computes from the deltas, up to
+   * their rounding (getMasterScalars in fontTools).
+   */
+  masterScalars(location: Location): number[] {
+    const scalars = this.supports.map((support) => supportScalar(location, support));
+    for (let i = scalars.length - 1; i >= 0; i--) {
+      for (const { index, scalar } of this.weights[i]) scalars[index] -= scalars[i] * scalar;
+    }
+    const byMaster = scalars.map(() => 0);
+    this.masterIndex.forEach((master, i) => {
+      byMaster[master] = scalars[i];
+    });
+    return byMaster;
+  }
+
   /** The deltas of one value per master that are not zero, with their regions. */
   regionDeltas(values: number[]): RegionDelta[] {
     const deltas = this.getDeltas(values.map((value) => [value]));
