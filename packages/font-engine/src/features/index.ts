@@ -1,0 +1,65 @@
+/** OpenType feature code from a project's glyph names, anchors, kerning and hand-written features. */
+import type { FontProject, OpenTypeFeatureSpec } from "@ductus/shared";
+import { kerningRules } from "./kerning.js";
+import { markRules } from "./marks.js";
+import { dottedITarget, SUBSTITUTIONS } from "./substitutions.js";
+
+/** Lines and an empty one after them, or nothing when there are no lines. */
+const section = (lines: string[]) => (lines.length > 0 ? [...lines, ""] : []);
+
+/**
+ * A feature block, or nothing without rules. A glyph may be substituted only
+ * once per lookup (feaLib rejects the whole feature file otherwise): the
+ * first single substitution is kept.
+ */
+function featureBlock(tag: string, rules: string[]): string[] {
+  const substituted = new Set<string>();
+  const kept = rules.filter((rule) => {
+    if (/^(script|language) /.test(rule)) substituted.clear(); // starts a new lookup
+    const glyph = /^sub (\S+) by \S+;$/.exec(rule)?.[1];
+    if (glyph === undefined) return true;
+    const isFirst = !substituted.has(glyph);
+    substituted.add(glyph);
+    return isFirst;
+  });
+  return kept.length > 0 ? section([`feature ${tag} {`, ...kept.map((rule) => `  ${rule}`), `} ${tag};`]) : [];
+}
+
+/** Hand-written code, in a feature block unless it is one. */
+function manualFeature({ tag, code }: OpenTypeFeatureSpec): string[] {
+  const source = code.trim();
+  if (source === "") return [];
+  if (/^\s*feature\s+\w+\s*\{/.test(source)) return section([source]);
+  return section([`feature ${tag} {`, ...source.split(/\r?\n/).map((line) => `  ${line}`), `} ${tag};`]);
+}
+
+/**
+ * Generates complete, valid Adobe OpenType Feature File (FEA) source for a FontProject:
+ * languagesystems, kerning classes, kern, mark/mkmk, locl (TRK/AZE), liga, dlig,
+ * smcp, c2sc, ss01..ss20, frac, case, tnum, onum, sups, subs, ordn, zero,
+ * plus any manual features (autoGenerate === false).
+ */
+export function generateFeatures(project: FontProject): string {
+  const exported = new Set(Object.keys(project.glyphs).filter((name) => project.glyphs[name].export !== false));
+  const isGenerated = (tag: string) => {
+    const spec = project.features.find((feature) => feature.tag === tag);
+    return !spec || (spec.enabled && spec.autoGenerate);
+  };
+  const generated = (tag: string, rules: string[]) => (isGenerated(tag) ? featureBlock(tag, rules) : []);
+
+  const hasLocalForms = isGenerated("locl") && dottedITarget(exported) !== undefined;
+  const kerning = kerningRules(project, exported);
+  const marks = markRules(project, exported);
+  const lines = [
+    ...section(["DFLT dflt", "latn dflt", ...(hasLocalForms ? ["latn TRK", "latn AZE"] : [])].map((system) => `languagesystem ${system};`)),
+    ...section([project.rawFeaHeader?.trim() ?? ""].filter(Boolean)),
+    ...section(kerning.classes),
+    ...section(isGenerated("mark") || isGenerated("mkmk") ? marks.classes : []),
+    ...SUBSTITUTIONS.flatMap(([tag, rules]) => generated(tag, rules(exported))),
+    ...generated("mark", marks.mark),
+    ...generated("mkmk", marks.mkmk),
+    ...generated("kern", kerning.kern),
+    ...project.features.filter(({ enabled, autoGenerate }) => enabled && !autoGenerate).flatMap(manualFeature),
+  ];
+  return `${lines.join("\n").trimEnd()}\n`;
+}

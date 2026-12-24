@@ -10,7 +10,7 @@ import {
   type SubsetOptions,
 } from "@ductus/compiler";
 import type { FontProject } from "@ductus/shared";
-import { generateFeatures } from "../features.js";
+import { generateFeatures } from "../features/index.js";
 
 /** Options of compileStaticFont() and compileVariableFont(). */
 export interface StaticFontOptions {

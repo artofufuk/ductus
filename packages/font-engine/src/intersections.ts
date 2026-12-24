@@ -1,6 +1,6 @@
 import type { GlyphContour } from "@ductus/shared";
 import { MAX_INTERSECTIONS, selfIntersections as selfIntersectionsNative } from "@ductus/native-core";
-import { flattenContour } from "./outline.js";
+import { flattenContour } from "./outline/index.js";
 
 export interface ContourSelfIntersection {
   /** Index of the contour that crosses itself. */
