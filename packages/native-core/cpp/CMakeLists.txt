@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(ductus_native_core VERSION 0.1.0 LANGUAGES CXX)
+project(ductus_native_core VERSION 0.2.0 LANGUAGES CXX)
 
 # Native build of the kernels that @ductus/native-core also ships as wasm32.
 # Used for unit and randomized tests, sanitizers and native hosts.

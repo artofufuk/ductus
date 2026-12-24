@@ -1,6 +1,13 @@
 {
   "name": "@ductus/shared",
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "description": "Types that the Ductus packages share: projects, drawings, diagnostics and bridge messages",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/artofufuk/ductus.git",
+    "directory": "packages/shared"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
