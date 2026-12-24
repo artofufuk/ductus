@@ -12,7 +12,7 @@ import {
   type GlyfBuildResult,
 } from "./glyf.js";
 import { compileFeaLayout, type FeaLayout } from "./fea/index.js";
-import { buildOpenTypeTables, type AnchorVariations } from "./opentype.js";
+import { buildPositioning, type AnchorVariations, type PositioningSources } from "./positioning/index.js";
 import { validateFont, type ValidationReport } from "./validate.js";
 import { subsetProject, type SubsetOptions, type SubsetReport, type SubsetResult } from "./subset.js";
 import {
@@ -77,11 +77,17 @@ export function withValidation<R extends CompileReport>(
   return { bytes: result.bytes, report: { ...result.report, validation: validateFont(result.bytes) } };
 }
 
+/** The positioning features compiled from project data. */
+function positioningSources(options: CompileOptions | CompileOTFOptions | undefined): PositioningSources {
+  const mark = options?.includeMarks ?? true;
+  return { kern: options?.includeKerning ?? true, mark, mkmk: options?.includeMarkToMark ?? mark };
+}
+
 /** Compiles `features`, leaving out positioning the data-driven GPOS provides. */
 function compileFeatures(
   features: string | undefined,
   glyphIds: Map<string, number>,
-  fromData: { kern: boolean; mark: boolean; mkmk: boolean },
+  fromData: PositioningSources,
   warnings: string[],
   omitGlyphs?: string[]
 ): FeaLayout | null {
@@ -90,21 +96,6 @@ function compileFeatures(
   const layout = compileFeaLayout(features, glyphIds, { positioningFromData: tags, omitGlyphs });
   warnings.push(...layout.warnings);
   return layout;
-}
-
-function feaPositioning(layout: FeaLayout | null) {
-  if (!layout || (layout.gpos.count === 0 && !layout.needsGlyphClasses)) return undefined;
-  return {
-    count: layout.gpos.count,
-    lookups: layout.gpos.encode,
-    features: layout.gpos.features,
-    languageSystems: layout.languageSystems,
-    needsGlyphClasses: layout.needsGlyphClasses,
-    glyphClasses: layout.glyphClasses,
-    glyphClassesExplicit: layout.glyphClassesExplicit,
-    markAttachClasses: layout.markAttachClasses,
-    markFilterSets: layout.markFilterSets,
-  };
 }
 
 export interface TableEntry {
@@ -193,9 +184,7 @@ export function compileTTFWithVariations(
   const sub = subsetDone ?? (options?.subset ? subsetProject(source, options.subset, options.features) : undefined);
   const project = sub ? sub.project : source;
   const featureSource = sub ? sub.features : options?.features;
-  const includeKerning = options?.includeKerning ?? true;
-  const includeMarks = options?.includeMarks ?? true;
-  const includeMarkToMark = options?.includeMarkToMark ?? includeMarks;
+  const sources = positioningSources(options);
   const warnings: string[] = sub ? [...sub.warnings] : [];
   const requestedTolerance = options?.quadraticTolerance ?? 1;
   let tolerance = requestedTolerance;
@@ -211,20 +200,11 @@ export function compileTTFWithVariations(
   const fea = compileFeatures(
     featureSource,
     glyfResult.glyphIdMap,
-    { kern: includeKerning, mark: includeMarks, mkmk: includeMarkToMark },
+    sources,
     warnings,
     sub?.omitted
   );
-  const otResult = buildOpenTypeTables(
-    project,
-    glyfResult.glyphs,
-    glyfResult.glyphIdMap,
-    includeKerning,
-    includeMarks,
-    includeMarkToMark,
-    feaPositioning(fea),
-    anchorVariations
-  );
+  const otResult = buildPositioning(project, glyfResult.glyphs, glyfResult.glyphIdMap, sources, fea, anchorVariations);
 
 
   const timestampSeconds = Math.floor(Date.now() / 1000);
@@ -304,9 +284,7 @@ export function compileOTF(
   const sub = options?.subset ? subsetProject(source, options.subset, options.features) : undefined;
   const project = sub ? sub.project : source;
   const featureSource = sub ? sub.features : options?.features;
-  const includeKerning = options?.includeKerning ?? true;
-  const includeMarks = options?.includeMarks ?? true;
-  const includeMarkToMark = options?.includeMarkToMark ?? includeMarks;
+  const sources = positioningSources(options);
   const warnings: string[] = sub ? [...sub.warnings] : [];
 
   const ordered = resolveOrderedGlyphs(project);
@@ -416,19 +394,11 @@ export function compileOTF(
   const fea = compileFeatures(
     featureSource,
     glyphIdMap,
-    { kern: includeKerning, mark: includeMarks, mkmk: includeMarkToMark },
+    sources,
     warnings,
     sub?.omitted
   );
-  const otResult = buildOpenTypeTables(
-    project,
-    glyphs,
-    glyphIdMap,
-    includeKerning,
-    includeMarks,
-    includeMarkToMark,
-    feaPositioning(fea)
-  );
+  const otResult = buildPositioning(project, glyphs, glyphIdMap, sources, fea);
 
   const timestampSeconds = Math.floor(Date.now() / 1000);
   const tables: TableEntry[] = [
