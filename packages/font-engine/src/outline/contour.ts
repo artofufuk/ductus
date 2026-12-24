@@ -1,6 +1,6 @@
 /** Measuring and transforming whole contours. */
 import type { GlyphContour, GlyphNode } from "@ductus/shared";
-import { pointAt, segmentExtrema, segmentPoints } from "./bezier.js";
+import { pointAt, segmentExtrema, segmentPoints, type Point } from "./bezier.js";
 
 /** 2D affine matrix [a, b, c, d, e, f]: x' = a*x + c*y + e, y' = b*x + d*y + f */
 export type Matrix = [number, number, number, number, number, number];
@@ -56,7 +56,7 @@ export function contoursBounds(contours: GlyphContour[]): BoundingBox | null {
   for (const { nodes, closed } of contours) {
     nodes.forEach((node, i) => {
       include(node.x, node.y);
-      if (node.degree === 1 || (!closed && i === nodes.length - 1)) return;
+      if (!closed && i === nodes.length - 1) return;
       const points = segmentPoints(node, nodes[(i + 1) % nodes.length]);
       for (const t of segmentExtrema(points)) include(...pointAt(points, t));
     });
@@ -71,41 +71,22 @@ export function contoursBounds(contours: GlyphContour[]): BoundingBox | null {
  */
 export function contourArea({ nodes }: GlyphContour): number {
   if (nodes.length < 2) return 0;
-  let area = 0;
-  nodes.forEach((a, i) => {
-    const b = nodes[(i + 1) % nodes.length];
-    if (a.degree === 1) {
-      area += 0.5 * (a.x * b.y - b.x * a.y);
-    } else if (a.degree === 2) {
-      // The same curve as a cubic.
-      const c1x = a.x + (2 / 3) * (a.outX - a.x);
-      const c1y = a.y + (2 / 3) * (a.outY - a.y);
-      const c2x = b.x + (2 / 3) * (a.outX - b.x);
-      const c2y = b.y + (2 / 3) * (a.outY - b.y);
-      area += cubicSegmentArea(a.x, a.y, c1x, c1y, c2x, c2y, b.x, b.y);
-    } else {
-      area += cubicSegmentArea(a.x, a.y, a.outX, a.outY, b.inX, b.inY, b.x, b.y);
-    }
-  });
-  return area;
+  return nodes.reduce((area, node, i) => area + areaUnder(segmentPoints(node, nodes[(i + 1) % nodes.length])), 0);
+}
+
+function areaUnder(points: Point[]): number {
+  const [p0, p1, p2, p3] = points;
+  const cross = (a: Point, b: Point) => a[0] * b[1] - b[0] * a[1];
+  if (!p2) return 0.5 * cross(p0, p1);
+  if (!p3) {
+    const towards = (end: Point): Point => [end[0] + (2 / 3) * (p1[0] - end[0]), end[1] + (2 / 3) * (p1[1] - end[1])];
+    return areaUnder([p0, towards(p0), towards(p2), p2]); // the same curve as a cubic
+  }
+  return (6 * cross(p0, p1) + 3 * cross(p0, p2) + cross(p0, p3) + 3 * cross(p1, p2) + 3 * cross(p1, p3) + 6 * cross(p2, p3)) / 20;
 }
 
 /** Alias kept for backwards compatibility. */
 export const signedContourArea = contourArea;
-
-function cubicSegmentArea(
-  ...[x0, y0, x1, y1, x2, y2, x3, y3]: [number, number, number, number, number, number, number, number]
-): number {
-  return (
-    (6 * (x0 * y1 - x1 * y0) +
-      3 * (x0 * y2 - x2 * y0) +
-      (x0 * y3 - x3 * y0) +
-      3 * (x1 * y2 - x2 * y1) +
-      3 * (x1 * y3 - x3 * y1) +
-      6 * (x2 * y3 - x3 * y2)) /
-    20
-  );
-}
 
 /**
  * Reverses a contour's winding direction while preserving exact curve geometry
@@ -133,8 +114,9 @@ export function reverseContour(contour: GlyphContour): GlyphContour {
 export function flattenContour({ nodes, closed }: GlyphContour, stepsPerCurve = 16): [number, number][] {
   return nodes.flatMap((a, i) => {
     const polyline: [number, number][] = [[a.x, a.y]];
-    if (a.degree === 1 || (!closed && i === nodes.length - 1)) return polyline;
+    if (!closed && i === nodes.length - 1) return polyline;
     const points = segmentPoints(a, nodes[(i + 1) % nodes.length]);
+    if (points.length === 2) return polyline;
     for (let step = 1; step < stepsPerCurve; step++) {
       const [x, y] = pointAt(points, step / stepsPerCurve);
       polyline.push([x, y]);

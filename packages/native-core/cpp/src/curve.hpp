@@ -1,5 +1,5 @@
 // Bezier evaluation and extrema shared by the kernels. Mirrors
-// packages/font-engine/src/outline.ts (evalCubic1D, cubicExtrema1D, ...).
+// packages/font-engine/src/outline/bezier.ts (evalCubic1D, cubicExtrema1D, ...).
 #pragma once
 
 #include "numeric.hpp"
@@ -19,8 +19,7 @@ inline double eval_quad(double p0, double p1, double p2, double t) {
 }
 
 // Interior roots of the derivative of a 1D cubic in (min_t, max_t); <= 2.
-inline int32_t cubic_extrema(double p0, double p1, double p2, double p3, double min_t, double max_t,
-                             double roots[2]) {
+inline int32_t cubic_extrema(double p0, double p1, double p2, double p3, double min_t, double max_t, double roots[2]) {
   const double a = -p0 + 3 * p1 - 3 * p2 + p3;
   const double b = p0 - 2 * p1 + p2;
   const double c = p1 - p0;
@@ -42,16 +41,12 @@ inline int32_t cubic_extrema(double p0, double p1, double p2, double p3, double 
   return count;
 }
 
-// Interior root of the derivative of a 1D quadratic in (min_t, max_t); <= 1.
-inline int32_t quad_extrema(double p0, double p1, double p2, double min_t, double max_t, double roots[1]) {
-  const double denom = p0 - 2 * p1 + p2;
-  if (abs(denom) < kCurveEps) return 0;
-  const double t = (p0 - p1) / denom;
-  if (t > min_t && t < max_t) {
-    roots[0] = t;
-    return 1;
-  }
-  return 0;
+// Sets `root` to the root of the derivative of a 1D quadratic, if it has one in (min_t, max_t).
+inline bool quad_extrema(double p0, double p1, double p2, double min_t, double max_t, double& root) {
+  const double denominator = p0 - 2 * p1 + p2;
+  if (abs(denominator) < kCurveEps) return false;
+  root = (p0 - p1) / denominator;
+  return root > min_t && root < max_t;
 }
 
 }  // namespace ductus::core

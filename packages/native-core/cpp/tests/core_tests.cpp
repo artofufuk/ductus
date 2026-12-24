@@ -17,13 +17,13 @@ namespace {
 int failures = 0;
 int checks = 0;
 
-#define CHECK(cond)                                                          \
-  do {                                                                       \
-    ++checks;                                                                \
-    if (!(cond)) {                                                           \
-      ++failures;                                                            \
+#define CHECK(cond)                                                                 \
+  do {                                                                              \
+    ++checks;                                                                       \
+    if (!(cond)) {                                                                  \
+      ++failures;                                                                   \
       std::fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); \
-    }                                                                        \
+    }                                                                               \
   } while (0)
 
 struct Node {
@@ -88,8 +88,8 @@ std::vector<TTPoint> tt_contour(const Contour& c, double tol, int32_t* status = 
   Packed p = pack({c});
   const int32_t cap = dt_truetype_capacity(static_cast<int32_t>(c.nodes.size()));
   std::vector<int32_t> out(static_cast<size_t>(cap) * 3 + 3, 0x5a5a5a5a);
-  const int32_t n = dt_truetype_contour(p.nodes.data(), static_cast<int32_t>(c.nodes.size()), c.closed, tol,
-                                        out.data(), cap);
+  const int32_t n =
+      dt_truetype_contour(p.nodes.data(), static_cast<int32_t>(c.nodes.size()), c.closed, tol, out.data(), cap);
   if (status) *status = n;
   CHECK(out[static_cast<size_t>(cap) * 3] == 0x5a5a5a5a);  // canary past capacity untouched
   std::vector<TTPoint> pts;
@@ -161,15 +161,19 @@ Decoded decode(const std::vector<uint8_t>& b) {
   int32_t v = 0;
   for (size_t i = 0; i < count; ++i) {
     const uint8_t f = flags[i];
-    if (f & 0x02) v += (f & 0x10) ? u8() : -u8();
-    else if (!(f & 0x10)) v += i16();
+    if (f & 0x02)
+      v += (f & 0x10) ? u8() : -u8();
+    else if (!(f & 0x10))
+      v += i16();
     xs[i] = v;
   }
   v = 0;
   for (size_t i = 0; i < count; ++i) {
     const uint8_t f = flags[i];
-    if (f & 0x04) v += (f & 0x20) ? u8() : -u8();
-    else if (!(f & 0x20)) v += i16();
+    if (f & 0x04)
+      v += (f & 0x20) ? u8() : -u8();
+    else if (!(f & 0x20))
+      v += i16();
     ys[i] = v;
   }
   for (size_t i = 0; i < count; ++i) d.points.push_back({xs[i], ys[i], (flags[i] & 1) != 0});
@@ -279,8 +283,8 @@ void test_capacity() {
   std::vector<int32_t> scratch(static_cast<size_t>(dt_glyph_scratch_capacity(p.contours.data(), 1)));
   CHECK(dt_build_simple_glyph(p.nodes.data(), 4, p.contours.data(), 1, 1, bytes.data(), 8, scratch.data(),
                               static_cast<int32_t>(scratch.size()), &info) == DT_ERR_CAPACITY);
-  CHECK(dt_build_simple_glyph(p.nodes.data(), 4, p.contours.data(), 1, 1, bytes.data(), 8, scratch.data(), 5,
-                              &info) == DT_ERR_CAPACITY);
+  CHECK(dt_build_simple_glyph(p.nodes.data(), 4, p.contours.data(), 1, 1, bytes.data(), 8, scratch.data(), 5, &info) ==
+        DT_ERR_CAPACITY);
   // A descriptor that claims more nodes than supplied is rejected.
   CHECK(dt_build_simple_glyph(p.nodes.data(), 3, p.contours.data(), 1, 1, bytes.data(), 8, scratch.data(),
                               static_cast<int32_t>(scratch.size()), &info) == DT_ERR_INVALID);
@@ -341,8 +345,8 @@ void test_area_and_nesting() {
   std::vector<double> scratch(static_cast<size_t>(cap));
   std::vector<int32_t> depths(cs.size());
   std::vector<double> areas(cs.size());
-  CHECK(dt_nesting_depths(p.nodes.data(), p.node_total(), p.contours.data(), p.contour_count(), 16, scratch.data(),
-                          cap, depths.data(), areas.data()) == DT_OK);
+  CHECK(dt_nesting_depths(p.nodes.data(), p.node_total(), p.contours.data(), p.contour_count(), 16, scratch.data(), cap,
+                          depths.data(), areas.data()) == DT_OK);
   CHECK(depths[0] == 0 && depths[1] == 1 && depths[2] == 2 && depths[3] == 0);
   CHECK(areas[0] > 0 && areas[1] < 0 && areas[2] > 0);
   CHECK(dt_nesting_depths(p.nodes.data(), p.node_total(), p.contours.data(), p.contour_count(), 16, scratch.data(),
@@ -490,8 +494,10 @@ void test_charstrings() {
     const int32_t n = dt_build_charstring(p.nodes.data(), p.node_total(), p.contours.data(), p.contour_count(), width,
                                           out.data(), cap, info);
     CHECK(out[static_cast<size_t>(cap)] == 0xee);
-    if (n >= 0) out.resize(static_cast<size_t>(n));
-    else out.clear();
+    if (n >= 0)
+      out.resize(static_cast<size_t>(n));
+    else
+      out.clear();
     return out;
   };
   dt_glyph_info info{};
@@ -533,7 +539,8 @@ void test_charstrings() {
       c.closed = rng() % 10 != 0;
       const int n = static_cast<int>(rng() % 40);
       for (int k = 0; k < n; ++k) {
-        Node nd{coord(rng), coord(rng), coord(rng), coord(rng), coord(rng), coord(rng), static_cast<double>(1 + rng() % 3)};
+        Node nd{
+            coord(rng), coord(rng), coord(rng), coord(rng), coord(rng), coord(rng), static_cast<double>(1 + rng() % 3)};
         c.nodes.push_back(nd);
       }
     }
@@ -597,9 +604,9 @@ void test_randomized() {
     std::vector<int32_t> ids(DT_MAX_INTERSECTIONS * 3);
     std::vector<double> xy(DT_MAX_INTERSECTIONS * 2);
     int32_t trunc = 0;
-    const int32_t hits = dt_self_intersections(p.nodes.data(), p.node_total(), p.contours.data(), p.contour_count(), 8,
-                                               iscratch.data(), icap, ids.data(), xy.data(), DT_MAX_INTERSECTIONS,
-                                               &trunc);
+    const int32_t hits =
+        dt_self_intersections(p.nodes.data(), p.node_total(), p.contours.data(), p.contour_count(), 8, iscratch.data(),
+                              icap, ids.data(), xy.data(), DT_MAX_INTERSECTIONS, &trunc);
     CHECK(hits >= 0 && hits <= DT_MAX_INTERSECTIONS);
     for (int32_t i = 1; i < hits; ++i) {
       const int32_t* a = &ids[static_cast<size_t>(i - 1) * 3];
@@ -609,7 +616,6 @@ void test_randomized() {
     }
   }
 }
-
 
 void test_iup() {
   // A square that moves as a whole: one delta rebuilds every point.
