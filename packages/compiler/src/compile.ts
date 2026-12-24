@@ -13,6 +13,7 @@ import {
 } from "./glyf.js";
 import { compileFeaLayout, type FeaLayout } from "./fea.js";
 import { buildOpenTypeTables, type AnchorVariations } from "./opentype.js";
+import { subsetProject, type SubsetOptions, type SubsetReport, type SubsetResult } from "./subset.js";
 import {
   buildCmapTable,
   buildHeadTable,
@@ -41,6 +42,11 @@ export interface CompileOptions {
    * includeKerning, includeMarks and includeMarkToMark build those features.
    */
   features?: string;
+  /**
+   * Compile only these characters and glyphs, with the glyphs they need
+   * (components, GSUB outputs while features are kept); see subsetProject().
+   */
+  subset?: SubsetOptions;
 }
 
 export interface CompileReport {
@@ -53,6 +59,8 @@ export interface CompileReport {
   positioningLookups: number;
   /** FEA statements that were not compiled (empty when everything was). */
   unsupportedFeatures: string[];
+  /** What a `subset` kept and left out; absent without one. */
+  subset?: SubsetReport;
 }
 
 /** Compiles `features`, leaving out positioning the data-driven GPOS provides. */
@@ -60,11 +68,12 @@ function compileFeatures(
   features: string | undefined,
   glyphIds: Map<string, number>,
   fromData: { kern: boolean; mark: boolean; mkmk: boolean },
-  warnings: string[]
+  warnings: string[],
+  omitGlyphs?: string[]
 ): FeaLayout | null {
   if (features === undefined) return null;
   const tags = (["kern", "mark", "mkmk"] as const).filter((tag) => fromData[tag]);
-  const layout = compileFeaLayout(features, glyphIds, { positioningFromData: tags });
+  const layout = compileFeaLayout(features, glyphIds, { positioningFromData: tags, omitGlyphs });
   warnings.push(...layout.warnings);
   return layout;
 }
@@ -154,14 +163,18 @@ export function compileTTF(
  * between masters get device tables into a GDEF ItemVariationStore.
  */
 export function compileTTFWithVariations(
-  project: FontProject,
+  source: FontProject,
   options?: CompileOptions,
-  anchorVariations?: AnchorVariations
+  anchorVariations?: AnchorVariations,
+  subsetDone?: SubsetResult
 ): { bytes: Uint8Array; report: CompileReport } {
+  const sub = subsetDone ?? (options?.subset ? subsetProject(source, options.subset, options.features) : undefined);
+  const project = sub ? sub.project : source;
+  const featureSource = sub ? sub.features : options?.features;
   const includeKerning = options?.includeKerning ?? true;
   const includeMarks = options?.includeMarks ?? true;
   const includeMarkToMark = options?.includeMarkToMark ?? includeMarks;
-  const warnings: string[] = [];
+  const warnings: string[] = sub ? [...sub.warnings] : [];
   const requestedTolerance = options?.quadraticTolerance ?? 1;
   let tolerance = requestedTolerance;
   if (!Number.isFinite(requestedTolerance) || requestedTolerance <= 0) {
@@ -174,10 +187,11 @@ export function compileTTFWithVariations(
   const glyfResult = buildGlyfLocaHmtx(project, tolerance, warnings);
   const cpMap = collectCodepointMap(glyfResult.glyphs);
   const fea = compileFeatures(
-    options?.features,
+    featureSource,
     glyfResult.glyphIdMap,
     { kern: includeKerning, mark: includeMarks, mkmk: includeMarkToMark },
-    warnings
+    warnings,
+    sub?.omitted
   );
   const otResult = buildOpenTypeTables(
     project,
@@ -230,6 +244,7 @@ export function compileTTFWithVariations(
       substitutionLookups: fea?.gsubLookups ?? 0,
       positioningLookups: fea?.gposLookups ?? 0,
       unsupportedFeatures: fea?.unsupported ?? [],
+      ...(sub ? { subset: sub.report } : {}),
     },
   };
 }
@@ -240,6 +255,8 @@ export interface CompileOTFOptions {
   includeMarkToMark?: boolean;
   /** OpenType feature source (FEA); see CompileOptions.features. */
   features?: string;
+  /** Compile only these characters and glyphs; see CompileOptions.subset. */
+  subset?: SubsetOptions;
 }
 
 /** maxp version 0.5, the form used by fonts with CFF outlines. */
@@ -257,13 +274,16 @@ function buildMaxpTableCff(numGlyphs: number): Uint8Array {
  * table with compileTTF. Pure TypeScript plus the native core.
  */
 export function compileOTF(
-  project: FontProject,
+  source: FontProject,
   options?: CompileOTFOptions
 ): { bytes: Uint8Array; report: CompileReport } {
+  const sub = options?.subset ? subsetProject(source, options.subset, options.features) : undefined;
+  const project = sub ? sub.project : source;
+  const featureSource = sub ? sub.features : options?.features;
   const includeKerning = options?.includeKerning ?? true;
   const includeMarks = options?.includeMarks ?? true;
   const includeMarkToMark = options?.includeMarkToMark ?? includeMarks;
-  const warnings: string[] = [];
+  const warnings: string[] = sub ? [...sub.warnings] : [];
 
   const ordered = resolveOrderedGlyphs(project);
   if (ordered.length > 0xffff) {
@@ -370,10 +390,11 @@ export function compileOTF(
 
   const cpMap = collectCodepointMap(glyphs);
   const fea = compileFeatures(
-    options?.features,
+    featureSource,
     glyphIdMap,
     { kern: includeKerning, mark: includeMarks, mkmk: includeMarkToMark },
-    warnings
+    warnings,
+    sub?.omitted
   );
   const otResult = buildOpenTypeTables(
     project,
@@ -413,6 +434,7 @@ export function compileOTF(
       substitutionLookups: fea?.gsubLookups ?? 0,
       positioningLookups: fea?.gposLookups ?? 0,
       unsupportedFeatures: fea?.unsupported ?? [],
+      ...(sub ? { subset: sub.report } : {}),
     },
   };
 }
