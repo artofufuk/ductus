@@ -6,7 +6,7 @@ import {
   setKerningPair
 } from "@ductus/font-engine";
 import { isRunningInIllustrator, renderKerningOnArtboard } from "../lib/cep";
-import { getActiveGlyphLayer, useStudio } from "../state/projectStore";
+import { getActiveGlyphLayer, useStudio } from "../state/project-store";
 
 interface DisplayPair {
   left: string;

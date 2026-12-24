@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useReducer } from "react";
 import type { FontProject, GlyphData, GlyphLayer } from "@ductus/shared";
 import { correctDirection, defaultMasterId } from "@ductus/font-engine";
-import { DEMO_PROJECT } from "../data/demoProject";
+import { DEMO_PROJECT } from "../data/demo-project";
 import { isRunningInIllustrator } from "../lib/cep";
 
 const STORAGE_KEY = "ductus.project.v1";

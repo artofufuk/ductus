@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { generateFeatures } from "@ductus/font-engine";
-import { useStudio } from "../state/projectStore";
+import { useStudio } from "../state/project-store";
 
 export function FeaturesView() {
   const { state, dispatch } = useStudio();
