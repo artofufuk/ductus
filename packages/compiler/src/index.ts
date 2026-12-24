@@ -2,8 +2,8 @@ import { preloadNativeCore } from "@ductus/native-core";
 
 export { compileOTF, compileTTF } from "./compile.js";
 export type { CompileOptions, CompileOTFOptions, CompileReport, CompileResult } from "./options.js";
-export { validateFont } from "./validate.js";
-export type { Issue, ValidationReport } from "./validate.js";
+export { validateFont } from "./validate/index.js";
+export type { Issue, ValidationReport } from "./validate/index.js";
 export { cubicToQuadratic } from "./glyphs/quadratic.js";
 export { subsetProject } from "./subset.js";
 export type { SubsetOptions, SubsetReport, SubsetResult } from "./subset.js";
