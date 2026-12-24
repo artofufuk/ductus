@@ -50,6 +50,11 @@ function parseValue(node: XmlNode): PlistValue {
   }
 }
 
+/** A number that means something: damaged files can hold others. */
+export function isNumber(value: PlistValue | undefined): value is number {
+  return Number.isFinite(value);
+}
+
 export function isDict(value: PlistValue | undefined): value is PlistDict {
   return typeof value === "object" && !Array.isArray(value);
 }

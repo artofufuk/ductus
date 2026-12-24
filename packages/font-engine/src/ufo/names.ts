@@ -11,6 +11,20 @@ export function ufoGlyphFileName(name: string): string {
   return `${safe.replace(/^\./, "_")}.glif`;
 }
 
+/**
+ * A function that returns the name it is given, with a number when it has
+ * returned that name before; capitals make no difference, as on many disks.
+ */
+export function uniqueNames(): (name: string) => string {
+  const used = new Set<string>();
+  return (name) => {
+    let unique = name;
+    for (let n = 1; used.has(unique.toLowerCase()); n++) unique = `${name}_${n}`;
+    used.add(unique.toLowerCase());
+    return unique;
+  };
+}
+
 const GROUP_PREFIXES: readonly [ductus: string, ufo: string][] = [
   ["@MMK_L_", "public.kern1."],
   ["@MMK_R_", "public.kern2."],

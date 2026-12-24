@@ -16,13 +16,15 @@ export function xmlEscape(text: string): string {
     .replace(/'/g, "&apos;");
 }
 
+const ENTITIES: Readonly<Record<string, string>> = { quot: '"', apos: "'", lt: "<", gt: ">", amp: "&" };
+
+/** Named and numeric character references; one that means nothing stays as it is. */
 function xmlUnescape(text: string): string {
-  return text
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&");
+  return text.replace(/&(?:#(\d+)|#x([0-9A-Fa-f]+)|(\w+));/g, (reference, decimal, hex, name) => {
+    if (name !== undefined) return ENTITIES[name] ?? reference;
+    const codepoint = decimal !== undefined ? parseInt(decimal, 10) : parseInt(hex, 16);
+    return codepoint <= 0x10ffff ? String.fromCodePoint(codepoint) : reference;
+  });
 }
 
 /** Attributes as ` name="value"`, each after a space; undefined ones are left out. */
@@ -40,7 +42,7 @@ export function formatNumber(value: number): string {
 /** A number in an attribute, or `fallback` when it is missing or not a number. */
 export function parseNumber(value: string | undefined, fallback = 0): number {
   const parsed = parseFloat(value ?? "");
-  return Number.isNaN(parsed) ? fallback : parsed;
+  return Number.isFinite(parsed) ? parsed : fallback;
 }
 
 export function childOf(node: XmlNode, tag: string): XmlNode | undefined {
@@ -60,6 +62,9 @@ function parseAttributes(source: string): Record<string, string> {
   return attrs;
 }
 
+/** A tag with its attributes, whose values can hold `>`; or CDATA; or text. */
+const TOKEN = /<(\/?)([A-Za-z0-9_.:-]+)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>|<!\[CDATA\[([\s\S]*?)\]\]>|([^<]+)/g;
+
 /** The root element, or null when there is none. Declarations, doctypes and comments are skipped. */
 export function parseXml(xml: string): XmlNode | null {
   const source = xml
@@ -68,10 +73,10 @@ export function parseXml(xml: string): XmlNode | null {
     .replace(/<!--[\s\S]*?-->/g, "");
   const open: XmlNode[] = [];
   let root: XmlNode | null = null;
-  for (const [, close, tag, attrs, selfClose, text] of source.matchAll(/<(\/?)([A-Za-z0-9_.:-]+)([^>]*?)(\/?)>|([^<]+)/g)) {
+  for (const [, close, tag, attrs, selfClose, cdata, text] of source.matchAll(TOKEN)) {
     const parent = open[open.length - 1];
-    if (text !== undefined) {
-      if (parent) parent.text += xmlUnescape(text);
+    if (tag === undefined) {
+      if (parent) parent.text += cdata ?? xmlUnescape(text);
     } else if (close) {
       open.pop();
     } else {

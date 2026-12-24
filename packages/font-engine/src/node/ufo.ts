@@ -2,6 +2,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { FontProject } from "@ductus/shared";
+import { designspaceSources } from "../ufo/designspace.js";
 import { parseDesignspace, parseUfo, serializeUfoSources } from "../ufo/index.js";
 
 export interface UfoSources {
@@ -50,9 +51,7 @@ export async function readUfoDirectory(ufoDir: string): Promise<FontProject> {
 export async function readDesignspace(designspacePath: string): Promise<FontProject> {
   const xml = await fs.readFile(designspacePath, "utf8");
   const ufos = new Map<string, Map<string, string>>();
-  for (const [, double, single] of xml.matchAll(/<source\b[^>]*\bfilename\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
-    const filename = double ?? single;
-    if (!filename || ufos.has(filename)) continue;
+  for (const filename of designspaceSources(xml)) {
     ufos.set(filename, await readSourceFiles(path.resolve(path.dirname(designspacePath), filename)));
   }
   return parseDesignspace(xml, ufos);

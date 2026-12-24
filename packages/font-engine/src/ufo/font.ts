@@ -4,8 +4,8 @@ import { generateFeatures } from "../features/index.js";
 import { masterLayer } from "../interpolation/index.js";
 import { isLeftClass, isRightClass } from "../kerning.js";
 import { parseGlifXml, renderGlifXml } from "./glif.js";
-import { fileSegment, ufoGlyphFileName, ufoGroupName } from "./names.js";
-import { isDict, parsePlistDict, serializePlist, stringEntries, type PlistDict, type PlistValue } from "./plist.js";
+import { fileSegment, ufoGlyphFileName, ufoGroupName, uniqueNames } from "./names.js";
+import { isDict, isNumber, parsePlistDict, serializePlist, stringEntries, type PlistDict, type PlistValue } from "./plist.js";
 
 /** Project fields that fontinfo.plist holds as strings, by their name there. */
 const INFO_STRINGS = [
@@ -29,6 +29,9 @@ const INFO_METRICS = {
   xHeight: 500,
   italicAngle: 0,
 } as const satisfies Partial<FontVerticalMetrics>;
+
+/** fontinfo.plist keys for the line gap, in the order in which they are read. */
+const LINE_GAP_KEYS = ["openTypeHheaLineGap", "openTypeOS2TypoLineGap"];
 
 /** lib.plist key for the metrics keys of glyphs, by glyph name. */
 const METRICS_KEYS = "com.ductus.metricsKeys";
@@ -54,6 +57,7 @@ function fontInfo(project: FontProject, master: FontMaster, isDefault: boolean):
     versionMajor: project.versionMajor,
     versionMinor: project.versionMinor,
     ...present(Object.keys(INFO_METRICS).map((field) => [field, master.metrics[field as keyof typeof INFO_METRICS]])),
+    ...(master.metrics.lineGap && Object.fromEntries(LINE_GAP_KEYS.map((key) => [key, Math.round(master.metrics.lineGap)]))),
     ...present(INFO_STRINGS.map(([field, key]) => [key, project[field]])),
   };
 }
@@ -91,15 +95,8 @@ function kerning(project: FontProject): PlistDict {
 
 /** A file name per glyph; names that differ only in case get a number. */
 function glyphFileNames(names: string[]): Map<string, string> {
-  const files = new Map<string, string>();
-  const used = new Set<string>();
-  for (const name of names) {
-    let file = ufoGlyphFileName(name);
-    for (let n = 1; used.has(file.toLowerCase()); n++) file = `${file.slice(0, -".glif".length)}_${n}.glif`;
-    used.add(file.toLowerCase());
-    files.set(name, file);
-  }
-  return files;
+  const unique = uniqueNames();
+  return new Map(names.map((name) => [name, `${unique(ufoGlyphFileName(name).slice(0, -".glif".length))}.glif`]));
 }
 
 /** The UFO of one master, with paths relative to its directory. */
@@ -125,12 +122,12 @@ export function serializeMasterUfo(project: FontProject, master: FontMaster, isD
 }
 
 const strings = (values: PlistValue[]) => values.filter((value) => typeof value === "string");
-const numberOr = (value: PlistValue | undefined, fallback: number) => (typeof value === "number" ? value : fallback);
+const numberOr = (value: PlistValue | undefined, fallback: number) => (isNumber(value) ? value : fallback);
 
 function parseKerning(dict: PlistDict): KerningPair[] {
   return Object.entries(dict).flatMap(([left, rights]) =>
     Object.entries(isDict(rights) ? rights : {}).flatMap(([right, value]) => {
-      if (typeof value !== "number" || value === 0) return [];
+      if (!isNumber(value) || value === 0) return [];
       return { left, right, value, exception: !isLeftClass(left) || !isRightClass(right) };
     })
   );
@@ -160,7 +157,8 @@ export function parseUfo(files: ReadonlyMap<string, string>): FontProject {
   const info = plist("fontinfo.plist");
   const familyName = String(info.familyName ?? "Untitled");
   const styleName = String(info.styleName ?? "Regular");
-  const metrics: FontVerticalMetrics = { ...INFO_METRICS, baseline: 0, lineGap: 0 };
+  const lineGap = numberOr(LINE_GAP_KEYS.map((key) => info[key]).find((value) => value !== undefined), 0);
+  const metrics: FontVerticalMetrics = { ...INFO_METRICS, baseline: 0, lineGap };
   for (const [field, fallback] of Object.entries(INFO_METRICS)) {
     metrics[field as keyof typeof INFO_METRICS] = numberOr(info[field], fallback);
   }
