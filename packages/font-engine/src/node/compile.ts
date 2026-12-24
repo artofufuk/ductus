@@ -15,7 +15,7 @@ import { generateFeatures } from "../features/index.js";
 /** Options of compileStaticFont() and compileVariableFont(). */
 export interface StaticFontOptions {
   /** Compile only these characters and glyphs; see SubsetOptions in @ductus/compiler. */
-  subset?: SubsetOptions;
+  subset?: SubsetOptions | undefined;
   /** How far TrueType curves may stray from the drawn ones, in font units; 1 by default. */
   quadraticTolerance?: number;
 }

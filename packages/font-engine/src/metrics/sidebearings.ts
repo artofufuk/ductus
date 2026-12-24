@@ -39,7 +39,7 @@ function withLayer(project: FontProject, glyphName: string, masterId: string, up
 export function setSidebearings(
   project: FontProject,
   glyphName: string,
-  { lsb, rsb }: { lsb?: number; rsb?: number },
+  { lsb, rsb }: { lsb?: number | undefined; rsb?: number | undefined },
   masterId = defaultMasterId(project)
 ): FontProject {
   const bounds = glyphBounds(project, glyphName, masterId);

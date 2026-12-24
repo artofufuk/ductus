@@ -98,7 +98,7 @@ interface GlifPoint {
   x: number;
   y: number;
   /** Undefined for an off-curve point. */
-  type?: string;
+  type: string | undefined;
   smooth: boolean;
 }
 
