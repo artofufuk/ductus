@@ -1021,28 +1021,19 @@ print("ALL_FONTS_OK")
 });
 
 describe("pure bundle isolation", () => {
-  it("dist/index.js and all pure modules contain zero node: imports", async () => {
-    const distDir = path.resolve(import.meta.dirname, "..");
-    const pureFiles = [
-      "index.js",
-      "outline.js",
-      "components.js",
-      "metrics.js",
-      "kerning.js",
-      "interpolation.js",
-      "features.js",
-      "audit.js",
-      "ufo.js",
-      "convert.js",
-      "glyphnames.js"
-    ];
-    for (const f of pureFiles) {
-      const content = await fs.readFile(path.join(distDir, f), "utf8");
-      assert.equal(
-        /from\s+["']node:/.test(content) || /require\(["']node:/.test(content),
-        false,
-        `${f} must not import node: built-ins`
-      );
+  it("dist/index.js and every module it loads contain zero node: imports", async () => {
+    const pending = [path.resolve(import.meta.dirname, "../index.js")];
+    const seen = new Set(pending);
+    for (const file of pending) {
+      const source = await fs.readFile(file, "utf8");
+      for (const [, specifier] of source.matchAll(/(?:from|import)\s*\(?["']([^"']+)["']/g)) {
+        assert.ok(!specifier.startsWith("node:"), `${file} must not import ${specifier}`);
+        const imported = path.resolve(path.dirname(file), specifier);
+        if (!specifier.startsWith(".") || seen.has(imported)) continue;
+        seen.add(imported);
+        pending.push(imported);
+      }
     }
+    assert.ok(seen.size > 10, `only ${seen.size} modules found`);
   });
 });

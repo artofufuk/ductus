@@ -1,0 +1,205 @@
+/** UFO v3 directories, as maps from file path to text. */
+import type { FontMaster, FontProject, FontVerticalMetrics, GlyphData, KerningPair } from "@ductus/shared";
+import { generateFeatures } from "../features.js";
+import { masterLayer } from "../interpolation.js";
+import { isLeftClass, isRightClass } from "../kerning.js";
+import { parseGlifXml, renderGlifXml } from "./glif.js";
+import { fileSegment, ufoGlyphFileName, ufoGroupName } from "./names.js";
+import { isDict, parsePlistDict, serializePlist, stringEntries, type PlistDict, type PlistValue } from "./plist.js";
+
+/** Project fields that fontinfo.plist holds as strings, by their name there. */
+const INFO_STRINGS = [
+  ["copyright", "copyright"],
+  ["trademark", "trademark"],
+  ["designer", "openTypeNameDesigner"],
+  ["designerURL", "openTypeNameDesignerURL"],
+  ["manufacturer", "openTypeNameManufacturer"],
+  ["manufacturerURL", "openTypeNameManufacturerURL"],
+  ["license", "openTypeNameLicense"],
+  ["licenseURL", "openTypeNameLicenseURL"],
+  ["vendorID", "openTypeOS2VendorID"],
+] as const satisfies readonly [keyof FontProject, string][];
+
+/** Metrics that fontinfo.plist holds, with the values taken when it does not. */
+const INFO_METRICS = {
+  unitsPerEm: 1000,
+  ascender: 800,
+  descender: -200,
+  capHeight: 700,
+  xHeight: 500,
+  italicAngle: 0,
+} as const satisfies Partial<FontVerticalMetrics>;
+
+/** lib.plist key for the metrics keys of glyphs, by glyph name. */
+const METRICS_KEYS = "com.ductus.metricsKeys";
+const METRICS_KEY_FIELDS = [
+  ["left", "leftMetricsKey"],
+  ["right", "rightMetricsKey"],
+  ["width", "widthMetricsKey"],
+] as const;
+
+const lettersAndDigits = (name: string) => name.replace(/[^A-Za-z0-9]/g, "");
+
+/** Entries whose value is neither undefined nor empty. */
+function present<T extends PlistValue>(entries: Iterable<readonly [string, T | undefined]>): Record<string, T> {
+  return Object.fromEntries([...entries].filter((entry): entry is [string, T] => entry[1] !== undefined && entry[1] !== ""));
+}
+
+function fontInfo(project: FontProject, master: FontMaster, isDefault: boolean): PlistDict {
+  const ownName = `${lettersAndDigits(project.familyName)}-${lettersAndDigits(master.name) || "Regular"}`;
+  return {
+    familyName: project.familyName,
+    styleName: master.name,
+    postscriptFontName: isDefault ? project.postscriptName : ownName,
+    versionMajor: project.versionMajor,
+    versionMinor: project.versionMinor,
+    ...present(Object.keys(INFO_METRICS).map((field) => [field, master.metrics[field as keyof typeof INFO_METRICS]])),
+    ...present(INFO_STRINGS.map(([field, key]) => [key, project[field]])),
+  };
+}
+
+/** Exported glyphs, in the project's glyph order and then as the project lists them. */
+function exportedGlyphNames({ glyphs, glyphOrder = [] }: FontProject): string[] {
+  const names = [...new Set([...glyphOrder, ...Object.keys(glyphs)])];
+  return names.filter((name) => glyphs[name] && glyphs[name].export !== false);
+}
+
+function lib(project: FontProject, glyphOrder: string[]): PlistDict {
+  const metricsKeys = glyphOrder.flatMap((name) => {
+    const keys = present(METRICS_KEY_FIELDS.map(([side, field]) => [side, project.glyphs[name][field]]));
+    return Object.keys(keys).length > 0 ? [[name, keys] as const] : [];
+  });
+  return { "public.glyphOrder": glyphOrder, ...(metricsKeys.length > 0 && { [METRICS_KEYS]: Object.fromEntries(metricsKeys) }) };
+}
+
+function groups({ kerningClasses: { left, right } }: FontProject): PlistDict {
+  const all = [...Object.entries(left), ...Object.entries(right)].filter(([, members]) => members.length > 0);
+  return Object.fromEntries(all.map(([name, members]) => [ufoGroupName(name), members]));
+}
+
+function kerning(project: FontProject): PlistDict {
+  const byLeft: Record<string, Record<string, number>> = {};
+  for (const pair of project.kerning) {
+    const value = Math.round(pair.value);
+    if (value === 0) continue;
+    (byLeft[isLeftClass(pair.left) ? ufoGroupName(pair.left) : pair.left] ??= {})[
+      isRightClass(pair.right) ? ufoGroupName(pair.right) : pair.right
+    ] = value;
+  }
+  return byLeft;
+}
+
+/** A file name per glyph; names that differ only in case get a number. */
+function glyphFileNames(names: string[]): Map<string, string> {
+  const files = new Map<string, string>();
+  const used = new Set<string>();
+  for (const name of names) {
+    let file = ufoGlyphFileName(name);
+    for (let n = 1; used.has(file.toLowerCase()); n++) file = `${file.slice(0, -".glif".length)}_${n}.glif`;
+    used.add(file.toLowerCase());
+    files.set(name, file);
+  }
+  return files;
+}
+
+/** The UFO of one master, with paths relative to its directory. */
+export function serializeMasterUfo(project: FontProject, master: FontMaster, isDefault: boolean): Map<string, string> {
+  const glyphOrder = exportedGlyphNames(project);
+  const fileNames = glyphFileNames(glyphOrder);
+  const files = new Map([
+    ["metainfo.plist", serializePlist({ creator: "com.artofufuk.ductus", formatVersion: 3 })],
+    ["fontinfo.plist", serializePlist(fontInfo(project, master, isDefault))],
+    ["layercontents.plist", serializePlist([["public.default", "glyphs"]])],
+    ["lib.plist", serializePlist(lib(project, glyphOrder))],
+    ["groups.plist", serializePlist(groups(project))],
+    ["kerning.plist", serializePlist(kerning(project))],
+    ["features.fea", generateFeatures(project)],
+  ]);
+  for (const [name, file] of fileNames) {
+    const glyph = project.glyphs[name];
+    const { advanceWidth, contours, anchors, components = [] } = masterLayer(project, name, master.id) ?? glyph;
+    files.set(`glyphs/${file}`, renderGlifXml({ ...glyph, advanceWidth, contours, anchors, components }));
+  }
+  files.set("glyphs/contents.plist", serializePlist(Object.fromEntries(fileNames)));
+  return files;
+}
+
+const strings = (values: PlistValue[]) => values.filter((value) => typeof value === "string");
+const numberOr = (value: PlistValue | undefined, fallback: number) => (typeof value === "number" ? value : fallback);
+
+function parseKerning(dict: PlistDict): KerningPair[] {
+  return Object.entries(dict).flatMap(([left, rights]) =>
+    Object.entries(isDict(rights) ? rights : {}).flatMap(([right, value]) => {
+      if (typeof value !== "number" || value === 0) return [];
+      return { left, right, value, exception: !isLeftClass(left) || !isRightClass(right) };
+    })
+  );
+}
+
+/** Glyphs by name, through contents.plist, or from every `.glif` file when there is none. */
+function parseGlyphs(files: ReadonlyMap<string, string>): Record<string, GlyphData> {
+  const contents = parsePlistDict(files.get("glyphs/contents.plist"));
+  const scanned = [...files.keys()].flatMap((path): [string, string][] => {
+    const name = /^glyphs\/(.*)\.glif$/.exec(path)?.[1];
+    return name === undefined ? [] : [[name, `${name}.glif`]];
+  });
+  const glyphs: Record<string, GlyphData> = {};
+  for (const [name, file] of contents ? stringEntries(contents) : scanned) {
+    const glyph = parseGlifXml(files.get(`glyphs/${file}`) ?? "", name);
+    if (glyph) glyphs[glyph.name] = glyph;
+  }
+  return glyphs;
+}
+
+/**
+ * Parses a UFO v3 file map (keys relative to the .ufo root, e.g.
+ * "fontinfo.plist", "glyphs/A_.glif") into a single-master FontProject.
+ */
+export function parseUfo(files: ReadonlyMap<string, string>): FontProject {
+  const plist = (name: string) => parsePlistDict(files.get(name)) ?? {};
+  const info = plist("fontinfo.plist");
+  const familyName = String(info.familyName ?? "Untitled");
+  const styleName = String(info.styleName ?? "Regular");
+  const metrics: FontVerticalMetrics = { ...INFO_METRICS, baseline: 0, lineGap: 0 };
+  for (const [field, fallback] of Object.entries(INFO_METRICS)) {
+    metrics[field as keyof typeof INFO_METRICS] = numberOr(info[field], fallback);
+  }
+
+  const { "public.glyphOrder": order, [METRICS_KEYS]: metricsKeys } = plist("lib.plist");
+  const glyphs = parseGlyphs(files);
+  for (const [name, keys] of Object.entries(isDict(metricsKeys) ? metricsKeys : {})) {
+    const glyph = glyphs[name];
+    if (!glyph || !isDict(keys)) continue;
+    for (const [side, field] of METRICS_KEY_FIELDS) {
+      const key = keys[side];
+      if (typeof key === "string" && key) glyph[field] = key;
+    }
+  }
+
+  const groupEntries = Object.entries(plist("groups.plist")).flatMap(([name, members]) =>
+    Array.isArray(members) ? [[name, strings(members)] as const] : []
+  );
+  const masterId = fileSegment(styleName);
+  return {
+    schemaVersion: "1.0",
+    id: fileSegment(`${familyName}-${styleName}`).toLowerCase(),
+    familyName,
+    styleName,
+    postscriptName: String(info.postscriptFontName ?? `${lettersAndDigits(familyName)}-${lettersAndDigits(styleName)}`),
+    versionMajor: numberOr(info.versionMajor, 1),
+    versionMinor: numberOr(info.versionMinor, 0),
+    ...Object.fromEntries(INFO_STRINGS.flatMap(([field, key]) => (typeof info[key] === "string" ? [[field, info[key]]] : []))),
+    ...(Array.isArray(order) && { glyphOrder: strings(order) }),
+    metrics,
+    axes: [],
+    masters: [{ id: masterId, name: styleName, location: {}, metrics }],
+    activeMasterId: masterId,
+    glyphs,
+    kerning: parseKerning(plist("kerning.plist")),
+    kerningClasses: {
+      left: Object.fromEntries(groupEntries.filter(([name]) => isLeftClass(name))),
+      right: Object.fromEntries(groupEntries.filter(([name]) => isRightClass(name))),
+    },
+    features: [],
+  };
+}

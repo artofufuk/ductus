@@ -8,7 +8,7 @@ export * from "./kerning.js";
 export * from "./interpolation.js";
 export * from "./features.js";
 export * from "./audit.js";
-export * from "./ufo.js";
+export * from "./ufo/index.js";
 export * from "./convert.js";
 export * from "./glyphnames.js";
 
