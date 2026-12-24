@@ -1,4 +1,4 @@
-#include "bridge.hpp"
+#include "ductus/bridge.hpp"
 
 #include <cmath>
 
@@ -17,11 +17,10 @@ bool nearly_equal(const Point2D& a, const Point2D& b, double eps = 1e-6) {
   return std::abs(a.x - b.x) <= eps && std::abs(a.y - b.y) <= eps;
 }
 
-} // namespace
+}  // namespace
 
-std::vector<AnchorNode> normalize_illustrator_contour(
-    const std::vector<AnchorNode>& ai_points,
-    const TransformFrame& frame) {
+std::vector<AnchorNode> normalize_illustrator_contour(const std::vector<AnchorNode>& ai_points,
+                                                      const TransformFrame& frame) {
   std::vector<AnchorNode> out;
   out.reserve(ai_points.size());
 
@@ -38,8 +37,7 @@ std::vector<AnchorNode> normalize_illustrator_contour(
   for (std::size_t i = 0; i < n; ++i) {
     const auto& curr = out[i];
     const auto& next = out[(i + 1) % n];
-    if (nearly_equal(curr.outgoing, curr.anchor) &&
-        nearly_equal(next.incoming, next.anchor)) {
+    if (nearly_equal(curr.outgoing, curr.anchor) && nearly_equal(next.incoming, next.anchor)) {
       out[i].degree = 1;
     } else {
       out[i].degree = 3;
@@ -61,4 +59,4 @@ double signed_contour_area(const std::vector<AnchorNode>& contour) {
   return 0.5 * sum;
 }
 
-} // namespace ductus
+}  // namespace ductus

@@ -11,14 +11,15 @@ struct Point2D {
 };
 
 /**
- * Binary-compatible layout with glyphometry's C11 `gm_anchor_t`:
- *   anchor, incoming handle, outgoing handle, segment degree (1=line, 2=quad, 3=cubic).
+ * An on-curve point with its handles, laid out like glyphometry's
+ * `gm_anchor_t`. The degree is that of the segment to the next point: 1 for a
+ * line, 2 for a quadratic curve, 3 for a cubic one.
  */
 struct AnchorNode {
   Point2D anchor;
   Point2D incoming;
   Point2D outgoing;
-  std::uint8_t degree = 3;
+  std::uint32_t degree = 3;
 };
 
 struct TransformFrame {
@@ -31,9 +32,8 @@ struct TransformFrame {
  * Converts Adobe Illustrator document-space cubic anchor points into
  * normalized UPM glyph-frame anchors (x right, y up).
  */
-std::vector<AnchorNode> normalize_illustrator_contour(
-    const std::vector<AnchorNode>& ai_points,
-    const TransformFrame& frame);
+std::vector<AnchorNode> normalize_illustrator_contour(const std::vector<AnchorNode>& ai_points,
+                                                      const TransformFrame& frame);
 
 /**
  * Computes signed shoelace area on polygonized anchors.
@@ -42,4 +42,4 @@ std::vector<AnchorNode> normalize_illustrator_contour(
  */
 double signed_contour_area(const std::vector<AnchorNode>& contour);
 
-} // namespace ductus
+}  // namespace ductus
