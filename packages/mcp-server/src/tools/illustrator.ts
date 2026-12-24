@@ -8,10 +8,9 @@ import type { Workspace } from "../project.js";
 import { json } from "./result.js";
 
 export function registerIllustratorTools(server: McpServer, workspace: Workspace, bridge: IllustratorBridge): void {
-  server.tool(
+  server.registerTool(
     "illustrator_status",
-    "Check whether Adobe Illustrator's Ductus panel is connected and return active document, artboard, layers, and metric guides.",
-    {},
+    { description: "Check whether Adobe Illustrator's Ductus panel is connected and return active document, artboard, layers, and metric guides." },
     async () => {
       try {
         return json(await bridge.call("illustrator.status"));
@@ -27,13 +26,15 @@ export function registerIllustratorTools(server: McpServer, workspace: Workspace
     }
   );
 
-  server.tool(
+  server.registerTool(
     "illustrator_pull_selection",
-    "Extract selected vector paths from Adobe Illustrator, normalize to UPM in PostScript direction, and store into a glyph.",
     {
-      glyphName: z.string().min(1),
-      unicode: z.number().int().min(0).max(0x10ffff).nullable().optional(),
-      advanceWidth: z.number().int().min(0).max(16384).default(600),
+      description: "Extract selected vector paths from Adobe Illustrator, normalize to UPM in PostScript direction, and store into a glyph.",
+      inputSchema: {
+        glyphName: z.string().min(1),
+        unicode: z.number().int().min(0).max(0x10ffff).nullable().optional(),
+        advanceWidth: z.number().int().min(0).max(16384).default(600),
+      },
     },
     async ({ glyphName, unicode = null, advanceWidth }) => {
       const { unitsPerEm, descender } = workspace.project.metrics;
