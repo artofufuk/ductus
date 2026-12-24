@@ -1,6 +1,6 @@
 /** Options and reports of the compilers. */
 import type { SubsetOptions, SubsetReport } from "./subset.js";
-import { validateFont, type ValidationReport } from "./validate.js";
+import { validateFont, type ValidationReport } from "./validate/index.js";
 
 export interface CompileOTFOptions {
   includeKerning?: boolean;
