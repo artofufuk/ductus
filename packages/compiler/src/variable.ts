@@ -36,7 +36,7 @@ import { assembleSfnt, compileTTFWithVariations, withValidation, type CompileOpt
 import { buildGlyfLocaHmtx, decomposedGlyphContours, resolveOrderedGlyphs } from "./glyf.js";
 import { cubicToQuadraticCompatible } from "./quadratic.js";
 import { buildHheaTable, buildNameTable, buildOS2Table, buildPostTable, collectCodepointMap } from "./tables.js";
-import type { AnchorVariations } from "./opentype.js";
+import type { AnchorVariations } from "./positioning/index.js";
 import { readSfntTables } from "./woff2.js";
 import { subsetProject } from "./subset.js";
 import { iupOptimize as iupOptimizeNative } from "@ductus/native-core";

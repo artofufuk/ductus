@@ -1,10 +1,9 @@
 /** GDEF glyph classes: declared by a `table GDEF` block, or inferred from the rules. */
+import { GLYPH_CLASS } from "../otl/gdef.js";
 import type { Outcome } from "./diagnostics.js";
 import type { GlyphScope } from "./glyphs.js";
 import type { Lookup } from "./lookups.js";
 import type { Statement } from "./statements.js";
-
-export const GLYPH_CLASS = { base: 1, ligature: 2, mark: 3, component: 4 } as const;
 
 /** Glyph -> glyph class. */
 export type GlyphClasses = Map<number, number>;

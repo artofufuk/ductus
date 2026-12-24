@@ -1,5 +1,5 @@
 /**
- * Shared assembly of OpenType layout tables (GPOS, GSUB).
+ * Offsets, size limits and lookup lists of OpenType layout tables (GPOS, GSUB).
  *
  * Layout tables address their parts with 16-bit offsets. A large kerning
  * table or a long list of substitutions easily passes 64 KB, and a value
@@ -73,8 +73,7 @@ function filterBytes(lookup: LayoutLookup): number {
 /** Lookup table with its subtables inline; null when an offset would not fit. */
 function plainLookup(lookup: LayoutLookup): Uint8Array | null {
   const headerSize = 6 + lookup.subtables.length * 2 + filterBytes(lookup);
-  const total = headerSize + lookup.subtables.reduce((s, t) => s + t.length, 0);
-  const w = new BinaryWriter(total);
+  const w = new BinaryWriter(headerSize + lookup.subtables.reduce((s, t) => s + t.length, 0));
   w.uint16(lookup.type).uint16(lookup.flag).uint16(u16(lookup.subtables.length, "subtable count"));
   let off = headerSize;
   for (const st of lookup.subtables) {
@@ -173,100 +172,4 @@ export function assembleLayoutTable(
   w.bytes(list32.toUint8Array());
   for (const lk of lookups) for (const st of lk.subtables) w.bytes(st);
   return w.toUint8Array();
-}
-
-/**
- * Builds a GPOS or GSUB table from encoded lookups and the lookups each
- * feature uses per language system ("script/lang" keys with 4-character tags).
- * Features with the same lookups share a FeatureRecord.
- */
-export function encodeLayoutTable(
-  lookups: LayoutLookup[],
-  featureMap: Map<string, Map<string, number[]>>,
-  extensionType: 7 | 9
-): Uint8Array {
-  // One FeatureRecord per (tag, lookup list); language systems point at them.
-  const featureRecords: { tag: string; lookups: number[] }[] = [];
-  const langSysFeatures = new Map<string, number[]>();
-  const tags = [...featureMap.keys()].sort();
-  for (const tag of tags) {
-    const byLangSys = featureMap.get(tag)!;
-    for (const [key, list] of byLangSys) {
-      const lookupsSorted = [...new Set(list)].sort((a, b) => a - b);
-      if (lookupsSorted.length === 0) continue;
-      let index = featureRecords.findIndex(
-        (f) => f.tag === tag && f.lookups.length === lookupsSorted.length && f.lookups.every((v, k) => v === lookupsSorted[k])
-      );
-      if (index < 0) {
-        featureRecords.push({ tag, lookups: lookupsSorted });
-        index = featureRecords.length - 1;
-      }
-      const feats = langSysFeatures.get(key) ?? [];
-      feats.push(index);
-      langSysFeatures.set(key, feats);
-    }
-  }
-  // FeatureList must be sorted by tag; records were created tag by tag already.
-
-  const scripts = new Map<string, Map<string, number[]>>();
-  for (const [key, feats] of langSysFeatures) {
-    const [script, lang] = key.split("/");
-    const langs = scripts.get(script) ?? new Map<string, number[]>();
-    langs.set(lang, [...new Set(feats)].sort((a, b) => a - b));
-    scripts.set(script, langs);
-  }
-
-  const langSysTable = (feats: number[]) => {
-    const w = new BinaryWriter(6 + feats.length * 2);
-    w.uint16(0).uint16(0xffff).uint16(u16(feats.length, "LangSys feature count"));
-    for (const f of feats) w.uint16(f);
-    return w.toUint8Array();
-  };
-
-  const scriptTables = [...scripts.keys()].sort().map((script) => {
-    const langs = scripts.get(script)!;
-    const dflt = langs.get("dflt");
-    const others = [...langs.keys()].filter((l) => l !== "dflt").sort();
-    const tables = others.map((l) => langSysTable(langs.get(l)!));
-    const defaultTable = dflt ? langSysTable(dflt) : null;
-    const headerSize = 4 + others.length * 6;
-    let off = headerSize + (defaultTable ? defaultTable.length : 0);
-    const w = new BinaryWriter(off + tables.reduce((s, t) => s + t.length, 0));
-    w.uint16(defaultTable ? headerSize : 0).uint16(others.length);
-    for (let i = 0; i < others.length; i++) {
-      w.tag(others[i]).uint16(u16(off, "LangSys offset"));
-      off += tables[i].length;
-    }
-    if (defaultTable) w.bytes(defaultTable);
-    for (const t of tables) w.bytes(t);
-    return { tag: script, data: w.toUint8Array() };
-  });
-
-  const scriptHeader = 2 + scriptTables.length * 6;
-  let sOff = scriptHeader;
-  const scriptList = new BinaryWriter(scriptHeader + scriptTables.reduce((s, t) => s + t.data.length, 0));
-  scriptList.uint16(scriptTables.length);
-  for (const s of scriptTables) {
-    scriptList.tag(s.tag).uint16(u16(sOff, "Script offset"));
-    sOff += s.data.length;
-  }
-  for (const s of scriptTables) scriptList.bytes(s.data);
-
-  const featureTables = featureRecords.map((f) => {
-    const w = new BinaryWriter(4 + f.lookups.length * 2);
-    w.uint16(0).uint16(u16(f.lookups.length, "Feature lookup count"));
-    for (const l of f.lookups) w.uint16(l);
-    return w.toUint8Array();
-  });
-  const featureHeader = 2 + featureRecords.length * 6;
-  let fOff = featureHeader;
-  const featureList = new BinaryWriter(featureHeader + featureTables.reduce((s, t) => s + t.length, 0));
-  featureList.uint16(featureRecords.length);
-  for (let i = 0; i < featureRecords.length; i++) {
-    featureList.tag(featureRecords[i].tag).uint16(u16(fOff, "Feature offset"));
-    fOff += featureTables[i].length;
-  }
-  for (const t of featureTables) featureList.bytes(t);
-
-  return assembleLayoutTable(scriptList.toUint8Array(), featureList.toUint8Array(), lookups, extensionType);
 }
