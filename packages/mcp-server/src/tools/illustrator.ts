@@ -18,7 +18,6 @@ export function registerIllustratorTools(server: McpServer, workspace: Workspace
         return json({
           connected: false,
           wsPort: bridge.port,
-          glyphometryMcpBin: process.env.GLYPHOMETRY_MCP_BIN ?? null,
           fontcBin: process.env.FONTC_BIN ?? "fontc",
           note: error instanceof Error ? error.message : String(error),
         });
