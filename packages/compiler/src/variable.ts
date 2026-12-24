@@ -32,7 +32,7 @@
  */
 import type { FontMaster, FontProject, GlyphComponent, GlyphData, GlyphLayer } from "@ductus/shared";
 import { BinaryWriter } from "./binary.js";
-import { assembleSfnt, compileTTFWithVariations, type CompileOptions, type CompileReport, type TableEntry } from "./compile.js";
+import { assembleSfnt, compileTTFWithVariations, withValidation, type CompileOptions, type CompileReport, type TableEntry } from "./compile.js";
 import { buildGlyfLocaHmtx, decomposedGlyphContours, resolveOrderedGlyphs } from "./glyf.js";
 import { cubicToQuadraticCompatible } from "./quadratic.js";
 import { buildHheaTable, buildNameTable, buildOS2Table, buildPostTable, collectCodepointMap } from "./tables.js";
@@ -1164,7 +1164,7 @@ export function compileVariableTTF(
   const { optimizeDeltas: _optimize, ...ttfOptions } = options;
   const base = compileTTFWithVariations(
     projects[defaultIndex],
-    { ...ttfOptions, format: "ttf" },
+    { ...ttfOptions, format: "ttf", validate: false },
     anchorVariations,
     sub && { ...sub, project: projects[defaultIndex] }
   );
@@ -1291,7 +1291,7 @@ export function compileVariableTTF(
   if (mvarRecords.length > 0) out.push({ tag: "MVAR", data: encodeMvar(mvarRecords, axisTags) });
   out.push({ tag: "STAT", data: encodeStat(axisRecords, statValues) });
 
-  return {
+  return withValidation({
     bytes: assembleSfnt(out),
     report: {
       ...base.report,
@@ -1300,5 +1300,5 @@ export function compileVariableTTF(
       instances: instances.length,
       variedGlyphs: varied,
     },
-  };
+  }, options.validate);
 }
