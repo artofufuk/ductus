@@ -134,7 +134,7 @@ export interface FeaLayout {
  * `glyphIds`: GSUB in full, and GPOS lookups for the caller to combine with
  * the positioning it builds itself.
  */
-export function compileFeaLayout(fea: string, glyphIds: Map<string, number>, options: FeaLayoutOptions = {}): FeaLayout {
+export function compileFeaLayout(fea: string, glyphIds: ReadonlyMap<string, number>, options: FeaLayoutOptions = {}): FeaLayout {
   const statements = parseFea(fea);
   const diagnostics = new Diagnostics();
   const glyphs = new GlyphScope(glyphIds, options.omitGlyphs ?? [], diagnostics);
@@ -238,7 +238,7 @@ export interface GsubBuildResult {
  * outside kern, mark, mkmk and dist is reported as unsupported here; use
  * compileFeaLayout() to get it as GPOS lookups.
  */
-export function buildGsubFromFea(fea: string, glyphIds: Map<string, number>): GsubBuildResult {
+export function buildGsubFromFea(fea: string, glyphIds: ReadonlyMap<string, number>): GsubBuildResult {
   const layout = compileFeaLayout(fea, glyphIds);
   const unsupported = [...layout.unsupported];
   if (layout.gposLookups > 0) unsupported.push("positioning rules outside kern, mark, mkmk and dist (compiled by compileFeaLayout)");

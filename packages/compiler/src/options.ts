@@ -1,0 +1,59 @@
+/** Options and reports of the compilers. */
+import type { SubsetOptions, SubsetReport } from "./subset.js";
+import { validateFont, type ValidationReport } from "./validate.js";
+
+export interface CompileOTFOptions {
+  includeKerning?: boolean;
+  includeMarks?: boolean;
+  /** GPOS mkmk (mark-to-mark) from anchors on mark glyphs; defaults to includeMarks. */
+  includeMarkToMark?: boolean;
+  /**
+   * OpenType feature source (FEA), for example from @ductus/font-engine
+   * generateFeatures(). Its substitutions are compiled into GSUB and its pair
+   * positioning into GPOS; see CompileReport.unsupportedFeatures for
+   * statements the built-in compiler skipped. Positioning in kern, mark and
+   * mkmk is taken from the project's kerning and anchors instead whenever
+   * includeKerning, includeMarks and includeMarkToMark build those features.
+   */
+  features?: string;
+  /**
+   * Compile only these characters and glyphs, with the glyphs they need
+   * (components, GSUB outputs while features are kept); see subsetProject().
+   */
+  subset?: SubsetOptions;
+  /** Check the compiled font with validateFont(); see CompileReport.validation. Default true. */
+  validate?: boolean;
+}
+
+export interface CompileOptions extends CompileOTFOptions {
+  format?: "ttf";
+  /** How far, in font units, quadratic curves may stray from the cubic ones drawn. Default 1. */
+  quadraticTolerance?: number;
+  removeOverlaps?: false;
+}
+
+export interface CompileReport {
+  glyphCount: number;
+  kerningPairs: number;
+  warnings: string[];
+  /** Number of GSUB lookups compiled from `features`. */
+  substitutionLookups: number;
+  /** Number of GPOS lookups compiled from `features` (data lookups not counted). */
+  positioningLookups: number;
+  /** FEA statements that were not compiled (empty when everything was). */
+  unsupportedFeatures: string[];
+  /** What a `subset` kept and left out; absent without one. */
+  subset?: SubsetReport;
+  /** validateFont() on the compiled bytes; absent with `validate: false`. */
+  validation?: ValidationReport;
+}
+
+export interface CompileResult<R extends CompileReport = CompileReport> {
+  bytes: Uint8Array;
+  report: R;
+}
+
+/** The compiled font, checked with validateFont() unless `validate` is false. */
+export function compileResult<R extends CompileReport>(bytes: Uint8Array, report: R, validate = true): CompileResult<R> {
+  return { bytes, report: validate ? { ...report, validation: validateFont(bytes) } : report };
+}

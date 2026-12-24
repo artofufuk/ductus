@@ -5,6 +5,7 @@
  */
 import type { GlyphContour } from "@ductus/shared";
 import { buildCharstring as buildCharstringNative } from "@ductus/native-core";
+import { hasValidCoordinates, OUTLINE_STATUS, type BBox } from "./outline.js";
 
 const OP_RLINETO = 5;
 const OP_RRCURVETO = 8;
@@ -12,17 +13,14 @@ const OP_ENDCHAR = 14;
 const OP_RMOVETO = 21;
 const MAX_LINE_PAIRS = 24;
 const MAX_CURVES = 8;
-const MAX_COORDINATE = 1e7;
 const EPS = 1e-9;
-
-export const CHARSTRING_BAD_CONTOUR_DROPPED = 1;
-export const CHARSTRING_INT16_OVERFLOW = 2;
 
 export interface CharstringBuild {
   bytes: Uint8Array;
-  bbox: { xMin: number; yMin: number; xMax: number; yMax: number } | null;
+  bbox: BBox | null;
   contourCount: number;
   pointCount: number;
+  /** OUTLINE_STATUS bits. */
   status: number;
   firstBadContour: number;
 }
@@ -52,15 +50,6 @@ function cubicExtrema(p0: number, p1: number, p2: number, p3: number): number[] 
   if (t1 > 0 && t1 < 1) roots.push(t1);
   if (t2 > 0 && t2 < 1 && Math.abs(t2 - t1) > 1e-7) roots.push(t2);
   return roots;
-}
-
-function validCoordinates(contour: GlyphContour): boolean {
-  for (const n of contour.nodes) {
-    for (const v of [n.x, n.y, n.inX, n.inY, n.outX, n.outY, n.degree]) {
-      if (!Number.isFinite(v) || Math.abs(v) > MAX_COORDINATE) return false;
-    }
-  }
-  return true;
 }
 
 /** TypeScript reference implementation of dt_build_charstring(). */
@@ -139,8 +128,8 @@ export function buildCharstringTS(contours: GlyphContour[], width: number): Char
     const nodes = contour.nodes;
     const n = nodes.length;
     if (!contour.closed || n < 2) continue;
-    if (!validCoordinates(contour)) {
-      status |= CHARSTRING_BAD_CONTOUR_DROPPED;
+    if (!hasValidCoordinates(contour)) {
+      status |= OUTLINE_STATUS.BadContourDropped;
       if (firstBadContour < 0) firstBadContour = c;
       continue;
     }
@@ -212,7 +201,7 @@ export function buildCharstringTS(contours: GlyphContour[], width: number): Char
   flush();
   if (widthPending) number(w);
   out.push(OP_ENDCHAR);
-  if (clamped) status |= CHARSTRING_INT16_OVERFLOW;
+  if (clamped) status |= OUTLINE_STATUS.Int16Overflow;
   return {
     bytes: Uint8Array.from(out),
     bbox: any

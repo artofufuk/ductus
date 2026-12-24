@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { FontProject, GlyphContour, GlyphData, GlyphNode } from "@ductus/shared";
 import { compileOTF, compileTTF, compileVariableTTF, readSfntTables } from "../index.js";
-import { resolveOrderedGlyphs } from "../glyf.js";
+import { resolveOrderedGlyphs } from "../glyphs/order.js";
 import { hasPythonFontTools, variableProject } from "./helpers.js";
 
 const buildDir = process.env.GLYPHOMETRY_BUILD_DIR ? resolve(process.env.GLYPHOMETRY_BUILD_DIR) : "";

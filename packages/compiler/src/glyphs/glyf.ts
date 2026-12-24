@@ -1,0 +1,184 @@
+/** TrueType outlines: the glyf, loca and maxp tables. */
+import type { FontProject, GlyphComponent, GlyphData } from "@ductus/shared";
+import { BinaryWriter } from "../binary.js";
+import { componentTransform, decomposedContours, transformBBox } from "./components.js";
+import { MetricsBuilder, type CompiledOutlines } from "./extents.js";
+import { orderGlyphs, type GlyphOrder } from "./order.js";
+import { mergeBBox, type BBox } from "./outline.js";
+import { buildSimpleGlyph, type SimpleGlyph } from "./simple.js";
+
+const COMPONENT_FLAG = {
+  ArgsAreWords: 0x0001,
+  ArgsAreXYValues: 0x0002,
+  RoundXYToGrid: 0x0004,
+  HasScale: 0x0008,
+  MoreComponents: 0x0020,
+  HasXAndYScale: 0x0040,
+  HasTwoByTwo: 0x0080,
+} as const;
+
+interface PlacedComponent {
+  component: GlyphComponent;
+  gid: number;
+}
+
+/** What a glyph is written as: contours, components (at least one), or nothing. */
+type GlyphRecord = { kind: "simple"; glyph: SimpleGlyph } | { kind: "composite"; components: PlacedComponent[] } | { kind: "empty" };
+
+const EMPTY: GlyphRecord = { kind: "empty" };
+
+function glyphRecord(glyph: GlyphData, order: GlyphOrder, tolerance: number, warnings: string[]): GlyphRecord {
+  if (glyph.contours.length === 0) {
+    const components = placedComponents(glyph, order, warnings);
+    return components.length > 0 ? { kind: "composite", components } : EMPTY;
+  }
+  // A glyf record has contours or components: a glyph with both is drawn out.
+  const contours = glyph.components.length > 0 ? decomposedContours(glyph, order.byName, warnings) : glyph.contours;
+  const simple = buildSimpleGlyph(glyph.name, contours, tolerance, warnings);
+  return simple ? { kind: "simple", glyph: simple } : EMPTY;
+}
+
+function placedComponents(glyph: GlyphData, order: GlyphOrder, warnings: string[]): PlacedComponent[] {
+  return glyph.components.flatMap((component) => {
+    const gid = order.ids.get(component.baseGlyph);
+    if (gid !== undefined) return { component, gid };
+    warnings.push(`Composite glyph '${glyph.name}' references missing or non-exported glyph '${component.baseGlyph}'`);
+    return [];
+  });
+}
+
+/** What a glyph amounts to with its components drawn: for its bounding box, and for maxp. */
+interface GlyphStats {
+  bbox: BBox | null;
+  points: number;
+  contours: number;
+  /** Levels of components below the glyph. */
+  depth: number;
+}
+
+const NO_STATS: GlyphStats = { bbox: null, points: 0, contours: 0, depth: 0 };
+
+function resolveStats(records: GlyphRecord[], order: GlyphOrder, warnings: string[]): GlyphStats[] {
+  const known = new Map<number, GlyphStats>();
+  const visiting = new Set<number>();
+  const statsOf = (gid: number): GlyphStats => {
+    const done = known.get(gid);
+    if (done) return done;
+    const stats = compute(gid);
+    if (stats !== null) known.set(gid, stats);
+    return stats ?? NO_STATS;
+  };
+  /** Null when the glyph is being computed already. */
+  const compute = (gid: number): GlyphStats | null => {
+    const record = records[gid];
+    if (record.kind === "empty") return NO_STATS;
+    if (record.kind === "simple") {
+      const { bbox, pointCount: points, contourCount: contours } = record.glyph;
+      return { bbox, points, contours, depth: 0 };
+    }
+    if (visiting.has(gid)) {
+      warnings.push(`Circular composite reference detected in '${order.glyphs[gid].name}'`);
+      return null;
+    }
+    visiting.add(gid);
+    const total: GlyphStats = { ...NO_STATS };
+    for (const { component, gid: base } of record.components) {
+      const part = statsOf(base);
+      if (part.bbox) total.bbox = mergeBBox(total.bbox, transformBBox(part.bbox, componentTransform(component)));
+      total.points += part.points;
+      total.contours += part.contours;
+      total.depth = Math.max(total.depth, part.depth);
+    }
+    visiting.delete(gid);
+    total.depth++;
+    return total;
+  };
+  return records.map((_, gid) => statsOf(gid));
+}
+
+function writeComponent(w: BinaryWriter, { component, gid }: PlacedComponent, more: boolean): void {
+  const { xx, xy, yx, yy, dx, dy } = componentTransform(component);
+  const differ = (a: number, b: number) => Math.abs(a - b) > 1e-6;
+  let form: number = 0;
+  let scale: number[] = [];
+  if (differ(xy, 0) || differ(yx, 0)) [form, scale] = [COMPONENT_FLAG.HasTwoByTwo, [xx, xy, yx, yy]];
+  else if (differ(xx, yy)) [form, scale] = [COMPONENT_FLAG.HasXAndYScale, [xx, yy]];
+  else if (differ(xx, 1)) [form, scale] = [COMPONENT_FLAG.HasScale, [xx]];
+
+  const { ArgsAreWords, ArgsAreXYValues, RoundXYToGrid, MoreComponents } = COMPONENT_FLAG;
+  w.uint16(ArgsAreWords | ArgsAreXYValues | RoundXYToGrid | form | (more ? MoreComponents : 0));
+  w.uint16(gid).int16(dx).int16(dy);
+  for (const value of scale) w.f2dot14(value);
+}
+
+function encodeComposite(components: PlacedComponent[], bbox: BBox | null): Uint8Array {
+  const { xMin, yMin, xMax, yMax } = bbox ?? { xMin: 0, yMin: 0, xMax: 0, yMax: 0 };
+  const w = new BinaryWriter(64);
+  w.int16(-1).int16(xMin).int16(yMin).int16(xMax).int16(yMax);
+  components.forEach((component, i) => writeComponent(w, component, i < components.length - 1));
+  return w.pad4().toUint8Array();
+}
+
+/** maxp version 1.0. */
+function encodeMaxp(records: GlyphRecord[], stats: GlyphStats[]): Uint8Array {
+  const max = { points: 0, contours: 0, compositePoints: 0, compositeContours: 0, components: 0, depth: 0 };
+  records.forEach((record, gid) => {
+    const { points, contours, depth } = stats[gid];
+    if (record.kind === "simple") {
+      max.points = Math.max(max.points, points);
+      max.contours = Math.max(max.contours, contours);
+    } else if (record.kind === "composite") {
+      max.compositePoints = Math.max(max.compositePoints, points);
+      max.compositeContours = Math.max(max.compositeContours, contours);
+      max.components = Math.max(max.components, record.components.length);
+      max.depth = Math.max(max.depth, depth);
+    }
+  });
+  const w = new BinaryWriter(32);
+  w.uint32(0x00010000).uint16(records.length);
+  w.uint16(max.points).uint16(max.contours).uint16(max.compositePoints).uint16(max.compositeContours);
+  w.uint16(2); // maxZones
+  w.zeros(12); // twilight points, storage, functions, instructions, stack, instruction size
+  w.uint16(max.components).uint16(max.depth);
+  return w.toUint8Array();
+}
+
+export interface TrueTypeOutlines extends CompiledOutlines {
+  glyf: Uint8Array;
+  /** 32-bit offsets. */
+  loca: Uint8Array;
+}
+
+/** Compiles a project's glyphs, with curves within `tolerance` font units of the drawing. */
+export function compileTrueTypeOutlines(project: FontProject, tolerance: number, warnings: string[]): TrueTypeOutlines {
+  const order = orderGlyphs(project);
+  const records = order.glyphs.map((glyph) => glyphRecord(glyph, order, tolerance, warnings));
+  const stats = resolveStats(records, order, warnings);
+
+  const metrics = new MetricsBuilder(records.length);
+  const glyfWriter = new BinaryWriter(records.length * 64);
+  const locaWriter = new BinaryWriter((records.length + 1) * 4);
+  records.forEach((record, gid) => {
+    const glyph = order.glyphs[gid];
+    metrics.add(glyph, Math.max(0, Math.round(glyph.advanceWidth || 0)), stats[gid].bbox);
+    locaWriter.uint32(glyfWriter.length);
+    if (record.kind === "simple") glyfWriter.bytes(record.glyph.bytes);
+    else if (record.kind === "composite") glyfWriter.bytes(encodeComposite(record.components, stats[gid].bbox));
+  });
+  locaWriter.uint32(glyfWriter.length);
+  if (glyfWriter.length === 0) glyfWriter.uint32(0); // some readers refuse an empty glyf table
+
+  const glyf = glyfWriter.toUint8Array();
+  const loca = locaWriter.toUint8Array();
+  return {
+    ...metrics.finish(),
+    glyphIds: order.ids,
+    glyf,
+    loca,
+    tables: [
+      { tag: "glyf", data: glyf },
+      { tag: "loca", data: loca },
+      { tag: "maxp", data: encodeMaxp(records, stats) },
+    ],
+  };
+}
