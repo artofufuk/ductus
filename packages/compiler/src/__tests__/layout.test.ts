@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { GlyphData } from "@ductus/shared";
 import { compileOTF, compileTTF, readSfntTables } from "../index.js";
 import { resolveOrderedGlyphs } from "../glyf.js";
-import { assembleLayoutTable, splitBySize, u16 } from "../layout.js";
+import { assembleLayoutTable, splitBySize, u16 } from "../otl/layout.js";
 import { glyph, needsFontTools, project, rect, rng } from "./helpers.js";
 
 const GLYPHS = 600;

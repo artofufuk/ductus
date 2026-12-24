@@ -1,7 +1,7 @@
 import type { FontProject, GlyphAnchor } from "@ductus/shared";
 import { BinaryWriter } from "./binary.js";
 import type { CompiledGlyphInfo } from "./glyf.js";
-import { assembleLayoutTable, encodeLayoutTable, splitBySize, u16, type LayoutLookup } from "./layout.js";
+import { assembleLayoutTable, encodeLayoutTable, splitBySize, u16, type LayoutLookup } from "./otl/layout.js";
 
 export interface OpenTypeTablesResult {
   gdef: Uint8Array | null;

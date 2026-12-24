@@ -10,7 +10,7 @@
  * 16-bit offset is checked; anything that still cannot be addressed throws
  * instead of producing a broken table.
  */
-import { BinaryWriter } from "./binary.js";
+import { BinaryWriter } from "../binary.js";
 
 export const MAX_OFFSET16 = 0xffff;
 
@@ -45,6 +45,16 @@ export function splitBySize<T>(items: T[], itemCost: (item: T) => number, baseCo
   }
   if (group.length > 0) groups.push(group);
   return groups;
+}
+
+/** Offsets of `parts` laid out one after another from `start`; each must fit an Offset16. */
+export function offsetsFrom(start: number, parts: readonly Uint8Array[], what: string): number[] {
+  let next = start;
+  return parts.map((part) => {
+    const at = u16(next, what);
+    next += part.length;
+    return at;
+  });
 }
 
 export interface LayoutLookup {

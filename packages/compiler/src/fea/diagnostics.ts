@@ -1,0 +1,27 @@
+/** What a feature compilation could not do. */
+import { describe, type Statement } from "./statements.js";
+
+/**
+ * What became of a statement. `unsupported` statements are listed for the
+ * caller, which may hand them to a full FEA compiler. A statement that is
+ * understood but dropped (it names a glyph the font does not have, say) is
+ * `done`, with a warning.
+ */
+export type Outcome = "done" | "unsupported";
+
+export class Diagnostics {
+  /** Statements that were not compiled, with their line numbers. */
+  readonly unsupported: string[] = [];
+  /** Non-fatal problems (unknown glyphs, conflicting rules). */
+  readonly warnings: string[] = [];
+
+  /** Lists `statement` when its outcome is `unsupported`. */
+  record(statement: Statement, outcome: Outcome): void {
+    if (outcome === "unsupported") this.unsupported.push(describe(statement));
+  }
+
+  /** Warns about `statement`; `table` names the table the problem is in. */
+  warn(statement: Statement, problem: string, table?: "GSUB" | "GPOS"): void {
+    this.warnings.push(`${table ? `${table} ` : ""}${describe(statement)} ${problem}`);
+  }
+}
