@@ -2,11 +2,12 @@
  * Font subsetting: reduces a FontProject to the glyphs a set of characters
  * and glyph names needs, before it is compiled.
  *
- * The closure keeps `.notdef` and `space` (the compiler always writes both), the glyphs the requested code points map to,
- * the requested glyphs, every glyph they use as a component (in any master,
- * recursively) and, while features are kept, every glyph a GSUB substitution
- * can make from kept glyphs, repeated until nothing changes (a ligature only
- * when all its components are kept). Kerning pairs and classes, anchors and
+ * The closure keeps `.notdef` and `space` (the compiler always writes both),
+ * the glyphs the requested code points map to, the requested glyphs, every
+ * glyph they use as a component (in any master, recursively) and, while
+ * features are kept, every glyph a GSUB substitution can make from kept
+ * glyphs, repeated until nothing changes (a ligature only when all its
+ * components are kept). Kerning pairs and classes, anchors and
  * feature rules that mention a glyph left out are pruned afterwards, so the
  * compiled font holds no empty lookup, class or coverage.
  */
@@ -52,12 +53,112 @@ export interface SubsetResult {
   warnings: string[];
 }
 
-function componentNames(g: GlyphData): string[] {
-  const names = (g.components ?? []).map((c) => c.baseGlyph);
-  for (const layer of Object.values(g.layers ?? {})) {
-    for (const c of layer.components ?? []) names.push(c.baseGlyph);
+/** Glyphs the compiler always writes, synthesized when missing. */
+const ALWAYS_KEPT = [".notdef", "space"];
+const SPACE = 0x20;
+
+interface Request {
+  /** Glyphs asked for by name or code point, and the ones always kept. */
+  names: Set<string>;
+  unmappedCodepoints: number[];
+  unknownGlyphs: string[];
+}
+
+/** The glyphs `subset` names; throws when it asks for some and the font has none of them. */
+function resolveRequest(ordered: GlyphData[], { codepoints = [], glyphs = [] }: SubsetOptions): Request {
+  const byCodepoint = new Map<number, string>();
+  for (const glyph of ordered) {
+    for (const cp of codepointsOf(glyph)) if (!byCodepoint.has(cp)) byCodepoint.set(cp, glyph.name);
   }
-  return names;
+  const exported = new Set(ordered.map((glyph) => glyph.name));
+  const mapped = codepoints.flatMap((cp) => byCodepoint.get(cp) ?? []);
+  const known = glyphs.filter((name) => exported.has(name));
+  // The font always has a space, mapped or not.
+  const found = mapped.length + known.length > 0 || codepoints.includes(SPACE);
+  if (codepoints.length + glyphs.length > 0 && !found) {
+    throw new Error("Subset: none of the requested characters or glyphs is in the font");
+  }
+  return {
+    names: new Set([...ALWAYS_KEPT, ...mapped, ...known]),
+    unmappedCodepoints: [...new Set(codepoints)].filter((cp) => !byCodepoint.has(cp)),
+    unknownGlyphs: [...new Set(glyphs)].filter((name) => !exported.has(name)),
+  };
+}
+
+function describeCodepoint(cp: number): string {
+  return Number.isInteger(cp) && cp >= 0 ? `U+${cp.toString(16).toUpperCase().padStart(4, "0")}` : String(cp);
+}
+
+function requestWarnings({ unmappedCodepoints, unknownGlyphs }: Request): string[] {
+  const warnings: string[] = [];
+  if (unmappedCodepoints.length > 0) {
+    warnings.push(`Subset: no glyph maps ${unmappedCodepoints.map(describeCodepoint).join(", ")}; left out`);
+  }
+  if (unknownGlyphs.length > 0) {
+    const verb = unknownGlyphs.length === 1 ? "is" : "are";
+    warnings.push(`Subset: ${unknownGlyphs.map((name) => `'${name}'`).join(", ")} ${verb} not an exported glyph of the font; left out`);
+  }
+  return warnings;
+}
+
+/** The glyphs `glyph` refers to in any master. */
+function componentNames(glyph: GlyphData): string[] {
+  const layers = Object.values(glyph.layers ?? {});
+  return [glyph, ...layers].flatMap(({ components }) => (components ?? []).map((c) => c.baseGlyph));
+}
+
+/** A substitution by glyph name. */
+interface NamedSubstitution {
+  input: string[];
+  output: string[];
+}
+
+/** `start` with the components and substitutes of its glyphs, and of theirs. */
+function closure(glyphs: FontProject["glyphs"], start: Set<string>, substitutions: NamedSubstitution[]): Set<string> {
+  const kept = new Set(start);
+  const pending = [...start];
+  const keep = (name: string) => {
+    if (kept.has(name)) return;
+    kept.add(name);
+    pending.push(name);
+  };
+  while (pending.length > 0) {
+    for (let name = pending.pop(); name !== undefined; name = pending.pop()) {
+      const glyph = glyphs[name];
+      for (const component of glyph ? componentNames(glyph) : []) if (glyphs[component]) keep(component);
+    }
+    for (const { input, output } of substitutions) if (input.every((name) => kept.has(name))) output.forEach(keep);
+  }
+  return kept;
+}
+
+/**
+ * The kept glyphs. As in fontTools' subsetter, a glyph asked for by name
+ * keeps its code points, any other glyph only the requested ones.
+ */
+function pruneGlyphs(project: FontProject, kept: Set<string>, { codepoints = [], glyphs = [] }: SubsetOptions): Record<string, GlyphData> {
+  const byName = new Set([...ALWAYS_KEPT, ...glyphs]);
+  const wanted = new Set(codepoints);
+  const entries = Object.entries(project.glyphs).filter(([name]) => kept.has(name));
+  return Object.fromEntries(
+    entries.map(([name, glyph]) => {
+      const all = codepointsOf(glyph);
+      const [first = null, ...others] = all.filter((cp) => wanted.has(cp));
+      if (byName.has(name) || all.every((cp) => wanted.has(cp))) return [name, glyph];
+      return [name, { ...glyph, unicode: first, unicodes: others.length > 0 ? others : undefined }];
+    })
+  );
+}
+
+function pruneKerning(project: FontProject, kept: Set<string>): Pick<FontProject, "kerning" | "kerningClasses"> {
+  const { kerning = [], kerningClasses = { left: {}, right: {} } } = project;
+  const prune = (groups: Record<string, string[]> = {}) => {
+    const members = Object.entries(groups).map(([name, glyphs]) => [name, glyphs.filter((glyph) => kept.has(glyph))] as const);
+    return Object.fromEntries(members.filter(([, glyphs]) => glyphs.length > 0));
+  };
+  const pruned: KerningClasses = { left: prune(kerningClasses.left), right: prune(kerningClasses.right) };
+  const remains = (name: string, side: keyof KerningClasses) => (name in (kerningClasses[side] ?? {}) ? name in pruned[side] : kept.has(name));
+  return { kerning: kerning.filter((pair) => remains(pair.left, "left") && remains(pair.right, "right")), kerningClasses: pruned };
 }
 
 /**
@@ -67,145 +168,35 @@ function componentNames(g: GlyphData): string[] {
  * glyphs and none of them is in the font.
  */
 export function subsetProject(project: FontProject, subset: SubsetOptions, features?: string): SubsetResult {
-  const warnings: string[] = [];
-  const keepFeatures = subset.keepFeatures ?? true;
+  const source = (subset.keepFeatures ?? true) ? features : undefined;
   const ordered = resolveOrderedGlyphs(project);
-  const exported = new Set(ordered.map((g) => g.name));
-
-  const byCodepoint = new Map<number, string>();
-  for (const g of ordered) {
-    for (const cp of codepointsOf(g)) if (!byCodepoint.has(cp)) byCodepoint.set(cp, g.name);
-  }
-
-  // The compiler always writes .notdef and space (synthesized when missing).
-  const requested = new Set<string>([".notdef", "space"]);
-  const unmappedCodepoints: number[] = [];
-  const unknownGlyphs: string[] = [];
-  for (const cp of subset.codepoints ?? []) {
-    const name = Number.isInteger(cp) ? byCodepoint.get(cp) : undefined;
-    if (name === undefined) {
-      if (!unmappedCodepoints.includes(cp)) unmappedCodepoints.push(cp);
-    } else {
-      requested.add(name);
-    }
-  }
-  for (const name of subset.glyphs ?? []) {
-    if (exported.has(name)) requested.add(name);
-    else if (!unknownGlyphs.includes(name)) unknownGlyphs.push(name);
-  }
-  if (unmappedCodepoints.length > 0) {
-    const list = unmappedCodepoints.map((cp) => (Number.isInteger(cp) && cp >= 0 ? `U+${cp.toString(16).toUpperCase().padStart(4, "0")}` : String(cp)));
-    warnings.push(`Subset: no glyph maps ${list.join(", ")}; left out`);
-  }
-  if (unknownGlyphs.length > 0) {
-    warnings.push(`Subset: ${unknownGlyphs.map((n) => `'${n}'`).join(", ")} ${unknownGlyphs.length === 1 ? "is" : "are"} not an exported glyph of the font; left out`);
-  }
-  const askedFor = (subset.codepoints?.length ?? 0) + (subset.glyphs?.length ?? 0) > 0;
-  const always = new Set([".notdef", "space"]);
-  if (askedFor && [...requested].every((n) => always.has(n)) && !(subset.glyphs ?? []).some((n) => always.has(n)) && !(subset.codepoints ?? []).includes(0x20)) {
-    throw new Error("Subset: none of the requested characters or glyphs is in the font");
-  }
-
-  // Closure over components (all glyphs, exported or not) and GSUB outputs.
-  const kept = new Set(requested);
-  const addComponents = (start: Iterable<string>) => {
-    const stack = [...start];
-    while (stack.length > 0) {
-      const g = project.glyphs[stack.pop()!];
-      if (!g) continue;
-      for (const c of componentNames(g)) {
-        if (!kept.has(c) && project.glyphs[c]) {
-          kept.add(c);
-          stack.push(c);
-        }
-      }
-    }
-  };
-  addComponents(kept);
-
-  let substitutions: { input: number[]; output: number[] }[] = [];
-  const idToName = ordered.map((g) => g.name);
-  if (keepFeatures && features !== undefined) {
-    const ids = new Map(ordered.map((g, i) => [g.name, i] as [string, number]));
-    substitutions = compileFeaLayout(features, ids).substitutions;
-  }
-  for (let changed = substitutions.length > 0; changed; ) {
-    changed = false;
-    const added: string[] = [];
-    for (const s of substitutions) {
-      if (!s.input.every((g) => kept.has(idToName[g]))) continue;
-      for (const g of s.output) {
-        const name = idToName[g];
-        if (!kept.has(name)) {
-          kept.add(name);
-          added.push(name);
-          changed = true;
-        }
-      }
-    }
-    addComponents(added);
-  }
-
-  // Prune the project. Non-exported glyphs stay only as components.
-  // As fontTools' subsetter: a glyph asked for by name keeps its code points,
-  // any other glyph only the requested ones.
-  const byName = new Set([".notdef", "space", ...(subset.glyphs ?? [])]);
-  const wanted = new Set(subset.codepoints ?? []);
-  const glyphs: Record<string, GlyphData> = {};
-  for (const [name, g] of Object.entries(project.glyphs)) {
-    if (!kept.has(name)) continue;
-    const cps = codepointsOf(g);
-    if (byName.has(name) || cps.every((cp) => wanted.has(cp))) {
-      glyphs[name] = g;
-      continue;
-    }
-    const left = cps.filter((cp) => wanted.has(cp));
-    glyphs[name] = { ...g, unicode: left[0] ?? null, unicodes: left.length > 1 ? left.slice(1) : undefined };
-  }
-  const keptExported = ordered.filter((g) => kept.has(g.name)).map((g) => g.name);
-  const omitted = ordered.filter((g) => !kept.has(g.name)).map((g) => g.name);
-  for (const name of Object.keys(project.glyphs)) if (!kept.has(name) && !exported.has(name)) omitted.push(name);
-
-  const pruneClasses = (classes: Record<string, string[]>) => {
-    const out: Record<string, string[]> = {};
-    for (const [cls, members] of Object.entries(classes)) {
-      const left = members.filter((m) => kept.has(m));
-      if (left.length > 0) out[cls] = left;
-    }
-    return out;
-  };
-  const kerningClasses: KerningClasses = {
-    left: pruneClasses(project.kerningClasses?.left ?? {}),
-    right: pruneClasses(project.kerningClasses?.right ?? {}),
-  };
-  const sideKept = (side: string, classes: Record<string, string[]>, original: Record<string, string[]>) =>
-    side in original ? side in classes : kept.has(side);
-  const kerning = (project.kerning ?? []).filter(
-    (p) =>
-      sideKept(p.left, kerningClasses.left, project.kerningClasses?.left ?? {}) &&
-      sideKept(p.right, kerningClasses.right, project.kerningClasses?.right ?? {})
+  const names = ordered.map((glyph) => glyph.name);
+  const request = resolveRequest(ordered, subset);
+  const substitutions = source === undefined ? [] : compileFeaLayout(source, new Map(names.map((name, gid) => [name, gid]))).substitutions;
+  const kept = closure(
+    project.glyphs,
+    request.names,
+    substitutions.map(({ input, output }) => ({ input: input.map((gid) => names[gid]), output: output.map((gid) => names[gid]) }))
   );
 
-  const pruned: FontProject = {
-    ...project,
-    glyphs,
-    glyphOrder: project.glyphOrder?.filter((n) => kept.has(n)),
-    kerning,
-    kerningClasses,
-  };
-
-  const addedByClosure = keptExported.filter((n) => !requested.has(n));
+  const glyphs = names.filter((name) => kept.has(name));
+  const everyName = new Set([...names, ...Object.keys(project.glyphs)]);
   return {
-    project: pruned,
-    omitted,
-    features: keepFeatures ? features : undefined,
-    warnings,
+    project: {
+      ...project,
+      glyphs: pruneGlyphs(project, kept, subset),
+      glyphOrder: project.glyphOrder?.filter((name) => kept.has(name)),
+      ...pruneKerning(project, kept),
+    },
+    omitted: [...everyName].filter((name) => !kept.has(name)),
+    features: source,
+    warnings: requestWarnings(request),
     report: {
-      glyphs: keptExported,
-      omittedGlyphs: ordered.length - keptExported.length,
-      unmappedCodepoints,
-      unknownGlyphs,
-      addedByClosure,
+      glyphs,
+      omittedGlyphs: names.length - glyphs.length,
+      unmappedCodepoints: request.unmappedCodepoints,
+      unknownGlyphs: request.unknownGlyphs,
+      addedByClosure: glyphs.filter((name) => !request.names.has(name)),
     },
   };
 }
