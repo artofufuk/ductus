@@ -6,8 +6,14 @@ export interface TableEntry {
   data: Uint8Array;
 }
 
-/** sfntVersion of fonts with TrueType outlines and with CFF outlines. */
+/** sfntVersion of fonts with TrueType and with CFF outlines. */
 export const SFNT_VERSION = { trueType: 0x00010000, cff: 0x4f54544f } as const;
+/** "true", which Apple fonts with TrueType outlines may start with. */
+const APPLE_TRUETYPE = 0x74727565;
+
+export function isSfntVersion(version: number): boolean {
+  return version === SFNT_VERSION.trueType || version === SFNT_VERSION.cff || version === APPLE_TRUETYPE;
+}
 
 const CHECKSUM_MAGIC = 0xb1b0afba;
 const HEAD_CHECKSUM_ADJUSTMENT = 8;
@@ -46,4 +52,25 @@ function withoutAdjustment(table: TableEntry): TableEntry {
   const data = table.data.slice();
   data.fill(0, HEAD_CHECKSUM_ADJUSTMENT, HEAD_CHECKSUM_ADJUSTMENT + 4);
   return { tag: table.tag, data };
+}
+
+/** Reads the table directory of a TrueType or CFF OpenType font, checking every offset. */
+export function readSfntTables(font: Uint8Array): { flavor: number; tables: TableEntry[] } {
+  if (font.length < 12) throw new Error("sfnt: file shorter than its header");
+  const view = new DataView(font.buffer, font.byteOffset, font.byteLength);
+  const flavor = view.getUint32(0);
+  if (!isSfntVersion(flavor)) throw new Error(`sfnt: unsupported version 0x${flavor.toString(16)}`);
+  const count = view.getUint16(4);
+  const directoryEnd = 12 + count * 16;
+  if (count === 0 || directoryEnd > font.length) throw new Error("sfnt: invalid table count");
+  const tables = new Map<string, Uint8Array>();
+  for (let at = 12; at < directoryEnd; at += 16) {
+    const tag = String.fromCharCode(...font.subarray(at, at + 4));
+    const offset = view.getUint32(at + 8);
+    const length = view.getUint32(at + 12);
+    if (offset + length > font.length || offset < directoryEnd) throw new Error(`sfnt: table '${tag}' lies outside the file`);
+    if (tables.has(tag)) throw new Error(`sfnt: duplicate table '${tag}'`);
+    tables.set(tag, font.subarray(offset, offset + length));
+  }
+  return { flavor, tables: [...tables].map(([tag, data]) => ({ tag, data })) };
 }

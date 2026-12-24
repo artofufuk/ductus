@@ -1,10 +1,8 @@
 /** The table directory and checksums. */
 import { calcSearchParams } from "../binary.js";
-import { SFNT_VERSION } from "../sfnt.js";
+import { isSfntVersion, SFNT_VERSION } from "../sfnt.js";
 import { View, type Validation } from "./context.js";
 
-const APPLE_TRUETYPE = 0x74727565; // "true"
-const SFNT_VERSIONS: readonly number[] = [SFNT_VERSION.trueType, SFNT_VERSION.cff, APPLE_TRUETYPE];
 const REQUIRED_TABLES = ["cmap", "head", "hhea", "hmtx", "maxp", "name", "OS/2", "post"];
 
 /** Files whose first four bytes say that the validator does not read them, and why. */
@@ -42,7 +40,7 @@ export function checkContainer(v: Validation, bytes: Uint8Array): boolean {
   const version = file.u32(0);
   const other = OTHER_CONTAINERS.get(version);
   if (other) return fail(other);
-  if (!SFNT_VERSIONS.includes(version)) return fail(`unknown sfnt version 0x${version.toString(16).padStart(8, "0")}`);
+  if (!isSfntVersion(version)) return fail(`unknown sfnt version 0x${version.toString(16).padStart(8, "0")}`);
   const count = file.u16(4);
   if (count === 0) return fail("table directory is empty");
   if (12 + count * 16 > bytes.length) return fail(`table directory of ${count} entries runs past the end of the file`);
