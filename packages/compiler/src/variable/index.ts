@@ -93,7 +93,9 @@ export function compileVariableTTF(source: FontProject, options: VariableCompile
     if (i === defaultIndex) return { project, outlines: base.outlines };
     const own: string[] = [];
     const outlines = compileTrueTypeOutlines(project, tolerance, own);
-    warnings.push(...own.map((warning) => `master '${masters[i].name}': ${warning}`));
+    // What holds for the default master too has been said already.
+    const news = own.filter((warning) => !base.report.warnings.includes(warning));
+    warnings.push(...news.map((warning) => `master '${masters[i].name}': ${warning}`));
     return { project, outlines };
   });
 
@@ -108,15 +110,17 @@ export function compileVariableTTF(source: FontProject, options: VariableCompile
   const { axisOrder } = model;
   const metrics = metricVariations(compiled, model);
   const axes = buildAxisTables(space.axes, defaultProject.instances ?? [], warnings);
+  const nameWarnings: string[] = [];
   const tables = [
     ...base.tables.filter(({ tag }) => tag !== "name"),
-    { tag: "name", data: buildNameTable(defaultProject, axes.names) },
+    { tag: "name", data: buildNameTable(defaultProject, nameWarnings, axes.names) },
     { tag: "fvar", data: axes.fvar },
     { tag: "gvar", data: encodeGvar(glyphs.map(({ tuples }) => tuples), axisOrder) },
     { tag: "HVAR", data: encodeHvar(glyphs.map(({ advance }) => advance), axisOrder) },
     ...(metrics.length > 0 ? [{ tag: "MVAR", data: encodeMvar(metrics, axisOrder) }] : []),
     { tag: "STAT", data: axes.stat },
   ];
+  warnings.push(...nameWarnings.filter((warning) => !warnings.includes(warning)));
   const report: VariableCompileReport = {
     ...base.report,
     axes: space.axes.length,
