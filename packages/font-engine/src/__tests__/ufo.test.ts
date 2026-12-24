@@ -6,7 +6,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import type { FontProject } from "@ductus/shared";
 import { contourArea, parseDesignspace, parseUfo, serializeUfoSources } from "../index.js";
-import { readDesignspace, writeUfoSources } from "../node/index.js";
+import { compileAllFormats, readDesignspace, writeUfoSources } from "../node/index.js";
 import { makeBaseProject, makeGlyph, needsFontTools, python, randomNumbers, rectCCW } from "./helpers.js";
 
 type Files = Map<string, string>;
@@ -183,5 +183,24 @@ describe("damaged UFO sources", () => {
       checkNumbers(project, `case ${i}`);
     }
     assert.ok(performance.now() - start < 30000);
+  });
+});
+
+describe("external compilers", () => {
+  it("get the default master, wherever it stands in the project", needsFontTools, async () => {
+    const project = twoMasters();
+    project.features = [{ tag: "salt", title: "Alternates", enabled: true, autoGenerate: false, code: "sub b' a from [a];" }];
+    await inTemporaryDirectory(async (directory) => {
+      const results = await compileAllFormats(project, directory, ["ttf", "variable-ttf"], { externalForUnsupportedFeatures: true });
+      assert.deepEqual(results.map(({ ok, compiler }) => [ok, compiler]), [[true, "fonttools"], [true, "fonttools"]], JSON.stringify(results));
+      const widths = python<number[]>(
+        `
+import json, sys
+from fontTools.ttLib import TTFont
+print(json.dumps([TTFont(file).getGlyphSet()["a"].width for file in json.load(sys.stdin)]))`,
+        results.map(({ outputPath }) => outputPath)
+      );
+      assert.deepEqual(widths, [500, 500]);
+    });
   });
 });

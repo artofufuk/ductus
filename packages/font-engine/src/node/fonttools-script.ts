@@ -294,8 +294,9 @@ def build_variable_ttf(designspace_path, output_path):
         ufo_path = os.path.join(base_dir, src.filename)
         loaded.append(load_ufo_data(ufo_path))
 
-    # Use default source (or first) for glyph order
-    base_info, base_gs, glyph_order, base_fea = loaded[0]
+    # The default source (or the first) gives the glyph order
+    default = ds.findDefault() or ds.sources[0]
+    glyph_order = loaded[ds.sources.index(default)][2]
     n_masters = len(loaded)
 
     # Record decomposed glyphs across all masters
@@ -359,7 +360,7 @@ def build_variable_ttf(designspace_path, output_path):
         src.font = fb.font
 
     if len(ds.sources) == 1 or not ds.axes:
-        ds.sources[0].font.save(output_path)
+        default.font.save(output_path)
     else:
         vf, _, _ = varLib.build(ds)
         vf.save(output_path)
