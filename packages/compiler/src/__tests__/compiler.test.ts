@@ -6,17 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FontProject, GlyphContour, GlyphData, GlyphNode } from "@ductus/shared";
 import { compileTTF, cubicToQuadratic } from "../index.js";
-
-function hasPythonFontTools(): boolean {
-  try {
-    execFileSync("python3", ["-c", "import fontTools"], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-}
-/** Tests that validate output with python3 + fontTools skip when it is not installed. */
-const needsFontTools = hasPythonFontTools() ? {} : { skip: "python3 with fontTools is not installed" };
+import { needsFontTools } from "./helpers.js";
 
 function rectContour(x0: number, y0: number, x1: number, y1: number, ccw = true): GlyphContour {
   const pts: [number, number][] = ccw
