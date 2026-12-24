@@ -7,17 +7,6 @@
 
 namespace ductus::core {
 
-inline constexpr int32_t kNodeStride = 7;
-
-// Node field offsets inside one DT_NODE_STRIDE block.
-inline constexpr int32_t kX = 0;
-inline constexpr int32_t kY = 1;
-inline constexpr int32_t kInX = 2;
-inline constexpr int32_t kInY = 3;
-inline constexpr int32_t kOutX = 4;
-inline constexpr int32_t kOutY = 5;
-inline constexpr int32_t kDegree = 6;
-
 inline bool is_finite(double v) {
   // NaN and +/-Infinity are the only values for which v - v is not 0.
   return (v - v) == 0.0;
@@ -35,13 +24,11 @@ inline double js_round(double v) {
   return (v - f >= 0.5) ? f + 1.0 : f;
 }
 
-// Segment degree as the TypeScript code reads it: 3 and 2 are curves, every
-// other value is treated as a straight line.
-inline int32_t node_degree(const double* node) {
-  const double d = node[kDegree];
-  if (d == 3.0) return 3;
-  if (d == 2.0) return 2;
-  return 1;
+inline int32_t round_i32(double v) { return static_cast<int32_t>(js_round(v)); }
+
+inline int32_t clamp(int32_t v, int32_t lo, int32_t hi) {
+  if (v < lo) return lo;
+  return v > hi ? hi : v;
 }
 
 inline int32_t clamp_i32(double v, int32_t lo, int32_t hi) {

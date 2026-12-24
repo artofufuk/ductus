@@ -4,7 +4,7 @@
 // allocation, every buffer comes from the caller.
 //
 // The arithmetic follows the TypeScript reference in @ductus/compiler
-// (variable.ts) operation by operation, so both paths keep the same deltas.
+// (variable/iup.ts) operation by operation, so both paths keep the same deltas.
 // Distances are sqrt(dx * dx + dy * dy), in both.
 #include "ductus/core.h"
 #include "numeric.hpp"
@@ -101,7 +101,7 @@ void forced_set(const View& v, double tolerance, int32_t* forced) {
       } else if (c1 <= cj && cj <= c2) {
         const double lo = d1 < d2 ? d1 : d2;
         const double hi = d1 < d2 ? d2 : d1;
-        if (!(lo - tolerance <= dj && dj <= hi + tolerance)) force = true;
+        if (dj < lo - tolerance || dj > hi + tolerance) force = true;
       } else if (d1 != d2) {
         if (cj < c1) {
           if (abs(dj) > tolerance && abs(dj - d1) > tolerance && ((dj - tolerance < d1) != (d1 < d2))) force = true;
@@ -161,11 +161,12 @@ void optimize_contour(const double* coords, const double* deltas, int32_t base, 
     return;
   }
 
-  int32_t* forced = scratch;              // n
-  int32_t* rotated_forced = forced + n;   // n
-  int32_t* costs = rotated_forced + n;    // 2n + 1
-  int32_t* chain = costs + (2 * n + 1);   // 2n + 1
-  int32_t* solution = chain + (2 * n + 1);  // n
+  int32_t* forced = scratch;             // n
+  int32_t* rotated_forced = forced + n;  // n
+  const ptrdiff_t steps = 2 * static_cast<ptrdiff_t>(n) + 1;
+  int32_t* costs = rotated_forced + n;  // steps
+  int32_t* chain = costs + steps;       // steps
+  int32_t* solution = chain + steps;    // n
 
   const View plain{coords, deltas, base, n, n, 0};
   forced_set(plain, tolerance, forced);

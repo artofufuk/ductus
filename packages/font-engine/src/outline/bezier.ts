@@ -48,11 +48,11 @@ export function quadExtrema1D(p0: number, p1: number, p2: number, minT = 0, maxT
   return t > minT && t < maxT ? [t] : [];
 }
 
-/** The control points of the segment from `a` to `b`: two for a line, three or four for a curve. */
+/** The control points of the segment from `a` to `b`: three or four for a curve, two for a line. */
 export function segmentPoints(a: GlyphNode, b: GlyphNode): Point[] {
-  if (a.degree === 1) return [[a.x, a.y], [b.x, b.y]];
+  if (a.degree === 3) return [[a.x, a.y], [a.outX, a.outY], [b.inX, b.inY], [b.x, b.y]];
   if (a.degree === 2) return [[a.x, a.y], [a.outX, a.outY], [b.x, b.y]];
-  return [[a.x, a.y], [a.outX, a.outY], [b.inX, b.inY], [b.x, b.y]];
+  return [[a.x, a.y], [b.x, b.y]];
 }
 
 /** The point at `t` on the segment with these control points. */

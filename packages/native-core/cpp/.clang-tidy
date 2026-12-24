@@ -1,0 +1,20 @@
+# Buffer sizes are checked against INT32_MAX before any index is computed, so an
+# index in int32 cannot overflow; comparisons are negated where NaN matters.
+# Run with: clang-tidy packages/native-core/cpp/src/*.cpp -- -std=c++20 -Ipackages/native-core/cpp/include
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-implicit-widening-of-multiplication-result,
+  cert-*,
+  clang-analyzer-*,
+  performance-*,
+  misc-*,
+  -misc-include-cleaner,
+  -misc-non-private-member-variables-in-classes,
+  readability-container-*,
+  readability-non-const-parameter,
+  readability-redundant-*,
+  readability-simplify-subscript-expr
+WarningsAsErrors: "*"
+HeaderFilterRegex: "packages/native-core/cpp/.*"
