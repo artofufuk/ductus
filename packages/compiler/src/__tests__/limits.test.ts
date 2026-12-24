@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { FontProject } from "@ductus/shared";
-import { compileOTF, compileTTF, compileVariableTTF, readSfntTables, type CompileResult } from "../index.js";
+import { compileOTF, compileTTF, compileVariableTTF, readSfntTables, validateFont, type CompileResult } from "../index.js";
 import { glyph, project, rect, variableProject } from "./helpers.js";
 
 const FORMATS: [string, (p: FontProject) => CompileResult][] = [
@@ -75,5 +75,67 @@ describe("values that do not fit their table", () => {
     const p = project([box("A", 0x41, { advanceWidth: 32767 }), box("V", 0x56, { advanceWidth: 0 })]);
     p.kerning = [{ left: "A", right: "V", value: -32768 }];
     for (const { report } of compileAll(p)) assert.deepEqual(report.warnings, []);
+  });
+});
+
+describe("components that glyf cannot store", () => {
+  /** The bounding box of a glyph, and whether it is a composite. */
+  const drawn = (result: CompileResult, gid: number) => {
+    const glyf = table(result, "glyf");
+    const start = table(result, "loca").getUint32(gid * 4);
+    return { composite: glyf.getInt16(start) < 0, box: [2, 4, 6, 8].map((at) => glyf.getInt16(start + at)) };
+  };
+  const part = (baseGlyph: string, extra = {}) => ({ baseGlyph, xOffset: 0, yOffset: 0, ...extra });
+  const B = 3; // after .notdef, space and A
+
+  it("draws out scales of 2 and more, and keeps smaller ones", () => {
+    const scaled = (scale: number) => {
+      const p = project([box("A", 0x41), glyph("B", 0x42, [], { components: [part("A", { xScale: scale, yScale: scale })] })]);
+      return compileAll(p)[0];
+    };
+    assert.deepEqual(drawn(scaled(2.5), B), { composite: false, box: [0, 0, 1250, 1750] });
+    assert.deepEqual(drawn(scaled(2), B), { composite: false, box: [0, 0, 1000, 1400] });
+    assert.deepEqual(drawn(scaled(1.5), B), { composite: true, box: [0, 0, 750, 1050] });
+  });
+
+  it("draws out offsets beyond 16 bits, which are reported like any such outline", () => {
+    const p = project([box("A", 0x41), glyph("B", 0x42, [], { components: [part("A", { xOffset: -33000 }), part("A")] })]);
+    const ttf = compileTTF(p);
+    assert.match(ttf.report.warnings.join(), /'B' has coordinates outside the TrueType 16-bit range/);
+    assert.equal(drawn(ttf, B).composite, false);
+  });
+
+  it("draws out glyphs that contain themselves", () => {
+    const p = project([
+      glyph("A", 0x41, [], { components: [part("B")] }),
+      glyph("B", 0x42, [], { components: [part("A"), part("C")] }),
+      box("C", 0x43),
+    ]);
+    const [ttf] = compileAll(p, /Circular.*B -> A/, /Circular.*A -> B/);
+    assert.deepEqual(drawn(ttf, 2), { composite: false, box: [0, 0, 500, 700] });
+    assert.deepEqual(drawn(ttf, B), { composite: false, box: [0, 0, 500, 700] });
+  });
+
+  it("draws out glyphs that are not exported", () => {
+    const p = project([box("A", 0x41), box("helper", null, { export: false }), glyph("B", 0x42, [], { components: [part("helper")] })]);
+    const [ttf] = compileAll(p);
+    assert.deepEqual(ttf.report.warnings, []);
+    assert.deepEqual(drawn(ttf, B), { composite: false, box: [0, 0, 500, 700] });
+  });
+
+  it("finds composites in a font that contain each other", () => {
+    const p = project([box("A", 0x41), ...["B", "C"].map((name) => glyph(name, null, [], { components: [part("A")] }))]);
+    const { bytes } = compileTTF(p, { validate: false });
+    const { tables } = readSfntTables(bytes);
+    const view = (tag: string) => {
+      const { data } = tables.find((entry) => entry.tag === tag)!;
+      return new DataView(bytes.buffer, data.byteOffset, data.byteLength);
+    };
+    const [loca, glyf] = [view("loca"), view("glyf")];
+    const setComponent = (gid: number, base: number) => glyf.setUint16(loca.getUint32(gid * 4) + 12, base);
+    setComponent(B, B + 1);
+    setComponent(B + 1, B);
+    const messages = validateFont(bytes).errors.map(({ message }) => message);
+    assert.ok(messages.includes(`glyph ${B + 1}: its component ${B} contains it`), messages.join("; "));
   });
 });

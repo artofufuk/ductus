@@ -140,6 +140,15 @@ export class BinaryWriter {
   }
 }
 
+export function fitsInt16(v: number): boolean {
+  return v >= -0x8000 && v <= 0x7fff;
+}
+
+/** Whether f2dot14() writes `v` without clamping it. */
+export function fitsF2Dot14(v: number): boolean {
+  return fitsInt16(Math.round(v * 0x4000));
+}
+
 export function concatBytes(parts: readonly Uint8Array[]): Uint8Array {
   const out = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
   let at = 0;

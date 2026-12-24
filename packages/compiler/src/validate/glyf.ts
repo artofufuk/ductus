@@ -21,24 +21,51 @@ export function checkGlyf(v: Validation): void {
     else v.error("loca", `glyph ${gid} ends at ${end}, past glyf length ${glyf.length}`);
   }
   if (!usable) return;
+  const components = new Map<number, number[]>();
   for (let gid = 0; gid < v.numGlyphs; gid++) {
     const [start, end] = [offsets[gid], offsets[gid + 1]];
     if (start === end) continue;
     withinBounds(
-      () => checkGlyph(v, gid, glyf.part(start, end - start)),
+      () => checkGlyph(v, gid, glyf.part(start, end - start), components),
       () => v.error("glyf", `glyph ${gid}: data runs past its loca length`)
     );
   }
+  checkCycles(v, components);
 }
 
-function checkGlyph(v: Validation, gid: number, t: View): void {
+/** `components` holds the glyphs that each composite refers to. */
+function checkCycles(v: Validation, components: ReadonlyMap<number, number[]>): void {
+  const done = new Set<number>();
+  for (const start of components.keys()) {
+    // Depth first with a stack of its own, since a damaged font can nest components deeply.
+    const path: { gid: number; next: number }[] = [{ gid: start, next: 0 }];
+    const onPath = new Set([start]);
+    while (path.length > 0) {
+      const top = path[path.length - 1];
+      const base = done.has(top.gid) ? undefined : components.get(top.gid)?.[top.next++];
+      if (base === undefined) {
+        done.add(top.gid);
+        onPath.delete(top.gid);
+        path.pop();
+      } else if (onPath.has(base)) {
+        if (base !== top.gid) v.error("glyf", `glyph ${top.gid}: its component ${base} contains it`);
+      } else if (!done.has(base)) {
+        v.tick();
+        onPath.add(base);
+        path.push({ gid: base, next: 0 });
+      }
+    }
+  }
+}
+
+function checkGlyph(v: Validation, gid: number, t: View, components: Map<number, number[]>): void {
   v.tick();
   if (t.length < 10) return v.error("glyf", `glyph ${gid}: ${t.length} bytes, shorter than a glyph header`);
   const contours = t.i16(0);
   if (contours > 0) checkContours(v, gid, t, contours);
   if (contours >= 0) return;
   if (contours !== -1) v.warn("glyf", `glyph ${gid}: numberOfContours ${contours}, composites use -1`);
-  checkComponents(v, gid, t);
+  components.set(gid, checkComponents(v, gid, t));
 }
 
 function checkContours(v: Validation, gid: number, t: View, contours: number): void {
@@ -79,12 +106,15 @@ function checkContours(v: Validation, gid: number, t: View, contours: number): v
   if (!xFits || !yFits) v.error("glyf", `glyph ${gid}: points lie outside its bounding box`);
 }
 
-function checkComponents(v: Validation, gid: number, t: View): void {
+/** Returns the glyphs that the composite refers to. */
+function checkComponents(v: Validation, gid: number, t: View): number[] {
+  const bases: number[] = [];
   let at = 10;
   for (let more = true; more; ) {
     v.tick();
     const flags = t.u16(at);
     const base = t.u16(at + 2);
+    bases.push(base);
     if (!v.hasGlyph(base)) v.error("glyf", `glyph ${gid}: component refers to glyph ${base}, past numGlyphs ${v.numGlyphs}`);
     if (base === gid) v.error("glyf", `glyph ${gid}: component refers to itself`);
     const offsetBytes = flags & 0x0001 ? 4 : 2;
@@ -93,4 +123,5 @@ function checkComponents(v: Validation, gid: number, t: View): void {
     if (at > t.length) throw new OutOfBounds();
     more = (flags & 0x0020) !== 0;
   }
+  return bases;
 }
