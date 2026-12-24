@@ -19,5 +19,5 @@
 - **fix:** variable fonts carried the default master's `head.checkSumAdjustment` into the table checksum, so their head checksum and checksum adjustment were wrong. found by the new validator.
 
 ### checks
-- compiled fonts are cross-checked with fonttools (test-only) and with glyphometry's readers when `GLYPHOMETRY_BUILD_DIR` is set.
-- 121 tests across native-core, compiler and font-engine.
+- compiled fonts are cross-checked with fonttools (test-only) and, when `GLYPHOMETRY_BUILD_DIR` is set, with glyphometry's readers and its shaper (ligatures, kerning and stacked marks set as harfbuzz sets them).
+- 122 tests across native-core, compiler and font-engine.
