@@ -81,7 +81,7 @@ export function parseDesignspace(designspaceXml: string, ufos: Map<string, Map<s
 export function illustratorDrawingToContours(drawing: IllustratorDrawing, roundToInt?: boolean): GlyphContour[]; // output in PostScript direction
 export function contoursToIllustratorDrawing(contours: GlyphContour[], frame: { origin: [number, number]; unitsPerPoint: number }): IllustratorDrawing;
 
-// glyphnames.ts
+// glyph-names.ts
 export function glyphNameForCodepoint(cp: number): string; // AGL names for common Latin, else uniXXXX / uXXXXX
 export function codepointForGlyphName(name: string): number | null;
 ```
