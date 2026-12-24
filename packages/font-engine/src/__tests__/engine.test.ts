@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { promisify } from "node:util";
-import type { FontProject, GlyphContour, GlyphData, GlyphNode } from "@ductus/shared";
+import type { FontProject, GlyphContour } from "@ductus/shared";
 import {
   addExtremes,
   applyMetricsKeys,
@@ -58,89 +58,9 @@ import {
   readUfoDirectory,
   writeUfoSources
 } from "../node/index.js";
+import { lineNode, makeBaseProject, makeGlyph, needsFontTools, python, randomNumbers, rectCCW, rectCW } from "./helpers.js";
 
 const execFileAsync = promisify(execFile);
-
-function hasPythonFontTools(): boolean {
-  try {
-    execFileSync("python3", ["-c", "import fontTools"], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-}
-/** Tests that validate output with python3 + fontTools skip when it is not installed. */
-const needsFontTools = hasPythonFontTools() ? {} : { skip: "python3 with fontTools is not installed" };
-
-function lineNode(x: number, y: number): GlyphNode {
-  return { x, y, inX: x, inY: y, outX: x, outY: y, degree: 1 };
-}
-
-/** Creates a closed CCW rectangle [x0, x1] x [y0, y1] (PostScript outer direction). */
-function rectCCW(x0: number, y0: number, x1: number, y1: number): GlyphContour {
-  return {
-    closed: true,
-    nodes: [lineNode(x0, y0), lineNode(x1, y0), lineNode(x1, y1), lineNode(x0, y1)]
-  };
-}
-
-/** Creates a closed CW rectangle [x0, x1] x [y0, y1] (PostScript counter direction). */
-function rectCW(x0: number, y0: number, x1: number, y1: number): GlyphContour {
-  return {
-    closed: true,
-    nodes: [lineNode(x0, y0), lineNode(x0, y1), lineNode(x1, y1), lineNode(x1, y0)]
-  };
-}
-
-function makeGlyph(
-  name: string,
-  unicode: number | null,
-  advanceWidth: number,
-  contours: GlyphContour[],
-  extra?: Partial<GlyphData>
-): GlyphData {
-  return {
-    name,
-    unicode,
-    ...(unicode !== null ? { character: String.fromCodePoint(unicode) } : {}),
-    status: "draft",
-    advanceWidth,
-    contours,
-    anchors: [],
-    components: [],
-    ...extra
-  };
-}
-
-function makeBaseProject(glyphs: Record<string, GlyphData>): FontProject {
-  const metrics = {
-    unitsPerEm: 1000,
-    ascender: 800,
-    descender: -200,
-    capHeight: 700,
-    xHeight: 500,
-    baseline: 0,
-    italicAngle: 0,
-    lineGap: 0
-  };
-  return {
-    schemaVersion: "1.0",
-    id: "ductus-test",
-    familyName: "Ductus Test",
-    styleName: "Regular",
-    postscriptName: "DuctusTest-Regular",
-    versionMajor: 1,
-    versionMinor: 0,
-    metrics,
-    axes: [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }],
-    masters: [{ id: "regular", name: "Regular", location: { wght: 400 }, metrics }],
-    activeMasterId: "regular",
-    glyphs,
-    kerning: [],
-    kerningClasses: { left: {}, right: {} },
-    features: []
-  };
-}
 
 describe("outline geometry", () => {
   it("computes signed area and corrects nested PostScript winding direction", () => {
@@ -1031,7 +951,8 @@ describe("interpolation follows the variable font", () => {
       const location = axes.map(() => places[Math.floor(random() * places.length)]);
       locations.set(location.join(), location);
     }
-    const metrics = { unitsPerEm: 1000, ascender: 800, descender: -200, capHeight: 700, xHeight: 500, baseline: 0, italicAngle: 0, lineGap: 0 };
+    const project = makeBaseProject({});
+    const { metrics } = project;
     const masters = [...locations.values()].map((location, i) => ({
       id: `m${i}`,
       name: `Master ${i}`,
@@ -1040,29 +961,12 @@ describe("interpolation follows the variable font", () => {
     }));
     const layer = () => ({ advanceWidth: Math.round(random() * 1000), contours: [], anchors: [], components: [] });
     const layers = Object.fromEntries(masters.slice(1).map(({ id }) => [id, layer()]));
-    const project: FontProject = {
-      schemaVersion: "1.0",
-      id: "space",
-      familyName: "Space",
-      styleName: "Regular",
-      postscriptName: "Space-Regular",
-      versionMajor: 1,
-      versionMinor: 0,
-      metrics,
-      axes,
-      masters,
-      activeMasterId: "m0",
-      glyphs: { x: { name: "x", unicode: 0x78, status: "draft", ...layer(), layers } },
-      kerning: [],
-      kerningClasses: { left: {}, right: {} },
-      features: [],
-    };
-    return project;
+    const glyphs = { x: { ...makeGlyph("x", 0x78, 0, []), ...layer(), layers } };
+    return { ...project, axes, masters, activeMasterId: "m0", glyphs };
   }
 
   it("gives the widths that fontTools computes from the compiled font", needsFontTools, async () => {
-    let state = 11;
-    const random = () => (state = (state * 48271) % 2147483647) / 2147483647;
+    const random = randomNumbers(11);
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "ductus-model-"));
     const cases = Array.from({ length: 25 }, (_, i) => {
       const project = randomSpace(random);
@@ -1084,8 +988,7 @@ for file, locations in json.loads(sys.stdin.read()):
     out.append(widths)
 print(json.dumps(out))`;
     const varied = cases.filter(({ masters }) => masters > 1);
-    const input = JSON.stringify(varied.map(({ file, locations }) => [file, locations]));
-    const expected: number[][] = JSON.parse(execFileSync("python3", ["-c", script], { input, encoding: "utf8" }));
+    const expected = python<number[][]>(script, varied.map(({ file, locations }) => [file, locations]));
     varied.forEach(({ project, masters, locations }, i) => {
       locations.forEach((location, k) => {
         const { advanceWidth } = interpolateGlyph(project, "x", location)!;
@@ -1098,8 +1001,7 @@ print(json.dumps(out))`;
   });
 
   it("copes with masters that share a location or miss the default", () => {
-    let state = 3;
-    const project = randomSpace(() => (state = (state * 48271) % 2147483647) / 2147483647);
+    const project = randomSpace(randomNumbers(3));
     const [regular] = project.masters;
     const twin = { ...regular, id: "twin" };
     const width = project.glyphs["x"].advanceWidth;

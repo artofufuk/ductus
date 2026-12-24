@@ -1,0 +1,187 @@
+/** UFO and designspace sources: what a round trip keeps, what other editors write, and damaged files. */
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { describe, it } from "node:test";
+import type { FontProject } from "@ductus/shared";
+import { contourArea, parseDesignspace, parseUfo, serializeUfoSources } from "../index.js";
+import { readDesignspace, writeUfoSources } from "../node/index.js";
+import { makeBaseProject, makeGlyph, needsFontTools, python, randomNumbers, rectCCW } from "./helpers.js";
+
+type Files = Map<string, string>;
+
+const HEADER = '<?xml version="1.0" encoding="UTF-8"?>\n';
+
+const glif = (name: string, body: string, attributes = "") => `${HEADER}<glyph name="${name}" format="2"${attributes}>${body}</glyph>`;
+
+/** A UFO of glif files alone, as an editor other than Ductus may leave them. */
+const ufoOf = (glyphs: Record<string, string>): Files => new Map(Object.entries(glyphs).map(([name, text]) => [`glyphs/${name}.glif`, text]));
+
+/** A project whose default master is the second one. */
+function twoMasters(names: [string, string] = ["Thin", "Regular"]): FontProject {
+  const project = makeBaseProject({
+    a: makeGlyph("a", 0x61, 500, [rectCCW(50, 0, 450, 700)]),
+    b: makeGlyph("b", 0x62, 300, [], { layers: { thin: { advanceWidth: 200, contours: [], anchors: [], components: [] } } }),
+  });
+  const { metrics } = project;
+  project.glyphs["a"].layers = { thin: { advanceWidth: 400, contours: [rectCCW(50, 0, 100, 700)], anchors: [], components: [] } };
+  project.axes = [{ tag: "wght", name: "Weight", min: 100, default: 400, max: 400 }];
+  project.masters = [
+    { id: "thin", name: names[0], location: { wght: 100 }, metrics },
+    { id: "regular", name: names[1], location: { wght: 400 }, metrics },
+  ];
+  return project;
+}
+
+/** A project's sources, read back as `readDesignspace` would. */
+function roundTrip(project: FontProject): FontProject {
+  const files = [...serializeUfoSources(project)];
+  const ufos = new Map<string, Files>();
+  for (const [name, text] of files.filter(([file]) => file.includes(".ufo/"))) {
+    const slash = name.indexOf("/");
+    const directory = name.slice(0, slash);
+    ufos.set(directory, (ufos.get(directory) ?? new Map<string, string>()).set(name.slice(slash + 1), text));
+  }
+  return parseDesignspace(files.find(([file]) => file.endsWith(".designspace"))![1], ufos);
+}
+
+async function inTemporaryDirectory(run: (directory: string) => Promise<void>): Promise<void> {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "ductus-ufo-"));
+  try {
+    await run(directory);
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+}
+
+describe("UFO round trip", () => {
+  it("keeps masters apart whose names give the same file name", () => {
+    for (const names of [["Bold", "Bold"], ["Semi Bold", "Semi/Bold"], ["bold", "Bold"]] as [string, string][]) {
+      const { masters, glyphs } = roundTrip(twoMasters(names));
+      assert.equal(masters.length, 2);
+      const widths = [glyphs["a"].advanceWidth, ...Object.values(glyphs["a"].layers ?? {}).map(({ advanceWidth }) => advanceWidth)];
+      assert.deepEqual(widths.sort(), [400, 500], names.join());
+    }
+  });
+
+  it("keeps the line gap", () => {
+    const project = makeBaseProject({ a: makeGlyph("a", 0x61, 500, []) });
+    project.metrics = { ...project.metrics, lineGap: 90 };
+    project.masters = [{ ...project.masters[0], metrics: project.metrics }];
+    assert.equal(roundTrip(project).metrics.lineGap, 90);
+    assert.equal(roundTrip(makeBaseProject({})).metrics.lineGap, 0);
+  });
+
+  it("finds a UFO whose file name has to be escaped in the designspace", async () => {
+    await inTemporaryDirectory(async (directory) => {
+      const { designspacePath, ufoDirs } = await writeUfoSources(twoMasters(), directory);
+      await fs.rename(ufoDirs[0], path.join(directory, "R&D.ufo"));
+      const xml = await fs.readFile(designspacePath, "utf8");
+      await fs.writeFile(designspacePath, xml.replace(path.basename(ufoDirs[0]), "R&amp;D.ufo"));
+      const { masters, glyphs } = await readDesignspace(designspacePath);
+      assert.equal(masters.length, 2);
+      assert.equal(Object.values(glyphs["a"].layers ?? {})[0]?.advanceWidth, 400);
+    });
+  });
+});
+
+describe("UFO sources of other editors", () => {
+  it("reads character references and > in attributes and text", () => {
+    const { glyphs } = parseUfo(ufoOf({ a: glif("a&gt;b", "<advance width='400'/><note>&#65;&#x130; &lt;&unknown; &#x110000;</note>", ' x="1>0"') }));
+    assert.equal(glyphs["a>b"].advanceWidth, 400);
+    assert.equal(glyphs["a>b"].note, "Aİ <&unknown; &#x110000;");
+  });
+
+  it("draws quadratic contours as fontTools does, with the on-curve points they leave out", needsFontTools, () => {
+    const random = randomNumbers(5);
+    const contours = Array.from({ length: 200 }, (_, i) => {
+      const point = (type = "") => `<point x="${Math.round(random() * 1000)}" y="${Math.round(random() * 1000)}"${type && ` type="${type}"`}/>`;
+      const offCurves = () => Array.from({ length: Math.floor(random() * 4) }, () => point()).join("");
+      if (i % 4 === 0) return `<contour>${point()}${point()}${point()}${offCurves()}</contour>`;
+      const segments = Array.from({ length: 2 + Math.floor(random() * 3) }, () => {
+        const kind = Math.floor(random() * 3);
+        return kind === 0 ? point("line") : kind === 1 ? `${point()}${point()}${point("curve")}` : `${offCurves()}${point("qcurve")}`;
+      });
+      return `<contour>${segments.join("")}</contour>`;
+    });
+    const files = contours.map((contour) => glif("a", `<outline>${contour}</outline>`));
+    const areas = python<number[]>(
+      `
+import json, sys
+from fontTools.ufoLib.glifLib import readGlyphFromString
+from fontTools.pens.areaPen import AreaPen
+from fontTools.pens.pointPen import PointToSegmentPen
+areas = []
+for text in json.load(sys.stdin):
+    pen = AreaPen()
+    readGlyphFromString(text, None, PointToSegmentPen(pen))
+    areas.append(pen.value)
+print(json.dumps(areas))`,
+      files
+    );
+    files.forEach((file, i) => {
+      const [contour] = parseUfo(ufoOf({ a: file })).glyphs["a"].contours;
+      const area = contourArea(contour);
+      assert.ok(Math.abs(area - areas[i]) <= 1e-6 * Math.max(1, Math.abs(areas[i])), `${contours[i]}: ${area}, fontTools ${areas[i]}`);
+    });
+  });
+});
+
+describe("damaged UFO sources", () => {
+  it("reads what is left without numbers that are not numbers", () => {
+    const { glyphs } = parseUfo(
+      ufoOf({
+        a: glif("a", '<unicode hex="7FFFFFFF"/><unicode hex="61"/><advance width="wide"/><outline><component base="b" xScale="" yxScale="x"/></outline>'),
+      })
+    );
+    assert.equal(glyphs["a"].unicode, 0x61);
+    assert.equal(glyphs["a"].advanceWidth, 0);
+    assert.deepEqual(glyphs["a"].components, [{ baseGlyph: "b", xOffset: 0, yOffset: 0, xScale: 1, yxScale: 0 }]);
+  });
+
+  it("does not take infinite metrics and kerning", () => {
+    const plist = (body: string) => `${HEADER}<plist version="1.0"><dict>${body}</dict></plist>`;
+    const files = ufoOf({ a: glif("a", ""), b: glif("b", "") });
+    files.set("fontinfo.plist", plist("<key>unitsPerEm</key><real>1e999</real><key>ascender</key><real>-1e999</real><key>descender</key><integer/>"));
+    files.set("kerning.plist", plist("<key>a</key><dict><key>a</key><real>1e999</real><key>b</key><integer>-20</integer></dict>"));
+    const { metrics, kerning } = parseUfo(files);
+    assert.deepEqual([metrics.unitsPerEm, metrics.ascender, metrics.descender], [1000, 800, -200]);
+    assert.deepEqual(kerning.map(({ left, right, value }) => [left, right, value]), [["a", "b", -20]]);
+  });
+
+  it("reads any damaged file in short time and gives finite numbers, or says what is wrong", () => {
+    const random = randomNumbers(17);
+    const pick = <Item>(items: Item[]) => items[Math.floor(random() * items.length)];
+    const sources = [...serializeUfoSources(twoMasters())];
+    const designspace = sources.find(([name]) => name.endsWith(".designspace"))![1];
+    const damage = (text: string) => {
+      const [from, length] = [Math.floor(random() * text.length), Math.floor(random() * 40)];
+      const filling = pick(["", "<", ">", '"', "&#x110000;", "1e999", "NaN", "-", "</glyph>", "<dict>", text.slice(from, from + length).repeat(2)]);
+      return text.slice(0, from) + filling + text.slice(from + length);
+    };
+    const checkNumbers = (value: unknown, where: string) => {
+      if (typeof value === "number") assert.ok(Number.isFinite(value), where);
+      else if (value && typeof value === "object") for (const [key, item] of Object.entries(value)) checkNumbers(item, `${where}.${key}`);
+    };
+    const start = performance.now();
+    for (let i = 0; i < 1500; i++) {
+      const ufos = new Map<string, Files>();
+      const broken = pick(sources)[0];
+      for (const [name, text] of sources.filter(([file]) => file.includes(".ufo/"))) {
+        const [directory] = name.split("/");
+        const files = ufos.get(directory) ?? new Map<string, string>();
+        ufos.set(directory, files.set(name.slice(directory.length + 1), name === broken ? damage(text) : text));
+      }
+      let project: FontProject;
+      try {
+        project = parseDesignspace(broken.endsWith(".designspace") ? damage(designspace) : designspace, ufos);
+      } catch (error) {
+        assert.match(String(error), /^Error: (Invalid designspace|Designspace contains)/, `case ${i}`);
+        continue;
+      }
+      checkNumbers(project, `case ${i}`);
+    }
+    assert.ok(performance.now() - start < 30000);
+  });
+});

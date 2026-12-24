@@ -67,7 +67,7 @@ export function parseGlifXml(xml: string, fallbackName: string): GlyphData | nul
   const name = root.attrs.name || fallbackName;
   const codepoints = elements("unicode")
     .map(({ attrs }) => parseInt(attrs.hex ?? "", 16))
-    .filter((cp) => !Number.isNaN(cp));
+    .filter((cp) => cp >= 0 && cp <= 0x10ffff);
   const [unicode = codepointForGlyphName(name), ...unicodes] = codepoints;
   const note = elements("note").pop()?.text.trim();
   return {
@@ -86,10 +86,14 @@ export function parseGlifXml(xml: string, fallbackName: string): GlyphData | nul
   };
 }
 
+/** Matrix attributes of a component with the values they have when left out. */
+const COMPONENT_MATRIX = { xScale: 1, yScale: 1, xyScale: 0, yxScale: 0 };
+
 function parseComponent(baseGlyph: string, attrs: Record<string, string>): GlyphComponent {
   const component: GlyphComponent = { baseGlyph, xOffset: parseNumber(attrs.xOffset), yOffset: parseNumber(attrs.yOffset) };
-  for (const field of ["xScale", "yScale", "xyScale", "yxScale"] as const) {
-    if (attrs[field] !== undefined) component[field] = parseFloat(attrs[field]);
+  for (const [field, identity] of Object.entries(COMPONENT_MATRIX)) {
+    const value = attrs[field];
+    if (value !== undefined) component[field as keyof typeof COMPONENT_MATRIX] = parseNumber(value, identity);
   }
   return component;
 }
@@ -108,13 +112,34 @@ interface GlifSegment {
   offCurves: GlifPoint[];
 }
 
+const onCurveBetween = (a: GlifPoint, b: GlifPoint): GlifPoint => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, type: "qcurve", smooth: true });
+
+/**
+ * The points with the on-curve ones that quadratic curves leave out: between
+ * two off-curve points of a `qcurve` lies one halfway, and a closed contour
+ * of off-curve points alone has one between its last and its first.
+ */
+function withImpliedPoints(points: GlifPoint[]): GlifPoint[] {
+  if (points.length === 0) return points;
+  const isOff = ({ type }: GlifPoint) => type === undefined;
+  if (points.every(isOff)) return withImpliedPoints([onCurveBetween(points[points.length - 1], points[0]), ...points]);
+  return points.flatMap((point, i) => {
+    const next = points[(i + 1) % points.length];
+    if (!isOff(point) || !isOff(next)) return [point];
+    const end = [...points.slice(i + 1), ...points].find((candidate) => !isOff(candidate));
+    return end?.type === "qcurve" ? [point, onCurveBetween(point, next)] : [point];
+  });
+}
+
 function parseContour(element: XmlNode): GlyphContour | null {
-  const points = element.children
-    .filter(({ tag }) => tag === "point")
-    .map(({ attrs }): GlifPoint => {
-      const type = attrs.type && attrs.type !== "offcurve" ? attrs.type : undefined;
-      return { x: parseNumber(attrs.x), y: parseNumber(attrs.y), type, smooth: attrs.smooth === "yes" };
-    });
+  const points = withImpliedPoints(
+    element.children
+      .filter(({ tag }) => tag === "point")
+      .map(({ attrs }): GlifPoint => {
+        const type = attrs.type && attrs.type !== "offcurve" ? attrs.type : undefined;
+        return { x: parseNumber(attrs.x), y: parseNumber(attrs.y), type, smooth: attrs.smooth === "yes" };
+      })
+  );
   const closed = points[0]?.type !== "move";
   const segments: GlifSegment[] = [];
   let offCurves: GlifPoint[] = [];
