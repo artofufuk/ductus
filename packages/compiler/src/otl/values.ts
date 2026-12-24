@@ -10,18 +10,21 @@ export const X_ADVANCE = 0x4;
 
 /** The value format with a bit for each field that is not zero. */
 export function valueFormat(value: ValueRecord): number {
-  return value.reduce((format, field, i) => (field === 0 ? format : format | (1 << i)), 0);
+  let format = 0;
+  for (let i = 0; i < 4; i++) if (value[i] !== 0) format |= 1 << i;
+  return format;
 }
 
-const fieldsOf = (format: number) => [0, 1, 2, 3].filter((i) => format & (1 << i));
+/** The fields that each value format has, by format. */
+const FIELDS = Array.from({ length: 16 }, (_, format) => [0, 1, 2, 3].filter((i) => format & (1 << i)));
 
 /** Bytes a value record of `format` takes. */
 export function valueBytes(format: number): number {
-  return fieldsOf(format).length * 2;
+  return FIELDS[format].length * 2;
 }
 
 export function writeValue(w: BinaryWriter, format: number, value: ValueRecord | undefined): void {
-  for (const i of fieldsOf(format)) w.int16(value ? value[i] : 0);
+  for (const i of FIELDS[format]) w.int16(value ? value[i] : 0);
 }
 
 export function sameValue(a: ValueRecord, b: ValueRecord): boolean {

@@ -1,7 +1,7 @@
 /** Pair positioning from the project's kerning: glyph and class pairs, as UFO kerning groups them. */
-import type { FontProject, KerningPair } from "@ductus/shared";
+import type { FontProject } from "@ductus/shared";
 import { encodeCoverageList } from "../otl/coverage.js";
-import { encodeClassMatrix, encodeGlyphPairs, pairValue, type PairValues } from "../otl/pairs.js";
+import { encodeClassMatrix, encodeGlyphPairs, type PairValue } from "../otl/pairs.js";
 import { X_ADVANCE } from "../otl/values.js";
 
 /** The kerning groups of one side, by name. */
@@ -39,7 +39,11 @@ class KerningGroups {
   }
 }
 
-const advance = (value: number): PairValues => ({ v1: pairValue([0, 0, value, 0]), v2: null });
+/** A pair of glyph or class IDs as one number. */
+const idPair = (left: number, right: number) => left * 0x10000 + right;
+
+/** The kerning of a pair, on its first glyph. */
+const advance = (value: number): PairValue => ({ format: X_ADVANCE, v: [0, 0, value, 0] });
 
 export interface KerningSubtables {
   subtables: Uint8Array[];
@@ -56,8 +60,10 @@ export function kerningSubtables(project: FontProject, glyphIds: ReadonlyMap<str
   const left = new KerningGroups(project.kerningClasses?.left ?? {}, ["@MMK_L_", "public.kern1."], glyphIds);
   const right = new KerningGroups(project.kerningClasses?.right ?? {}, ["@MMK_R_", "public.kern2."], glyphIds);
   const pairs = (project.kerning ?? []).map((pair) => ({
-    ...pair,
+    left: pair.left,
+    right: pair.right,
     value: Math.round(pair.value),
+    exception: pair.exception ?? false,
     leftGroup: left.has(pair.left),
     rightGroup: right.has(pair.right),
   }));
@@ -67,17 +73,23 @@ export function kerningSubtables(project: FontProject, glyphIds: ReadonlyMap<str
   );
   const class1 = left.classes(new Set(classPairs.map((p) => p.left)));
   const class2 = right.classes(new Set(classPairs.map((p) => p.right)));
-  const cellKey = (c1: number | undefined, c2: number | undefined) => `${c1},${c2}`;
-  const cells = new Map(classPairs.map((p) => [cellKey(class1.ids.get(p.left), class2.ids.get(p.right)), p.value]));
+  const cells = new Map(classPairs.map((p) => [idPair(class1.ids.get(p.left)!, class2.ids.get(p.right)!), p.value]));
 
-  const explicit = new Map<string, { first: number; second: number; pair: KerningPair }>();
-  const single = (name: string) => glyphIds.get(name) ?? [];
+  const explicit = new Map<number, { first: number; second: number; value: number; exception: boolean }>();
+  const glyphsOf = (name: string, group: KerningGroups | null) => {
+    if (group) return group.glyphs(name);
+    const gid = glyphIds.get(name);
+    return gid === undefined ? [] : [gid];
+  };
   const addExplicit = (leftGroup: boolean, rightGroup: boolean) => {
     for (const pair of pairs) {
       if (pair.leftGroup !== leftGroup || pair.rightGroup !== rightGroup) continue;
-      const firsts = [leftGroup ? left.glyphs(pair.left) : single(pair.left)].flat();
-      const seconds = [rightGroup ? right.glyphs(pair.right) : single(pair.right)].flat();
-      for (const first of firsts) for (const second of seconds) explicit.set(`${first},${second}`, { first, second, pair });
+      const { value, exception } = pair;
+      for (const first of glyphsOf(pair.left, leftGroup ? left : null)) {
+        for (const second of glyphsOf(pair.right, rightGroup ? right : null)) {
+          explicit.set(idPair(first, second), { first, second, value, exception });
+        }
+      }
     }
   };
   addExplicit(true, false);
@@ -85,17 +97,18 @@ export function kerningSubtables(project: FontProject, glyphIds: ReadonlyMap<str
   addExplicit(false, false);
   // A pair of zero matters only as an exception, marked or to a class pair.
   const glyphPairs = [...explicit.values()].filter(
-    ({ first, second, pair }) => pair.value !== 0 || pair.exception || cells.has(cellKey(class1.byGlyph.get(first), class2.byGlyph.get(second)))
+    ({ first, second, value, exception }) =>
+      value !== 0 || exception || cells.has(idPair(class1.byGlyph.get(first) ?? 0, class2.byGlyph.get(second) ?? 0))
   );
 
   const subtables = [
-    ...encodeGlyphPairs(glyphPairs.map(({ first, second, pair }) => ({ first, second, ...advance(pair.value) })), encodeCoverageList),
+    ...encodeGlyphPairs(glyphPairs.map(({ first, second, value }) => ({ first, second, v1: advance(value), v2: null })), encodeCoverageList),
     ...encodeClassMatrix(
       {
         class1: class1.byGlyph,
         class2: class2.byGlyph,
         class2Count: class2.ids.size + 1,
-        cell: (c1, c2) => advance(cells.get(cellKey(c1, c2)) ?? 0),
+        cell: (c1, c2) => ({ v1: advance(cells.get(idPair(c1, c2)) ?? 0), v2: null }),
         f1: X_ADVANCE,
         f2: 0,
       },
