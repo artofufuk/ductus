@@ -3,7 +3,7 @@
 // glyphometry CMake build directory (with glyphometry-glyph-info) to run it:
 //
 //   cmake -S ../glyphometry -B ../glyphometry/build -DGLYPHOMETRY_BUILD_CLI=ON
-//   cmake --build ../glyphometry/build --target glyphometry_glyph_info glyphometry_layout_info glyphometry_cli
+//   cmake --build ../glyphometry/build --target glyphometry_glyph_info glyphometry_layout_info glyphometry_shape glyphometry_cli
 //   GLYPHOMETRY_BUILD_DIR=../glyphometry/build npm test --workspace=@ductus/compiler
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -346,6 +346,73 @@ for loc in locations:
         for (let k = 4; k < a.length; k++) {
           assert.ok(Math.abs(Number(a[k]) - Number(b[k])) <= slack, `${ours[i]} / ${theirs[i]}`);
         }
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+const shapeTool = buildDir ? join(buildDir, "glyphometry-shape") : "";
+const shapeOptions =
+  shapeTool !== "" && existsSync(shapeTool)
+    ? {}
+    : { skip: "set GLYPHOMETRY_BUILD_DIR to a glyphometry build with glyphometry-shape" };
+
+describe("glyphometry shapes ductus fonts", () => {
+  // Text set through the compiled GSUB, GPOS and GDEF by glyphometry's
+  // shaper, which matches HarfBuzz: ligatures, kerning and stacked marks.
+  it("applies ligatures, kerning and mark attachment as compiled", shapeOptions, () => {
+    const anchor = (name: string, x: number, y: number) => ({ name, x, y });
+    const square = (x0: number, y0: number, x1: number, y1: number) => rect(x0, y0, x1, y1);
+    const glyphs = [
+      { ...g(".notdef", 0, [square(50, 0, 450, 700)]), unicode: null },
+      { ...g("a", 0x61, [square(50, 0, 450, 500)]), anchors: [anchor("top", 250, 520), anchor("bottom", 250, 0)] },
+      { ...g("o", 0x6f, [square(40, 0, 460, 500)]), anchors: [anchor("top", 260, 530)] },
+      g("f", 0x66, [square(60, 0, 300, 700)]),
+      g("i", 0x69, [square(80, 0, 200, 500)]),
+      { ...g("f_i", 0, [square(60, 0, 560, 700)]), unicode: null },
+      { ...g("acutecomb", 0x301, [square(-100, 550, 50, 700)]), advanceWidth: 0, anchors: [anchor("_top", -20, 540), anchor("top", -10, 720)] },
+      { ...g("gravecomb", 0x300, [square(-120, 560, 30, 700)]), advanceWidth: 0, anchors: [anchor("_top", -40, 550), anchor("top", -30, 730)] },
+      { ...g("dotbelowcomb", 0x323, [square(-60, -150, 20, -60)]), advanceWidth: 0, anchors: [anchor("_bottom", -20, -10)] },
+    ] as GlyphData[];
+    const p = project();
+    p.glyphs = Object.fromEntries(glyphs.map((x) => [x.name, x]));
+    p.kerning = [{ left: "a", right: "o", value: -20 }];
+    const features = "languagesystem DFLT dflt;\nlanguagesystem latn dflt;\nfeature liga {\n  sub f i by f_i;\n} liga;\n";
+
+    const dir = mkdtempSync(join(tmpdir(), "ductus-shape-"));
+    try {
+      for (const [format, bytes] of [
+        ["ttf", compileTTF(p, { features }).bytes],
+        ["otf", compileOTF(p, { features }).bytes],
+      ] as const) {
+        const file = join(dir, `font.${format}`);
+        writeFileSync(file, bytes);
+        const shape = (text: string) =>
+          execFileSync(shapeTool, [file, text, "--script", "latn"])
+            .toString()
+            .trim()
+            .split("\n")
+            .map((l) => {
+              const [, name, cluster, xa, , xo, yo] = l.split(" ");
+              return { name, cluster: Number(cluster), xa: Number(xa), xo: Number(xo), yo: Number(yo) };
+            });
+        // Ligature with one cluster, then kerning of a before o.
+        const fio = shape("fiao");
+        assert.deepEqual(fio.map((x) => x.name), ["f_i", "a", "o"], format);
+        assert.deepEqual(fio.map((x) => x.cluster), [0, 2, 3], format);
+        assert.equal(fio[1].xa, 700 - 20, `${format}: kerning`);
+        // Acute on a's top anchor, grave stacked on the acute (mkmk), marks
+        // without advance and in the base's cluster.
+        const stack = shape("a\u0301\u0300");
+        const acute = { x: 250 - -20 - 700, y: 520 - 540 };
+        assert.deepEqual(stack.map((x) => x.xa), [700, 0, 0], format);
+        assert.deepEqual(stack.map((x) => x.cluster), [0, 0, 0], format);
+        assert.deepEqual([stack[1].xo, stack[1].yo], [acute.x, acute.y], `${format}: mark`);
+        assert.deepEqual([stack[2].xo, stack[2].yo], [acute.x + -10 - -40, acute.y + 720 - 550], `${format}: mkmk`);
+        const below = shape("a\u0323");
+        assert.deepEqual([below[1].xo, below[1].yo], [250 - -20 - 700, 0 - -10], `${format}: bottom`);
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
