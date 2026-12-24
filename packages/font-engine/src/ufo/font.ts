@@ -1,7 +1,7 @@
 /** UFO v3 directories, as maps from file path to text. */
 import type { FontMaster, FontProject, FontVerticalMetrics, GlyphData, KerningPair } from "@ductus/shared";
-import { generateFeatures } from "../features.js";
-import { masterLayer } from "../interpolation.js";
+import { generateFeatures } from "../features/index.js";
+import { masterLayer } from "../interpolation/index.js";
 import { isLeftClass, isRightClass } from "../kerning.js";
 import { parseGlifXml, renderGlifXml } from "./glif.js";
 import { fileSegment, ufoGlyphFileName, ufoGroupName } from "./names.js";

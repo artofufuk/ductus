@@ -1,6 +1,6 @@
 /** Designspace 5.0 documents, which tie the UFO of each master together. */
 import type { DesignAxis, FontInstance, FontMaster, FontProject, GlyphData } from "@ductus/shared";
-import { defaultMasterId } from "../interpolation.js";
+import { defaultMasterId } from "../interpolation/index.js";
 import { parseUfo, serializeMasterUfo } from "./font.js";
 import { fileSegment } from "./names.js";
 import { formatNumber, listOf, parseNumber, parseXml, xmlAttributes, type XmlNode } from "./xml.js";

@@ -1,70 +1,52 @@
-import type { GlyphContour, GlyphNode, IllustratorDrawing, IllustratorPath } from "@ductus/shared";
-import { correctDirection } from "./outline.js";
+/** Conversion between Illustrator drawings and glyph contours. */
+import type { GlyphContour, GlyphNode, IllustratorDrawing, IllustratorPath, IllustratorPathPoint, Point2D } from "@ductus/shared";
+import { correctDirection } from "./outline/index.js";
 
-function nearlyEqual(a: number, b: number, eps = 1e-4): boolean {
-  return Math.abs(a - b) <= eps;
+function near([ax, ay]: Point2D, [bx, by]: Point2D): boolean {
+  return Math.abs(ax - bx) <= 1e-4 && Math.abs(ay - by) <= 1e-4;
+}
+
+function pathToContour({ closed, reverse, pathPoints }: IllustratorPath, map: (point: Point2D) => Point2D): GlyphContour {
+  const points = pathPoints.map(({ anchor, leftDirection, rightDirection, pointType }) => ({
+    anchor: map(anchor),
+    // On a reversed path the two handles change places.
+    incoming: map(reverse ? rightDirection : leftDirection),
+    outgoing: map(reverse ? leftDirection : rightDirection),
+    smooth: pointType === "smooth",
+  }));
+  if (reverse) points.reverse();
+  const nodes = points.map(({ anchor, incoming, outgoing, smooth }, i): GlyphNode => {
+    const next = points[(i + 1) % points.length];
+    const isLine = near(outgoing, anchor) && near(next.incoming, next.anchor);
+    const [[x, y], [inX, inY], [outX, outY]] = [anchor, incoming, outgoing];
+    return { x, y, inX, inY, outX, outY, degree: isLine ? 1 : 3, smooth };
+  });
+  return { closed, nodes };
 }
 
 /**
  * Converts an IllustratorDrawing into normalized UPM contours (y-up)
  * in PostScript direction (outer CCW, counters CW).
  */
-export function illustratorDrawingToContours(
-  drawing: IllustratorDrawing,
-  roundToInt = true
-): GlyphContour[] {
-  const [ox, oy] = drawing.origin;
+export function illustratorDrawingToContours(drawing: IllustratorDrawing, roundToInt = true): GlyphContour[] {
+  const [originX, originY] = drawing.origin;
   const scale = drawing.unitsPerPoint;
-  const mapX = (x: number) => {
-    const v = (x - ox) * scale;
-    return roundToInt ? Math.round(v) : v;
+  const round = (v: number) => (roundToInt ? Math.round(v) : v);
+  const map = ([x, y]: Point2D): Point2D => {
+    const up = (y - originY) * scale;
+    return [round((x - originX) * scale), round(drawing.yDown ? -up : up)];
   };
-  const mapY = (y: number) => {
-    const raw = (y - oy) * scale;
-    const v = drawing.yDown ? -raw : raw;
-    return roundToInt ? Math.round(v) : v;
+  return correctDirection(drawing.paths.map((path) => pathToContour(path, map)));
+}
+
+/** The handles of `node` for cubic curves on both sides; a line has them on the point. */
+function cubicHandles(node: GlyphNode, previous: GlyphNode): { incoming: Point2D; outgoing: Point2D } {
+  const handle = (segment: GlyphNode, cubic: Point2D): Point2D => {
+    if (segment.degree === 1) return [node.x, node.y];
+    if (segment.degree === 3) return cubic;
+    return [node.x + (2 / 3) * (segment.outX - node.x), node.y + (2 / 3) * (segment.outY - node.y)];
   };
-
-  const rawContours: GlyphContour[] = drawing.paths.map((path) => {
-    const rawPts = path.reverse ? [...path.pathPoints].reverse() : path.pathPoints;
-    const nodes: GlyphNode[] = rawPts.map((pt) => {
-      // When path.reverse is true, leftDirection and rightDirection swap roles
-      const inDir = path.reverse ? pt.rightDirection : pt.leftDirection;
-      const outDir = path.reverse ? pt.leftDirection : pt.rightDirection;
-      return {
-        x: mapX(pt.anchor[0]),
-        y: mapY(pt.anchor[1]),
-        inX: mapX(inDir[0]),
-        inY: mapY(inDir[1]),
-        outX: mapX(outDir[0]),
-        outY: mapY(outDir[1]),
-        degree: 3,
-        smooth: pt.pointType === "smooth"
-      };
-    });
-
-    for (let i = 0; i < nodes.length; i++) {
-      const curr = nodes[i];
-      const next = nodes[(i + 1) % nodes.length];
-      if (
-        nearlyEqual(curr.outX, curr.x) &&
-        nearlyEqual(curr.outY, curr.y) &&
-        nearlyEqual(next.inX, next.x) &&
-        nearlyEqual(next.inY, next.y)
-      ) {
-        curr.degree = 1;
-      } else {
-        curr.degree = 3;
-      }
-    }
-
-    return {
-      closed: path.closed,
-      nodes
-    };
-  });
-
-  return correctDirection(rawContours);
+  return { incoming: handle(previous, [node.inX, node.inY]), outgoing: handle(node, [node.outX, node.outY]) };
 }
 
 /**
@@ -72,59 +54,21 @@ export function illustratorDrawingToContours(
  */
 export function contoursToIllustratorDrawing(
   contours: GlyphContour[],
-  frame: { origin: [number, number]; unitsPerPoint: number }
+  { origin: [originX, originY], unitsPerPoint }: { origin: Point2D; unitsPerPoint: number }
 ): IllustratorDrawing {
-  const [ox, oy] = frame.origin;
-  const invScale = frame.unitsPerPoint !== 0 ? 1 / frame.unitsPerPoint : 1;
-  const toX = (x: number) => ox + x * invScale;
-  const toY = (y: number) => oy + y * invScale;
-
-  const paths: IllustratorPath[] = contours.map((contour) => {
-    const n = contour.nodes.length;
-    const pathPoints = contour.nodes.map((node, i) => {
-      const prev = contour.nodes[(i - 1 + n) % n];
-      const next = contour.nodes[(i + 1) % n];
-
-      // Convert quadratic control point to cubic handle if needed
-      let inX = node.inX;
-      let inY = node.inY;
-      if (n > 0 && prev.degree === 1) {
-        inX = node.x;
-        inY = node.y;
-      } else if (n > 0 && prev.degree === 2) {
-        inX = node.x + (2 / 3) * (prev.outX - node.x);
-        inY = node.y + (2 / 3) * (prev.outY - node.y);
-      }
-
-      let outX = node.outX;
-      let outY = node.outY;
-      if (node.degree === 1) {
-        outX = node.x;
-        outY = node.y;
-      } else if (node.degree === 2 && n > 0) {
-        outX = node.x + (2 / 3) * (node.outX - node.x);
-        outY = node.y + (2 / 3) * (node.outY - node.y);
-      }
-      void next;
-
+  const scale = unitsPerPoint !== 0 ? 1 / unitsPerPoint : 1;
+  const map = ([x, y]: Point2D): Point2D => [originX + x * scale, originY + y * scale];
+  const paths = contours.map(({ closed, nodes }): IllustratorPath => ({
+    closed,
+    pathPoints: nodes.map((node, i): IllustratorPathPoint => {
+      const { incoming, outgoing } = cubicHandles(node, nodes[(i - 1 + nodes.length) % nodes.length]);
       return {
-        anchor: [toX(node.x), toY(node.y)] as [number, number],
-        leftDirection: [toX(inX), toY(inY)] as [number, number],
-        rightDirection: [toX(outX), toY(outY)] as [number, number],
-        pointType: (node.smooth ? "smooth" : "corner") as "smooth" | "corner"
+        anchor: map([node.x, node.y]),
+        leftDirection: map(incoming),
+        rightDirection: map(outgoing),
+        pointType: node.smooth ? "smooth" : "corner",
       };
-    });
-
-    return {
-      closed: contour.closed,
-      pathPoints
-    };
-  });
-
-  return {
-    origin: [ox, oy],
-    unitsPerPoint: frame.unitsPerPoint,
-    yDown: false,
-    paths
-  };
+    }),
+  }));
+  return { origin: [originX, originY], unitsPerPoint, yDown: false, paths };
 }

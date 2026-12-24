@@ -1034,6 +1034,6 @@ describe("pure bundle isolation", () => {
         pending.push(imported);
       }
     }
-    assert.ok(seen.size > 10, `only ${seen.size} modules found`);
+    assert.ok(seen.size > 20, `only ${seen.size} modules found`);
   });
 });
