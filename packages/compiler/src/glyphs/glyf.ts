@@ -160,7 +160,7 @@ export function compileTrueTypeOutlines(project: FontProject, tolerance: number,
   const locaWriter = new BinaryWriter((records.length + 1) * 4);
   records.forEach((record, gid) => {
     const glyph = order.glyphs[gid];
-    metrics.add(glyph, Math.max(0, Math.round(glyph.advanceWidth || 0)), stats[gid].bbox);
+    metrics.add(glyph, Math.round(glyph.advanceWidth || 0), stats[gid].bbox);
     locaWriter.uint32(glyfWriter.length);
     if (record.kind === "simple") glyfWriter.bytes(record.glyph.bytes);
     else if (record.kind === "composite") glyfWriter.bytes(encodeComposite(record.components, stats[gid].bbox));

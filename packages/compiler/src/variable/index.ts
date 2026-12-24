@@ -27,6 +27,7 @@
 import type { FontProject } from "@ductus/shared";
 import { curveTolerance } from "../compile.js";
 import { compileTrueTypeOutlines } from "../glyphs/glyf.js";
+import { withinLimits } from "../limits.js";
 import { compileResult, type CompileOptions, type CompileReport, type CompileResult } from "../options.js";
 import { assembleSfnt } from "../sfnt.js";
 import { buildStaticFont, requestedSubset } from "../static-font.js";
@@ -63,12 +64,14 @@ export interface VariableCompileReport extends CompileReport {
  */
 export function compileVariableTTF(source: FontProject, options: VariableCompileOptions = {}): CompileResult<VariableCompileReport> {
   const subset = requestedSubset(source, options);
-  const space = resolveDesignSpace(subset?.project ?? source);
+  const limitWarnings: string[] = [];
+  const project = withinLimits(subset?.project ?? source, limitWarnings);
+  const space = resolveDesignSpace(project);
   const { masters, defaultIndex } = space;
   const model = variationModel(space);
   const tolerance = options.quadraticTolerance ?? 1;
   const problems: string[] = [];
-  const mastered = masterProjects(subset?.project ?? source, space, tolerance, problems);
+  const mastered = masterProjects(project, space, tolerance, problems);
   throwIfAny(problems);
 
   // The default master is the font; the others contribute outlines, metrics
@@ -85,7 +88,7 @@ export function compileVariableTTF(source: FontProject, options: VariableCompile
     (project, warnings) => compileTrueTypeOutlines(project, curveTolerance(options, warnings), warnings)
   );
   const { warnings } = base.report;
-  warnings.push(...anchorWarnings);
+  warnings.push(...limitWarnings, ...anchorWarnings);
   const compiled = mastered.projects.map((project, i) => {
     if (i === defaultIndex) return { project, outlines: base.outlines };
     const own: string[] = [];

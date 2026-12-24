@@ -1,6 +1,8 @@
 /** Which glyphs of a project the font has, and in which order. */
 import type { FontProject, GlyphContour, GlyphData, GlyphNode } from "@ductus/shared";
 
+const MAX_GLYPHS = 0xffff;
+
 /** Glyphs the font starts with, drawn here when the project does not have them. */
 const LEADING_GLYPHS: readonly { name: string; synthesize: (project: FontProject) => GlyphData }[] = [
   { name: ".notdef", synthesize: synthesizeNotdef },
@@ -72,8 +74,10 @@ export interface GlyphOrder {
   byName: Map<string, GlyphData>;
 }
 
+/** Throws when there are more glyphs than a font can number. */
 export function orderGlyphs(project: FontProject): GlyphOrder {
   const glyphs = resolveOrderedGlyphs(project);
+  if (glyphs.length > MAX_GLYPHS) throw new Error(`Font has ${glyphs.length} glyphs; OpenType allows at most ${MAX_GLYPHS}`);
   return {
     glyphs,
     ids: new Map(glyphs.map((glyph, gid) => [glyph.name, gid])),
