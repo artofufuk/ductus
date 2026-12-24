@@ -10,7 +10,7 @@ export * from "./features/index.js";
 export * from "./audit.js";
 export * from "./ufo/index.js";
 export * from "./convert.js";
-export * from "./glyphnames.js";
+export * from "./glyph-names.js";
 
 // Start loading the C++ kernels (wasm) early; geometry checks use them once ready.
 preloadNativeCore();

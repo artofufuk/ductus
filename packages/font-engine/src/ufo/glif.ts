@@ -1,6 +1,6 @@
 /** GLIF 2 glyph files. */
 import type { GlyphAnchor, GlyphComponent, GlyphContour, GlyphData, GlyphNode } from "@ductus/shared";
-import { codepointForGlyphName } from "../glyphnames.js";
+import { codepointForGlyphName } from "../glyph-names.js";
 import { formatNumber, parseNumber, parseXml, xmlAttributes, xmlEscape, type XmlNode } from "./xml.js";
 
 type GlifSource = Pick<GlyphData, "name" | "unicode" | "unicodes" | "advanceWidth" | "contours" | "anchors" | "components" | "note">;
