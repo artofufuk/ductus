@@ -14,7 +14,7 @@ export interface CffFontInfo {
   fullName: string;
   familyName: string;
   weight: string;
-  copyright?: string;
+  copyright?: string | undefined;
   unitsPerEm: number;
   italicAngle: number;
   underlinePosition: number;

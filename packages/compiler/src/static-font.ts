@@ -20,9 +20,9 @@ export interface StaticFont<O extends CompiledOutlines> {
 
 export interface StaticFontOptions extends CompileOTFOptions {
   /** Use this subset instead of making the one `subset` asks for. */
-  subsetResult?: SubsetResult;
+  subsetResult?: SubsetResult | undefined;
   /** Anchors that move between the masters of a variable font. */
-  anchorVariations?: AnchorVariations;
+  anchorVariations?: AnchorVariations | undefined;
 }
 
 /** The subset `options` ask for, if any. */

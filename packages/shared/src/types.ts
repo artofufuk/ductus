@@ -36,7 +36,7 @@ export interface GlyphNode {
   outX: number;
   outY: number;
   degree: 1 | 2 | 3;
-  smooth?: boolean;
+  smooth?: boolean | undefined;
 }
 
 export interface GlyphContour {
@@ -111,7 +111,7 @@ export interface GlyphData {
   /** Optional raw Illustrator drawing preserved for lossless round-trip */
   sourceDrawing?: IllustratorDrawing;
   /** Per-master layer overrides keyed by master id */
-  layers?: Record<string, GlyphLayer>;
+  layers?: Record<string, GlyphLayer> | undefined;
 }
 
 export interface FontVerticalMetrics {
@@ -190,9 +190,9 @@ export interface FontProject {
   license?: string;
   licenseURL?: string;
   vendorID?: string;
-  instances?: FontInstance[];
+  instances?: FontInstance[] | undefined;
   /** Explicit glyph order for export; defaults to `.notdef`, `space`, then insertion order */
-  glyphOrder?: string[];
+  glyphOrder?: string[] | undefined;
   metrics: FontVerticalMetrics;
   axes: DesignAxis[];
   masters: FontMaster[];
@@ -257,7 +257,7 @@ export interface BridgeRequest {
     | "panel.getProject"
     | "panel.setProject"
     | "panel.notifyProjectUpdated";
-  params?: Record<string, unknown>;
+  params?: Record<string, unknown> | undefined;
 }
 
 export interface BridgeResponse {
