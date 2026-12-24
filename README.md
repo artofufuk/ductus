@@ -45,7 +45,7 @@ packages/
 
 ## build and install
 
-requires node.js 20+, npm 10+, and optionally cmake 3.20+ with a c++20 compiler for `native-bridge`.
+requires node.js 22+, npm 10+, and optionally cmake 3.20+ with a c++20 compiler for `native-bridge`.
 
 ```sh
 npm install
