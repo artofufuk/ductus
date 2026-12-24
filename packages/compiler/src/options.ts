@@ -20,7 +20,7 @@ export interface CompileOTFOptions {
    * Compile only these characters and glyphs, with the glyphs they need
    * (components, GSUB outputs while features are kept); see subsetProject().
    */
-  subset?: SubsetOptions;
+  subset?: SubsetOptions | undefined;
   /** Check the compiled font with validateFont(); see CompileReport.validation. Default true. */
   validate?: boolean;
 }
