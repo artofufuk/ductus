@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { brotliCompressSync, constants as zlibConstants } from "node:zlib";
-import { compileOTF, compileTTF, compileVariableTTF, encodeWoff2, type CompileReport } from "@ductus/compiler";
+import { compileOTF, compileTTF, compileVariableTTF, encodeWoff2, type CompileReport, type SubsetOptions } from "@ductus/compiler";
 import type { FontProject } from "@ductus/shared";
 import { generateFeatures } from "../features.js";
 import { parseDesignspace, parseUfo, serializeUfoSources } from "../ufo.js";
@@ -42,6 +42,19 @@ export interface CompileAllFormatsOptions {
    * says why.
    */
   externalForUnsupportedFeatures?: boolean;
+  /**
+   * Export only these characters and glyphs, with the glyphs they need, in
+   * every compiled format (the UFO sources stay complete). External
+   * compilers are never used for a subset, since they would build the whole
+   * font.
+   */
+  subset?: SubsetOptions;
+}
+
+/** Options of compileStaticFont() and compileVariableFont(). */
+export interface StaticFontOptions {
+  /** Compile only these characters and glyphs; see SubsetOptions in @ductus/compiler. */
+  subset?: SubsetOptions;
 }
 
 /** Brotli as WOFF2 expects it: font mode, maximum quality. */
@@ -66,9 +79,10 @@ export function woff2Brotli(data: Uint8Array): Uint8Array {
  */
 export function compileStaticFont(
   project: FontProject,
-  format: "ttf" | "otf" | "woff2"
+  format: "ttf" | "otf" | "woff2",
+  fontOptions: StaticFontOptions = {}
 ): { bytes: Uint8Array; report: CompileReport } {
-  const options = compileOptions(project);
+  const options = { ...compileOptions(project), subset: fontOptions.subset };
   return format === "otf"
     ? compileOTF(project, options)
     : (() => {
@@ -95,8 +109,11 @@ function compileOptions(project: FontProject) {
  * Throws IncompatibleMastersError (from @ductus/compiler) when the masters
  * cannot be interpolated.
  */
-export function compileVariableFont(project: FontProject): { bytes: Uint8Array; report: CompileReport } {
-  return compileVariableTTF(project, compileOptions(project));
+export function compileVariableFont(
+  project: FontProject,
+  fontOptions: StaticFontOptions = {}
+): { bytes: Uint8Array; report: CompileReport } {
+  return compileVariableTTF(project, { ...compileOptions(project), subset: fontOptions.subset });
 }
 
 /**
@@ -658,7 +675,8 @@ export async function compileAllFormats(
   const defaultUfoPath = ufoDirs[0] ?? designspacePath;
   const baseName = project.postscriptName.replace(/[^A-Za-z0-9_-]/g, "_") || "Font";
   const familyBase = project.familyName.replace(/[^A-Za-z0-9_-]/g, "_") || "Font";
-  const allowExternal = options.externalForUnsupportedFeatures ?? false;
+  const allowExternal = (options.externalForUnsupportedFeatures ?? false) && options.subset === undefined;
+  const fontOptions: StaticFontOptions = { subset: options.subset };
 
   const results: MultiFormatExportResult[] = [];
 
@@ -687,7 +705,7 @@ export async function compileAllFormats(
     if (fmt === "ttf" || fmt === "otf" || fmt === "woff2") {
       let built: { bytes: Uint8Array; report: CompileReport };
       try {
-        built = compileStaticFont(project, fmt);
+        built = compileStaticFont(project, fmt, fontOptions);
       } catch (err: unknown) {
         results.push({
           format: fmt,
@@ -747,7 +765,7 @@ export async function compileAllFormats(
     let reason: string;
     let builtVariable: { bytes: Uint8Array; report: CompileReport } | null = null;
     try {
-      builtVariable = compileVariableFont(project);
+      builtVariable = compileVariableFont(project, fontOptions);
       const unsupported = builtVariable.report.unsupportedFeatures;
       reason =
         unsupported.length > 0

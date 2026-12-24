@@ -38,6 +38,7 @@ import { cubicToQuadraticCompatible } from "./quadratic.js";
 import { buildHheaTable, buildNameTable, buildOS2Table, buildPostTable, collectCodepointMap } from "./tables.js";
 import type { AnchorVariations } from "./opentype.js";
 import { readSfntTables } from "./woff2.js";
+import { subsetProject } from "./subset.js";
 import { iupOptimize as iupOptimizeNative } from "@ductus/native-core";
 
 export interface VariableCompileOptions extends Omit<CompileOptions, "format"> {
@@ -1111,9 +1112,11 @@ function buildAnchorVariations(
  * IncompatibleMastersError when the masters cannot be interpolated.
  */
 export function compileVariableTTF(
-  project: FontProject,
+  source: FontProject,
   options: VariableCompileOptions = {}
 ): { bytes: Uint8Array; report: VariableCompileReport } {
+  const sub = options.subset ? subsetProject(source, options.subset, options.features) : undefined;
+  const project = sub ? sub.project : source;
   const axesIn = project.axes ?? [];
   const mastersIn = project.masters ?? [];
   const problems: string[] = [];
@@ -1159,7 +1162,12 @@ export function compileVariableTTF(
   const anchorWarnings: string[] = [];
   const anchorVariations = buildAnchorVariations(projects, present, masters, defaultIndex, model, axisTags, anchorWarnings);
   const { optimizeDeltas: _optimize, ...ttfOptions } = options;
-  const base = compileTTFWithVariations(projects[defaultIndex], { ...ttfOptions, format: "ttf" }, anchorVariations);
+  const base = compileTTFWithVariations(
+    projects[defaultIndex],
+    { ...ttfOptions, format: "ttf" },
+    anchorVariations,
+    sub && { ...sub, project: projects[defaultIndex] }
+  );
   base.report.warnings.push(...anchorWarnings);
   const tables = readSfntTables(base.bytes).tables;
   const table = (tag: string) => tables.find((t) => t.tag === tag)!.data;

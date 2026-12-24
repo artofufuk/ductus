@@ -395,6 +395,13 @@ export interface FeaLayoutOptions {
    * compileTTF does). Positioning in any other feature is compiled into GPOS.
    */
   positioningFromData?: Iterable<string>;
+  /**
+   * Glyphs a subset left out of the font. Rules and glyph classes that
+   * mention them are pruned without warnings: a class loses the glyph, a
+   * glyph-to-glyph pair or a ligature that uses it is dropped, and a rule
+   * left with an empty position is skipped.
+   */
+  omitGlyphs?: Iterable<string>;
 }
 
 export interface FeaLayout {
@@ -421,6 +428,11 @@ export interface FeaLayout {
   gposLookups: number;
   /** Longest context of any compiled rule (for OS/2 usMaxContext). */
   maxContext: number;
+  /**
+   * Every substitution the GSUB lookups can make, context left aside (input
+   * glyph IDs to output glyph IDs; one entry per alternate), for closures.
+   */
+  substitutions: { input: number[]; output: number[] }[];
   /**
    * Some lookup skips glyphs by GDEF class (IgnoreBaseGlyphs, IgnoreLigatures,
    * IgnoreMarks), or the source attaches marks or defines mark classes.
@@ -461,6 +473,9 @@ export function compileFeaLayout(
   // table -> feature tag -> langsys -> lookup indices
   const featureMap: Record<Table, Map<string, Map<LangSysKey, number[]>>> = { GSUB: new Map(), GPOS: new Map() };
   const fromData = new Set([...(options.positioningFromData ?? POSITIONING_FROM_DATA)].map(tag4));
+  const omitted = new Set(options.omitGlyphs ?? []);
+  /** A glyph a subset left out of the font. */
+  const isOmitted = (name: string) => omitted.has(name) && !glyphIds.has(name);
 
   const { list } = parseStatements(tokenize(fea), 0, false);
 
@@ -640,6 +655,7 @@ export function compileFeaLayout(
 
   const gid = (name: string, st: Statement): number | null => {
     const id = glyphIds.get(name);
+    if (id === undefined && isOmitted(name)) return null; // left out by a subset: dropped quietly
     if (id === undefined) {
       warnings.push(`${describe(st)} references glyph '${name}', which is not in the font; rule skipped`);
       return null;
@@ -648,7 +664,9 @@ export function compileFeaLayout(
   };
   const gids = (names: string[], st: Statement): number[] | null => {
     const out: number[] = [];
-    for (const n of names) {
+    const kept = omitted.size > 0 ? names.filter((n) => !isOmitted(n)) : names;
+    if (kept.length === 0 && names.length > 0) return null; // every glyph was left out by a subset
+    for (const n of kept) {
       const id = gid(n, st);
       if (id === null) return null;
       out.push(id);
@@ -737,7 +755,9 @@ export function compileFeaLayout(
     let sequences: { ids: number[]; names: string[] }[] = [{ ids: [], names: [] }];
     for (const options of input) {
       const next: { ids: number[]; names: string[] }[] = [];
-      for (const name of options) {
+      const present = options.filter((name) => !isOmitted(name));
+      if (present.length === 0) return null; // a component every option of which a subset left out
+      for (const name of present) {
         const id = gid(name, rule);
         if (id === null) return null;
         for (const seq of sequences) next.push({ ids: [...seq.ids, id], names: [...seq.names, name] });
@@ -926,8 +946,10 @@ export function compileFeaLayout(
     let replacements = out.glyphs;
     if (replacements.length === 1) replacements = glyphs.map(() => replacements[0]);
     if (glyphs.length === 0 || glyphs.length !== replacements.length) return fail();
-    const from = gids(glyphs, rule);
-    const to = gids(replacements, rule);
+    const keep = glyphs.map((g, k) => !isOmitted(g) && !isOmitted(replacements[k]));
+    if (!keep.some(Boolean)) return;
+    const from = gids(glyphs.filter((_, k) => keep[k]), rule);
+    const to = gids(replacements.filter((_, k) => keep[k]), rule);
     const backtrack = glyphSets(ctx.backtrack, rule);
     const lookahead = glyphSets(ctx.lookahead, rule);
     if (!from || !to || !backtrack || !lookahead) return;
@@ -1050,9 +1072,12 @@ export function compileFeaLayout(
         }
         const pairs: [number, number][] = [];
         for (let k = 0; k < from.length; k++) {
-          const b = gid(output.length === 1 ? output[0] : output[k], rule);
-          if (b === null) return;
-          pairs.push([input[0][k], b]);
+          const outName = output.length === 1 ? output[0] : output[k];
+          if (isOmitted(from[k]) || isOmitted(outName)) continue;
+          const a = gid(from[k], rule);
+          const b = gid(outName, rule);
+          if (a === null || b === null) return;
+          pairs.push([a, b]);
         }
         const index = chainedTarget(chain, "single", pairs.map(([a, b]) => ({ input: [a], output: [b] })));
         const target = lookups.GSUB[index] as SubstLookup;
@@ -1415,6 +1440,7 @@ export function compileFeaLayout(
     if (!res) return null;
     const ids: number[] = [];
     for (const name of res.glyphs) {
+      if (isOmitted(name)) continue;
       const id = glyphIds.get(name);
       if (id === undefined) return null;
       ids.push(id);
@@ -1444,6 +1470,12 @@ export function compileFeaLayout(
       const name = tokens[i].text;
       if (name === "MarkAttachmentType" || name === "UseMarkFilteringSet") {
         const set = glyphSetOf(tokens, i + 1);
+        if (set && set.ids.length === 0 && omitted.size > 0) {
+          // A subset left out every mark of the class: the lookup skips all marks.
+          flag |= LOOKUP_FLAGS.IgnoreMarks;
+          i = set.next - 1;
+          continue;
+        }
         if (!set || set.ids.length === 0) return false;
         if (name === "MarkAttachmentType") attach = set.ids;
         else filter = set.ids;
@@ -1506,6 +1538,13 @@ export function compileFeaLayout(
       const to = from && (keyword === "by" || keyword === "from") ? resolveGlyphs(t, from.next + 1) : null;
       if (from && to && to.next === t.length) {
         const ok = keyword === "from" ? from.glyphs.length === 1 : to.glyphs.length === 1 || to.glyphs.length === from.glyphs.length;
+        if (ok && keyword !== "from" && to.glyphs.length === from.glyphs.length && omitted.size > 0) {
+          // Glyph-to-glyph pairs: a pair loses both glyphs when a subset left one out.
+          const keep = from.glyphs.map((g, k) => !isOmitted(g) && !isOmitted(to.glyphs[k]));
+          from.glyphs = from.glyphs.filter((_, k) => keep[k]);
+          to.glyphs = to.glyphs.filter((_, k) => keep[k]);
+          if (from.glyphs.length === 0) return;
+        }
         if (ok) {
           const a = gids(from.glyphs, rule);
           const b = gids(to.glyphs, rule);
@@ -1855,6 +1894,12 @@ export function compileFeaLayout(
     gsubLookups: lookups.GSUB.length,
     gposLookups: lookups.GPOS.length,
     maxContext,
+    substitutions: lookups.GSUB.flatMap((lk) => {
+      if (lk.kind === "subst") return [...lk.rules.values()].map((r) => ({ input: r.input, output: r.output }));
+      if (lk.kind === "alternate") return [...lk.alternates].flatMap(([g, alts]) => alts.map((a) => ({ input: [g], output: [a] })));
+      if (lk.kind === "reverse") return lk.rules.flatMap((r) => [...r.mapping].map(([a, b]) => ({ input: [a], output: [b] })));
+      return [];
+    }),
     needsGlyphClasses:
       glyphClasses.size > 0 || markFilterSets.length > 0 || [...lookups.GSUB, ...lookups.GPOS].some((lk) => (lk.flag & 0xff1e) !== 0),
     glyphClasses,
