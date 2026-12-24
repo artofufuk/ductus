@@ -1,16 +1,13 @@
 /** fontc and Python fontTools, for callers that allow external compilers. */
 import { execFile } from "node:child_process";
-import fs from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { FONTTOOLS_COMPILER_SCRIPT } from "./fonttools-script.js";
 
 const execFileAsync = promisify(execFile);
 
 export interface CompileResult {
   ok: boolean;
-  compiler: "fontc" | "fonttools" | "glyphometry";
+  compiler: "fontc" | "fonttools";
   outputPath: string;
   stdout: string;
   stderr: string;
@@ -46,17 +43,15 @@ export interface FontToolsJob {
   outputPath: string;
 }
 
+const FONTTOOLS_SCRIPT = fileURLToPath(new URL("../../python/compile_font.py", import.meta.url));
+
+/** Compiles with fontTools in Python, which has to be installed. */
 export async function compileWithFontTools(job: FontToolsJob): Promise<{ ok: boolean; error?: string }> {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "ductus-fonttools-"));
   try {
-    const script = path.join(directory, "compile.py");
-    await fs.writeFile(script, FONTTOOLS_COMPILER_SCRIPT, "utf8");
-    await execFileAsync(process.env.PYTHON_BIN || "python3", [script, JSON.stringify(job)], { maxBuffer: 10 * 1024 * 1024 });
+    await execFileAsync(process.env.PYTHON_BIN || "python3", [FONTTOOLS_SCRIPT, JSON.stringify(job)], { maxBuffer: 10 * 1024 * 1024 });
     return { ok: true };
   } catch (error) {
     const { stdout, stderr, message } = processError(error);
     return { ok: false, error: stderr || stdout || message };
-  } finally {
-    await fs.rm(directory, { recursive: true, force: true });
   }
 }
