@@ -1,98 +1,89 @@
 # ductus
 
-open-source font production plugin for adobe illustrator.
+Ductus is a plugin for drawing typefaces in Adobe Illustrator. Each glyph has an artboard, the panel keeps the font in step with the drawing, and a compiler of its own turns it into TTF, OTF, WOFF2 and variable fonts. A local MCP server offers the same engine to other programs.
 
-ductus turns illustrator's native vector canvas into a typeface workspace backed by a built-in ttf / otf / woff2 compiler (`@ductus/compiler`) whose hot paths run in a c++20 core compiled to webassembly (`@ductus/native-core`), ufo v3 / designspace serialization (`@ductus/font-engine`), [`artofufuk/glyphometry`](https://github.com/artofufuk/glyphometry) for c++20 geometry analysis and output verification, and [`googlefonts/fontc`](https://github.com/googlefonts/fontc) / `fonttools` as an opt-in fallback for sources the built-in compiler cannot handle.
+- [Specification](docs/specification.md): what works and what is not built yet
+- [Architecture](docs/architecture.md)
+- [Engine API](docs/engine-api.md)
+- [Native core](docs/native-core.md)
+- [MCP server](docs/mcp.md)
+- [UI kit](docs/ui-kit.md)
+- [Changes](CHANGELOG.md) and [contributing](CONTRIBUTING.md)
 
-- [specification](docs/specification.md)
-- [architecture](docs/architecture.md)
-- [engine api](docs/engine-api.md)
-- [ui kit](docs/ui-kit.md)
-- [mcp server](docs/mcp.md)
-- [native core](docs/native-core.md)
-- [changes](CHANGELOG.md)
-- [contributing](CONTRIBUTING.md)
+## what it does
 
-## capabilities
+- **Glyphs on artboards:** a click on a glyph opens or makes its artboard, with metric guides and a faint reference character. What is drawn on unlocked layers appears in the panel by itself.
+- **Live type:** after every change the font is compiled into Adobe's fonts folder, so Illustrator's type tool sets it without an export.
+- **Kerning:** pairs of the drawn glyphs and kerning groups, with the selected pair shown in a document of its own.
+- **Fonts without other tools:** glyphs, kerning, marks and OpenType features compile in `@ductus/compiler`, with no Python and no dependencies. Exports can be cut down to the characters a page needs, and every font passes a built-in validator.
+- **Variable fonts:** from any number of axes and masters, through the engine and the MCP server.
+- **Fast paths in C++:** outline conversion, table encoding and geometry checks run as WebAssembly, with TypeScript versions that give the same bytes.
+- **Open sources:** projects read and write as UFO 3 and `.designspace`.
+- **Preflight:** open contours, direction, extremes, points off the grid, self-intersections and masters that do not match.
 
-- **artboard-first glyph editing:** clicking a glyph opens or creates a named artboard starting from the top-left of the illustrator canvas with locked metric guides (`Ductus_Metrics`) and a centered reference outline (`Ductus_Ghost`).
-- **live sync:** vector paths drawn on unlocked layers sync automatically to the panel glyph sheet.
-- **unicode coverage:** browse `Entire Font`, `Drawn in Font`, or 20 script blocks (latin, turkish, greek, cyrillic, armenian, hebrew, arabic, devanagari, thai, georgian, hangul, kana, cjk, symbols, ligatures), or add any character / `U+XXXX` codepoint.
-- **live type without export:** compiles an in-memory `.ttf` via `@ductus/compiler` into adobe's watched fonts folder so illustrator's type tool reflects edits immediately.
-- **dedicated kerning window:** auto-generates kerning pairs from drawn glyphs and renders them live in a separate `Ductus_Kerning` illustrator tab with advance lines and active pair spacing guides.
-- **production outputs:** exports `.ttf`, `.otf` (cff), `.woff2`, variable `.ttf`, `.ufo`, and `.designspace` without python, alongside opentype feature editing (gsub and pair positioning, contextual rules and named lookups included, compiled in-house) and preflight checks.
-- **c++ core:** outline conversion, glyf and cff encoding, winding and self-intersection checks run as c++20 compiled to webassembly, with byte-identical typescript fallbacks.
-- **subsetting and validation:** export only the characters a page or proof needs, with components and feature closures kept; every compiled font is checked by a built-in structural validator before it is handed back.
-- **preflight:** open contours, winding, extrema, zero-length segments, off-grid points, self-intersecting contours, interpolation compatibility, and invalid or out-of-range coordinates.
-
-## repository layout
+## repository
 
 ```text
-cep/                     illustrator cep manifest (ilst 24.0+) and debug config
-docs/                    specification, architecture, engine api, ui kit, mcp docs
-examples/mcp/            stdio mcp client configuration
-scripts/                 macos cep install script
+cep/                manifest and debug settings of the Illustrator extension
+docs/               specification, architecture, API and the MCP server
+examples/mcp/       configuration for an MCP client
 packages/
-  shared/                canonical typescript schemas (drawings, ufo, kerning, fea, ipc)
-  native-core/           c++20 geometry, glyf and cff kernels, built natively and as embedded wasm
-  compiler/              ttf / otf (cff) / woff2 binary compiler with built-in gsub
-  font-engine/           ufo v3 / designspace io, outline geometry, qa, multi-format exporter
-  host-jsx/              illustrator extendscript host bridge
-  panel/                 react + typescript + illustrator spectrum cep panel
-  mcp-server/            local stdio mcp server and websocket bridge
-  native-bridge/         c++20 cmake library bridging glyphometry and illustrator sdk
+  shared/           types that all packages use
+  native-core/      C++ kernels for outlines and tables, embedded as WebAssembly
+  compiler/         TTF, OTF, WOFF2 and variable font compiler
+  font-engine/      geometry, spacing, interpolation, UFO and export
+  mcp-server/       MCP server and the socket to the panel
+  host-jsx/         ExtendScript that runs inside Illustrator
+  panel/            React panel
+  native-bridge/    C++ library that converts Illustrator's coordinates
+scripts/            installer for the extension, and repository checks
 ```
 
-## build and install
+## build
 
-requires node.js 22+, npm 10+, and optionally cmake 3.20+ with a c++20 compiler for `native-bridge`.
+Requires Node.js 22 or later. The C++ packages need CMake 3.20 and a C++20 compiler, but only to test them or to change the kernels.
 
 ```sh
 npm install
 npm run build
-npm run check   # module boundaries, embedded wasm, build, types and tests
+npm run check   # boundaries, names, versions, embedded wasm, build, types and tests
 ```
 
-### install into adobe illustrator (macos)
+### install into Illustrator (macOS)
 
 ```sh
 ./scripts/install-cep.sh
 ```
 
-restart adobe illustrator and open `Window > Extensions > Ductus`.
+Restart Illustrator (2020 or later) and open `Window > Extensions > Ductus`.
 
-### standalone panel preview
+### panel in a browser
 
 ```sh
 npm run dev:panel
 ```
 
-### mcp server
+### MCP server
 
 ```sh
 node packages/mcp-server/dist/index.js
 ```
 
-see [`examples/mcp/stdio.json`](examples/mcp/stdio.json) for client configuration.
+[`examples/mcp/stdio.json`](examples/mcp/stdio.json) shows how to set up a client.
 
-### c++20 native core
+### C++
 
 ```sh
 cmake -S packages/native-core/cpp -B packages/native-core/cpp/build -DDUCTUS_CORE_SANITIZE=ON
 cmake --build packages/native-core/cpp/build
 ctest --test-dir packages/native-core/cpp/build --output-on-failure
-npm run build:wasm --workspace=@ductus/native-core   # after changing cpp/, needs clang with wasm32
-```
+npm run build:wasm --workspace=@ductus/native-core   # after a change to cpp/, with clang and wasm-ld
 
-see [native core](docs/native-core.md).
-
-### c++20 bridge
-
-```sh
-cmake -S packages/native-bridge -B packages/native-bridge/build -DCMAKE_BUILD_TYPE=Release
-cmake --build packages/native-bridge/build --parallel 4
+cmake -S packages/native-bridge -B packages/native-bridge/build
+cmake --build packages/native-bridge/build
+ctest --test-dir packages/native-bridge/build --output-on-failure
 ```
 
 ## license
 
-mit. see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).
