@@ -53,7 +53,7 @@ type MetricValues = Map<string, number>;
 
 function metricValues(project: FontProject, outlines: CompiledOutlines): MetricValues {
   const tables = {
-    "OS/2": buildOS2Table(project, outlines, collectCodepointMap(outlines.glyphs), 0),
+    "OS/2": buildOS2Table(project, outlines, collectCodepointMap(outlines.glyphs, []), 0),
     hhea: buildHheaTable(project, outlines),
     post: buildPostTable(project, outlines.glyphs),
   };

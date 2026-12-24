@@ -1,5 +1,6 @@
 /** Which glyphs of a project the font has, and in which order. */
 import type { FontProject, GlyphContour, GlyphData, GlyphNode } from "@ductus/shared";
+import { fontGlyphNames } from "./font-names.js";
 
 const MAX_GLYPHS = 0xffff;
 
@@ -44,8 +45,12 @@ function synthesizeNotdef(project: FontProject): GlyphData {
   };
 }
 
+/** Leaves U+0020 to a glyph of the project that has it under another name. */
 function synthesizeSpace(project: FontProject): GlyphData {
-  return blankGlyph("space", 0x0020, Math.round((project.metrics.unitsPerEm || 1000) / 4));
+  const isTaken = Object.values(project.glyphs).some(
+    (glyph) => glyph.export !== false && (glyph.unicode === 0x0020 || glyph.unicodes?.includes(0x0020))
+  );
+  return blankGlyph("space", isTaken ? null : 0x0020, Math.round((project.metrics.unitsPerEm || 1000) / 4));
 }
 
 /**
@@ -70,17 +75,20 @@ export interface GlyphOrder {
   /** In glyph ID order. */
   glyphs: GlyphData[];
   ids: Map<string, number>;
+  /** Names of the glyphs in the font, in glyph ID order. */
+  fontNames: string[];
   /** Every glyph a component can refer to, glyphs that are not exported included. */
   byName: Map<string, GlyphData>;
 }
 
 /** Throws when there are more glyphs than a font can number. */
-export function orderGlyphs(project: FontProject): GlyphOrder {
+export function orderGlyphs(project: FontProject, warnings: string[]): GlyphOrder {
   const glyphs = resolveOrderedGlyphs(project);
   if (glyphs.length > MAX_GLYPHS) throw new Error(`Font has ${glyphs.length} glyphs; OpenType allows at most ${MAX_GLYPHS}`);
   return {
     glyphs,
     ids: new Map(glyphs.map((glyph, gid) => [glyph.name, gid])),
+    fontNames: fontGlyphNames(glyphs, warnings),
     byName: new Map([...Object.entries(project.glyphs), ...glyphs.map((glyph) => [glyph.name, glyph] as const)]),
   };
 }

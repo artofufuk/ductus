@@ -16,8 +16,8 @@ function encodeMaxp(glyphCount: number): Uint8Array {
 
 /** Compiles a project's glyphs with their components drawn out and cubic curves kept as they are. */
 export function compileCffOutlines(project: FontProject, warnings: string[]): CompiledOutlines {
-  const order = orderGlyphs(project);
-  const metrics = new MetricsBuilder(order.glyphs.length);
+  const order = orderGlyphs(project, warnings);
+  const metrics = new MetricsBuilder(order);
   const charstrings = order.glyphs.map((glyph) => {
     const advance = Math.round(glyph.advanceWidth || 0);
     const built = buildCharstring(decomposedContours(glyph, order.byName, warnings), advance);
@@ -39,7 +39,7 @@ export function compileCffOutlines(project: FontProject, warnings: string[]): Co
     underlinePosition: underline.position,
     underlineThickness: underline.thickness,
     fontBBox: extents.bbox,
-    glyphNames: glyphs.map((g) => g.name),
+    glyphNames: order.fontNames,
     charstrings,
   });
   return {

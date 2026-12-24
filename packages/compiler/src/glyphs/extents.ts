@@ -2,11 +2,14 @@
 import type { GlyphData } from "@ductus/shared";
 import { BinaryWriter } from "../binary.js";
 import type { TableEntry } from "../sfnt.js";
+import type { GlyphOrder } from "./order.js";
 import { mergeBBox, type BBox } from "./outline.js";
 
 export interface CompiledGlyph {
   gid: number;
   name: string;
+  /** The name in the font: `name`, unless a font cannot store it. */
+  fontName: string;
   glyph: GlyphData;
   advanceWidth: number;
 }
@@ -40,8 +43,8 @@ export class MetricsBuilder {
   private minLeftSideBearing = Infinity;
   private minRightSideBearing = Infinity;
 
-  constructor(glyphCount: number) {
-    this.hmtx = new BinaryWriter(glyphCount * 4);
+  constructor(private readonly order: GlyphOrder) {
+    this.hmtx = new BinaryWriter(order.glyphs.length * 4);
   }
 
   /** `bbox` is null for a glyph that draws nothing. */
@@ -54,7 +57,8 @@ export class MetricsBuilder {
       this.minLeftSideBearing = Math.min(this.minLeftSideBearing, leftSideBearing);
       this.minRightSideBearing = Math.min(this.minRightSideBearing, advanceWidth - bbox.xMax);
     }
-    this.glyphs.push({ gid: this.glyphs.length, name: glyph.name, glyph, advanceWidth });
+    const gid = this.glyphs.length;
+    this.glyphs.push({ gid, name: glyph.name, fontName: this.order.fontNames[gid], glyph, advanceWidth });
   }
 
   finish(): Pick<CompiledOutlines, "glyphs" | "extents" | "hmtx"> {

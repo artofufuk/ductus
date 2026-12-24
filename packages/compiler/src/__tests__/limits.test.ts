@@ -79,6 +79,66 @@ describe("values that do not fit their table", () => {
   });
 });
 
+describe("names and characters", () => {
+  /** Strings of the name table, by name ID. */
+  const namesOf = (result: CompileResult) => {
+    const t = table(result, "name");
+    const records = Array.from({ length: t.getUint16(2) }, (_, i) => 6 + i * 12);
+    return new Map(
+      records.map((at) => {
+        const start = t.getUint16(4) + t.getUint16(at + 10);
+        const units = Array.from({ length: t.getUint16(at + 8) / 2 }, (_, i) => t.getUint16(start + i * 2));
+        return [t.getUint16(at + 6), units.map((unit) => String.fromCharCode(unit)).join("")];
+      })
+    );
+  };
+
+  it("leaves out strings that do not fit the name table, the longest first", () => {
+    const p = { ...project([box("A", 0x41)]), license: "x".repeat(40000), licenseURL: "https://example.com/license", designer: "D" };
+    for (const result of compileAll(p, /name ID 13 \(40000 characters\) is left out/)) {
+      const names = namesOf(result);
+      assert.equal(names.has(13), false);
+      assert.deepEqual([1, 9, 14].map((id) => names.get(id)), ["Formats Test", "D", "https://example.com/license"]);
+    }
+    const variable = compileVariableTTF({ ...variableProject(1), license: "x".repeat(40000) });
+    assert.deepEqual(variable.report.validation?.errors, []);
+    assert.equal(variable.report.warnings.filter((w) => /name ID 13/.test(w)).length, 1);
+    assert.ok(namesOf(variable).has(256));
+  });
+
+  it("reports glyphs that share a character, and characters that do not exist", () => {
+    const p = project([box("A", 0x41), box("Alpha", 0x391, { unicodes: [0x41, 0x391] }), box("O", 0x110000)]);
+    for (const result of compileAll(p, /'Alpha' and 'A' both have U\+0041.*to 'A'/, /'O': 1114112 is not/)) {
+      assert.equal(result.report.warnings.length, 2);
+    }
+  });
+
+  it("maps the space character to the project's own glyph, whatever its name", () => {
+    const p = project([box("A", 0x41), glyph("blank", 0x20, [], { advanceWidth: 333 })]);
+    for (const result of compileAll(p)) {
+      assert.deepEqual(result.report.warnings, []);
+      const cmap = table(result, "cmap");
+      const format4 = cmap.getUint32(8);
+      const segments = cmap.getUint16(format4 + 6) / 2;
+      const delta = cmap.getUint16(format4 + 16 + segments * 4);
+      assert.equal((0x20 + delta) & 0xffff, 3); // after .notdef, space and A
+    }
+  });
+
+  it("writes names that a font cannot store in another way", needsFontTools, () => {
+    const p = project([box("ğ", 0x11f), box("ş", 0x15f), box("ğ.alt", null), box("g.alt", null), box("a b", null), box("文", null), box("😀", 0x1f600)]);
+    const script = `
+import io, sys
+from fontTools.ttLib import TTFont
+font = TTFont(io.BytesIO(sys.stdin.buffer.read()))
+print(" ".join(font.getGlyphOrder()[2:]), font.getBestCmap()[0x11f])`;
+    for (const result of compileAll(p, /'ğ' .* 'uni011F'/, /'文' .* 'glyph7'/)) {
+      const order = execFileSync("python3", ["-c", script], { input: result.bytes, encoding: "utf8" }).trim();
+      assert.equal(order, "uni011F uni015F g.alt.1 g.alt ab glyph7 u1F600 uni011F");
+    }
+  });
+});
+
 describe("components that glyf cannot store", () => {
   /** The bounding box of a glyph, and whether it is a composite. */
   const drawn = (result: CompileResult, gid: number) => {

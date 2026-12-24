@@ -15,12 +15,18 @@ export function codepointsOf(glyph: GlyphData): number[] {
   return [glyph.unicode, ...(glyph.unicodes ?? [])].filter((cp) => typeof cp === "number");
 }
 
-/** Code point -> glyph ID; the first glyph that claims a code point has it. */
-export function collectCodepointMap(glyphs: readonly CompiledGlyph[]): Map<number, number> {
+const isCodepoint = (cp: number) => Number.isInteger(cp) && cp >= 0 && cp <= LAST_CODEPOINT;
+const hex = (cp: number) => `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
+
+/** Code point -> glyph ID; the first glyph that claims a code point has it, and the others are reported. */
+export function collectCodepointMap(glyphs: readonly CompiledGlyph[], warnings: string[]): Map<number, number> {
   const map = new Map<number, number>();
-  for (const { gid, glyph } of glyphs) {
+  for (const { gid, name, glyph } of glyphs) {
     for (const cp of codepointsOf(glyph)) {
-      if (Number.isInteger(cp) && cp >= 0 && cp <= LAST_CODEPOINT && !map.has(cp)) map.set(cp, gid);
+      const owner = map.get(cp);
+      if (!isCodepoint(cp)) warnings.push(`Glyph '${name}': ${cp} is not a Unicode code point`);
+      else if (owner === undefined) map.set(cp, gid);
+      else if (owner !== gid) warnings.push(`Glyph '${name}' and '${glyphs[owner].name}' both have ${hex(cp)}; the font maps it to '${glyphs[owner].name}'`);
     }
   }
   return map;
