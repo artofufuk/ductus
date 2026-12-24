@@ -14,6 +14,7 @@ option(DUCTUS_CORE_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSa
 add_library(ductus_core STATIC
   src/truetype.cpp
   src/geometry.cpp
+  src/intersections.cpp
   src/cff.cpp
   src/variation.cpp
 )
@@ -26,7 +27,9 @@ target_include_directories(ductus_core PUBLIC
 # multiply-add (Apple clang contracts by default on arm64) and no fast-math.
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(ductus_core PRIVATE -ffp-contract=off -fno-fast-math
-    -fno-exceptions -fno-rtti -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror)
+    -fno-exceptions -fno-rtti -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion
+    -Wold-style-cast -Wcast-align -Wcast-qual -Wdouble-promotion -Wimplicit-fallthrough
+    -Wnull-dereference -Wundef -Werror)
 elseif(MSVC)
   target_compile_options(ductus_core PRIVATE /fp:precise /W4 /WX)
 endif()

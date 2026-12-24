@@ -51,8 +51,8 @@ extern "C" {
 
 /* dt_glyph_info.status bits */
 #define DT_GLYPH_BAD_CONTOUR_DROPPED 1 /* contours with invalid coordinates were skipped */
-#define DT_GLYPH_INT16_OVERFLOW 2     /* a coordinate or delta exceeded int16 and was clamped */
-#define DT_GLYPH_LIMIT_EXCEEDED 4     /* too many points or contours: glyph left empty */
+#define DT_GLYPH_INT16_OVERFLOW 2      /* a coordinate or delta exceeded int16 and was clamped */
+#define DT_GLYPH_LIMIT_EXCEEDED 4      /* too many points or contours: glyph left empty */
 
 typedef struct dt_glyph_info {
   int32_t x_min;
@@ -78,8 +78,8 @@ int32_t dt_truetype_capacity(int32_t node_count);
  * (0 for open or degenerate contours), DT_ERR_COORDINATE when a value is not
  * finite or exceeds DT_MAX_COORDINATE, or DT_ERR_CAPACITY.
  */
-int32_t dt_truetype_contour(const double* nodes, int32_t node_count, int32_t closed,
-                            double tolerance, int32_t* out, int32_t out_capacity_points);
+int32_t dt_truetype_contour(const double* nodes, int32_t node_count, int32_t closed, double tolerance, int32_t* out,
+                            int32_t out_capacity_points);
 
 /*
  * Builds a complete simple-glyph `glyf` record for the given contours.
@@ -88,10 +88,9 @@ int32_t dt_truetype_contour(const double* nodes, int32_t node_count, int32_t clo
  * Returns the number of bytes written to `out` (0 = empty glyph, info is
  * still filled) or a negative error.
  */
-int32_t dt_build_simple_glyph(const double* nodes, int32_t node_total, const int32_t* contours,
-                              int32_t contour_count, double tolerance, uint8_t* out,
-                              int32_t out_capacity, int32_t* scratch, int32_t scratch_capacity,
-                              dt_glyph_info* info);
+int32_t dt_build_simple_glyph(const double* nodes, int32_t node_total, const int32_t* contours, int32_t contour_count,
+                              double tolerance, uint8_t* out, int32_t out_capacity, int32_t* scratch,
+                              int32_t scratch_capacity, dt_glyph_info* info);
 
 /* int32 scratch that dt_build_simple_glyph needs for these contours. */
 int32_t dt_glyph_scratch_capacity(const int32_t* contours, int32_t contour_count);
@@ -109,10 +108,9 @@ int32_t dt_flatten_capacity(const int32_t* contours, int32_t contour_count, int3
  * Nesting depth of every contour (even = outer, odd = counter) and its signed
  * area. Same rules as @ductus/font-engine contourNestingDepths.
  */
-int32_t dt_nesting_depths(const double* nodes, int32_t node_total, const int32_t* contours,
-                          int32_t contour_count,
-                          int32_t steps, double* scratch, int32_t scratch_capacity,
-                          int32_t* out_depths, double* out_areas);
+int32_t dt_nesting_depths(const double* nodes, int32_t node_total, const int32_t* contours, int32_t contour_count,
+                          int32_t steps, double* scratch, int32_t scratch_capacity, int32_t* out_depths,
+                          double* out_areas);
 
 /*
  * Finds points where a closed contour crosses itself (flattened with `steps`
@@ -126,11 +124,9 @@ int32_t dt_nesting_depths(const double* nodes, int32_t node_total, const int32_t
  * negative error.
  */
 int32_t dt_intersection_scratch(const int32_t* contours, int32_t contour_count, int32_t steps);
-int32_t dt_self_intersections(const double* nodes, int32_t node_total, const int32_t* contours,
-                              int32_t contour_count,
-                              int32_t steps, double* scratch, int32_t scratch_capacity,
-                              int32_t* out_ids, double* out_xy, int32_t out_capacity,
-                              int32_t* out_truncated);
+int32_t dt_self_intersections(const double* nodes, int32_t node_total, const int32_t* contours, int32_t contour_count,
+                              int32_t steps, double* scratch, int32_t scratch_capacity, int32_t* out_ids,
+                              double* out_xy, int32_t out_capacity, int32_t* out_truncated);
 
 /*
  * Type 2 charstring (CFF outline) for one glyph: closed contours with valid
@@ -142,9 +138,8 @@ int32_t dt_self_intersections(const double* nodes, int32_t node_total, const int
  * point counts and status flags. Returns the byte count or a negative error.
  */
 int32_t dt_charstring_capacity(const int32_t* contours, int32_t contour_count);
-int32_t dt_build_charstring(const double* nodes, int32_t node_total, const int32_t* contours,
-                            int32_t contour_count, int32_t width, uint8_t* out, int32_t out_capacity,
-                            dt_glyph_info* info);
+int32_t dt_build_charstring(const double* nodes, int32_t node_total, const int32_t* contours, int32_t contour_count,
+                            int32_t width, uint8_t* out, int32_t out_capacity, dt_glyph_info* info);
 
 /*
  * IUP optimization of one gvar tuple (fontTools varLib.iup.iup_delta_optimize
@@ -157,8 +152,7 @@ int32_t dt_build_charstring(const double* nodes, int32_t node_total, const int32
  */
 int32_t dt_iup_scratch_capacity(int32_t point_count);
 int32_t dt_iup_optimize(const double* coords, const double* deltas, int32_t point_count, const int32_t* ends,
-                        int32_t end_count, double tolerance, uint8_t* keep, int32_t* scratch,
-                        int32_t scratch_capacity);
+                        int32_t end_count, double tolerance, uint8_t* keep, int32_t* scratch, int32_t scratch_capacity);
 
 #ifdef __cplusplus
 } /* extern "C" */

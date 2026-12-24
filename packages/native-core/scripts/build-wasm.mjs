@@ -17,14 +17,16 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const headers = ["include/ductus/core.h", "src/curve.hpp", "src/flatten.hpp", "src/numeric.hpp", "src/outline.hpp"];
 const sources = [
-  "cpp/src/truetype.cpp",
-  "cpp/src/geometry.cpp",
-  "cpp/src/cff.cpp",
-  "cpp/src/variation.cpp",
-  "cpp/src/wasm_runtime.cpp",
-];
-const inputs = [...sources, "cpp/src/numeric.hpp", "cpp/src/curve.hpp", "cpp/include/ductus/core.h"];
+  "src/truetype.cpp",
+  "src/geometry.cpp",
+  "src/intersections.cpp",
+  "src/cff.cpp",
+  "src/variation.cpp",
+  "src/wasm_runtime.cpp",
+].map((name) => `cpp/${name}`);
+const inputs = [...sources, ...headers.map((name) => `cpp/${name}`)];
 const exportsList = [
   "dt_abi_version",
   "dt_truetype_capacity",
