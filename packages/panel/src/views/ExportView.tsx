@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from "react";
 import { compileTTF } from "@ductus/compiler";
 import { auditProject, parseUfo, serializeUfoSources } from "@ductus/font-engine";
-import { useStudio } from "../state/projectStore";
+import { useStudio } from "../state/project-store";
 
 interface ExportViewProps {
   mcpConnected: boolean;

@@ -40,7 +40,6 @@ const NAMES = [
   [/\.(cpp|hpp|h|py)$/, /^[a-z0-9]+(_[a-z0-9]+)*\.\w+$/, "snake case"],
 ];
 for (const path of files) {
-  if (path.startsWith("packages/panel/")) continue; // its modules are still named in camel case
   for (const [applies, pattern, convention] of NAMES) {
     if (applies.test(path) && !pattern.test(basename(path))) problems.push(`${path}: should be named in ${convention}`);
   }

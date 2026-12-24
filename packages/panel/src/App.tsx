@@ -20,12 +20,12 @@ import {
   resizeCepPanel,
   subscribeThemeChanges
 } from "./lib/cep";
-import { hotInstallLiveFont } from "./lib/liveFont";
+import { hotInstallLiveFont } from "./lib/live-font";
 import { connectMcpBridge } from "./lib/bridge";
-import { UNICODE_BLOCKS } from "./data/unicodeBlocks";
-import { DEMO_PROJECT } from "./data/demoProject";
-import { getActiveGlyphLayer, StudioProvider, useStudio } from "./state/projectStore";
-import { AiMenuSelect, type AiMenuOption } from "./components/AiMenuSelect";
+import { UNICODE_BLOCKS } from "./data/unicode-blocks";
+import { DEMO_PROJECT } from "./data/demo-project";
+import { getActiveGlyphLayer, StudioProvider, useStudio } from "./state/project-store";
+import { MenuSelect, type MenuOption } from "./components/MenuSelect";
 import {
   IconExport,
   IconKerning,
@@ -456,7 +456,7 @@ function StudioShell() {
     });
   };
 
-  const showOptions: AiMenuOption[] = useMemo(
+  const showOptions: MenuOption[] = useMemo(
     () =>
       UNICODE_BLOCKS.map((b, idx) => ({
         value: b.id,
@@ -474,7 +474,7 @@ function StudioShell() {
         <header className="ai-native-topbar">
           <div className="ai-row" style={{ flex: 1, minWidth: 0 }}>
             <span style={{ color: "#cccccc", fontSize: 11.5 }}>Show:</span>
-            <AiMenuSelect
+            <MenuSelect
               value={blockId}
               options={showOptions}
               onChange={setBlockId}

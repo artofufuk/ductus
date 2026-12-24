@@ -20,8 +20,8 @@ import {
   getActiveGlyphLayer,
   updateActiveGlyphLayer,
   useStudio
-} from "../state/projectStore";
-import { contoursToSvgPath } from "../lib/svgPath";
+} from "../state/project-store";
+import { contoursToSvgPath } from "../lib/svg-path";
 import { pushGlyphToIllustrator } from "../lib/cep";
 
 type DragState =

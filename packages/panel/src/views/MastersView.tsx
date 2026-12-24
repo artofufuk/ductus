@@ -4,8 +4,8 @@ import {
   instantiateProject,
   interpolateGlyph
 } from "@ductus/font-engine";
-import { useStudio } from "../state/projectStore";
-import { contoursToSvgPath } from "../lib/svgPath";
+import { useStudio } from "../state/project-store";
+import { contoursToSvgPath } from "../lib/svg-path";
 
 export function MastersView() {
   const { state, dispatch } = useStudio();
