@@ -2,7 +2,7 @@
 import type { DesignAxis, FontInstance, FontMaster, FontProject, GlyphData } from "@ductus/shared";
 import { defaultMasterId } from "../interpolation/index.js";
 import { parseUfo, serializeMasterUfo } from "./font.js";
-import { fileSegment } from "./names.js";
+import { fileSegment, uniqueNames } from "./names.js";
 import { formatNumber, listOf, parseNumber, parseXml, xmlAttributes, type XmlNode } from "./xml.js";
 
 type Location = Record<string, number>;
@@ -62,11 +62,12 @@ export function serializeUfoSources(project: FontProject): Map<string, string> {
     location: Object.fromEntries(project.axes.map((axis) => [axis.tag, axis.default])),
     metrics: project.metrics,
   };
-  const masters = project.masters.length > 0 ? project.masters : [only];
-  const sources = masters.map((master): Source => {
-    const directory = `${family}-${fileSegment(master.name || master.id)}.ufo`;
-    return { master, directory, isDefault: master.id === defaultId };
-  });
+  const directoryOf = uniqueNames();
+  const sources = (project.masters.length > 0 ? project.masters : [only]).map((master): Source => ({
+    master,
+    directory: `${directoryOf(`${family}-${fileSegment(master.name || master.id)}`)}.ufo`,
+    isDefault: master.id === defaultId,
+  }));
 
   const files = new Map<string, string>();
   for (const { master, directory, isDefault } of sources) {
@@ -103,6 +104,13 @@ function mergeGlyphs(sources: ParsedSource[], base: ParsedSource): Record<string
     }
   }
   return merged;
+}
+
+/** File names of the UFOs that a designspace document refers to. */
+export function designspaceSources(designspaceXml: string): string[] {
+  const root = parseXml(designspaceXml);
+  const names = root ? listOf(root, "sources", "source").flatMap(({ attrs }) => attrs.filename || []) : [];
+  return [...new Set(names)];
 }
 
 /** Parses a designspace document and the UFO file maps it refers to, by file name, into a multi-master FontProject. */
