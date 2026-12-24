@@ -2,14 +2,7 @@
   "mcpServers": {
     "ductus": {
       "command": "node",
-      "args": [
-        "/ABSOLUTE/PATH/TO/ductus/packages/mcp-server/dist/index.js"
-      ],
-      "env": {
-        "GLYPHOMETRY_MCP_BIN": "/ABSOLUTE/PATH/TO/glyphometry/build/glyphometry-mcp",
-        "FONTC_BIN": "fontc",
-        "DUCTUS_WS_PORT": "47831"
-      }
+      "args": ["/absolute/path/to/ductus/packages/mcp-server/dist/index.js"]
     }
   }
 }
