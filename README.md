@@ -50,8 +50,7 @@ requires node.js 20+, npm 10+, and optionally cmake 3.20+ with a c++20 compiler 
 ```sh
 npm install
 npm run build
-npm run typecheck
-npm test
+npm run check   # module boundaries, embedded wasm, build, types and tests
 ```
 
 ### install into adobe illustrator (macos)

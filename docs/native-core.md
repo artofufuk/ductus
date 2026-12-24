@@ -6,11 +6,11 @@
 
 | kernel | used by | TypeScript reference |
 | --- | --- | --- |
-| cubic to quadratic conversion, TrueType point rings, simple-glyph `glyf` records | `compileTTF` | `compiler/src/quadratic.ts`, `compiler/src/glyf.ts` |
-| Type 2 charstrings (CFF outlines) with exact bounds | `compileOTF` | `compiler/src/charstring.ts` |
-| signed area and contour nesting depth | `contourNestingDepths`, `correctDirection`, `auditGlyph` | `font-engine/src/outline.ts` |
+| cubic to quadratic conversion, TrueType point rings, simple-glyph `glyf` records | `compileTTF` | `compiler/src/glyphs/quadratic.ts`, `outline.ts` and `simple.ts` |
+| Type 2 charstrings (CFF outlines) with exact bounds | `compileOTF` | `compiler/src/glyphs/charstring.ts` |
+| signed area and contour nesting depth | `contourNestingDepths`, `correctDirection`, `auditGlyph` | `font-engine/src/outline/nesting.ts` |
 | self-intersection search | `findSelfIntersections`, `auditGlyph` | `font-engine/src/intersections.ts` |
-| IUP optimization of `gvar` deltas (fontTools `iup_delta_optimize`) | `compileVariableTTF` | `iupKeep` in `compiler/src/variable.ts` |
+| IUP optimization of `gvar` deltas (fontTools `iup_delta_optimize`) | `compileVariableTTF` | `compiler/src/variable/iup.ts` |
 
 On an 800-glyph test project `compileTTF` takes 14 ms instead of 54 ms and nesting depths 9 ms instead of 18 ms. A 614-glyph variable font with six masters takes about 120 ms instead of 225 ms with the IUP kernel. Distances in the IUP kernel are `sqrt(dx * dx + dy * dy)` on both paths rather than `Math.hypot`, whose last bit is not specified.
 
@@ -19,6 +19,7 @@ On an 800-glyph test project `compileTTF` takes 14 ms instead of 54 ms and nesti
 - **Same results.** Each kernel follows its TypeScript reference operation by operation in IEEE-754 binary64: no fused multiply-add (`-ffp-contract=off`), no fast-math, `Math.round` semantics for rounding. Differential tests compare both paths on thousands of random and hostile inputs, byte for byte. Change a kernel and its reference together.
 - **No trust in input.** NaN, infinite or out-of-range (|v| > 1e7) coordinates make a contour invalid; it is skipped and reported. int16 overflow and the TrueType limits (65535 points, 32767 contours per glyph) are detected and reported instead of producing a corrupt glyph.
 - **No allocation, no library.** The C ABI in `cpp/include/ductus/core.h` takes every buffer and its capacity from the caller and checks every write. The sources use only compiler builtins, so they build freestanding for wasm32 and with any C++20 compiler natively.
+- **One description of an outline.** `outline.hpp` checks and walks a contour for every kernel, and `flatten.hpp` turns curves into chords for the two that measure polygons, so no kernel has rules of its own for what a segment is.
 - **Safe fallback.** The loader returns `null` when WebAssembly is unavailable, when the module is still loading, after any trap, or when disabled (`DUCTUS_NATIVE=0`, `setNativeCoreEnabled(false)`); callers then run the TypeScript reference.
 
 ## loading
@@ -40,6 +41,8 @@ npm run build:wasm --workspace=@ductus/native-core
 # fail if cpp/ changed since the embedded module was generated
 npm run check:wasm --workspace=@ductus/native-core
 ```
+
+The sources compile without warnings under the flags in `CMakeLists.txt`, are formatted with the `.clang-format` in the root and pass `clang-tidy` with the checks in `cpp/.clang-tidy`.
 
 The TypeScript tests (`npm test`) cover the loader, the asynchronous path used by the panel, and the agreement between native and TypeScript results.
 
