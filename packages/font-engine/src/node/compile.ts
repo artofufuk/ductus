@@ -16,6 +16,8 @@ import { generateFeatures } from "../features/index.js";
 export interface StaticFontOptions {
   /** Compile only these characters and glyphs; see SubsetOptions in @ductus/compiler. */
   subset?: SubsetOptions;
+  /** How far TrueType curves may stray from the drawn ones, in font units; 1 by default. */
+  quadraticTolerance?: number;
 }
 
 /** Brotli as WOFF2 expects it: font mode, maximum quality. */
@@ -30,7 +32,7 @@ export function woff2Brotli(data: Uint8Array): Uint8Array {
 }
 
 /** Feature code and data switches shared by the static and variable builds. */
-function compileOptions(project: FontProject, { subset }: StaticFontOptions): CompileOTFOptions {
+function compileOptions(project: FontProject, options: StaticFontOptions): CompileOTFOptions {
   const fromData = (tag: string) => {
     const spec = project.features.find((feature) => feature.tag === tag);
     return !spec || (spec.enabled && spec.autoGenerate);
@@ -40,7 +42,7 @@ function compileOptions(project: FontProject, { subset }: StaticFontOptions): Co
     includeKerning: fromData("kern"),
     includeMarks: fromData("mark"),
     includeMarkToMark: fromData("mkmk"),
-    subset,
+    ...options,
   };
 }
 

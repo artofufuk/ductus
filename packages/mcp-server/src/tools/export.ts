@@ -1,0 +1,63 @@
+/** Tools that write sources and fonts to disk. */
+import fs from "node:fs/promises";
+import path from "node:path";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { compileAllFormats, compileStaticFont, compileWithFontc, writeUfoSources } from "@ductus/font-engine/node";
+import type { Workspace } from "../project.js";
+import { json } from "./result.js";
+
+export function registerExportTools(server: McpServer, workspace: Workspace): void {
+  server.tool(
+    "studio_export_ufo",
+    "Export the active project as UFO v3 master directories plus a .designspace manifest.",
+    { outputDir: z.string().min(1) },
+    async ({ outputDir }) => json(await writeUfoSources(workspace.project, path.resolve(outputDir)))
+  );
+
+  server.tool(
+    "studio_compile_ttf",
+    "Compile the active project directly into a TrueType (.ttf) file with the built-in compiler (TypeScript with the C++ native core), including the GSUB and GPOS features generated from the project (kern, mark and mkmk from the project data unless they are hand-written or switched off).",
+    {
+      outputPath: z.string().min(1),
+      quadraticTolerance: z.number().positive().default(1),
+    },
+    async ({ outputPath, quadraticTolerance }) => {
+      const resolved = path.resolve(outputPath);
+      const { bytes, report } = compileStaticFont(workspace.project, "ttf", { quadraticTolerance });
+      await fs.mkdir(path.dirname(resolved), { recursive: true });
+      await fs.writeFile(resolved, bytes);
+      return json({ outputPath: resolved, byteLength: bytes.byteLength, report });
+    }
+  );
+
+  server.tool(
+    "studio_compile_all",
+    "Export all requested font formats (ttf, otf, woff2, variable-ttf, variable-woff2, ufo) into outputDir. All of them come from the built-in compiler; feature code it cannot compile is listed in the warnings of a format, and masters it cannot merge give an error that says why.",
+    {
+      outputDir: z.string().min(1),
+      formats: z
+        .array(z.enum(["ttf", "otf", "woff2", "variable-ttf", "variable-woff2", "ufo"]))
+        .default(["ttf", "otf", "woff2", "variable-ttf", "ufo"]),
+    },
+    async ({ outputDir, formats }) => {
+      const results = await compileAllFormats(workspace.project, path.resolve(outputDir), formats);
+      return json(results, results.some(({ ok }) => !ok));
+    }
+  );
+
+  server.tool(
+    "studio_compile_fontc",
+    "Export UFO v3 + .designspace and compile via fontc.",
+    {
+      outputDir: z.string().min(1),
+      outputFileName: z.string().default("output.ttf"),
+    },
+    async ({ outputDir, outputFileName }) => {
+      const directory = path.resolve(outputDir);
+      const { designspacePath } = await writeUfoSources(workspace.project, directory);
+      const result = await compileWithFontc(designspacePath, path.join(directory, outputFileName));
+      return json(result, !result.ok);
+    }
+  );
+}
