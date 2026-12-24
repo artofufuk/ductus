@@ -93,18 +93,18 @@ export async function writeUfoSources(project: FontProject, outputDir: string): 
 export async function readUfoDirectory(ufoDir: string): Promise<FontProject>;
 export async function readDesignspace(designspacePath: string): Promise<FontProject>;
 export async function compileWithFontc(designspacePath: string, outputFontPath: string, fontcBin?: string): Promise<CompileResult>;
-export function compileVariableFont(project: FontProject): { bytes: Uint8Array; report: CompileReport }; // built-in variable TTF, same feature handling as compileStaticFont; throws IncompatibleMastersError
-export function compileStaticFont(project: FontProject, format: "ttf" | "otf" | "woff2"): { bytes: Uint8Array; report: CompileReport }; // built-in, features from generateFeatures(); kern/mark/mkmk come from project data while enabled and auto-generated, hand-written feature code (pos included) is compiled from FEA
+export function compileVariableFont(project: FontProject, options?: { subset?: SubsetOptions }): { bytes: Uint8Array; report: CompileReport }; // built-in variable TTF, same feature handling as compileStaticFont; throws IncompatibleMastersError
+export function compileStaticFont(project: FontProject, format: "ttf" | "otf" | "woff2", options?: { subset?: SubsetOptions }): { bytes: Uint8Array; report: CompileReport }; // built-in, features from generateFeatures(); kern/mark/mkmk come from project data while enabled and auto-generated, hand-written feature code (pos included) is compiled from FEA
 export function woff2Brotli(data: Uint8Array): Uint8Array; // node:zlib Brotli in font mode, for encodeWoff2
 export async function compileAllFormats(
   project: FontProject,
   outputDir: string,
   formats: ("ttf" | "otf" | "woff2" | "variable-ttf" | "variable-woff2" | "ufo")[],
-  options?: { externalForUnsupportedFeatures?: boolean } // default false
+  options?: { externalForUnsupportedFeatures?: boolean; subset?: SubsetOptions } // default false, no subset
 ): Promise<{ format: string; ok: boolean; outputPath: string; compiler: "ductus" | "fontc" | "fonttools" | "ufo"; error?: string; warnings?: string[] }[]>;
 ```
 
-`compileAllFormats` builds TTF, OTF, WOFF2, variable TTF and variable WOFF2 (the variable TTF wrapped by `encodeWoff2`) with the built-in compiler, so no Python or Rust tool is needed. Feature statements the built-in compiler skips are listed in the result's warnings, and masters it cannot merge into a variable font give an error that says why. Only with `externalForUnsupportedFeatures: true` does it hand such a format to fontc or fontTools, when they are installed.
+`compileAllFormats` builds TTF, OTF, WOFF2, variable TTF and variable WOFF2 (the variable TTF wrapped by `encodeWoff2`) with the built-in compiler, so no Python or Rust tool is needed. Feature statements the built-in compiler skips are listed in the result's warnings, and masters it cannot merge into a variable font give an error that says why. Only with `externalForUnsupportedFeatures: true` does it hand such a format to fontc or fontTools, when they are installed. With `subset`, every compiled format holds only the subset (the UFO sources stay complete), and no external compiler is used.
 
 ## @ductus/compiler (pure)
 
@@ -117,6 +117,19 @@ export interface CompileOptions {
   includeMarkToMark?: boolean;  // default includeMarks, GPOS mkmk from anchors on mark glyphs
   removeOverlaps?: false;
   features?: string;            // FEA source; substitutions go to GSUB, pair positioning to GPOS (kern/mark/mkmk come from data while included)
+  subset?: SubsetOptions;       // compile only these characters and glyphs, with their closure
+}
+export interface SubsetOptions {
+  codepoints?: number[];        // characters to keep, with the glyphs they map to
+  glyphs?: string[];            // glyph names to keep
+  keepFeatures?: boolean;       // default true: GSUB closure and pruned feature code; false leaves substitutions and feature code out
+}
+export interface SubsetReport {
+  glyphs: string[];             // glyph order of the subset font
+  omittedGlyphs: number;
+  unmappedCodepoints: number[]; // requested, but no glyph maps them
+  unknownGlyphs: string[];      // requested, but not exported glyphs of the font
+  addedByClosure: string[];     // components and GSUB outputs
 }
 export interface CompileReport {
   glyphCount: number;
@@ -125,21 +138,24 @@ export interface CompileReport {
   substitutionLookups: number;   // GSUB lookups compiled from `features`
   positioningLookups: number;    // GPOS lookups compiled from `features` (data lookups not counted)
   unsupportedFeatures: string[]; // FEA statements the built-in compiler skipped ("line N: ...")
+  subset?: SubsetReport;         // with a subset only
 }
 export function compileTTF(project: FontProject, options?: CompileOptions): { bytes: Uint8Array; report: CompileReport };
-export function compileOTF(project: FontProject, options?: { includeKerning?: boolean; includeMarks?: boolean; includeMarkToMark?: boolean; features?: string }): { bytes: Uint8Array; report: CompileReport }; // CFF outlines, components decomposed
+export function compileOTF(project: FontProject, options?: { includeKerning?: boolean; includeMarks?: boolean; includeMarkToMark?: boolean; features?: string; subset?: SubsetOptions }): { bytes: Uint8Array; report: CompileReport }; // CFF outlines, components decomposed
 export function compileVariableTTF(project: FontProject, options?: Omit<CompileOptions, "format"> & { optimizeDeltas?: boolean }): { bytes: Uint8Array; report: CompileReport & { axes: number; masters: number; instances: number; variedGlyphs: number } }; // fvar, gvar, HVAR, MVAR, STAT from project.axes / masters / instances
 export function iupKeep(coords: ArrayLike<number>, deltas: ArrayLike<number>, endPts: number[], tolerance?: number): Uint8Array; // 1 per point whose gvar delta must be stored (native core when loaded)
 export class IncompatibleMastersError extends Error { problems: string[] } // one line per glyph and master that cannot be merged
 export class VariationModel { constructor(locations: Record<string, number>[], axisOrder: string[]); locations; supports; getDeltas(masterValues: number[][]): number[][] } // port of fontTools.varLib.models.VariationModel
 export function cubicToQuadratic(contour: GlyphContour, tolerance: number): GlyphContour; // degree 3 segments become chains of degree 2
-export function compileFeaLayout(fea: string, glyphIds: Map<string, number>, options?: { positioningFromData?: Iterable<string> }): FeaLayout; // GSUB table + GPOS lookups; positioningFromData defaults to kern, mark, mkmk, dist
+export function compileFeaLayout(fea: string, glyphIds: Map<string, number>, options?: { positioningFromData?: Iterable<string>; omitGlyphs?: Iterable<string> }): FeaLayout; // GSUB table + GPOS lookups; positioningFromData defaults to kern, mark, mkmk, dist; rules on omitGlyphs are pruned without warnings
+export function subsetProject(project: FontProject, subset: SubsetOptions, features?: string): { project: FontProject; omitted: string[]; features: string | undefined; report: SubsetReport; warnings: string[] }; // what compile* run for `subset`
 export interface FeaLayout {
   gsub: Uint8Array | null;
   gpos: { lookups: LayoutLookup[]; features: Map<string, Map<string, number[]>> }; // feature -> "script/lang" -> lookup indices
   languageSystems: string[];
   unsupported: string[]; warnings: string[];
   gsubLookups: number; gposLookups: number; maxContext: number; needsGlyphClasses: boolean;
+  substitutions: { input: number[]; output: number[] }[]; // every GSUB mapping, context aside (for closures)
 }
 export function buildGsubFromFea(fea: string, glyphIds: Map<string, number>): { gsub: Uint8Array | null; unsupported: string[]; warnings: string[]; lookupCount: number; maxContext: number }; // GSUB only; positioning outside kern/mark/mkmk/dist is reported
 export function encodeWoff2(font: Uint8Array, compress: (data: Uint8Array) => Uint8Array, options?: { transformGlyf?: boolean }): Uint8Array; // glyf transform for TrueType (default), null transform otherwise; caller supplies Brotli
@@ -149,6 +165,8 @@ export function readSfntTables(font: Uint8Array): { flavor: number; tables: { ta
 GPOS and GSUB of any size stay valid: subtables are split, and lookups move behind Extension lookups (32-bit offsets) when 16-bit offsets would not reach.
 
 The feature compiler covers `languagesystem`, glyph classes (with ranges such as `[a-z]`, `[A.sc - Z.sc]`, `[a01-a10]` and CIDs, spelled out as feaLib spells them, and a hyphenated name read as a range only when it is not a glyph and exactly one split names two glyphs), feature blocks with `script` and `language` (`include_dflt`, `exclude_dflt`), named `lookup` blocks and `lookup NAME;` references, `lookupflag` (`RightToLeft`, `IgnoreBaseGlyphs`, `IgnoreLigatures`, `IgnoreMarks`, `MarkAttachmentType` and `UseMarkFilteringSet` with a class, or a number up to 15), `table GDEF` with `GlyphClassDef`, single substitution (including class to class), ligature substitution (classes allowed in components), multiple substitution and deletion (`sub a by b c;`, `sub a by NULL;`), alternate substitution (`sub a from [b c];`), `aalt` built from the features it names and its own rules (its lookups first in GSUB, as feaLib places them), reverse chaining single substitution (`rsub a b' c by d;`), chaining contextual substitution with marked input (`sub a b' c by d;`, `sub x a' lookup NAME b;`, contextual ligatures and multiple substitutions), `ignore sub`, single positioning with full value records (`pos a 20;`, `pos [a b] <0 50 0 0>;`), pair positioning with value records for either glyph (`pos a b -40;`, `pos a <0 0 -40 0> b <NULL>;`, `pos a <-20 0 -20 0> b <10 0 0 0>;`, class pairs, `enum pos`), split into subtables as feaLib splits them, including how a second value format makes the shaper skip the second glyph, chaining contextual positioning with values after marked glyphs (`pos a b' 30 c;`), lookup calls or `ignore pos`, and cursive, mark-to-base, mark-to-ligature and mark-to-mark attachment from `markClass` and `anchorDef` (`pos cursive`, `pos base`, `pos ligature` with `ligComponent`, `pos mark`; anchors with coordinates, a contour point, a name or `NULL`). Lookup, lookup-flag and language-system semantics are those of fontTools feaLib 4.69, including how class pairs are split into subtables and which marks join an attachment lookup. GDEF glyph classes are written when a lookup flag skips glyphs or the source attaches marks or defines mark classes: those of `GlyphClassDef`, which take precedence over the classes the project's anchors give, or else inferred as feaLib infers them (bases, ligatures and marks of the attachment lookups, then every mark-class glyph as a mark), behind the anchors' classes. Mark attachment classes and mark glyph sets go to GDEF (version 1.2 when there are mark glyph sets), numbered as feaLib numbers them. Positioning in the features built from project data (`kern`, `mark`, `mkmk` while they are included) is left to that data. Contextual alternate substitution, GDEF statements other than `GlyphClassDef`, anchors with device tables, contextual pair positioning, `table` blocks and `include` are reported in `unsupportedFeatures`, quoted as written with their line number.
+
+A `subset` keeps `.notdef` and `space` (the compiler always writes both), the glyphs the requested code points map to and the requested glyphs, then closes the set: every glyph used as a component in any master, recursively, and, while features are kept, every glyph a GSUB substitution makes from kept glyphs (single, multiple, alternate, ligature and reverse chaining, context aside), repeated until nothing changes; a ligature joins only when all its components are kept. Kept glyphs stay in source glyph order. Kerning classes lose the glyphs left out, and classes and pairs left without a glyph go. Anchors leave with their glyphs, so mark and mkmk lookups cover only kept marks and bases, and a lookup without both is not written. In feature code, classes lose the glyphs left out, class-to-class substitutions drop a pair when either glyph is gone, ligatures need every component, alternates and contexts keep the glyphs that remain, a rule left with an empty position is dropped, and a mark filtering set or attachment class left empty makes the lookup ignore marks; none of this is warned about. As fontTools' subsetter does, a glyph requested by name keeps its code points and any other glyph keeps only the requested ones. Unknown glyph names and code points no glyph maps are listed in `report.subset` and in the warnings; the compile throws only when something was requested and none of it is in the font. Variable fonts are subset before their masters are merged, so every master carries the same glyphs.
 
 Variable TrueType fonts are built the way fontmake builds them with fontTools varLib: each master is compiled as a static font, with every cubic segment split into the number of quadratic pieces its worst master needs so that all masters get the same points, and `gvar` records how each point (and the four phantom points) moves. Master locations are normalized and quantized to F2Dot14, and the deltas come from a port of fontTools' `VariationModel`, so they are the ones varLib writes; deltas that interpolation of untouched points (IUP) rebuilds within half a unit are left out as varLib leaves them out (a port of `fontTools.varLib.iup`; `optimizeDeltas: false` keeps every delta). A master that does not draw a glyph (no layer, or an empty layer where the default master has an outline) is left out of that glyph's model, as varLib does with sparse masters. Components keep their glyph references and move with their offsets; a glyph whose component scales or turns differently between masters is drawn as outlines, because gvar can only move a component. `HVAR` carries the advance deltas, `MVAR` the font-wide metrics that differ between masters (OS/2 ascender, descender, line gap, clipping, x and cap height, sub- and superscript, strikeout, hhea caret and post underline, as varLib collects them), `fvar` the axes and `project.instances` as named instances, and `STAT` the axes with one value per instance that moves a single axis. Mark and mark-to-mark anchors that move between masters get VariationIndex device tables into an ItemVariationStore in `GDEF` (version 1.3), as varLib's GPOS merger writes them, so marks follow their bases; a master that draws a glyph but lacks one of its anchors is left out of that anchor's model, with a warning. Not built yet: `avar`, kerning that differs between masters (a project keeps one kerning table) and hinting.
 

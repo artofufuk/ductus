@@ -668,6 +668,35 @@ describe("compileAllFormats with the built-in compiler", () => {
       await fs.rm(dir, { recursive: true, force: true });
     }
   });
+
+  it("exports a subset in every compiled format and reports what it left out", async () => {
+    const box = [rectCCW(50, 0, 450, 700)];
+    const project = makeBaseProject({
+      ".notdef": makeGlyph(".notdef", null, 500, box),
+      f: makeGlyph("f", 0x66, 500, box),
+      i: makeGlyph("i", 0x69, 500, box),
+      l: makeGlyph("l", 0x6c, 500, box),
+      f_i: makeGlyph("f_i", null, 500, box),
+      f_l: makeGlyph("f_l", null, 500, box)
+    });
+    project.kerning = [{ left: "f", right: "l", value: -20 }];
+    const subset = { codepoints: [0x66, 0x69, 0x4e2d] };
+    const ttf = compileStaticFont(project, "ttf", { subset });
+    assert.deepEqual(ttf.report.subset?.glyphs, [".notdef", "space", "f", "i", "f_i"]);
+    assert.deepEqual(ttf.report.subset?.unmappedCodepoints, [0x4e2d]);
+    assert.equal(ttf.report.kerningPairs, 0);
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "ductus-subset-"));
+    try {
+      const results = await compileAllFormats(project, dir, ["ttf", "otf", "woff2"], { subset, externalForUnsupportedFeatures: true });
+      for (const r of results) {
+        assert.ok(r.ok, `${r.format}: ${r.error ?? ""}`);
+        assert.equal(r.compiler, "ductus");
+        assert.ok((r.warnings ?? []).some((w) => w.includes("U+4E2D")), `${r.format} warnings`);
+      }
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("compileStaticFont", () => {
