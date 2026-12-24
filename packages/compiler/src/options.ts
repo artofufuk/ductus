@@ -32,6 +32,15 @@ export interface CompileOptions extends CompileOTFOptions {
   removeOverlaps?: false;
 }
 
+const DEFAULT_TOLERANCE = 1;
+
+/** `quadraticTolerance`, or the default with a warning when it is not a positive number. */
+export function curveTolerance({ quadraticTolerance = DEFAULT_TOLERANCE }: CompileOptions, warnings: string[]): number {
+  if (Number.isFinite(quadraticTolerance) && quadraticTolerance > 0) return quadraticTolerance;
+  warnings.push(`Invalid quadraticTolerance ${String(quadraticTolerance)}; using ${DEFAULT_TOLERANCE} font unit instead`);
+  return DEFAULT_TOLERANCE;
+}
+
 export interface CompileReport {
   glyphCount: number;
   kerningPairs: number;

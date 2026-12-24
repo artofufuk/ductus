@@ -277,6 +277,23 @@ feature test { lookupflag UseMarkFilteringSet [grave]; sub a by b; } test;
     assert.ok(compileFeaLayout(fea, ids).warnings.length > 0);
   });
 
+  it("keeps each mark's own anchor when others of its class are left out", () => {
+    const ids = new Map(["a", "acute", "tilde"].map((n, i) => [n, i] as [string, number]));
+    const marks = ["grave", "acute", "dot", "tilde"].map((name, i) => [name, `markClass ${name} <anchor ${i * 10} ${500 + i}> @TOP;`] as const);
+    const attach = "feature mark { pos base a <anchor 200 700> mark @TOP; } mark;";
+    const source = (names: string[]) => `${marks.flatMap(([name, code]) => (names.includes(name) ? code : [])).join("\n")}\n${attach}`;
+    const subset = compileFeaLayout(source(["grave", "acute", "dot", "tilde"]), ids, { omitGlyphs: ["grave", "dot"], positioningFromData: [] });
+    const direct = compileFeaLayout(source(["acute", "tilde"]), ids, { positioningFromData: [] });
+    assert.equal(direct.gposLookups, 1);
+    assert.deepEqual(subset.warnings, []);
+    assert.deepEqual(subset.gpos.encode(0), direct.gpos.encode(0));
+  });
+
+  it("finds a character by any of the code points of the space glyph", () => {
+    const p = project([glyph("space", 0x20, [], { unicodes: [0xa0] }), glyph("A", 0x41, [rect(0, 0, 500, 700)])]);
+    assert.deepEqual(compileTTF(p, { subset: { codepoints: [0xa0] } }).report.subset?.glyphs, [".notdef", "space"]);
+  });
+
   it("compiles a subset variable TTF that fontTools reads back", needsFontTools, () => {
     const p = variableProject(7);
     const { bytes, report } = compileVariableTTF(p, { subset: { codepoints: [0x41] } });

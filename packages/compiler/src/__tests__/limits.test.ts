@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { describe, it } from "node:test";
 import type { FontProject } from "@ductus/shared";
-import { compileOTF, compileTTF, compileVariableTTF, readSfntTables, validateFont, type CompileResult } from "../index.js";
+import { IncompatibleMastersError, compileOTF, compileTTF, compileVariableTTF, readSfntTables, validateFont, type CompileResult } from "../index.js";
 import { ellipse, glyph, needsFontTools, project, rect, rng, variableProject } from "./helpers.js";
 
 const FORMATS: [string, (p: FontProject) => CompileResult][] = [
@@ -65,6 +65,24 @@ describe("values that do not fit their table", () => {
     assert.deepEqual(report.validation?.errors, []);
     assert.equal(report.warnings.filter((w) => /master 'Black'.*advance width is NaN/.test(w)).length, 1);
     assert.equal(report.warnings.filter((w) => /Master 'Thin': metric capHeight is 1000000/.test(w)).length, 1);
+  });
+
+  it("uses the default curve tolerance when the one asked for is not positive", () => {
+    const p = variableProject(1);
+    const { bytes, report } = compileVariableTTF(p, { quadraticTolerance: NaN });
+    assert.equal(report.warnings.filter((w) => /Invalid quadraticTolerance NaN/.test(w)).length, 1);
+    assert.equal(bytes.length, compileVariableTTF(p).bytes.length);
+  });
+
+  it("names the masters whose components differ", () => {
+    const p = variableProject(1);
+    const { id } = p.masters[1];
+    p.glyphs["g0"].layers![id].components = [{ baseGlyph: "g1", xOffset: 0, yOffset: 0 }];
+    assert.throws(() => compileVariableTTF(p), (error) => {
+      assert.ok(error instanceof IncompatibleMastersError);
+      assert.match(error.message, /'g0' in master 'Thin' does not use the default master's components/);
+      return true;
+    });
   });
 
   it("refuses more glyphs than a font can number", () => {
