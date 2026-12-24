@@ -25,10 +25,9 @@
  * keeps one kerning table for all masters), cvar and hinting.
  */
 import type { FontProject } from "@ductus/shared";
-import { curveTolerance } from "../compile.js";
 import { compileTrueTypeOutlines } from "../glyphs/glyf.js";
 import { withinLimits } from "../limits.js";
-import { compileResult, type CompileOptions, type CompileReport, type CompileResult } from "../options.js";
+import { compileResult, curveTolerance, type CompileOptions, type CompileReport, type CompileResult } from "../options.js";
 import { assembleSfnt } from "../sfnt.js";
 import { buildStaticFont, requestedSubset } from "../static-font.js";
 import { buildNameTable } from "../tables/name.js";
@@ -64,12 +63,12 @@ export interface VariableCompileReport extends CompileReport {
  */
 export function compileVariableTTF(source: FontProject, options: VariableCompileOptions = {}): CompileResult<VariableCompileReport> {
   const subset = requestedSubset(source, options);
-  const limitWarnings: string[] = [];
-  const project = withinLimits(subset?.project ?? source, limitWarnings);
+  const inputWarnings: string[] = [];
+  const project = withinLimits(subset?.project ?? source, inputWarnings);
   const space = resolveDesignSpace(project);
   const { masters, defaultIndex } = space;
   const model = variationModel(space);
-  const tolerance = options.quadraticTolerance ?? 1;
+  const tolerance = curveTolerance(options, inputWarnings);
   const problems: string[] = [];
   const mastered = masterProjects(project, space, tolerance, problems);
   throwIfAny(problems);
@@ -85,10 +84,10 @@ export function compileVariableTTF(source: FontProject, options: VariableCompile
       subsetResult: subset && { ...subset, project: defaultProject },
       anchorVariations: anchorVariations(mastered, space, model, anchorWarnings),
     },
-    (project, warnings) => compileTrueTypeOutlines(project, curveTolerance(options, warnings), warnings)
+    (project, warnings) => compileTrueTypeOutlines(project, tolerance, warnings)
   );
   const { warnings } = base.report;
-  warnings.push(...limitWarnings, ...anchorWarnings);
+  warnings.push(...inputWarnings, ...anchorWarnings);
   const compiled = mastered.projects.map((project, i) => {
     if (i === defaultIndex) return { project, outlines: base.outlines };
     const own: string[] = [];

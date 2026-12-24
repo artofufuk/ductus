@@ -116,9 +116,10 @@ function marksOf(ctx: FeaContext, classes: string[], rule: Statement): Mark[] | 
   const marks: Mark[] = [];
   for (const cls of classes) {
     const { glyphs, anchors } = ctx.glyphs.markClasses.get(cls)!;
-    const ids = ctx.glyphs.ids(glyphs, rule);
+    const kept = glyphs.filter((name) => !ctx.glyphs.isOmitted(name));
+    const ids = ctx.glyphs.ids(kept, rule);
     if (!ids) return null;
-    ids.forEach((id, k) => marks.push({ id, cls, anchor: anchors.get(glyphs[k])! }));
+    ids.forEach((id, k) => marks.push({ id, cls, anchor: anchors.get(kept[k])! }));
   }
   return marks;
 }
