@@ -99,8 +99,16 @@ export interface TableEntry {
 }
 
 export function assembleSfnt(tables: TableEntry[], sfntVersion = 0x00010000): Uint8Array {
+  // head is summed with checkSumAdjustment zeroed; a head taken from an
+  // assembled font still carries its old adjustment.
+  const zeroed = tables.map((t) => {
+    if (t.tag !== "head" || t.data.length < 12) return t;
+    const data = t.data.slice();
+    data.fill(0, 8, 12);
+    return { tag: t.tag, data };
+  });
   // Sort table directory by ASCII tag
-  const sorted = tables.slice().sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0));
+  const sorted = zeroed.sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0));
   const numTables = sorted.length;
   const { searchRange, entrySelector, rangeShift } = calcSearchParams(numTables, 16);
 
