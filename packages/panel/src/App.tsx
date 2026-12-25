@@ -44,11 +44,14 @@ import {
 } from "./state/project-store";
 import { MenuSelect, type MenuOption } from "./components/MenuSelect";
 import {
+  IconAccents,
+  IconAlternates,
   IconExport,
   IconInfo,
   IconKerning,
   IconMasters,
   IconPlus,
+  IconProof,
   IconSpacing,
   IconSync,
   IconTypeTool
@@ -58,8 +61,18 @@ import { KerningView } from "./views/KerningView";
 import { MastersView } from "./views/MastersView";
 import { FeaturesView } from "./views/FeaturesView";
 import { ExportView } from "./views/ExportView";
+import { ProofView } from "./views/ProofView";
+import { AccentsView } from "./views/AccentsView";
+import { AlternatesView } from "./views/AlternatesView";
 
-type DrawerTab = "kerning" | "masters" | "opentype" | "export";
+type DrawerTab =
+  | "kerning"
+  | "masters"
+  | "proof"
+  | "accents"
+  | "alternates"
+  | "opentype"
+  | "export";
 
 const DRAWER_WIDTH = 274;
 
@@ -974,6 +987,30 @@ function StudioShell() {
             <IconKerning size={13} />
           </button>
           <button
+            className={`ai-flat-icon-btn ${drawerTab === "proof" ? "is-active" : ""}`}
+            onClick={() => toggleDrawer("proof")}
+            title="Live Type Tester & Waterfall"
+            aria-label="Type Tester"
+          >
+            <IconProof size={13} />
+          </button>
+          <button
+            className={`ai-flat-icon-btn ${drawerTab === "accents" ? "is-active" : ""}`}
+            onClick={() => toggleDrawer("accents")}
+            title="Accents & Composites"
+            aria-label="Accents"
+          >
+            <IconAccents size={13} />
+          </button>
+          <button
+            className={`ai-flat-icon-btn ${drawerTab === "alternates" ? "is-active" : ""}`}
+            onClick={() => toggleDrawer("alternates")}
+            title="Ligatures & Alternates"
+            aria-label="Ligatures & Alternates"
+          >
+            <IconAlternates size={13} />
+          </button>
+          <button
             className={`ai-flat-icon-btn ${drawerTab === "masters" ? "is-active" : ""}`}
             onClick={() => toggleDrawer("masters")}
             title="Masters & Variable"
@@ -1006,6 +1043,9 @@ function StudioShell() {
           <div className="ai-native-topbar">
             <span style={{ fontSize: 11, fontWeight: 600, color: "#e6e6e6" }}>
               {drawerTab === "kerning" && "Kerning"}
+              {drawerTab === "proof" && "Type Tester"}
+              {drawerTab === "accents" && "Accents & Composites"}
+              {drawerTab === "alternates" && "Ligatures & Alternates"}
               {drawerTab === "masters" && "Masters & Variable"}
               {drawerTab === "opentype" && "Font Info & OpenType"}
               {drawerTab === "export" && "Export & Preflight"}
@@ -1033,6 +1073,31 @@ function StudioShell() {
 
           <div className="ai-main" style={{ borderTop: "none", borderBottom: "none" }}>
             {drawerTab === "kerning" && <KerningView />}
+            {drawerTab === "proof" && <ProofView />}
+            {drawerTab === "accents" && (
+              <AccentsView
+                onOpenGlyph={(name, char, unicode) =>
+                  handleActivateSlot({
+                    name,
+                    unicode,
+                    char,
+                    drawn: Boolean(project.glyphs[name]?.contours.length)
+                  })
+                }
+              />
+            )}
+            {drawerTab === "alternates" && (
+              <AlternatesView
+                onOpenGlyph={(name, char, unicode) =>
+                  handleActivateSlot({
+                    name,
+                    unicode,
+                    char,
+                    drawn: Boolean(project.glyphs[name]?.contours.length)
+                  })
+                }
+              />
+            )}
             {drawerTab === "masters" && <MastersView />}
             {drawerTab === "opentype" && <FeaturesView />}
             {drawerTab === "export" && (

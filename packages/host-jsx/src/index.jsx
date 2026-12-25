@@ -1542,6 +1542,66 @@ var DuctusHost = (function () {
       } catch (e) {
         return fail(e);
       }
+    },
+
+    deleteGlyphArtboard: function (opts) {
+      try {
+        var doc = null;
+        for (var d0 = 0; d0 < app.documents.length; d0++) {
+          if (String(app.documents[d0].name).indexOf("Ductus_Kerning") !== 0) {
+            doc = app.documents[d0];
+            break;
+          }
+        }
+        if (!doc) return ok({ deleted: false });
+
+        var glyphName = String((opts && opts.glyphName) || "");
+        if (!glyphName) return ok({ deleted: false });
+
+        var targetIdx = -1;
+        for (var i = 0; i < doc.artboards.length; i++) {
+          if (doc.artboards[i].name === glyphName) {
+            targetIdx = i;
+            break;
+          }
+        }
+        if (targetIdx < 0) return ok({ deleted: false });
+
+        var abRect = doc.artboards[targetIdx].artboardRect; // [L, T, R, B]
+        var L = abRect[0] - 4;
+        var T = abRect[1] + 4;
+        var R = abRect[2] + 4;
+        var B = abRect[3] - 4;
+
+        // Remove items inside this artboard across layers (including guides & ghost)
+        for (var li = 0; li < doc.layers.length; li++) {
+          var lyr = doc.layers[li];
+          var wasLocked = lyr.locked;
+          try {
+            lyr.locked = false;
+            for (var pi = lyr.pageItems.length - 1; pi >= 0; pi--) {
+              var item = lyr.pageItems[pi];
+              var gb = item.geometricBounds;
+              if (!gb) continue;
+              var cx = (gb[0] + gb[2]) / 2;
+              var cy = (gb[1] + gb[3]) / 2;
+              if (cx >= L && cx <= R && cy <= T && cy >= B) {
+                try { item.remove(); } catch (_rm) {}
+              }
+            }
+          } catch (_le) {}
+          try { lyr.locked = wasLocked; } catch (_lk) {}
+        }
+
+        if (doc.artboards.length > 1) {
+          doc.artboards[targetIdx].remove();
+        } else {
+          doc.artboards[targetIdx].name = "Artboard 1";
+        }
+        return ok({ deleted: true, glyphName: glyphName });
+      } catch (e) {
+        return fail(e);
+      }
     }
   };
 })();

@@ -1389,7 +1389,7 @@ body,
   height: 26px;
   background: #404040;
   border: 1px solid #666666;
-  border-radius: 3px;
+  border-radius: 4px;
   overflow: hidden;
 }
 
@@ -1402,10 +1402,11 @@ body,
   padding: 0 0 0 8px;
   background: #404040;
   border: 1px solid #666666;
-  border-radius: 3px;
+  border-radius: 4px;
   font-size: 12px;
   font-weight: 500;
   color: #f2f2f2;
+  overflow: hidden;
 }
 
 .ai-menu-select--char .ai-menu-chevron {
@@ -1490,7 +1491,7 @@ body,
   align-items: stretch;
   background: #404040;
   border: 1px solid #666666;
-  border-radius: 3px;
+  border-radius: 4px;
   overflow: visible;
 }
 
@@ -1504,7 +1505,7 @@ body,
   flex-direction: column;
   background: #505050;
   border-right: 1px solid #5f5f5f;
-  border-radius: 2px 0 0 2px;
+  border-radius: 3px 0 0 3px;
   flex-shrink: 0;
 }
 
@@ -1545,7 +1546,7 @@ body,
   border: none;
   border-left: 1px solid #5f5f5f;
   background: #505050;
-  border-radius: 0 2px 2px 0;
+  border-radius: 0 3px 3px 0;
   color: #e8e8e8;
   padding: 0;
   display: inline-flex;

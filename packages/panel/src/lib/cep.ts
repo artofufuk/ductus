@@ -427,3 +427,11 @@ export async function insertLiveTypeSampleInIllustrator(payload: {
     `DuctusHost.insertLiveTypeSample(${JSON.stringify(payload)})`
   );
 }
+
+export async function deleteGlyphArtboardInIllustrator(opts: {
+  glyphName: string;
+}): Promise<{ deleted: boolean; glyphName?: string }> {
+  return evalIllustratorScript<{ deleted: boolean; glyphName?: string }>(
+    `DuctusHost.deleteGlyphArtboard(${JSON.stringify(opts)})`
+  );
+}
