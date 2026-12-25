@@ -1,13 +1,10 @@
-import React, { useMemo, useState } from "react";
-import { generateFeatures, serializeUfoSources } from "@ductus/font-engine";
+import React from "react";
+import { serializeUfoSources } from "@ductus/font-engine";
 import { useStudio } from "../state/project-store";
 
 export function FeaturesView() {
   const { state, dispatch } = useStudio();
   const { project } = state;
-
-  const [showFea, setShowFea] = useState(false);
-  const generatedFea = useMemo(() => generateFeatures(project), [project]);
 
   const updateFontInfo = (patch: Partial<typeof project>) => {
     dispatch({
@@ -27,15 +24,6 @@ export function FeaturesView() {
     });
   };
 
-  const handleCopyFea = () => {
-    try {
-      navigator.clipboard?.writeText(generatedFea).catch(() => {});
-      dispatch({ type: "SET_STATUS", message: "Copied OpenType FEA to clipboard" });
-    } catch {
-      // Ignore clipboard errors in restricted contexts
-    }
-  };
-
   const handleSaveUfo = () => {
     const files = serializeUfoSources(project);
     const ds = Array.from(files.entries()).find(([k]) => k.endsWith(".designspace"));
@@ -49,6 +37,10 @@ export function FeaturesView() {
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
   };
+
+  const provenanceLabel = project.aiAssisted
+    ? `AI-Assisted · ${project.aiTool || "Ductus MCP"}${project.aiTimestamp ? ` (${project.aiTimestamp})` : ""}`
+    : "Human-Crafted · Native Illustrator";
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
@@ -114,6 +106,15 @@ export function FeaturesView() {
           />
         </div>
         <div className="ai-form-row">
+          <span className="ai-form-label">Designer URL</span>
+          <input
+            className="ai-form-input"
+            placeholder="https://..."
+            value={project.designerURL ?? ""}
+            onChange={(e) => updateFontInfo({ designerURL: e.target.value })}
+          />
+        </div>
+        <div className="ai-form-row">
           <span className="ai-form-label">Foundry</span>
           <input
             className="ai-form-input"
@@ -123,12 +124,12 @@ export function FeaturesView() {
           />
         </div>
         <div className="ai-form-row">
-          <span className="ai-form-label">Website</span>
+          <span className="ai-form-label">Foundry URL</span>
           <input
             className="ai-form-input"
             placeholder="https://..."
-            value={project.designerURL ?? ""}
-            onChange={(e) => updateFontInfo({ designerURL: e.target.value })}
+            value={project.manufacturerURL ?? ""}
+            onChange={(e) => updateFontInfo({ manufacturerURL: e.target.value })}
           />
         </div>
         <div className="ai-form-row">
@@ -138,6 +139,15 @@ export function FeaturesView() {
             placeholder="OFL-1.1 / Commercial"
             value={project.license ?? ""}
             onChange={(e) => updateFontInfo({ license: e.target.value })}
+          />
+        </div>
+        <div className="ai-form-row">
+          <span className="ai-form-label">License URL</span>
+          <input
+            className="ai-form-input"
+            placeholder="https://..."
+            value={project.licenseURL ?? ""}
+            onChange={(e) => updateFontInfo({ licenseURL: e.target.value })}
           />
         </div>
         <div className="ai-form-row">
@@ -159,24 +169,34 @@ export function FeaturesView() {
           />
         </div>
 
-        {showFea && (
-          <>
-            <div className="ai-char-divider" />
-            <textarea
-              className="ai-textarea ai-mono"
-              style={{
-                minHeight: 96,
-                borderRadius: 2,
-                background: "#404040",
-                borderColor: "#636363",
-                color: "#f0f0f0"
-              }}
-              placeholder={"feature liga {\n  sub f i by f_i;\n} liga;"}
-              value={project.rawFeaHeader ?? ""}
-              onChange={(e) => updateFontInfo({ rawFeaHeader: e.target.value })}
-            />
-          </>
-        )}
+        <div className="ai-char-divider" />
+
+        {/* Immutable Provenance Stamp (automatically records MCP / AI edits; locked & non-deletable) */}
+        <div className="ai-form-row" title="Immutable provenance record — automatically stamped when AI/MCP tools modify this font">
+          <span className="ai-form-label">Origin</span>
+          <div
+            className="ai-form-input"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 4,
+              background: "#383838",
+              borderColor: "#575757",
+              color: project.aiAssisted ? "#f0d28a" : "#bdbdbd",
+              cursor: "default",
+              userSelect: "none"
+            }}
+          >
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {provenanceLabel}
+            </span>
+            <svg width="10" height="10" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, opacity: 0.75 }}>
+              <rect x="3" y="6.5" width="8" height="5.5" rx="1" />
+              <path d="M5 6.5V4.5a2 2 0 0 1 4 0v2" />
+            </svg>
+          </div>
+        </div>
       </div>
 
       {/* Uniform 26px Native Footer with pure-vector 14px icons */}
@@ -184,35 +204,12 @@ export function FeaturesView() {
         <button
           type="button"
           className="ai-flat-icon-btn"
-          title="Auto-Generate PostScript Name & Vendor ID"
+          title="Auto-Generate PostScript Name, Copyright & Vendor ID"
           aria-label="Auto-Generate Names"
           onClick={handleAutoSyncNames}
         >
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
             <path d="M2.5 13.5L10 6M10 6l1.5-1.5M8 3.2V1.8M12.8 8h1.4M11.8 4.2l1-1M4.2 8.2l-1-1" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          className={`ai-flat-icon-btn ${showFea ? "is-active" : ""}`}
-          title="Edit OpenType FEA Code"
-          aria-label="Edit OpenType FEA"
-          onClick={() => setShowFea((v) => !v)}
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M5.5 4.5L2.2 8l3.3 3.5M10.5 4.5L13.8 8l-3.3 3.5M8.8 3.5L7.2 12.5" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          className="ai-flat-icon-btn"
-          title="Copy Compiled OpenType FEA"
-          aria-label="Copy FEA"
-          onClick={handleCopyFea}
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="5.5" y="5.5" width="7.5" height="8" rx="1" />
-            <path d="M10.5 5.5V3.5a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v6.5a1 1 0 0 0 1 1h1.5" />
           </svg>
         </button>
         <button
