@@ -89,7 +89,7 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
       {/* Clean Filter + Build All Row (matching Kerning) */}
       <div
         className="ai-kern-filter-wrap"
-        style={{ display: "flex", alignItems: "center", gap: 4, padding: "6px 8px" }}
+        style={{ display: "flex", alignItems: "center", gap: 4, padding: "8px 10px 6px 10px" }}
       >
         <input
           className="ai-kern-filter-input"

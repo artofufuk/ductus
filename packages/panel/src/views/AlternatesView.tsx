@@ -118,7 +118,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
       {/* Clean Filter + Add Row (matching Kerning) */}
       <div
         className="ai-kern-filter-wrap"
-        style={{ display: "flex", alignItems: "center", gap: 4, padding: "6px 8px" }}
+        style={{ display: "flex", alignItems: "center", gap: 4, padding: "8px 10px 6px 10px" }}
       >
         <input
           className="ai-kern-filter-input"
