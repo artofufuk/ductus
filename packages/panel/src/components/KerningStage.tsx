@@ -700,20 +700,6 @@ export function KerningStage({
         </div>
 
         <div className="ai-infobox-side ai-infobox-side--right">
-          <span
-            className="ai-mono"
-            style={{
-              fontSize: 10.5,
-              color: "#bcbcbc",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-              maxWidth: 110
-            }}
-            title={`${activeLeft} / ${activeRight}`}
-          >
-            {activeLeft}/{activeRight}
-          </span>
           <div className="ai-bottom-kern-stepper" style={{ height: 18 }}>
             <button
               type="button"
@@ -746,7 +732,7 @@ export function KerningStage({
       </div>
 
       {/* Uniform 26px Pro Icon Footer */}
-      <footer className="ai-native-footer" style={{ justifyContent: "space-between", padding: "0 6px" }}>
+      <footer className="ai-native-footer" style={{ justifyContent: "space-between", padding: "0 4px" }}>
         {/* Left: Pair Navigation & Visual Proofing Modes */}
         <div className="ai-row" style={{ gap: 1 }}>
           <button

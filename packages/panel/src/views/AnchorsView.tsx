@@ -6,14 +6,22 @@ import {
   useStudio
 } from "../state/project-store";
 
-function TrashIcon() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 18 18" fill="none" aria-hidden="true">
-      <path d="M6.6 4.8V3.7c0-.9.7-1.5 1.6-1.5h1.6c.9 0 1.6.6 1.6 1.5v1.1" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" />
-      <path d="M3.2 4.9h11.6" stroke="currentColor" strokeWidth="1.45" strokeLinecap="square" />
-      <path d="M4.6 5.2v9.2c0 .6.5 1.1 1.1 1.1h6.6c.6 0 1.1-.5 1.1-1.1V5.2" stroke="currentColor" strokeWidth="1.45" strokeLinejoin="round" />
-      <path d="M6.9 7.5v5.6M9 7.5v5.6M11.1 7.5v5.6" stroke="currentColor" strokeWidth="1.3" strokeLinecap="square" />
-    </svg>
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function highlightText(text: string, query: string): React.ReactNode {
+  const q = query.trim();
+  if (!q) return text;
+  const parts = text.split(new RegExp(`(${escapeRegExp(q)})`, "gi"));
+  return parts.map((p, i) =>
+    i % 2 === 1 ? (
+      <mark key={i} className="ai-fea-match">
+        {p}
+      </mark>
+    ) : (
+      <React.Fragment key={i}>{p}</React.Fragment>
+    )
   );
 }
 
@@ -25,16 +33,21 @@ export function AnchorsView() {
   const [filter, setFilter] = useState("");
   const [showAddRow, setShowAddRow] = useState(false);
   const [newName, setNewName] = useState("top");
+  const [selectedIdx, setSelectedIdx] = useState<number>(0);
 
   const activeGlyph = selectedGlyphName ? project.glyphs[selectedGlyphName] : undefined;
   const activeLayer = activeGlyph ? getActiveGlyphLayer(project, activeGlyph) : null;
   const anchors = activeLayer?.anchors ?? [];
 
+  const activeQuery = showFilter ? filter.trim() : "";
+
   const visibleAnchors = useMemo(() => {
-    const q = showFilter ? filter.trim().toLowerCase() : "";
-    if (!q) return anchors;
-    return anchors.filter((a) => a.name.toLowerCase().includes(q));
-  }, [anchors, filter, showFilter]);
+    const q = activeQuery.toLowerCase();
+    if (!q) return anchors.map((a, i) => ({ anchor: a, origIdx: i }));
+    return anchors
+      .map((a, i) => ({ anchor: a, origIdx: i }))
+      .filter(({ anchor }) => anchor.name.toLowerCase().includes(q));
+  }, [anchors, activeQuery]);
 
   const commitAnchors = (nextAnchors: typeof anchors, msg?: string) => {
     if (!activeGlyph) return;
@@ -53,8 +66,11 @@ export function AnchorsView() {
     commitAnchors(next);
   };
 
-  const handleDeleteAnchor = (index: number) => {
-    commitAnchors(anchors.filter((_, i) => i !== index));
+  const handleDeleteSelected = () => {
+    const target = visibleAnchors[selectedIdx];
+    if (!target) return;
+    commitAnchors(anchors.filter((_, i) => i !== target.origIdx), `Deleted anchor '${target.anchor.name}'`);
+    setSelectedIdx((i) => Math.max(0, i - 1));
   };
 
   const handleAddAnchor = () => {
@@ -96,7 +112,13 @@ export function AnchorsView() {
       {showFilter && (
         <div
           className="ai-kern-filter-wrap"
-          style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 10px 6px 10px" }}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            padding: "7px 8px",
+            borderBottom: "1px solid var(--ai-border)"
+          }}
         >
           <input
             className="ai-kern-filter-input"
@@ -121,7 +143,7 @@ export function AnchorsView() {
             display: "grid",
             gridTemplateColumns: "minmax(0, 1fr) 48px",
             gap: 6,
-            padding: "8px 10px",
+            padding: "7px 8px",
             borderBottom: "1px solid var(--ai-border)",
             alignItems: "center"
           }}
@@ -148,56 +170,109 @@ export function AnchorsView() {
         </div>
       )}
 
-      {/* Clean Native Illustrator Flat Anchor List */}
-      <div className="ai-flat-list">
-        {!activeGlyph ? (
-          <div className="ai-empty-note">Select a glyph to edit anchors.</div>
-        ) : visibleAnchors.length === 0 ? (
-          <div className="ai-empty-note">
-            No anchors on &apos;{activeGlyph.name}&apos;.
-          </div>
-        ) : (
-          visibleAnchors.map((anc, idx) => (
+      {/* Full-Bleed IDE / Terminal Anchor List */}
+      <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
+        <div
+          className="ai-term-box ai-term-box--right-gutter ai-mono"
+          style={{ ["--rg-w" as string]: "86px" }}
+        >
+          {!activeGlyph ? (
             <div
-              key={`${anc.name}-${idx}`}
-              className="ai-flat-row"
-              style={{ gridTemplateColumns: "minmax(0, 1fr) 44px 44px 20px", gap: 5, padding: "3px 8px 3px 10px" }}
+              className="ai-term-row"
+              style={{ gridTemplateColumns: "25px minmax(0, 1fr) 87px", paddingRight: 0, cursor: "default" }}
             >
-              <input
-                className="ai-inline-plain ai-mono"
-                value={anc.name}
-                onChange={(e) => handleUpdateAnchor(idx, { name: e.target.value })}
-              />
-              <input
-                type="number"
-                className="ai-form-input ai-mono"
-                style={{ height: 20, padding: "0 4px", textAlign: "right" }}
-                title="X (UPM)"
-                value={Math.round(anc.x)}
-                onChange={(e) => handleUpdateAnchor(idx, { x: Number(e.target.value) || 0 })}
-              />
-              <input
-                type="number"
-                className="ai-form-input ai-mono"
-                style={{ height: 20, padding: "0 4px", textAlign: "right" }}
-                title="Y (UPM)"
-                value={Math.round(anc.y)}
-                onChange={(e) => handleUpdateAnchor(idx, { y: Number(e.target.value) || 0 })}
-              />
-              <button
-                type="button"
-                className="ai-kern-trash"
-                style={{ width: 20, height: 20 }}
-                title="Delete Anchor"
-                onClick={() => handleDeleteAnchor(idx)}
-              >
-                <TrashIcon />
-              </button>
+              <span className="ai-term-ln">1</span>
+              <span className="ai-term-label" style={{ color: "#888888" }}>
+                select glyph
+              </span>
+              <span className="ai-term-rg">—</span>
             </div>
-          ))
-        )}
+          ) : visibleAnchors.length === 0 ? (
+            <div
+              className="ai-term-row"
+              style={{ gridTemplateColumns: "25px minmax(0, 1fr) 87px", paddingRight: 0, cursor: "default" }}
+            >
+              <span className="ai-term-ln">1</span>
+              <span className="ai-term-label" style={{ color: "#888888" }}>
+                no anchors on {activeGlyph.name}
+              </span>
+              <span className="ai-term-rg">0</span>
+            </div>
+          ) : (
+            visibleAnchors.map(({ anchor, origIdx }, idx) => {
+              const isSelected = selectedIdx === idx;
+              return (
+                <div
+                  key={`${anchor.name}-${origIdx}`}
+                  className={`ai-term-row ${isSelected ? "is-selected" : ""}`}
+                  style={{ gridTemplateColumns: "25px minmax(0, 1fr) 87px", paddingRight: 0 }}
+                  onClick={() => setSelectedIdx(idx)}
+                >
+                  <span className="ai-term-ln">{idx + 1}</span>
+                  <span className="ai-term-label" style={{ paddingLeft: 7 }}>
+                    {activeQuery ? (
+                      highlightText(anchor.name, activeQuery)
+                    ) : (
+                      <input
+                        className="ai-inline-plain ai-mono"
+                        style={{
+                          width: "100%",
+                          fontSize: 11,
+                          color: isSelected ? "#ffffff" : "#dcdcdc"
+                        }}
+                        value={anchor.name}
+                        onFocus={() => setSelectedIdx(idx)}
+                        onChange={(e) => handleUpdateAnchor(origIdx, { name: e.target.value })}
+                      />
+                    )}
+                  </span>
+                  <span
+                    className="ai-term-rg"
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "1fr 1fr",
+                      gap: 2,
+                      padding: "0 4px",
+                      alignItems: "center"
+                    }}
+                  >
+                    <input
+                      type="number"
+                      className="ai-inline-plain ai-mono"
+                      style={{
+                        width: "100%",
+                        fontSize: 10,
+                        textAlign: "right",
+                        color: isSelected ? "#ffffff" : "#bdbdbd"
+                      }}
+                      title="X (UPM)"
+                      value={Math.round(anchor.x)}
+                      onFocus={() => setSelectedIdx(idx)}
+                      onChange={(e) => handleUpdateAnchor(origIdx, { x: Number(e.target.value) || 0 })}
+                    />
+                    <input
+                      type="number"
+                      className="ai-inline-plain ai-mono"
+                      style={{
+                        width: "100%",
+                        fontSize: 10,
+                        textAlign: "right",
+                        color: isSelected ? "#ffffff" : "#bdbdbd"
+                      }}
+                      title="Y (UPM)"
+                      value={Math.round(anchor.y)}
+                      onFocus={() => setSelectedIdx(idx)}
+                      onChange={(e) => handleUpdateAnchor(origIdx, { y: Number(e.target.value) || 0 })}
+                    />
+                  </span>
+                </div>
+              );
+            })
+          )}
+        </div>
       </div>
 
+      {/* Uniform 26px Native Footer (Filter, Add, Auto-Place, Delete Selected) */}
       <footer className="ai-native-footer">
         <button
           type="button"
@@ -239,6 +314,20 @@ export function AnchorsView() {
         >
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
             <path d="M2.5 13.5L10 6M10 6l1.5-1.5M8 3.2V1.8M12.8 8h1.4M11.8 4.2l1-1M4.2 8.2l-1-1" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="ai-flat-icon-btn"
+          title="Delete Selected Anchor"
+          aria-label="Delete Selected Anchor"
+          disabled={visibleAnchors.length === 0}
+          onClick={handleDeleteSelected}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M5.8 4.2V3.3c0-.7.5-1.2 1.2-1.2h2c.7 0 1.2.5 1.2 1.2v.9" />
+            <path d="M3 4.3h10" />
+            <path d="M4.2 4.6v8.2c0 .6.4 1 1 1h5.6c.6 0 1-.4 1-1V4.6" />
           </svg>
         </button>
       </footer>

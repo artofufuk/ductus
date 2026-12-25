@@ -504,8 +504,89 @@ export function OutlineView() {
         </div>
       </div>
 
-      {/* Uniform 26px Native Footer (Winding, Extrema, Round Grid, Reverse, Flip H, Flip V) */}
+      {/* Uniform 26px Native Footer (Align L/C/R/Base, Winding, Extrema, Round Grid, Reverse, Flip H/V) */}
       <footer className="ai-native-footer">
+        <button
+          type="button"
+          className="ai-flat-icon-btn"
+          title="Align Glyph Left (LSB = 60)"
+          aria-label="Align Left"
+          disabled={targetNames.length === 0}
+          onClick={() =>
+            applyOp("Aligned Left", (cs) => {
+              const b = contoursBounds(cs);
+              if (!b) return cs;
+              return roundContours(transformContours(cs, [1, 0, 0, 1, 60 - b.xMin, 0]));
+            })
+          }
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
+            <line x1="2.8" y1="2.5" x2="2.8" y2="13.5" />
+            <rect x="5" y="4.5" width="7.5" height="2.6" rx="0.4" />
+            <rect x="5" y="9" width="5" height="2.6" rx="0.4" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="ai-flat-icon-btn"
+          title="Center Glyph Horizontally in Advance Width"
+          aria-label="Align Center Horizontal"
+          disabled={targetNames.length === 0}
+          onClick={() =>
+            applyOp("Centered Horizontally", (cs) => {
+              const b = contoursBounds(cs);
+              if (!b) return cs;
+              const cx = (b.xMin + b.xMax) / 2;
+              return roundContours(transformContours(cs, [1, 0, 0, 1, adv / 2 - cx, 0]));
+            })
+          }
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
+            <line x1="8" y1="2.5" x2="8" y2="13.5" />
+            <rect x="3.5" y="4.5" width="9" height="2.6" rx="0.4" />
+            <rect x="5" y="9" width="6" height="2.6" rx="0.4" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="ai-flat-icon-btn"
+          title="Align Glyph Right (RSB = 60)"
+          aria-label="Align Right"
+          disabled={targetNames.length === 0}
+          onClick={() =>
+            applyOp("Aligned Right", (cs) => {
+              const b = contoursBounds(cs);
+              if (!b) return cs;
+              return roundContours(transformContours(cs, [1, 0, 0, 1, adv - 60 - b.xMax, 0]));
+            })
+          }
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
+            <line x1="13.2" y1="2.5" x2="13.2" y2="13.5" />
+            <rect x="3.5" y="4.5" width="7.5" height="2.6" rx="0.4" />
+            <rect x="6" y="9" width="5" height="2.6" rx="0.4" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="ai-flat-icon-btn"
+          title="Align Glyph Bottom to Baseline (Y = 0)"
+          aria-label="Align Baseline"
+          disabled={targetNames.length === 0}
+          onClick={() =>
+            applyOp("Aligned to Baseline", (cs) => {
+              const b = contoursBounds(cs);
+              if (!b) return cs;
+              return roundContours(transformContours(cs, [1, 0, 0, 1, 0, -b.yMin]));
+            })
+          }
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
+            <line x1="2.5" y1="13.2" x2="13.5" y2="13.2" />
+            <rect x="4.5" y="3.5" width="2.6" height="7.5" rx="0.4" />
+            <rect x="9" y="6" width="2.6" height="5" rx="0.4" />
+          </svg>
+        </button>
         <button
           type="button"
           className="ai-flat-icon-btn"
