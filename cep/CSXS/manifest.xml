@@ -84,7 +84,7 @@
           <Menu>Spacing</Menu>
           <Geometry>
             <Size>
-              <Height>52</Height>
+              <Height>44</Height>
               <Width>340</Width>
             </Size>
             <MinSize>
@@ -92,7 +92,7 @@
               <Width>280</Width>
             </MinSize>
             <MaxSize>
-              <Height>120</Height>
+              <Height>480</Height>
               <Width>900</Width>
             </MaxSize>
           </Geometry>
