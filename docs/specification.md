@@ -6,13 +6,14 @@ What Ductus does today, where it does it, and what is not built yet. The interfa
 
 | Area | What works |
 | :--- | :--- |
-| Glyph sheet | The whole font, the drawn glyphs or one of 21 Unicode ranges, each glyph drawn with its sidebearings and baseline. Any character can be added by typing it, its glyph name or `U+XXXX`. |
-| Artboards | A click on a glyph opens its artboard or makes one, with metric guides and a faint reference character. |
-| Sync | Paths on visible, unlocked layers are read back every time the document changes, with the artboard's width as the advance width. |
-| Live type | The font is compiled to Adobe's fonts folder after each sync, so the type tool can set it at once. |
-| Kerning | Pairs of the drawn glyphs and kerning groups; the selected pair is shown in an Illustrator document of its own. |
-| Font info | Names and vertical metrics, and the generated feature code to read. |
-| Export and preflight | TTF, the `.designspace` file, opening a UFO, a proof in three sizes and the list of diagnostics. The UFO folders themselves are written by the MCP server and by `@ductus/font-engine/node`; the panel saves only the `.designspace` file. |
+| Glyph sheet | The whole font, the drawn glyphs or one of 21 Unicode ranges, each glyph drawn with its sidebearings and baseline. Any character can be added by typing it, its glyph name or `U+XXXX`, and accented/Turkish composites can be generated in one click (`Build Accents`). |
+| Artboards | Script- and proportion-aware vertical-rectangle artboards, packed in compact rows with metric guides and a faint reference character. Dynamic left/right auto-fit expands artboards as you draw and reflows neighbor artboards without overlap (toggleable via the lock icon). |
+| Spacing panel | Detachable `Spacing` CEP panel (`LSB`, `RSB`, `W`) synced live with the active glyph, supporting Glyphs-style metrics keys (`=H`, `=O*0.95`, `=\|n`), one-click optical auto-spacing, and artboard width locking. |
+| Sync & Live type | Paths on visible, unlocked layers are read back every time the document changes, with the artboard's width as the advance width. The font is compiled to Adobe's fonts folder after each sync, so the type tool can set it at once. |
+| Kerning panel | Detachable `Kerning` CEP panel with `Pairs`, functional `Groups` (`@Name` class kerning), one-click optical `Auto Kern`, and live kerning preview in its own Illustrator document. |
+| Masters panel | Detachable `Masters` CEP panel for variable axes (`wght`), adding/switching masters synced to Illustrator layers, live interpolation preview, and compatibility checks. |
+| Font info & FEA | Names, vertical metrics, editable custom OpenType FEA, and live compiled FEA preview. |
+| Export and preflight | `TTF`, `OTF (CFF)`, `WOFF2`, `Variable TTF`, `.designspace`, opening a UFO, live three-size proof, and preflight diagnostics with one-click `Fix` / `Fix All` outline repair. |
 
 ## in the engine and the MCP server
 

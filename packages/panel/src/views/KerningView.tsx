@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  autoKernProject,
   decomposeGlyph,
   getKerningValue,
   setGlyphClass,
@@ -55,15 +56,20 @@ export function KerningView() {
   const [pairFilter, setPairFilter] = useState("");
   const [activeKey, setActiveKey] = useState<string>("");
   const [hiddenKeys, setHiddenKeys] = useState<Record<string, boolean>>({});
+  const [newPairLeft, setNewPairLeft] = useState("");
+  const [newPairRight, setNewPairRight] = useState("");
+  const [newPairVal, setNewPairVal] = useState("-20");
   const [newClassSide, setNewClassSide] = useState<"left" | "right">("left");
-  const [newClassName, setNewClassName] = useState("@MMK_L_A");
-  const [newClassMembers, setNewClassMembers] = useState("A, Aacute");
+  const [newClassName, setNewClassName] = useState("A");
+  const [newClassMembers, setNewClassMembers] = useState("A, Aacute, Agrave");
 
   const shortLabel = (s: string) => {
-    const clean = s.replace(/^@MMK_[LR]_/, "");
-    const g = project.glyphs[clean];
+    if (s.startsWith("@MMK_L_") || s.startsWith("@MMK_R_")) {
+      return `@${s.replace(/^@MMK_[LR]_/, "")}`;
+    }
+    const g = project.glyphs[s];
     if (g?.character) return g.character;
-    return clean;
+    return s;
   };
 
   // All glyphs the user has actually drawn (contours or components)
@@ -236,16 +242,57 @@ export function KerningView() {
     updatePairValue(pair.left, pair.right, nextVal);
   };
 
+  const normalizeGroupKey = (side: "left" | "right", raw: string) => {
+    const clean = raw.trim().replace(/^@MMK_[LR]_/, "").replace(/^@/, "");
+    return side === "left" ? `@MMK_L_${clean}` : `@MMK_R_${clean}`;
+  };
+
+  const resolvePairToken = (side: "left" | "right", raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return "";
+    if (trimmed.startsWith("@MMK_")) return trimmed;
+    if (trimmed.startsWith("@")) return normalizeGroupKey(side, trimmed);
+    const byChar = Object.values(project.glyphs).find((g) => g.character === trimmed);
+    return byChar ? byChar.name : trimmed;
+  };
+
+  const handleAddPair = () => {
+    const left = resolvePairToken("left", newPairLeft);
+    const right = resolvePairToken("right", newPairRight);
+    const val = Number(newPairVal);
+    if (!left || !right || Number.isNaN(val)) return;
+    updatePairValue(left, right, val);
+    setActiveKey(`${left}|${right}`);
+    setNewPairLeft("");
+    setNewPairRight("");
+  };
+
   const handleSaveClass = () => {
     const members = newClassMembers
       .split(/[\s,]+/)
       .map((s) => s.trim())
       .filter(Boolean);
     if (!newClassName.trim() || members.length === 0) return;
+    const key = normalizeGroupKey(newClassSide, newClassName);
     dispatch({
       type: "COMMIT_PROJECT",
-      project: setGlyphClass(project, newClassSide, newClassName.trim(), members),
-      message: `Updated ${newClassName.trim()}`
+      project: setGlyphClass(project, newClassSide, key, members),
+      message: `Updated ${shortLabel(key)}`
+    });
+  };
+
+  const handleDeleteClass = (side: "left" | "right", key: string) => {
+    const nextSide = { ...project.kerningClasses[side] };
+    delete nextSide[key];
+    dispatch({
+      type: "COMMIT_PROJECT",
+      project: {
+        ...project,
+        kerningClasses: {
+          ...project.kerningClasses,
+          [side]: nextSide
+        }
+      }
     });
   };
 
@@ -274,16 +321,53 @@ export function KerningView() {
           <div className="ai-kern-filter-wrap">
             <input
               className="ai-kern-filter-input"
-              placeholder="Filter"
+              placeholder="Filter pairs..."
               value={pairFilter}
               onChange={(e) => setPairFilter(e.target.value)}
             />
           </div>
 
+          <div
+            className="ai-kern-filter-wrap"
+            style={{ display: "grid", gridTemplateColumns: "1fr 1fr 48px 26px", gap: 4 }}
+          >
+            <input
+              className="ai-kern-filter-input"
+              placeholder="A or @A"
+              title="Left glyph or @Group"
+              value={newPairLeft}
+              onChange={(e) => setNewPairLeft(e.target.value)}
+            />
+            <input
+              className="ai-kern-filter-input"
+              placeholder="V or @V"
+              title="Right glyph or @Group"
+              value={newPairRight}
+              onChange={(e) => setNewPairRight(e.target.value)}
+            />
+            <input
+              type="number"
+              className="ai-kern-val"
+              value={newPairVal}
+              onChange={(e) => setNewPairVal(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") handleAddPair();
+              }}
+            />
+            <button
+              className="ai-kern-tab-btn"
+              style={{ height: 22 }}
+              title="Add kerning pair (supports @Group)"
+              onClick={handleAddPair}
+            >
+              +
+            </button>
+          </div>
+
           <div className="ai-kern-list">
             {visiblePairs.length === 0 ? (
               <div className="ai-empty-note">
-                Draw glyphs on artboards to generate pairs automatically.
+                Draw glyphs on artboards or add a pair above.
               </div>
             ) : (
               visiblePairs.map((pair) => {
@@ -297,13 +381,13 @@ export function KerningView() {
                   >
                     <button
                       className="ai-kern-plus"
-                      title="Adjust pair (-10)"
+                      title="Tighten pair (-10)"
                       onClick={(e) => {
                         e.stopPropagation();
                         duplicateOrNudgePair(pair);
                       }}
                     >
-                      +
+                      −
                     </button>
                     <div className="ai-kern-chip" title={pair.left}>
                       {pair.leftChar}
@@ -354,10 +438,26 @@ export function KerningView() {
               {visiblePairs.length} pairs
               {hiddenCount > 0 ? ` (${hiddenCount} hidden)` : ""}
             </span>
+            <button
+              className="ai-btn sm"
+              style={{ height: 18, fontSize: 10 }}
+              title="Compute optical kerning for drawn pairs"
+              onClick={() => {
+                const res = autoKernProject(project);
+                if (res.pairsAdded > 0) {
+                  dispatch({ type: "COMMIT_PROJECT", project: res.project });
+                }
+              }}
+            >
+              Auto Kern
+            </button>
           </div>
         </>
       ) : (
-        <div className="ai-prop-section" style={{ borderBottom: "none" }}>
+        <div className="ai-prop-section" style={{ borderBottom: "none", overflowY: "auto", flex: 1 }}>
+          <div style={{ fontSize: 10.5, color: "var(--ai-text-muted)", lineHeight: 1.4, marginBottom: 4 }}>
+            Group glyphs with matching left/right edges (e.g. A, Aacute, Agrave) so one kerning pair applies to all of them. Use <strong>@Name</strong> in Pairs.
+          </div>
           <div className="ai-prop-row">
             <span className="ai-prop-label">Side</span>
             <select
@@ -376,7 +476,7 @@ export function KerningView() {
                 className="spectrum-Textfield-input ai-mono"
                 value={newClassName}
                 onChange={(e) => setNewClassName(e.target.value)}
-                placeholder="@MMK_L_A"
+                placeholder="A"
               />
             </div>
           </div>
@@ -387,7 +487,7 @@ export function KerningView() {
                 className="spectrum-Textfield-input ai-mono"
                 value={newClassMembers}
                 onChange={(e) => setNewClassMembers(e.target.value)}
-                placeholder="A, Aacute"
+                placeholder="A, Aacute, Agrave"
               />
             </div>
           </div>
@@ -401,13 +501,67 @@ export function KerningView() {
               <span className="spectrum-ActionButton-label">Save Group</span>
             </button>
           </div>
-          <div
-            className="ai-mono"
-            style={{ fontSize: 10, color: "var(--ai-text-muted)", marginTop: 10, lineHeight: 1.5 }}
-          >
-            L: {Object.keys(project.kerningClasses.left).map(shortLabel).join(", ") || "-"}
-            <br />
-            R: {Object.keys(project.kerningClasses.right).map(shortLabel).join(", ") || "-"}
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
+            {(["left", "right"] as const).map((side) => {
+              const entries = Object.entries(project.kerningClasses[side]);
+              return (
+                <div key={side} style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                  <div style={{ fontSize: 10, fontWeight: 600, color: "var(--ai-text-muted)", textTransform: "uppercase" }}>
+                    {side === "left" ? "Left Groups" : "Right Groups"}
+                  </div>
+                  {entries.length === 0 ? (
+                    <div style={{ fontSize: 10, color: "var(--ai-text-subtle)" }}>None</div>
+                  ) : (
+                    entries.map(([key, members]) => (
+                      <div
+                        key={key}
+                        className="ai-row"
+                        style={{
+                          justifyContent: "space-between",
+                          background: "var(--ai-bg-control)",
+                          border: "1px solid var(--ai-border)",
+                          borderRadius: 2,
+                          padding: "3px 6px"
+                        }}
+                      >
+                        <div
+                          style={{ minWidth: 0, cursor: "pointer", flex: 1 }}
+                          onClick={() => {
+                            setNewClassSide(side);
+                            setNewClassName(key.replace(/^@MMK_[LR]_/, ""));
+                            setNewClassMembers(members.join(", "));
+                          }}
+                        >
+                          <div className="ai-mono" style={{ fontSize: 10.5, color: "var(--ai-text)" }}>
+                            {shortLabel(key)}
+                          </div>
+                          <div
+                            className="ai-mono"
+                            style={{
+                              fontSize: 9.5,
+                              color: "var(--ai-text-muted)",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap"
+                            }}
+                          >
+                            {members.join(", ")}
+                          </div>
+                        </div>
+                        <button
+                          className="ai-kern-trash"
+                          title="Delete group"
+                          onClick={() => handleDeleteClass(side, key)}
+                        >
+                          <TrashIcon />
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

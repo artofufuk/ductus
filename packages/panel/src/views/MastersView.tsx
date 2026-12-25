@@ -4,6 +4,7 @@ import {
   instantiateProject,
   interpolateGlyph
 } from "@ductus/font-engine";
+import { isRunningInIllustrator, prepareDocumentInIllustrator } from "../lib/cep";
 import { useStudio } from "../state/project-store";
 import { contoursToSvgPath } from "../lib/svg-path";
 
@@ -29,6 +30,33 @@ export function MastersView() {
     if (!selectedGlyphName) return null;
     return interpolateGlyph(project, selectedGlyphName, location);
   }, [project, selectedGlyphName, location]);
+
+  const handleAddWeightAxis = () => {
+    if (project.axes.some((a) => a.tag === "wght")) return;
+    const nextAxes = [
+      ...project.axes,
+      { tag: "wght", name: "Weight", min: 100, default: 400, max: 900 }
+    ];
+    const nextMasters = project.masters.map((m, idx) => ({
+      ...m,
+      location: { ...m.location, wght: m.location.wght ?? (idx === 0 ? 400 : 700) }
+    }));
+    setLocation((prev) => ({ ...prev, wght: 400 }));
+    dispatch({
+      type: "COMMIT_PROJECT",
+      project: { ...project, axes: nextAxes, masters: nextMasters }
+    });
+  };
+
+  const handleSelectMaster = (masterId: string, layerName?: string) => {
+    dispatch({ type: "SET_ACTIVE_MASTER", masterId });
+    if (isRunningInIllustrator() && layerName) {
+      prepareDocumentInIllustrator({
+        familyName: project.familyName,
+        layerName
+      }).catch(() => {});
+    }
+  };
 
   const handleAddMaster = () => {
     const id = `master_${project.masters.length + 1}`;
@@ -86,9 +114,18 @@ export function MastersView() {
       <div className="ai-section">
         <div className="ai-section-header">
           <span>Variable Axes ({project.axes.length})</span>
-          <button className="ai-btn sm" onClick={handleFreezeInstance}>
-            Instantiate
-          </button>
+          <div className="ai-row" style={{ gap: 4 }}>
+            {project.axes.length === 0 && (
+              <button className="ai-btn sm" onClick={handleAddWeightAxis}>
+                + Weight
+              </button>
+            )}
+            {project.axes.length > 0 && (
+              <button className="ai-btn sm" onClick={handleFreezeInstance}>
+                Instantiate
+              </button>
+            )}
+          </div>
         </div>
         {project.axes.map((axis) => (
           <div key={axis.tag} className="ai-field" style={{ marginBottom: 8 }}>
@@ -157,9 +194,9 @@ export function MastersView() {
                 style={{
                   cursor: "pointer",
                   background:
-                    m.id === project.activeMasterId ? "var(--ai-accent-muted)" : undefined
+                    m.id === project.activeMasterId ? "rgba(75, 156, 245, 0.22)" : undefined
                 }}
-                onClick={() => dispatch({ type: "SET_ACTIVE_MASTER", masterId: m.id })}
+                onClick={() => handleSelectMaster(m.id, m.illustratorLayerName)}
               >
                 <td>{m.name}</td>
                 <td className="ai-mono">{m.illustratorLayerName ?? "-"}</td>
