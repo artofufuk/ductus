@@ -35,9 +35,14 @@ Fields for vertical metrics show the letter that the metric is about, with a sol
 
 - **Top bar:** the `Show:` menu with the character ranges, the code point under the pointer, and the panel menu.
 - **Glyph sheet:** six columns of white cells with sidebearings, baseline and the drawn outline.
-- **Footer:** the status line on the left; add a character, sync, live type, kerning and export TTF on the right.
+- **Footer:** icon buttons in the order of the work: which letters there are, their shapes, the room between them, trying them, the font as a whole, and at the right problems, sync and export.
+- **Dialogs:** as Illustrator's Document Setup: the panel's surface, a thin frame around the options, square check boxes, and round buttons with the default one outlined twice as thick. Where to save is asked by the system's own dialog.
 - **Drawer:** kerning, font info and OpenType, or export and preflight. The panel widens from 360 to 620 px while one is open.
 
-Below about 350 px the buttons of a footer stand in two rows of the same length (`ToolbarFooter`), so that none is cut off. Messages take the place of the code point in the top bar for four seconds.
+A footer is always one row (`ToolbarFooter`). In a narrow panel the buttons move closer together, and then those with a `data-overflow` step back, the lowest number first; the menu in the corner of the panel has all of them. Messages take the place of the code point in the top bar for four seconds.
 
 Controls have 2 px corners, scroll bars are 15 px wide with arrows, and text is 11 px for the most part, never in capitals only.
+
+## messages
+
+What only informs goes to the status line. A window is for what stopped the work, what would be lost, and what the user has to decide, and it is Illustrator's own (`showAlert`, `askUser` in `lib/alert.ts`). Its title says what happened, in title case and without a full stop. The text says why and what to do, without error codes. A question says what happens with Yes and with No.

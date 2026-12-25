@@ -30,6 +30,34 @@ export interface IconDrawing {
 /** Serif capitals, to be placed with a moveto: 10 x 12 and 7 x 8. */
 const T = "h10v3h-1c-.1-1.3-.6-2-1.8-2h-1.2v10h1.5v1h-5v-1h1.5v-10h-1.2c-1.2 0-1.7.7-1.8 2h-1z";
 const SMALL_T = "h7v2h-1c-.1-.7-.4-1-1-1h-1v6h1v1h-3v-1h1v-6h-1c-.6 0-.9.3-1 1h-1z";
+/**
+ * A solid sans-serif A, as Illustrator has it in the icons of its Character
+ * panel: `x` is its left edge, `y` its foot, `stem` how thick it is.
+ */
+const A = (x: number, y: number, width: number, height: number, stem: number) => {
+  const n = (v: number) => +v.toFixed(2);
+  const slope = (width - stem) / 2 / height;
+  const thick = stem * 1.02;
+  const [bar, barTop] = [height * 0.24, height * 0.24 + stem * 0.8];
+  const middle = x + width / 2;
+  const inside = (up: number) => n(x + thick + up * slope);
+  const across = (up: number) => n(x + width - thick - up * slope);
+  const peak = (middle - x - thick) / slope;
+  return (
+    `M${n(x)} ${n(y)}L${n(middle - stem / 2)} ${n(y - height)}H${n(middle + stem / 2)}L${n(x + width)} ${n(y)}H${across(0)}` +
+    `L${across(bar)} ${n(y - bar)}H${inside(bar)}L${inside(0)} ${n(y)}zM${inside(barTop)} ${n(y - barTop)}H${across(barTop)}L${n(middle)} ${n(y - peak)}z`
+  );
+};
+/** A solid V to go with it, by the left end of its top. */
+const V = (x: number, y: number, width: number, height: number, stem: number) => {
+  const n = (v: number) => +v.toFixed(2);
+  const [middle, thick] = [x + width / 2, stem * 1.05];
+  const inner = height - (stem / 2) * ((2 * height) / (width - stem));
+  return `M${n(x)} ${n(y)}H${n(x + thick)}L${n(middle)} ${n(y + inner)}L${n(x + width - thick)} ${n(y)}H${n(x + width)}L${n(middle + stem / 2)} ${n(y + height)}H${n(middle - stem / 2)}z`;
+};
+/** A solid a with two stories, 5 x 6.3, by the right end of its foot. */
+const SMALL_A =
+  "h-1.4v-.7c-.4.6-1 .9-1.8.9C8.6 12.2 7.9 11.5 7.9 10.4c0-1.3.9-1.9 2.5-1.9h1V8.2c0-.7-.4-1.1-1.1-1.1-.6 0-1.1.2-1.6.5l-.5-1c.7-.5 1.5-.7 2.3-.7 1.7 0 2.5.8 2.5 2.4zM11.4 9.5h-.8c-.9 0-1.3.3-1.3.9 0 .5.3.8.8.8.8 0 1.3-.5 1.3-1.2z";
 /** A solid box with corners of half a pixel, as Illustrator has them. */
 const box = (x: number, y: number, w: number, h: number) =>
   `M${x + 0.5} ${y}h${w - 1}q.5 0 .5.5v${h - 1}q0 .5-.5.5h-${w - 1}q-.5 0-.5-.5v-${h - 1}q0-.5.5-.5z`;
@@ -58,6 +86,7 @@ export const TOOL_ICONS = {
   typeTool: { fill: "M1 1h11v3.4h-1.2q-.1-1.6-1.6-1.6H8v7.4h1.5V12h-6v-1.8H5V2.8H3.8q-1.5 0-1.6 1.6H1z" },
   stageType: { line: "M10.5 1v11M9 .5h1l.5.5.5-.5h1M9 12.5h1l.5-.5.5.5h1", fill: "M0 2h8v3H7q-.1-1.4-1.3-1.4H5v6.8h1V12H2v-1.6h1V3.6h-.7Q1.1 3.6 1 5H0z" },
   save: { line: "M3.5 7.5h-2v4h10v-4h-2M6.5 1v4", fill: "M6.5 8.5L3.3 4.8h6.4z" },
+  open: { line: "M1.5 11.5V2q0-.5.5-.5h3l1.5 2h4.5q.5 0 .5.5v1.5M1.5 11.5h9l2-6h-9z" },
   export: { line: "M7.5 4V2q0-.5-.5-.5H2q-.5 0-.5.5v9q0 .5.5.5h5q.5 0 .5-.5V9M4 6.5h5", fill: "M12.8 6.5L9 3.7v5.6z" },
   info: { line: "M11.5 6.5a5 5 0 1 1-10 0 5 5 0 0 1 10 0zM5 5.5h2M5 9.5h3M6.5 6v3", fill: "M5.9 3h1.3v1.3H5.9z" },
   problems: { fill: "M5.8 1.2q.7-1.1 1.4 0l5.4 9.6q.5 1.2-.7 1.2H1.1q-1.2 0-.7-1.2zM5.7 4v4h1.6V4zM5.7 9v1.5h1.6V9z" },
@@ -67,12 +96,12 @@ export const TOOL_ICONS = {
     line: "M1.5 10c0-4.6 2-7.5 5-7.5s5 2.9 5 7.5M1 2.5h11",
     fill: `${node(5, 1)}${node(0, 10)}${node(10, 10)}M2 2.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0zM13 2.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0z`
   },
-  anchors: { line: "M1.2 12l3.8-8M11.8 12L8 4M2.9 8.5h7.2M4.5.5h4v3h-4z" },
-  accents: { line: "M2 12.2l4.5-8 4.5 8M3.8 9.5h5.4", fill: "M8.2 0h2L7.3 2.8H6z" },
+  anchors: { line: "M4.5.5h4v3h-4z", fill: A(2.2, 13, 8.6, 8.6, 1.7) },
+  accents: { fill: `${A(2.2, 12, 8.6, 8.6, 1.7)}M8.2 0h2L7.4 2.5H6z` },
   alternates: { fill: "M2.2 5H1V3.8h1.2q0-3.6 3.8-3.6h2.4q2.2 0 2.2 1.7 0 .9-.9.9T8.8 2q0-.7-1-.7H6.4Q4 1.3 4 3.8h6.4v7.1h1.3V12H7.3v-1.1h1.3V5H4v5.9h1.4V12H.9v-1.1h1.3z" },
   openType: { fill: "M8.4.8c2.6.3 3.7 2.6 3 5.8-.8 3.8-3.4 6-6.2 5.6-2.6-.3-3.8-2.6-3.1-5.8C2.9 2.6 5.5.4 8.4.8zM8.2 2C6.3 1.8 4.7 3.7 4 6.8c-.6 2.7 0 4 1.3 4.2 1.9.2 3.5-1.7 4.2-4.8.6-2.7 0-4-1.3-4.2z" },
   masters: { line: "M0 10.5h2M6 10.5h7M.5 1.5h4M2.5 2v5", fill: `M6 1h7v2.5h-2V7H8V3.5H6z${ring(4, 10.5, 2, 1)}` },
-  proof: { line: "M.6 12l2.9-8.6L6.4 12M1.6 9.5h3.8M12.5 7v5M12.5 9.5a2 2 0 1 1-4 0 2 2 0 0 1 4 0z" },
+  proof: { fill: `${A(0, 12, 7.6, 10, 1.6)}M13 12${SMALL_A}` },
   rows: { line: "M5 2.5h7M5 6.5h7M5 10.5h7", fill: "M1 1.5h2v2H1zM1 5.5h2v2H1zM1 9.5h2v2H1z" },
   columns: { line: "M.5 1.5h12v10H.5zM4.5 2v9M8.5 2v9" },
   sort: { line: "M10.5 1v8", fill: `M10.5 12.5L8 8.5h5z${box(0, 1, 4, 2)}${box(0, 5, 6, 2)}${box(0, 9, 7, 2)}` },
@@ -83,8 +112,8 @@ export const TOOL_ICONS = {
   sidebearings: { line: "M4.5 3.5h4v6h-4z", dash: "M1.5 1v11M11.5 1v11" },
   equalize: { line: "M1.5 1v11M11.5 1v11M2 6.5h9", fill: box(4, 4, 5, 5) },
   autoSpace: { line: "M2.5 0v3M10.5 0v3M3 1.5h7", fill: `${box(0, 4, 5, 8)}${box(8, 4, 5, 8)}` },
-  kerning: { line: "M.5 1l2.4 6.5L5.3 1M7.7 7.9L10.1 1.4l2.4 6.5M8.7 5.5h2.8M8.2.5L5 8.5M5 11.5h7", fill: "M1.5 11.5l3.5-2v4z" },
-  autoKern: { line: "M.5 1l2.7 6.9L5.9 1M7.1 7.9L9.8 1l2.7 6.9M8.2 5.5h3.2M0 11.5h2.5M10.5 11.5H13", fill: "M6 11.5l-3.5-2v4zM7 11.5l3.5-2v4z" },
+  kerning: { line: "M8 .4L5 8.6M5 11.5h7", fill: `${V(0, 0.6, 5.6, 7.4, 1.3)}${A(7.4, 8.4, 5.6, 7.4, 1.3)}M1.5 11.5l3.5-2v4z` },
+  autoKern: { line: "M0 11.5h2.5M10.5 11.5H13", fill: `${V(0, 0.8, 6.2, 7.4, 1.4)}${A(6.8, 8.2, 6.2, 7.4, 1.4)}M6 11.5l-3.5-2v4zM7 11.5l3.5-2v4z` },
   applyKeys: { line: "M2 4.5h9M2 8.5h9" },
   kernStage: { line: "M.5 1.5h12v10H.5zM1 7.5h11" },
   kernStageOpen: { line: "M.5 1.5h12v10H.5z", fill: "M1 7h11v4.5H1z" },
@@ -94,7 +123,7 @@ export const TOOL_ICONS = {
   next: { line: "M4.3 2.3l4.2 4.2-4.2 4.2" },
   eye: { fill: `${EYE}M3.7 6.5a2.8 2.8 0 0 0 5.6 0a2.8 2.8 0 0 0-5.6 0zM8.2 6.5a1.7 1.7 0 1 1-3.4 0 1.7 1.7 0 0 1 3.4 0z` },
   eyeOff: { line: "M.6 6.5C3.4 1.8 9.6 1.8 12.4 6.5 9.6 11.2 3.4 11.2.6 6.5zM1.5 1L11.5 12" },
-  flipOver: { line: "M2 1l4.5 10.4L11 1M3.5 4.5h6" },
+  flipOver: { fill: "M1.8 1.5h1.8l.9 2.4h4l.9-2.4h1.8L7.4 11.5H5.6zM5.1 5.3h2.8L6.5 9.4z" },
   blur: { dots: "M11 6.5a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0z", fill: "M8.5 6.5a2 2 0 1 1-4 0 2 2 0 0 1 4 0z" },
   textLeft: { line: "M1 1.5h11M1 4.5h7M1 7.5h11M1 10.5h7" },
   textCenter: { line: "M1 1.5h11M3 4.5h7M1 7.5h11M3 10.5h7" },

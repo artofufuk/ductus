@@ -1,7 +1,6 @@
 import React from "react";
 import { Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
-import { serializeUfoSources } from "@ductus/font-engine";
 import { useStudio } from "../state/project-store";
 
 export function FeaturesView() {
@@ -24,20 +23,6 @@ export function FeaturesView() {
       copyright: project.copyright || `Copyright (c) ${year} ${project.designer || project.familyName}`,
       vendorID: project.vendorID || "DCTS"
     });
-  };
-
-  const handleSaveUfo = () => {
-    const files = serializeUfoSources(project);
-    const ds = Array.from(files.entries()).find(([k]) => k.endsWith(".designspace"));
-    if (ds) {
-      const blob = new Blob([ds[1]], { type: "application/xml" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = ds[0];
-      a.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }
   };
 
   const provenanceLabel = project.aiAssisted
@@ -230,15 +215,6 @@ export function FeaturesView() {
           onClick={handleAutoSyncNames}
         >
           <Icon name="sync" />
-        </button>
-        <button
-          type="button"
-          className="ai-flat-icon-btn"
-          title="Save UFO / Designspace"
-          aria-label="Save UFO"
-          onClick={handleSaveUfo}
-        >
-          <Icon name="save" />
         </button>
       </ToolbarFooter>
     </div>

@@ -1,26 +1,32 @@
-import React, { useLayoutEffect, useRef, useState } from "react";
+import React, { useLayoutEffect, useRef } from "react";
 
 /** The least width of a button, with the gap after it. */
-const BUTTON_PITCH = 19;
+const BUTTON_PITCH = 17;
+const GROUP_GAP = 4;
 const SIDE_PADDING = 8;
 
 /**
- * The row of icon buttons below a view. In a narrow panel the buttons first
- * move closer together; where even that is not enough they stand in rows of
- * the same length, one under the other, so that none is ever cut off.
+ * The row of icon buttons below a view, always a single one, as in
+ * Illustrator's panels. In a narrow panel the buttons first move closer
+ * together. Where even that is not enough, those with a `data-overflow` step
+ * back, the lowest number first; the menu of the panel has them all the same.
  */
 export function ToolbarFooter({ children, style }: { children: React.ReactNode; style?: React.CSSProperties }) {
   const ref = useRef<HTMLElement | null>(null);
-  const [columns, setColumns] = useState(0);
 
   useLayoutEffect(() => {
     const footer = ref.current;
     if (!footer) return;
     const measure = () => {
-      const buttons = footer.querySelectorAll("button").length;
-      const perRow = Math.max(1, Math.floor((footer.clientWidth - SIDE_PADDING + 1) / BUTTON_PITCH));
-      const rows = Math.ceil(buttons / perRow);
-      setColumns(rows > 1 ? Math.ceil(buttons / rows) : 0);
+      const buttons = [...footer.querySelectorAll<HTMLElement>("button")];
+      const gaps = footer.querySelectorAll(".is-group-start").length * GROUP_GAP;
+      const room = Math.floor((footer.clientWidth - SIDE_PADDING - gaps) / BUTTON_PITCH);
+      const optional = buttons
+        .filter((button) => button.dataset.overflow)
+        .sort((a, b) => Number(a.dataset.overflow) - Number(b.dataset.overflow));
+      optional.forEach((button, i) => {
+        button.hidden = i < buttons.length - room;
+      });
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -29,11 +35,7 @@ export function ToolbarFooter({ children, style }: { children: React.ReactNode; 
   });
 
   return (
-    <footer
-      ref={ref}
-      className={`ai-native-footer ${columns > 0 ? "is-wrapped" : ""}`}
-      style={columns > 0 ? { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` } : style}
-    >
+    <footer ref={ref} className="ai-native-footer" style={style}>
       {children}
     </footer>
   );
