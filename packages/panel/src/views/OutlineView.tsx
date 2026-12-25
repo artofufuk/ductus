@@ -1,13 +1,19 @@
 import React, { useMemo, useRef, useState } from "react";
 import type { GlyphContour } from "@ductus/shared";
+import { FieldIcon, Icon } from "../components/Icons";
+import { ToolbarFooter } from "../components/ToolbarFooter";
+import { isRunningInIllustrator, runPathCommandInIllustrator, type PathCommand } from "../lib/cep";
+import { changedOutlines, writeOutlinesBack } from "../lib/write-back";
 import {
   addExtremes,
   contoursBounds,
   correctDirection,
+  measureStems,
   reverseContour,
   roundContours,
   signedContourArea,
-  transformContours
+  transformContours,
+  type StemWidths
 } from "@ductus/font-engine";
 import {
   getActiveGlyphLayer,
@@ -141,113 +147,17 @@ function offsetContourAnisotropic(
   });
 }
 
-function IconStemH() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeLinecap="round">
-      <line x1="5.5" y1="4" x2="5.5" y2="14" strokeWidth="1.2" />
-      <line x1="12.5" y1="4" x2="12.5" y2="14" strokeWidth="2.8" />
-    </svg>
-  );
+const measured = new WeakMap<GlyphContour[], StemWidths>();
+
+function measureOnce(contours: GlyphContour[]): StemWidths {
+  let stems = measured.get(contours);
+  if (!stems) measured.set(contours, (stems = measureStems(contours)));
+  return stems;
 }
 
-function IconStemV() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeLinecap="round">
-      <line x1="4" y1="5.5" x2="14" y2="5.5" strokeWidth="1.2" />
-      <line x1="4" y1="12.5" x2="14" y2="12.5" strokeWidth="2.8" />
-    </svg>
-  );
-}
-
-function IconScaleX() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M3 9 H15 M5.2 6.8 L3 9 L5.2 11.2 M12.8 6.8 L15 9 L12.8 11.2" />
-    </svg>
-  );
-}
-
-function IconScaleY() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M9 3 V15 M6.8 5.2 L9 3 L11.2 5.2 M6.8 12.8 L9 15 L11.2 12.8" />
-    </svg>
-  );
-}
-
-function IconSlant() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-      <path d="M7.5 4.5 H13.5 M4.5 13.5 H10.5 M10.5 4.5 L7.5 13.5" />
-    </svg>
-  );
-}
-
-function IconRotate() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M13.5 9 A4.5 4.5 0 1 1 11.5 5.2" />
-      <path d="M11.8 3 V5.6 H9.2" />
-    </svg>
-  );
-}
-
-function IconShiftX() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-      <line x1="4.5" y1="3.5" x2="4.5" y2="14.5" />
-      <path d="M7.5 9 H14 M11.8 6.8 L14 9 L11.8 11.2" />
-    </svg>
-  );
-}
-
-function IconShiftY() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-      <line x1="3.5" y1="13.5" x2="14.5" y2="13.5" />
-      <path d="M9 10.5 V4 M6.8 6.2 L9 4 L11.2 6.2" />
-    </svg>
-  );
-}
-
-function IconBoxW() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-      <line x1="3.2" y1="3.5" x2="3.2" y2="14.5" />
-      <line x1="14.8" y1="3.5" x2="14.8" y2="14.5" />
-      <path d="M5.5 9 H12.5 M7.3 7.2 L5.5 9 L7.3 10.8 M10.7 7.2 L12.5 9 L10.7 10.8" />
-    </svg>
-  );
-}
-
-function IconBoxH() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-      <line x1="3.5" y1="3.2" x2="14.5" y2="3.2" />
-      <line x1="3.5" y1="14.8" x2="14.5" y2="14.8" />
-      <path d="M9 5.5 V12.5 M7.2 7.3 L9 5.5 L10.8 7.3 M7.2 10.7 L9 12.5 L10.8 10.7" />
-    </svg>
-  );
-}
-
-function IconMarkX() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M5.2 10.2 C5.2 6.8 6.8 4.8 9 4.8 C11.2 4.8 12.8 6.8 12.8 10.2" />
-      <circle cx="9" cy="13.2" r="1.4" />
-      <path d="M12 13.2 H15.2 M13.8 11.8 L15.2 13.2 L13.8 14.6" />
-    </svg>
-  );
-}
-
-function IconMarkY() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M5 10.5 C5 7.2 6.8 5.2 9 5.2 C11.2 5.2 13 7.2 13 10.5" />
-      <path d="M9 11.8 V15.2 M7.4 13.8 L9 15.2 L10.6 13.8" />
-      <circle cx="9" cy="2.6" r="1.1" fill="currentColor" stroke="none" />
-    </svg>
-  );
+function median(values: (number | null)[]): number | null {
+  const known = values.filter((v): v is number => v !== null).sort((a, b) => a - b);
+  return known.length > 0 ? known[Math.floor(known.length / 2)] : null;
 }
 
 export function OutlineView() {
@@ -343,6 +253,7 @@ export function OutlineView() {
         contours: roundContours(out)
       }));
     }
+    writeOutlinesBack(next, targetNames);
     dispatch({ type: "COMMIT_PROJECT", project: next });
   };
 
@@ -368,12 +279,43 @@ export function OutlineView() {
         contours: fn(layer.contours)
       }));
     }
+    writeOutlinesBack(next, targetNames);
     dispatch({
       type: "COMMIT_PROJECT",
       project: next,
       message: `${label} (${targetNames.length})`
     });
   };
+
+  /** Runs a command of Illustrator's on the artboards; the next sync brings the result. */
+  const runPathCommand = async (label: string, command: PathCommand) => {
+    resetInputs();
+    try {
+      const { changed } = await runPathCommandInIllustrator({
+        command,
+        glyphs: targetNames.flatMap((name) => {
+          const glyph = project.glyphs[name];
+          return glyph ? [{ glyphName: name, contours: getActiveGlyphLayer(project, glyph).contours }] : [];
+        }),
+        unitsPerEm: project.metrics.unitsPerEm,
+        descender: project.metrics.descender
+      });
+      dispatch({ type: "SET_STATUS", message: changed > 0 ? `${label} (${changed})` : `${label}: nothing to do` });
+    } catch (err) {
+      dispatch({ type: "SET_STATUS", message: err instanceof Error ? err.message : String(err) });
+    }
+  };
+  const canRunPathCommands = isRunningInIllustrator() && targetNames.length > 0;
+
+  // Strokes of this glyph beside those usual in the font
+  const stems = useMemo(() => {
+    const own = activeLayer ? measureOnce(activeLayer.contours) : { vertical: null, horizontal: null };
+    const all = Object.values(project.glyphs).map((g) => measureOnce(getActiveGlyphLayer(project, g).contours));
+    return {
+      own,
+      font: { vertical: median(all.map((s) => s.vertical)), horizontal: median(all.map((s) => s.horizontal)) }
+    };
+  }, [project, activeLayer]);
 
   const currentParams = {
     wh: weightH,
@@ -403,7 +345,7 @@ export function OutlineView() {
         {/* Row 1: Anisotropic Stem Offset (H-Stem & V-Stem Contrast) */}
         <div className="ai-char-grid">
           <StepperField
-            icon={<IconStemH />}
+            icon={<FieldIcon name="stemsVertical" />}
             value={weightH}
             min={-60}
             max={80}
@@ -416,7 +358,7 @@ export function OutlineView() {
             }}
           />
           <StepperField
-            icon={<IconStemV />}
+            icon={<FieldIcon name="stemsHorizontal" />}
             value={weightV}
             min={-60}
             max={80}
@@ -429,7 +371,7 @@ export function OutlineView() {
             }}
           />
           <StepperField
-            icon={<IconScaleX />}
+            icon={<FieldIcon name="scaleHorizontal" />}
             value={scaleX}
             min={40}
             max={200}
@@ -443,7 +385,7 @@ export function OutlineView() {
             }}
           />
           <StepperField
-            icon={<IconScaleY />}
+            icon={<FieldIcon name="scaleVertical" />}
             value={scaleY}
             min={40}
             max={200}
@@ -463,7 +405,7 @@ export function OutlineView() {
         {/* Row 2: Slant, Rotate, Shift X, Shift Y */}
         <div className="ai-char-grid">
           <StepperField
-            icon={<IconSlant />}
+            icon={<FieldIcon name="shear" />}
             value={slantDeg}
             min={-30}
             max={30}
@@ -477,7 +419,7 @@ export function OutlineView() {
             }}
           />
           <StepperField
-            icon={<IconRotate />}
+            icon={<FieldIcon name="rotate" />}
             value={rotateDeg}
             min={-180}
             max={180}
@@ -491,7 +433,7 @@ export function OutlineView() {
             }}
           />
           <StepperField
-            icon={<IconShiftX />}
+            icon={<FieldIcon name="shiftHorizontal" />}
             value={shiftX}
             min={-300}
             max={300}
@@ -504,7 +446,7 @@ export function OutlineView() {
             }}
           />
           <StepperField
-            icon={<IconShiftY />}
+            icon={<FieldIcon name="shiftVertical" />}
             value={shiftY}
             min={-300}
             max={300}
@@ -523,7 +465,7 @@ export function OutlineView() {
         {/* Matching 2x2 Native Illustrator Steppers (Target W / Target H / Diacritic Mark X & Y) */}
         <div className="ai-char-grid">
           <StepperField
-            icon={<IconBoxW />}
+            icon={<FieldIcon name="boxWidth" />}
             value={stats.width}
             min={0}
             max={2000}
@@ -544,7 +486,7 @@ export function OutlineView() {
             }}
           />
           <StepperField
-            icon={<IconBoxH />}
+            icon={<FieldIcon name="boxHeight" />}
             value={stats.height}
             min={0}
             max={2000}
@@ -565,7 +507,7 @@ export function OutlineView() {
             }}
           />
           <StepperField
-            icon={<IconMarkX />}
+            icon={<FieldIcon name="markHorizontal" />}
             value={markX}
             min={-200}
             max={200}
@@ -596,11 +538,12 @@ export function OutlineView() {
                 }
                 return layer;
               });
+              writeOutlinesBack(next, changedOutlines(project, next));
               dispatch({ type: "COMMIT_PROJECT", project: next });
             }}
           />
           <StepperField
-            icon={<IconMarkY />}
+            icon={<FieldIcon name="markVertical" />}
             value={markY}
             min={-200}
             max={200}
@@ -631,14 +574,63 @@ export function OutlineView() {
                 }
                 return layer;
               });
+              writeOutlinesBack(next, changedOutlines(project, next));
               dispatch({ type: "COMMIT_PROJECT", project: next });
             }}
           />
         </div>
+
+        <div className="ai-char-divider" />
+
+        {/* Measured strokes, as in the Dimensions palette of a font editor */}
+        <div className="ai-measure">
+          <span />
+          <span>{activeGlyph?.name ?? "Glyph"}</span>
+          <span title="Median of all drawn glyphs">Font</span>
+          <span title="Width of upright strokes (UPM)">Vertical stem</span>
+          <b className="ai-mono">{stems.own.vertical ?? "–"}</b>
+          <span className="ai-mono">{stems.font.vertical ?? "–"}</span>
+          <span title="Height of bars (UPM)">Horizontal stem</span>
+          <b className="ai-mono">{stems.own.horizontal ?? "–"}</b>
+          <span className="ai-mono">{stems.font.horizontal ?? "–"}</span>
+          <span title="Contours and nodes of this glyph">Contours / Nodes</span>
+          <b className="ai-mono">{stats.contours}</b>
+          <b className="ai-mono">{stats.nodes}</b>
+        </div>
       </div>
 
       {/* Uniform 26px Native Footer (Align L/C/R/Base, Winding, Extrema, Round Grid, Reverse, Flip H/V) */}
-      <footer className="ai-native-footer">
+      <ToolbarFooter>
+        <button
+          type="button"
+          className="ai-flat-icon-btn"
+          title="Remove Overlap (Pathfinder &gt; Add)"
+          aria-label="Remove Overlap"
+          disabled={!canRunPathCommands}
+          onClick={() => runPathCommand("Removed overlap", "unite")}
+        >
+          <Icon name="unite" />
+        </button>
+        <button
+          type="button"
+          className="ai-flat-icon-btn"
+          title="Outline Stroke (Object &gt; Path)"
+          aria-label="Outline Stroke"
+          disabled={!canRunPathCommands}
+          onClick={() => runPathCommand("Outlined strokes", "outlineStroke")}
+        >
+          <Icon name="outlineStroke" />
+        </button>
+        <button
+          type="button"
+          className="ai-flat-icon-btn"
+          title="Simplify… (Object &gt; Path)"
+          aria-label="Simplify"
+          disabled={!canRunPathCommands}
+          onClick={() => runPathCommand("Simplify", "simplify")}
+        >
+          <Icon name="simplify" />
+        </button>
         <button
           type="button"
           className="ai-flat-icon-btn"
@@ -653,11 +645,7 @@ export function OutlineView() {
             })
           }
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-            <line x1="2.8" y1="2.5" x2="2.8" y2="13.5" />
-            <rect x="5" y="4.5" width="7.5" height="2.6" rx="0.4" />
-            <rect x="5" y="9" width="5" height="2.6" rx="0.4" />
-          </svg>
+          <Icon name="alignLeft" />
         </button>
         <button
           type="button"
@@ -674,11 +662,7 @@ export function OutlineView() {
             })
           }
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-            <line x1="8" y1="2.5" x2="8" y2="13.5" />
-            <rect x="3.5" y="4.5" width="9" height="2.6" rx="0.4" />
-            <rect x="5" y="9" width="6" height="2.6" rx="0.4" />
-          </svg>
+          <Icon name="alignCenter" />
         </button>
         <button
           type="button"
@@ -694,11 +678,7 @@ export function OutlineView() {
             })
           }
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-            <line x1="13.2" y1="2.5" x2="13.2" y2="13.5" />
-            <rect x="3.5" y="4.5" width="7.5" height="2.6" rx="0.4" />
-            <rect x="6" y="9" width="5" height="2.6" rx="0.4" />
-          </svg>
+          <Icon name="alignRight" />
         </button>
         <button
           type="button"
@@ -714,11 +694,7 @@ export function OutlineView() {
             })
           }
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-            <line x1="2.5" y1="13.2" x2="13.5" y2="13.2" />
-            <rect x="4.5" y="3.5" width="2.6" height="7.5" rx="0.4" />
-            <rect x="9" y="6" width="2.6" height="5" rx="0.4" />
-          </svg>
+          <Icon name="alignBaseline" />
         </button>
         <button
           type="button"
@@ -728,10 +704,7 @@ export function OutlineView() {
           disabled={targetNames.length === 0}
           onClick={() => applyOp("Corrected Direction", correctDirection)}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M12.5 8 A4.5 4.5 0 1 1 8 3.5" />
-            <path d="M8 1.6 L10.2 3.5 L8 5.4" />
-          </svg>
+          <Icon name="direction" />
         </button>
         <button
           type="button"
@@ -741,13 +714,7 @@ export function OutlineView() {
           disabled={targetNames.length === 0}
           onClick={() => applyOp("Added Extrema", addExtremes)}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
-            <circle cx="8" cy="8" r="4.5" />
-            <rect x="7.1" y="2.6" width="1.8" height="1.8" fill="currentColor" stroke="none" />
-            <rect x="7.1" y="11.6" width="1.8" height="1.8" fill="currentColor" stroke="none" />
-            <rect x="2.6" y="7.1" width="1.8" height="1.8" fill="currentColor" stroke="none" />
-            <rect x="11.6" y="7.1" width="1.8" height="1.8" fill="currentColor" stroke="none" />
-          </svg>
+          <Icon name="extremes" />
         </button>
         <button
           type="button"
@@ -757,12 +724,7 @@ export function OutlineView() {
           disabled={targetNames.length === 0}
           onClick={() => applyOp("Rounded Grid", roundContours)}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-            <line x1="3" y1="6" x2="13" y2="6" />
-            <line x1="3" y1="10" x2="13" y2="10" />
-            <line x1="6" y1="3" x2="6" y2="13" />
-            <line x1="10" y1="3" x2="10" y2="13" />
-          </svg>
+          <Icon name="grid" />
         </button>
         <button
           type="button"
@@ -772,10 +734,7 @@ export function OutlineView() {
           disabled={targetNames.length === 0}
           onClick={() => applyOp("Reversed Path", (cs) => cs.map(reverseContour))}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M3 6 H13 M10.5 3.5 L13 6 L10.5 8.5" />
-            <path d="M13 10 H3 M5.5 7.5 L3 10 L5.5 12.5" />
-          </svg>
+          <Icon name="reverse" />
         </button>
         <button
           type="button"
@@ -791,11 +750,7 @@ export function OutlineView() {
             })
           }
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <line x1="8" y1="2.5" x2="8" y2="13.5" strokeDasharray="2 2" />
-            <polygon points="6,5 2.5,8 6,11" />
-            <polygon points="10,5 13.5,8 10,11" fill="currentColor" />
-          </svg>
+          <Icon name="flipHorizontal" />
         </button>
         <button
           type="button"
@@ -811,13 +766,9 @@ export function OutlineView() {
             })
           }
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <line x1="2.5" y1="8" x2="13.5" y2="8" strokeDasharray="2 2" />
-            <polygon points="5,6 8,2.5 11,6" />
-            <polygon points="5,10 8,13.5 11,10" fill="currentColor" />
-          </svg>
+          <Icon name="flipVertical" />
         </button>
-      </footer>
+      </ToolbarFooter>
     </div>
   );
 }

@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { Icon } from "../components/Icons";
+import { ToolbarFooter } from "../components/ToolbarFooter";
 import {
   autoKernProject,
   getKerningValue,
@@ -422,7 +424,7 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
       </div>
 
       {/* Uniform 26px Native Footer (Filter + Add + Auto-Kern + Copy FEA + Delete/Reset) */}
-      <footer className="ai-native-footer">
+      <ToolbarFooter>
         <button
           type="button"
           className={`ai-flat-icon-btn ${showFilter ? "is-active" : ""}`}
@@ -435,10 +437,7 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
             })
           }
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="7" cy="7" r="4.3" />
-            <line x1="10.3" y1="10.3" x2="13.5" y2="13.5" />
-          </svg>
+          <Icon name="search" />
         </button>
         <button
           type="button"
@@ -447,10 +446,7 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
           aria-label="Add Pair"
           onClick={() => setShowAddRow((v) => !v)}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round">
-            <line x1="8" y1="3" x2="8" y2="13" />
-            <line x1="3" y1="8" x2="13" y2="8" />
-          </svg>
+          <Icon name="plus" />
         </button>
         <button
           type="button"
@@ -464,9 +460,7 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
             }
           }}
         >
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M2 7h10M4.5 4.5L2 7l2.5 2.5M9.5 4.5L12 7l-2.5 2.5" />
-          </svg>
+          <Icon name="autoKern" />
         </button>
         <button
           type="button"
@@ -475,10 +469,7 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
           aria-label="Copy FEA"
           onClick={handleCopyKerningFea}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="5.5" y="5.5" width="7.5" height="8" rx="1" />
-            <path d="M10.5 5.5V3.5a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v6.5a1 1 0 0 0 1 1h1.5" />
-          </svg>
+          <Icon name="copy" />
         </button>
         <button
           type="button"
@@ -488,13 +479,9 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
           disabled={!activePair}
           onClick={removeActivePair}
         >
-          <svg width="14" height="14" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M6.6 4.8V3.7c0-.9.7-1.5 1.6-1.5h1.6c.9 0 1.6.6 1.6 1.5v1.1" />
-            <path d="M3.2 4.9h11.6" />
-            <path d="M4.6 5.2v9.2c0 .6.5 1.1 1.1 1.1h6.6c.6 0 1.1-.5 1.1-1.1V5.2" />
-          </svg>
+          <Icon name="trash" />
         </button>
-      </footer>
+      </ToolbarFooter>
     </div>
   );
 }

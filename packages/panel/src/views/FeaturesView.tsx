@@ -1,4 +1,6 @@
 import React from "react";
+import { Icon } from "../components/Icons";
+import { ToolbarFooter } from "../components/ToolbarFooter";
 import { serializeUfoSources } from "@ductus/font-engine";
 import { useStudio } from "../state/project-store";
 
@@ -195,7 +197,7 @@ export function FeaturesView() {
               gap: 4,
               background: "#383838",
               borderColor: "#575757",
-              color: project.aiAssisted ? "#f0d28a" : "#bdbdbd",
+              color: project.aiAssisted ? "#f0f0f0" : "#bdbdbd",
               cursor: "default",
               userSelect: "none"
             }}
@@ -203,10 +205,7 @@ export function FeaturesView() {
             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {provenanceLabel}
             </span>
-            <svg width="10" height="10" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, opacity: 0.75 }}>
-              <rect x="3" y="6.5" width="8" height="5.5" rx="1" />
-              <path d="M5 6.5V4.5a2 2 0 0 1 4 0v2" />
-            </svg>
+            <Icon name="lock" width={10} style={{ flexShrink: 0, opacity: 0.75 }} />
           </div>
         </div>
         <div className="ai-form-row ai-form-row--top">
@@ -222,7 +221,7 @@ export function FeaturesView() {
       </div>
 
       {/* Uniform 26px Native Footer with pure-vector 14px icons */}
-      <footer className="ai-native-footer">
+      <ToolbarFooter>
         <button
           type="button"
           className="ai-flat-icon-btn"
@@ -230,9 +229,7 @@ export function FeaturesView() {
           aria-label="Auto-Generate Names"
           onClick={handleAutoSyncNames}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M2.5 13.5L10 6M10 6l1.5-1.5M8 3.2V1.8M12.8 8h1.4M11.8 4.2l1-1M4.2 8.2l-1-1" />
-          </svg>
+          <Icon name="sync" />
         </button>
         <button
           type="button"
@@ -241,13 +238,9 @@ export function FeaturesView() {
           aria-label="Save UFO"
           onClick={handleSaveUfo}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M2.5 2.5 H11.5 L13.5 4.5 V13.5 H2.5 Z" />
-            <rect x="5" y="2.5" width="5" height="3.5" />
-            <rect x="4.5" y="9" width="7" height="4.5" />
-          </svg>
+          <Icon name="save" />
         </button>
-      </footer>
+      </ToolbarFooter>
     </div>
   );
 }

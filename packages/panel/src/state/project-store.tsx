@@ -11,6 +11,7 @@ import {
 
 const STORAGE_KEY = "ductus.project.v1";
 const MAX_HISTORY = 100;
+const BROADCAST_INTERVAL_MS = 100;
 
 export interface SelectedNodeRef {
   contourIndex: number;
@@ -24,11 +25,14 @@ export interface StudioState {
   selectedGlyphName: string;
   selectedNodes: SelectedNodeRef[];
   statusMessage: string;
+  /** Counts undo and redo, whose outlines have to go back to the artboards. */
+  historySteps: number;
 }
 
 export type StudioAction =
   | { type: "COMMIT_PROJECT"; project: FontProject; message?: string }
   | { type: "REPLACE_PROJECT_TRANSIENT"; project: FontProject }
+  | { type: "LOAD_PROJECT"; project: FontProject }
   | { type: "UNDO" }
   | { type: "REDO" }
   | { type: "SELECT_GLYPH"; name: string }
@@ -56,7 +60,7 @@ function normalizeDemoProject(raw: FontProject): FontProject {
   return { ...raw, glyphs };
 }
 
-function createBlankProject(): FontProject {
+export function createBlankProject(): FontProject {
   return {
     ...DEMO_PROJECT,
     id: "ductus-font",
@@ -153,6 +157,17 @@ function reducer(state: StudioState, action: StudioAction): StudioState {
         ...state,
         project: preserveAiProvenance(state.project, action.project)
       };
+    case "LOAD_PROJECT":
+      return {
+        ...state,
+        project: action.project,
+        past: [],
+        future: [],
+        selectedNodes: [],
+        selectedGlyphName: action.project.glyphs[state.selectedGlyphName]
+          ? state.selectedGlyphName
+          : Object.keys(action.project.glyphs)[0] ?? ""
+      };
     case "UNDO": {
       if (state.past.length === 0) return state;
       const previous = state.past[state.past.length - 1];
@@ -162,6 +177,7 @@ function reducer(state: StudioState, action: StudioAction): StudioState {
         past: state.past.slice(0, -1),
         future: [state.project, ...state.future].slice(0, MAX_HISTORY),
         selectedNodes: [],
+        historySteps: state.historySteps + 1,
         statusMessage: "Undo"
       };
     }
@@ -174,6 +190,7 @@ function reducer(state: StudioState, action: StudioAction): StudioState {
         past: [...state.past, state.project].slice(-MAX_HISTORY),
         future: state.future.slice(1),
         selectedNodes: [],
+        historySteps: state.historySteps + 1,
         statusMessage: "Redo"
       };
     }
@@ -281,30 +298,56 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       selectedGlyphName:
         selectedGlyphName ?? (project.glyphs.A ? "A" : Object.keys(project.glyphs)[0] ?? ""),
       selectedNodes: [],
-      statusMessage: ""
+      statusMessage: "",
+      historySteps: 0
     };
   });
 
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const lastJsonRef = useRef<{ project: FontProject; json: string } | null>(null);
+  const broadcastTimerRef = useRef<number | null>(null);
+  const lastBroadcastRef = useRef(-BROADCAST_INTERVAL_MS);
+
+  // The first edit goes to the other panels at once; those that follow within
+  // the interval (a kerning drag, a held arrow key) go together when it ends.
   useEffect(() => {
-    const json = JSON.stringify(state.project);
-    const sig = `${state.selectedGlyphName}|${json}`;
-    if (sig !== lastAppliedSigRef.current) {
-      lastAppliedSigRef.current = sig;
-      broadcastProjectSync(sourceIdRef.current, json, state.selectedGlyphName);
-    }
+    if (broadcastTimerRef.current !== null) return;
+    const broadcast = () => {
+      broadcastTimerRef.current = null;
+      lastBroadcastRef.current = performance.now();
+      const { project, selectedGlyphName } = stateRef.current;
+      if (lastJsonRef.current?.project !== project) {
+        lastJsonRef.current = { project, json: JSON.stringify(project) };
+      }
+      const { json } = lastJsonRef.current;
+      const sig = `${selectedGlyphName}|${json}`;
+      if (sig !== lastAppliedSigRef.current) {
+        lastAppliedSigRef.current = sig;
+        broadcastProjectSync(sourceIdRef.current, json, selectedGlyphName);
+      }
+    };
+    const wait = lastBroadcastRef.current + BROADCAST_INTERVAL_MS - performance.now();
+    if (wait <= 0) broadcast();
+    else broadcastTimerRef.current = window.setTimeout(broadcast, wait);
+  }, [state.project, state.selectedGlyphName]);
+
+  useEffect(() => {
     if (isRunningInIllustrator()) return;
     const id = window.setTimeout(() => {
       try {
-        window.localStorage.setItem(STORAGE_KEY, json);
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state.project));
       } catch {
         // Ignore quota errors
       }
     }, 500);
     return () => window.clearTimeout(id);
-  }, [state.project, state.selectedGlyphName]);
+  }, [state.project]);
 
   useEffect(() => {
     return subscribeProjectSync(sourceIdRef.current, (envelope) => {
+      // A newer edit of this panel is about to go out and would overwrite this one
+      if (broadcastTimerRef.current !== null) return;
       const sig = `${envelope.selectedGlyphName ?? ""}|${envelope.projectJson}`;
       if (sig === lastAppliedSigRef.current) return;
       try {

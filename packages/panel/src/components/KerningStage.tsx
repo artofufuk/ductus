@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Icon } from "./Icons";
+import { ToolbarFooter } from "./ToolbarFooter";
 import {
   applyMetricsKeys,
   autoKernProject,
-  decomposeGlyph,
   getKerningValue,
   setKerningPair
 } from "@ductus/font-engine";
@@ -10,11 +11,10 @@ import {
   isRunningInIllustrator,
   updateGlyphArtboardMetricsInIllustrator
 } from "../lib/cep";
-import { contoursToSvgPath } from "../lib/svg-path";
+import { glyphOutline } from "../lib/outlines";
 import {
   defaultAdvanceForGlyph,
   defaultSidebearingsForGlyph,
-  getContoursHorizontalBounds,
   shiftContoursX
 } from "../lib/glyph-metrics";
 import {
@@ -79,6 +79,8 @@ export function KerningStage({
     left: string;
     right: string;
     scale: number;
+    /** The last value set, null until the pair moves. */
+    lastVal: number | null;
   } | null>(null);
 
   const baseSeq = useMemo(() => {
@@ -123,10 +125,7 @@ export function KerningStage({
 
   // Compute live metrics for the clicked glyph (Glyphs / FontLab info box)
   const inspectedInfo = useMemo(() => {
-    const contours = inspectedGlyph
-      ? decomposeGlyph(project, inspectedGlyphName, project.activeMasterId)
-      : [];
-    const bounds = contours.length > 0 ? getContoursHorizontalBounds(contours) : null;
+    const { bounds } = glyphOutline(project, inspectedGlyphName);
     const ch = inspectedGlyph?.character ?? inspectedGlyphName;
     const unicode = inspectedGlyph?.unicode ?? null;
     const width = Math.round(
@@ -256,16 +255,14 @@ export function KerningStage({
 
       const g = project.glyphs[name];
       const layer = g ? getActiveGlyphLayer(project, g) : null;
-      const contours = g ? decomposeGlyph(project, name, project.activeMasterId) : [];
-      const hasOutline = contours.length > 0;
+      const { path: pathD, bounds } = glyphOutline(project, name);
+      const hasOutline = pathD !== "";
       const char = g?.character ?? name;
       const advance = Math.round(
         layer?.advanceWidth ?? defaultAdvanceForGlyph(char, g?.unicode ?? null, upm)
       );
-      const bounds = hasOutline ? getContoursHorizontalBounds(contours) : null;
       const lsb = bounds ? Math.round(bounds.minX) : null;
       const rsb = bounds ? Math.round(advance - bounds.maxX) : null;
-      const pathD = hasOutline ? contoursToSvgPath(contours, asc) : "";
       const isContext =
         contextMode !== "none" &&
         (i < contextOffset || i >= contextOffset + baseSeq.length);
@@ -287,7 +284,7 @@ export function KerningStage({
     }
 
     return { items, totalWidth: Math.max(cursor, 600) };
-  }, [displaySeq, project, upm, asc, contextMode, contextOffset, baseSeq.length, bypassKerning]);
+  }, [displaySeq, project, upm, contextMode, contextOffset, baseSeq.length, bypassKerning]);
 
   const updateKern = (left: string, right: string, nextVal: number) => {
     const rounded = Math.round(nextVal);
@@ -298,13 +295,25 @@ export function KerningStage({
     });
   };
 
+  const projectRef = useRef(project);
+  projectRef.current = project;
+
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
       if (!dragRef.current) return;
-      const { startX, startVal, left, right, scale } = dragRef.current;
+      const { startX, startVal, left, right, scale, lastVal } = dragRef.current;
       const dxPx = upsideDown ? startX - e.clientX : e.clientX - startX;
       const deltaUpm = Math.round(dxPx * scale);
-      updateKern(left, right, startVal + deltaUpm);
+      const nextVal = Math.round(startVal + deltaUpm);
+      if (nextVal === (lastVal ?? startVal)) return;
+      dragRef.current.lastVal = nextVal;
+      const next = setKerningPair(projectRef.current, left, right, nextVal);
+      // One undo step for the whole drag: the first move makes it, the others change its result
+      dispatch(
+        lastVal === null
+          ? { type: "COMMIT_PROJECT", project: next, message: `${left}/${right}: ${nextVal}` }
+          : { type: "REPLACE_PROJECT_TRANSIENT", project: next }
+      );
     };
     const onUp = () => {
       dragRef.current = null;
@@ -315,8 +324,7 @@ export function KerningStage({
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project, upsideDown]);
+  }, [dispatch, upsideDown]);
 
   const startDragPair = (displayPairIdx: number, e: React.MouseEvent) => {
     e.preventDefault();
@@ -331,7 +339,7 @@ export function KerningStage({
     const stageW = stageRef.current?.clientWidth || 360;
     const vbW = (layout.totalWidth + 280) / zoomScale;
     const scale = vbW / Math.max(120, stageW);
-    dragRef.current = { startX: e.clientX, startVal, left, right, scale };
+    dragRef.current = { startX: e.clientX, startVal, left, right, scale, lastVal: null };
   };
 
   useEffect(() => {
@@ -481,18 +489,7 @@ export function KerningStage({
           title="Close"
           aria-label="Close"
         >
-          <svg
-            width="10"
-            height="10"
-            viewBox="0 0 12 12"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-          >
-            <line x1="2.5" y1="2.5" x2="9.5" y2="9.5" />
-            <line x1="9.5" y1="2.5" x2="2.5" y2="9.5" />
-          </svg>
+          <Icon name="close" width={10} />
         </button>
 
         <svg
@@ -513,7 +510,7 @@ export function KerningStage({
                 y1={asc}
                 x2={vbX + vbW + 200}
                 y2={asc}
-                stroke={darkStage ? "#4f6f99" : "#b8d0ee"}
+                stroke={darkStage ? "#5e5e5e" : "#c4c4c4"}
                 strokeWidth={5}
               />
               <line
@@ -547,17 +544,11 @@ export function KerningStage({
             const gapW = Math.max(Math.abs(kv), 20);
             const fill = !showGuides
               ? "transparent"
-              : kv < 0
-                ? isActive
-                  ? "rgba(224, 108, 117, 0.30)"
-                  : "rgba(224, 108, 117, 0.12)"
-                : kv > 0
-                  ? isActive
-                    ? "rgba(75, 156, 245, 0.26)"
-                    : "rgba(75, 156, 245, 0.10)"
-                  : isActive
-                    ? "rgba(75, 156, 245, 0.12)"
-                    : "transparent";
+              : kv === 0 && !isActive
+                ? "transparent"
+                : `rgba(${darkStage ? "255, 255, 255" : "0, 0, 0"}, ${
+                    kv === 0 ? 0.06 : (kv < 0 ? 0.22 : 0.12) * (isActive ? 1 : 0.45)
+                  })`;
             return (
               <g
                 key={`gap-${dPairIdx}`}
@@ -577,7 +568,7 @@ export function KerningStage({
                     y1={-40}
                     x2={item.x}
                     y2={asc - desc + 40}
-                    stroke="#4b9cf5"
+                    stroke={darkStage ? "#d4d4d4" : "#5a5a5a"}
                     strokeWidth={5}
                     strokeDasharray="14 12"
                   />
@@ -617,8 +608,8 @@ export function KerningStage({
                       y={0}
                       width={item.advance}
                       height={asc - desc}
-                      fill={darkStage ? "rgba(75, 156, 245, 0.06)" : "rgba(75, 156, 245, 0.045)"}
-                      stroke={darkStage ? "#6aa4e8" : "#7aaee8"}
+                      fill={darkStage ? "rgba(255, 255, 255, 0.05)" : "rgba(0, 0, 0, 0.03)"}
+                      stroke={darkStage ? "#8a8a8a" : "#a0a0a0"}
                       strokeWidth={3.5}
                       strokeDasharray="16 14"
                     />
@@ -668,7 +659,7 @@ export function KerningStage({
               y1={Math.max(40, asc - cap - 40)}
               x2={layout.totalWidth + 18}
               y2={asc + 60}
-              stroke="#4b9cf5"
+              stroke={darkStage ? "#f0f0f0" : "#111111"}
               strokeWidth={10}
               strokeLinecap="round"
             />
@@ -826,7 +817,7 @@ export function KerningStage({
       </div>
 
       {/* Uniform 26px Pro Icon Footer */}
-      <footer className="ai-native-footer" style={{ justifyContent: "space-between", padding: "0 4px" }}>
+      <ToolbarFooter style={{ justifyContent: "space-between", padding: "0 4px" }}>
         {/* Left: Live Type, Pair Navigation & Visual Proofing Modes */}
         <div className="ai-row" style={{ gap: 1 }}>
           {onToggleTypeMode && (
@@ -837,12 +828,7 @@ export function KerningStage({
               title="Live Type Directly in Kerning Stage"
               aria-label="Live Type in Stage"
             >
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M3 4.2 V3 H10 V4.2" />
-                <line x1="6.5" y1="3" x2="6.5" y2="11.5" />
-                <line x1="4.8" y1="11.5" x2="8.2" y2="11.5" />
-                <line x1="12.2" y1="3.5" x2="12.2" y2="12.5" />
-              </svg>
+              <Icon name="stageType" />
             </button>
           )}
           <button
@@ -858,9 +844,7 @@ export function KerningStage({
             title="Previous Pair (Shift+Tab)"
             aria-label="Previous Pair"
           >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
-              <polyline points="10,4 6,8 10,12" />
-            </svg>
+            <Icon name="previous" />
           </button>
           <button
             type="button"
@@ -875,9 +859,7 @@ export function KerningStage({
             title="Next Pair (Tab)"
             aria-label="Next Pair"
           >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
-              <polyline points="6,4 10,8 6,12" />
-            </svg>
+            <Icon name="next" />
           </button>
           <button
             type="button"
@@ -897,11 +879,7 @@ export function KerningStage({
             title={bypassKerning ? "Kerning Bypassed (comparing raw spacing)" : "Bypass Kerning (A/B compare with 0 kerning)"}
             aria-label="Bypass Kerning"
           >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M2 8 C4 4.5 12 4.5 14 8 C12 11.5 4 11.5 2 8 Z" />
-              <circle cx="8" cy="8" r="1.8" />
-              {bypassKerning && <line x1="3" y1="13" x2="13" y2="3" />}
-            </svg>
+            <Icon name={bypassKerning ? "eyeOff" : "eye"} />
           </button>
           <button
             type="button"
@@ -910,9 +888,7 @@ export function KerningStage({
             title="Flip 180° Upside-Down (judge spacing objectively)"
             aria-label="Flip Upside-Down"
           >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M4.2 12.2 L8 3.8 L11.8 12.2 M5.4 9.6 H10.6" transform="rotate(180 8 8)" />
-            </svg>
+            <Icon name="flipOver" />
           </button>
           <button
             type="button"
@@ -921,11 +897,7 @@ export function KerningStage({
             title="Optical Squint Blur (judge typographic color & density)"
             aria-label="Optical Blur"
           >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2">
-              <circle cx="8" cy="8" r="2.2" fill="currentColor" stroke="none" />
-              <circle cx="8" cy="8" r="4.5" strokeDasharray="2 2" />
-              <circle cx="8" cy="8" r="6.3" strokeOpacity="0.55" strokeDasharray="1.5 2.5" />
-            </svg>
+            <Icon name="blur" />
           </button>
           <button
             type="button"
@@ -934,11 +906,7 @@ export function KerningStage({
             title="Toggle Sidebearing Vertical Bounds"
             aria-label="Sidebearing Overlay"
           >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-              <line x1="2.8" y1="3" x2="2.8" y2="13" />
-              <line x1="13.2" y1="3" x2="13.2" y2="13" />
-              <rect x="5.4" y="5.2" width="5.2" height="5.6" rx="0.5" />
-            </svg>
+            <Icon name="sidebearings" />
           </button>
           <button
             type="button"
@@ -947,27 +915,7 @@ export function KerningStage({
             title={`Stage Alignment: ${align}`}
             aria-label="Stage Alignment"
           >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-              {align === "left" ? (
-                <>
-                  <line x1="3" y1="4.5" x2="13" y2="4.5" />
-                  <line x1="3" y1="8" x2="10" y2="8" />
-                  <line x1="3" y1="11.5" x2="12" y2="11.5" />
-                </>
-              ) : align === "right" ? (
-                <>
-                  <line x1="3" y1="4.5" x2="13" y2="4.5" />
-                  <line x1="6" y1="8" x2="13" y2="8" />
-                  <line x1="4" y1="11.5" x2="13" y2="11.5" />
-                </>
-              ) : (
-                <>
-                  <line x1="3" y1="4.5" x2="13" y2="4.5" />
-                  <line x1="4.5" y1="8" x2="11.5" y2="8" />
-                  <line x1="3.5" y1="11.5" x2="12.5" y2="11.5" />
-                </>
-              )}
-            </svg>
+            <Icon name={align === "left" ? "textLeft" : align === "right" ? "textRight" : "textCenter"} />
           </button>
           {onClearSequence && sequence.length > 2 && (
             <button
@@ -977,10 +925,7 @@ export function KerningStage({
               title="Clear Multi-Selected Sequence"
               aria-label="Clear Sequence"
             >
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-                <line x1="4.5" y1="4.5" x2="11.5" y2="11.5" />
-                <line x1="11.5" y1="4.5" x2="4.5" y2="11.5" />
-              </svg>
+              <Icon name="clear" />
             </button>
           )}
         </div>
@@ -994,9 +939,7 @@ export function KerningStage({
             title="Auto-Kern Active Pair (Optical)"
             aria-label="Auto-Kern Pair"
           >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M2.5 13.5L10 6M10 6l1.5-1.5M8 3.2V1.8M12.8 8h1.4M11.8 4.2l1-1M4.2 8.2l-1-1" />
-            </svg>
+            <Icon name="autoKern" />
           </button>
           <button
             type="button"
@@ -1005,10 +948,7 @@ export function KerningStage({
             title="Swap Pair Order"
             aria-label="Swap Pair"
           >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M3 5.5 H13 M10.5 3.2 L13 5.5 L10.5 7.8" />
-              <path d="M13 10.5 H3 M5.5 8.2 L3 10.5 L5.5 12.8" />
-            </svg>
+            <Icon name="swap" />
           </button>
           <button
             type="button"
@@ -1017,10 +957,7 @@ export function KerningStage({
             title="Reset Active Pair Kerning to 0"
             aria-label="Reset Pair"
           >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M3.2 8 A4.8 4.8 0 1 0 4.6 4.6" />
-              <path d="M3 2.5 V5.2 H5.7" />
-            </svg>
+            <Icon name="reset" />
           </button>
           <button
             type="button"
@@ -1040,11 +977,7 @@ export function KerningStage({
             title="Toggle Baseline, Metrics & Overlap Guides"
             aria-label="Toggle Guides"
           >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-              <line x1="2.5" y1="5" x2="13.5" y2="5" strokeDasharray="2 2" />
-              <line x1="2.5" y1="11" x2="13.5" y2="11" />
-              <line x1="8" y1="2.5" x2="8" y2="13.5" strokeDasharray="2 2" />
-            </svg>
+            <Icon name="guides" />
           </button>
           <button
             type="button"
@@ -1053,9 +986,7 @@ export function KerningStage({
             title="Zoom Out Stage"
             aria-label="Zoom Out"
           >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-              <line x1="3.5" y1="8" x2="12.5" y2="8" />
-            </svg>
+            <Icon name="zoomOut" />
           </button>
           <button
             type="button"
@@ -1064,10 +995,7 @@ export function KerningStage({
             title="Zoom In Stage"
             aria-label="Zoom In"
           >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-              <line x1="8" y1="3.5" x2="8" y2="12.5" />
-              <line x1="3.5" y1="8" x2="12.5" y2="8" />
-            </svg>
+            <Icon name="zoomIn" />
           </button>
           <button
             type="button"
@@ -1076,13 +1004,10 @@ export function KerningStage({
             title="Invert Stage (Light / Dark)"
             aria-label="Invert Stage"
           >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
-              <circle cx="8" cy="8" r="5.3" />
-              <path d="M8 2.7 A5.3 5.3 0 0 1 8 13.3 Z" fill="currentColor" stroke="none" />
-            </svg>
+            <Icon name="invert" />
           </button>
         </div>
-      </footer>
+      </ToolbarFooter>
     </section>
   );
 }

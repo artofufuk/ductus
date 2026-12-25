@@ -11,7 +11,40 @@
 - `subset: { codepoints, glyphs, keepFeatures }` compiles only what a text needs, with the components and every glyph that GSUB can reach.
 - `validateFont(bytes)` checks the structure of a font without throwing on hostile input. Every compile runs it and reports in `report.validation`; `validate: false` leaves it out.
 
+### panel
+
+- All icons are drawn anew on one pixel grid, with Illustrator's symbols for what Illustrator does too; the rules are in the [UI kit](docs/ui-kit.md). Collapsed panels have an icon of their own.
+- The panel is grey throughout, the kerning stage included.
+- Kerning, features, names, metrics keys, anchors and composites are saved in the `.ai` file. They were gone when Illustrator was closed. Each document has a font of its own.
+- Changes in the Outline panel, automatic repairs, undo and redo are written to the artboards. The next sync used to discard them.
+- `Remove Overlap`, `Outline Stroke` and `Simplify` run Illustrator's own commands on the glyph.
+- The Outline panel shows the stem widths of the glyph and those usual in the font.
+- The proof sets letters that are not drawn yet in light grey, and has a text for spacing.
+- An edit redraws and audits only the glyphs that it changed. The pointer moving over the glyph sheet, and the timer of the Spacing panel, no longer redraw the whole panel.
+- A sync with Illustrator that finds nothing new neither replaces the project nor compiles the live font again, and reads each path and guide once instead of once for every artboard.
+- The font compiler loads when it is first needed, and the unused Spectrum style sheets are gone.
+
 ### fixes
+
+Sync with Illustrator:
+
+- Metrics keys, further code points, notes and the layers of other masters were lost at every sync, and so were composites without an artboard.
+- Moving a point or handle inside the bounds of a shape, resizing an artboard and renaming one went unnoticed until another edit.
+
+Outlines:
+
+- A part that overlaps another, such as the bar of an H drawn from three rectangles, was taken for a counter and left holes in the font.
+
+Panel:
+
+- In a panel of the standard width of 380 px the first three buttons were outside of it, and in narrower ones up to seven.
+- Reference characters of most scripts were empty boxes, as Myriad Pro has none of them.
+- `Live Type` set letters that the font lacks, and used another font when Illustrator had not loaded the new one yet.
+- Messages about what went wrong were not shown anywhere.
+
+Kerning:
+
+- Dragging a pair is one step to undo. It was one for every movement of the pointer, which pushed all earlier steps out of the history.
 
 Compiled fonts:
 
