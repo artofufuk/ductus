@@ -488,9 +488,35 @@ var DuctusHost = (function () {
           }
         }
 
-        // 2. Otherwise fall back to the active artboard
+        // 2. Otherwise fall back to the active artboard (or the glyph artboard in view if user panned away)
         if (targetIdx < 0) {
           targetIdx = doc.artboards.getActiveArtboardIndex();
+          try {
+            if (doc.views && doc.views.length > 0 && count > 1) {
+              var vBounds = doc.views[0].bounds; // [left, top, right, bottom]
+              var vCenter = doc.views[0].centerPoint;
+              var curR = targetIdx >= 0 && targetIdx < count ? doc.artboards[targetIdx].artboardRect : null;
+              if (!curR || overlapArea(curR, vBounds) <= 0) {
+                var bestViewIdx = -1;
+                var bestViewDist = 1e9;
+                for (var vi = 0; vi < count; vi++) {
+                  var vn = String(doc.artboards[vi].name || "").replace(/^\s+|\s+$/g, "");
+                  if (!vn || vn.indexOf("Artboard ") === 0 || vn.charAt(0) === "_") continue;
+                  var vr = doc.artboards[vi].artboardRect;
+                  if (overlapArea(vr, vBounds) > 0) {
+                    var vcx = (vr[0] + vr[2]) / 2;
+                    var vcy = (vr[1] + vr[3]) / 2;
+                    var vd = Math.sqrt(Math.pow(vcx - vCenter[0], 2) + Math.pow(vcy - vCenter[1], 2));
+                    if (vd < bestViewDist) {
+                      bestViewDist = vd;
+                      bestViewIdx = vi;
+                    }
+                  }
+                }
+                if (bestViewIdx >= 0) targetIdx = bestViewIdx;
+              }
+            }
+          } catch (_viewErr) {}
         }
         if (targetIdx < 0 || targetIdx >= count) return ok({ glyphName: null });
 

@@ -51,6 +51,7 @@ export function KerningView() {
   const { state, dispatch } = useStudio();
   const { project, selectedGlyphName } = state;
 
+  const [showFilter, setShowFilter] = useState(false);
   const [pairFilter, setPairFilter] = useState("");
   const [showAddRow, setShowAddRow] = useState(false);
   const [activeKey, setActiveKey] = useState<string>("");
@@ -125,7 +126,7 @@ export function KerningView() {
   }, [project, openGlyphs]);
 
   const visiblePairs = useMemo(() => {
-    const q = pairFilter.trim().toLowerCase();
+    const q = showFilter ? pairFilter.trim().toLowerCase() : "";
     return allPairs.filter((p) => {
       const key = `${p.left}|${p.right}`;
       if (hiddenKeys[key] && !p.isExplicit) return false;
@@ -138,7 +139,7 @@ export function KerningView() {
         `${p.leftChar}${p.rightChar}`.toLowerCase().includes(q)
       );
     });
-  }, [allPairs, pairFilter, hiddenKeys]);
+  }, [allPairs, pairFilter, showFilter, hiddenKeys]);
 
   useEffect(() => {
     if (visiblePairs.length === 0) return;
@@ -269,59 +270,38 @@ export function KerningView() {
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      {/* Single Clean Filter Row */}
-      <div
-        className="ai-kern-filter-wrap"
-        style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 10px 6px 10px" }}
-      >
-        <input
-          className="ai-kern-filter-input"
-          style={{ flex: 1, minWidth: 0 }}
-          placeholder="Filter"
-          value={pairFilter}
-          onChange={(e) => setPairFilter(e.target.value)}
-        />
-        <button
-          className={`ai-flat-icon-btn ${showAddRow ? "is-active" : ""}`}
-          style={{ width: 22, height: 22, flexShrink: 0 }}
-          title="Add Kerning Pair"
-          aria-label="Add Pair"
-          onClick={() => setShowAddRow((v) => !v)}
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", minWidth: 0 }}>
+      {showFilter && (
+        <div
+          className="ai-kern-filter-wrap"
+          style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 10px 6px 10px" }}
         >
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
-            <line x1="8" y1="3" x2="8" y2="13" />
-            <line x1="3" y1="8" x2="13" y2="8" />
-          </svg>
-        </button>
-        <button
-          className="ai-flat-icon-btn"
-          style={{ width: 22, height: 22, flexShrink: 0 }}
-          title="Auto Kern open glyphs"
-          aria-label="Auto Kern"
-          onClick={() => {
-            const res = autoKernProject(project);
-            if (res.pairsAdded > 0) {
-              dispatch({ type: "COMMIT_PROJECT", project: res.project });
-            }
-          }}
-        >
-          <svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M2 7h10M4.5 4.5L2 7l2.5 2.5M9.5 4.5L12 7l-2.5 2.5" />
-          </svg>
-        </button>
-      </div>
+          <input
+            className="ai-kern-filter-input"
+            autoFocus
+            style={{ flex: 1, minWidth: 0 }}
+            placeholder="Filter"
+            value={pairFilter}
+            onChange={(e) => setPairFilter(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setPairFilter("");
+                setShowFilter(false);
+              }
+            }}
+          />
+        </div>
+      )}
 
       {/* Collapsible inline add pair row */}
       {showAddRow && (
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "1fr 1fr 56px 22px",
+            gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr) 56px",
             gap: 6,
-            padding: "0 10px 6px 10px",
+            padding: "8px 10px 8px 10px",
             borderBottom: "1px solid var(--ai-border)",
-            marginBottom: 6,
             alignItems: "center"
           }}
         >
@@ -331,12 +311,20 @@ export function KerningView() {
             placeholder="A"
             value={newPairLeft}
             onChange={(e) => setNewPairLeft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") handleAddPair();
+              if (e.key === "Escape") setShowAddRow(false);
+            }}
           />
           <input
             className="ai-kern-val"
             placeholder="V"
             value={newPairRight}
             onChange={(e) => setNewPairRight(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") handleAddPair();
+              if (e.key === "Escape") setShowAddRow(false);
+            }}
           />
           <input
             type="number"
@@ -348,9 +336,6 @@ export function KerningView() {
               if (e.key === "Escape") setShowAddRow(false);
             }}
           />
-          <button className="ai-kern-plus" title="Save Pair" onClick={handleAddPair}>
-            +
-          </button>
         </div>
       )}
 
@@ -421,6 +406,55 @@ export function KerningView() {
           })
         )}
       </div>
+
+      {/* Uniform 26px Native Footer (Filter + Add + Auto-Kern) */}
+      <footer className="ai-native-footer">
+        <button
+          type="button"
+          className={`ai-flat-icon-btn ${showFilter ? "is-active" : ""}`}
+          title="Filter Kerning Pairs"
+          aria-label="Filter"
+          onClick={() =>
+            setShowFilter((v) => {
+              if (v) setPairFilter("");
+              return !v;
+            })
+          }
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="7" cy="7" r="4.3" />
+            <line x1="10.3" y1="10.3" x2="13.5" y2="13.5" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className={`ai-flat-icon-btn ${showAddRow ? "is-active" : ""}`}
+          title="Add Kerning Pair"
+          aria-label="Add Pair"
+          onClick={() => setShowAddRow((v) => !v)}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round">
+            <line x1="8" y1="3" x2="8" y2="13" />
+            <line x1="3" y1="8" x2="13" y2="8" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="ai-flat-icon-btn"
+          title="Auto Kern open glyphs"
+          aria-label="Auto Kern"
+          onClick={() => {
+            const res = autoKernProject(project);
+            if (res.pairsAdded > 0) {
+              dispatch({ type: "COMMIT_PROJECT", project: res.project });
+            }
+          }}
+        >
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M2 7h10M4.5 4.5L2 7l2.5 2.5M9.5 4.5L12 7l-2.5 2.5" />
+          </svg>
+        </button>
+      </footer>
     </div>
   );
 }

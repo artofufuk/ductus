@@ -93,6 +93,8 @@ function StudioShell() {
 
   const lastSigRef = useRef<string>("");
   const warningsRef = useRef<HTMLDivElement | null>(null);
+  const drawerRef = useRef<HTMLElement | null>(null);
+  const splitRafRef = useRef<number | null>(null);
   const syncingRef = useRef<boolean>(false);
   const projectRef = useRef(project);
   projectRef.current = project;
@@ -163,7 +165,7 @@ function StudioShell() {
   useEffect(() => {
     const onResize = () => {
       setDrawerWidth((w) => {
-        const maxW = Math.max(210, window.innerWidth - 180);
+        const maxW = Math.max(210, window.innerWidth - 220);
         return Math.max(210, Math.min(w, maxW));
       });
     };
@@ -223,11 +225,25 @@ function StudioShell() {
     setDraggingSplit(true);
     const onMove = (ev: MouseEvent) => {
       const dx = startX - ev.clientX;
-      const maxW = Math.max(210, Math.min(540, window.innerWidth - 180));
+      const maxW = Math.max(210, Math.min(480, window.innerWidth - 220));
       const nextW = Math.max(210, Math.min(maxW, Math.round(startW + dx)));
-      setDrawerWidth(nextW);
+      if (splitRafRef.current !== null) {
+        window.cancelAnimationFrame(splitRafRef.current);
+      }
+      splitRafRef.current = window.requestAnimationFrame(() => {
+        splitRafRef.current = null;
+        setDrawerWidth(nextW);
+        // Force CEF Chromium compositor to re-rasterize scroll containers cleanly without horizontal smearing
+        if (drawerRef.current) {
+          void drawerRef.current.offsetWidth;
+        }
+      });
     };
     const onUp = () => {
+      if (splitRafRef.current !== null) {
+        window.cancelAnimationFrame(splitRafRef.current);
+        splitRafRef.current = null;
+      }
       setDraggingSplit(false);
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
@@ -514,7 +530,7 @@ function StudioShell() {
   );
 
   return (
-    <div className="ai-split-shell">
+    <div className={`ai-split-shell ${draggingSplit ? "is-dragging" : ""}`}>
       {/* MAIN PANEL: Pure Native Illustrator Glyphs Panel (No inner tab bar) */}
       <div className="ai-main-col">
         <header className="ai-native-topbar">
@@ -753,8 +769,8 @@ function StudioShell() {
             onMouseDown={handleStartSplitDrag}
             title="Drag to resize right panel"
           />
-          <aside className="ai-side-drawer" style={{ width: drawerWidth }}>
-          <div className="ai-native-topbar">
+          <aside ref={drawerRef} className="ai-side-drawer" style={{ width: drawerWidth }}>
+          <div className="ai-native-topbar ai-drawer-topbar">
             <span style={{ fontSize: 11, fontWeight: 600, color: "#e6e6e6" }}>
               {drawerTab === "kerning" && "Kerning"}
               {drawerTab === "proof" && "Proof"}
@@ -766,7 +782,7 @@ function StudioShell() {
               {drawerTab === "export" && "Export"}
             </span>
             <button
-              className="ai-flat-icon-btn"
+              className="ai-flat-icon-btn ai-drawer-close-btn"
               onClick={closeDrawer}
               title="Close"
               aria-label="Close"
