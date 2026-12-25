@@ -14,17 +14,13 @@
     "dev": "vite",
     "build": "tsc -p tsconfig.json --noEmit && vite build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "icons": "node scripts/draw-icon-sheet.mjs"
   },
   "dependencies": {
     "@ductus/compiler": "*",
     "@ductus/font-engine": "*",
     "@ductus/shared": "*",
-    "@spectrum-css/actionbutton": "^7.2.0",
-    "@spectrum-css/actiongroup": "^6.2.0",
-    "@spectrum-css/picker": "^9.2.0",
-    "@spectrum-css/textfield": "^8.2.0",
-    "@spectrum-css/tokens": "^16.0.2",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

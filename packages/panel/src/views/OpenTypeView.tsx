@@ -1,4 +1,6 @@
 import React, { useMemo, useRef, useState } from "react";
+import { Icon } from "../components/Icons";
+import { ToolbarFooter } from "../components/ToolbarFooter";
 import { generateFeatures } from "@ductus/font-engine";
 import { useStudio } from "../state/project-store";
 
@@ -42,10 +44,7 @@ function highlightText(text: string, query: string): React.ReactNode {
 
 function FilterIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="7" cy="7" r="4.3" />
-      <line x1="10.3" y1="10.3" x2="13.5" y2="13.5" />
-    </svg>
+    <Icon name="search" />
   );
 }
 
@@ -296,7 +295,7 @@ export function OpenTypeView() {
       )}
 
       {/* Uniform 26px Native Footer */}
-      <footer className="ai-native-footer">
+      <ToolbarFooter>
         <button
           type="button"
           className={`ai-flat-icon-btn ${showFilter ? "is-active" : ""}`}
@@ -313,9 +312,7 @@ export function OpenTypeView() {
           aria-label="Toggle FEA Code"
           onClick={() => setShowCode((v) => !v)}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M5.5 4.5L2.2 8l3.3 3.5M10.5 4.5L13.8 8l-3.3 3.5M8.8 3.5L7.2 12.5" />
-          </svg>
+          <Icon name="code" />
         </button>
         <button
           type="button"
@@ -324,12 +321,9 @@ export function OpenTypeView() {
           aria-label="Copy FEA"
           onClick={handleCopyFea}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="5.5" y="5.5" width="7.5" height="8" rx="1" />
-            <path d="M10.5 5.5V3.5a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v6.5a1 1 0 0 0 1 1h1.5" />
-          </svg>
+          <Icon name="copy" />
         </button>
-      </footer>
+      </ToolbarFooter>
     </div>
   );
 }

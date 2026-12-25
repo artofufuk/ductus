@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { applyMetricsKeys, decomposeGlyph, glyphNameForCodepoint } from "@ductus/font-engine";
+import React, { memo, useEffect, useMemo, useRef, useState } from "react";
+import { applyMetricsKeys, glyphNameForCodepoint } from "@ductus/font-engine";
 import { expandBlockCodepoints } from "../data/unicode-blocks";
 import {
   getActiveGlyphLayer,
@@ -13,10 +13,10 @@ import {
 import {
   defaultAdvanceForGlyph,
   defaultSidebearingsForGlyph,
-  getContoursHorizontalBounds,
   shiftContoursX
 } from "../lib/glyph-metrics";
-import { contoursToSvgPath } from "../lib/svg-path";
+import { glyphOutline, type GlyphOutline } from "../lib/outlines";
+import { useStableCallback } from "../lib/use-stable-callback";
 
 export interface GlyphSlot {
   name: string;
@@ -29,10 +29,10 @@ interface GlyphsViewProps {
   blockId: string;
   search: string;
   selectedSlot: GlyphSlot | null;
-  multiSelectedNames?: string[];
+  multiSelectedNames: string[];
   onActivateSlot: (slot: GlyphSlot) => void;
-  onMultiSelectSlot?: (slot: GlyphSlot, mode: "toggle" | "range") => void;
-  onHoverSlot?: (slot: GlyphSlot | null) => void;
+  onMultiSelectSlot: (slot: GlyphSlot, mode: "toggle" | "range") => void;
+  onHoverSlot: (slot: GlyphSlot | null) => void;
 }
 
 interface MiniBearingInputProps {
@@ -98,11 +98,153 @@ function MiniBearingInput({ value, isDefault, title, onCommit }: MiniBearingInpu
   );
 }
 
-export function GlyphsView({
+interface GlyphTileProps {
+  name: string;
+  unicode: number | null;
+  char: string;
+  drawn: boolean;
+  isSelected: boolean;
+  /** Place in the multi-selection, or -1. */
+  multiIdx: number;
+  outline: GlyphOutline;
+  adv: number;
+  upm: number;
+  asc: number;
+  onActivate: (slot: GlyphSlot) => void;
+  onMultiSelect: (slot: GlyphSlot, mode: "toggle" | "range") => void;
+  onHover: (slot: GlyphSlot) => void;
+  onUpdateBearing: (
+    slot: GlyphSlot,
+    side: "lsb" | "rsb",
+    currentValue: number,
+    nextValue: number,
+    currentWidth: number
+  ) => void;
+}
+
+/** Drawn again only when its own glyph or selection changes; the handlers must be stable. */
+const GlyphTile = memo(function GlyphTile({
+  name,
+  unicode,
+  char,
+  drawn,
+  isSelected,
+  multiIdx,
+  outline,
+  adv,
+  upm,
+  asc,
+  onActivate,
+  onMultiSelect,
+  onHover,
+  onUpdateBearing
+}: GlyphTileProps) {
+  const slot: GlyphSlot = { name, unicode, char, drawn };
+  const isMultiSelected = multiIdx >= 0;
+  const { bounds } = outline;
+  const hasOutline = outline.path !== "";
+  const stageAdv = Math.max(adv, 240);
+  const padX = Math.max(260, Math.round((1380 - stageAdv) / 2));
+  const padTop = 300;
+  const padBottom = 260;
+  const vbW = stageAdv + padX * 2;
+  const vbH = upm + padTop + padBottom;
+
+  const defSb = defaultSidebearingsForGlyph(char, unicode, upm);
+  const lsb = bounds ? Math.round(bounds.minX) : defSb.lsb;
+  const rsb = bounds ? Math.round(adv - bounds.maxX) : defSb.rsb;
+
+  const label = char === " " ? "sp" : char;
+
+  return (
+    <div
+      className={`ai-glyph-tile ${isSelected ? "selected" : ""} ${isMultiSelected ? "multi-selected" : ""}`}
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey) {
+          e.preventDefault();
+          onMultiSelect(slot, "toggle");
+          return;
+        }
+        if (e.shiftKey) {
+          e.preventDefault();
+          onMultiSelect(slot, "range");
+          return;
+        }
+        onActivate(slot);
+      }}
+      onMouseEnter={() => onHover(slot)}
+      title={`${slot.name}${
+        slot.unicode !== null
+          ? ` (U+${slot.unicode.toString(16).toUpperCase().padStart(4, "0")})`
+          : ""
+      } — LSB: ${lsb}, RSB: ${rsb}, W: ${adv} · ⌘/⇧+Click to kern`}
+    >
+      <div className="ai-glyph-tile-stage">
+        {isMultiSelected && (
+          <span className="ai-glyph-multi-badge ai-mono">{multiIdx + 1}</span>
+        )}
+        <svg
+          viewBox={`${-padX} ${-padTop} ${vbW} ${vbH}`}
+          width="100%"
+          height="100%"
+          preserveAspectRatio="xMidYMid meet"
+        >
+          <line
+            x1={0}
+            y1={-padTop}
+            x2={0}
+            y2={upm + padBottom}
+            stroke="#dcdcdc"
+            strokeWidth="12"
+            strokeDasharray="24 22"
+          />
+          <line
+            x1={stageAdv}
+            y1={-padTop}
+            x2={stageAdv}
+            y2={upm + padBottom}
+            stroke="#dcdcdc"
+            strokeWidth="12"
+            strokeDasharray="24 22"
+          />
+          <line
+            x1={0}
+            y1={asc}
+            x2={stageAdv}
+            y2={asc}
+            stroke="#dcdcdc"
+            strokeWidth="12"
+            strokeDasharray="24 22"
+          />
+          {hasOutline && (
+            <path d={outline.path} fill="#111111" fillRule="nonzero" />
+          )}
+        </svg>
+      </div>
+      <div className="ai-glyph-tile-foot">
+        <MiniBearingInput
+          value={lsb}
+          isDefault={!bounds}
+          title={`${slot.name} LSB (Left Sidebearing)`}
+          onCommit={(next) => onUpdateBearing(slot, "lsb", lsb, next, adv)}
+        />
+        <span className="ai-glyph-tile-char">{label}</span>
+        <MiniBearingInput
+          value={rsb}
+          isDefault={!bounds}
+          title={`${slot.name} RSB (Right Sidebearing)`}
+          onCommit={(next) => onUpdateBearing(slot, "rsb", rsb, next, adv)}
+        />
+      </div>
+    </div>
+  );
+});
+
+export const GlyphsView = memo(function GlyphsView({
   blockId,
   search,
   selectedSlot,
-  multiSelectedNames = [],
+  multiSelectedNames,
   onActivateSlot,
   onMultiSelectSlot,
   onHoverSlot
@@ -155,7 +297,7 @@ export function GlyphsView({
   const upm = project.metrics.unitsPerEm;
   const asc = project.metrics.ascender;
 
-  const handleUpdateBearing = (
+  const handleUpdateBearing = useStableCallback((
     slot: GlyphSlot,
     side: "lsb" | "rsb",
     currentValue: number,
@@ -205,127 +347,40 @@ export function GlyphsView({
         unitsPerEm: upm
       }).catch(() => {});
     }
-  };
+  });
 
   return (
     <div className="ai-glyph-sheet">
       <div
         className="ai-glyph-sheet-grid"
-        onMouseLeave={() => onHoverSlot?.(null)}
+        onMouseLeave={() => onHoverSlot(null)}
       >
         {slots.map((slot) => {
-          const isSelected = selectedSlot?.name === slot.name;
-          const multiIdx = multiSelectedNames.indexOf(slot.name);
-          const isMultiSelected = multiIdx >= 0;
           const existing = project.glyphs[slot.name];
           const layer = existing ? getActiveGlyphLayer(project, existing) : null;
-          const resolved = existing
-            ? decomposeGlyph(project, existing.name, project.activeMasterId)
-            : [];
-          const hasOutline = resolved.length > 0;
-          const d = hasOutline ? contoursToSvgPath(resolved, asc) : "";
-          const adv = Math.round(
-            layer?.advanceWidth ?? defaultAdvanceForGlyph(slot.char, slot.unicode, upm)
-          );
-          const stageAdv = Math.max(adv, 240);
-          const padX = Math.max(260, Math.round((1380 - stageAdv) / 2));
-          const padTop = 300;
-          const padBottom = 260;
-          const vbW = stageAdv + padX * 2;
-          const vbH = upm + padTop + padBottom;
-
-          const bounds = hasOutline ? getContoursHorizontalBounds(resolved) : null;
-          const defSb = defaultSidebearingsForGlyph(slot.char, slot.unicode, upm);
-          const lsb = bounds ? Math.round(bounds.minX) : defSb.lsb;
-          const rsb = bounds ? Math.round(adv - bounds.maxX) : defSb.rsb;
-
-          const label = slot.char === " " ? "sp" : slot.char;
-
           return (
-            <div
+            <GlyphTile
               key={slot.name}
-              className={`ai-glyph-tile ${isSelected ? "selected" : ""} ${isMultiSelected ? "multi-selected" : ""}`}
-              onClick={(e) => {
-                if ((e.metaKey || e.ctrlKey) && onMultiSelectSlot) {
-                  e.preventDefault();
-                  onMultiSelectSlot(slot, "toggle");
-                  return;
-                }
-                if (e.shiftKey && onMultiSelectSlot) {
-                  e.preventDefault();
-                  onMultiSelectSlot(slot, "range");
-                  return;
-                }
-                onActivateSlot(slot);
-              }}
-              onMouseEnter={() => onHoverSlot?.(slot)}
-              title={`${slot.name}${
-                slot.unicode !== null
-                  ? ` (U+${slot.unicode.toString(16).toUpperCase().padStart(4, "0")})`
-                  : ""
-              } — LSB: ${lsb}, RSB: ${rsb}, W: ${adv} · ⌘/⇧+Click to kern`}
-            >
-              <div className="ai-glyph-tile-stage">
-                {isMultiSelected && (
-                  <span className="ai-glyph-multi-badge ai-mono">{multiIdx + 1}</span>
-                )}
-                <svg
-                  viewBox={`${-padX} ${-padTop} ${vbW} ${vbH}`}
-                  width="100%"
-                  height="100%"
-                  preserveAspectRatio="xMidYMid meet"
-                >
-                  <line
-                    x1={0}
-                    y1={-padTop}
-                    x2={0}
-                    y2={upm + padBottom}
-                    stroke="#dcdcdc"
-                    strokeWidth="12"
-                    strokeDasharray="24 22"
-                  />
-                  <line
-                    x1={stageAdv}
-                    y1={-padTop}
-                    x2={stageAdv}
-                    y2={upm + padBottom}
-                    stroke="#dcdcdc"
-                    strokeWidth="12"
-                    strokeDasharray="24 22"
-                  />
-                  <line
-                    x1={0}
-                    y1={asc}
-                    x2={stageAdv}
-                    y2={asc}
-                    stroke="#dcdcdc"
-                    strokeWidth="12"
-                    strokeDasharray="24 22"
-                  />
-                  {hasOutline && (
-                    <path d={d} fill="#111111" fillRule="nonzero" />
-                  )}
-                </svg>
-              </div>
-              <div className="ai-glyph-tile-foot">
-                <MiniBearingInput
-                  value={lsb}
-                  isDefault={!bounds}
-                  title={`${slot.name} LSB (Left Sidebearing)`}
-                  onCommit={(next) => handleUpdateBearing(slot, "lsb", lsb, next, adv)}
-                />
-                <span className="ai-glyph-tile-char">{label}</span>
-                <MiniBearingInput
-                  value={rsb}
-                  isDefault={!bounds}
-                  title={`${slot.name} RSB (Right Sidebearing)`}
-                  onCommit={(next) => handleUpdateBearing(slot, "rsb", rsb, next, adv)}
-                />
-              </div>
-            </div>
+              name={slot.name}
+              unicode={slot.unicode}
+              char={slot.char}
+              drawn={slot.drawn}
+              isSelected={selectedSlot?.name === slot.name}
+              multiIdx={multiSelectedNames.indexOf(slot.name)}
+              outline={glyphOutline(project, slot.name)}
+              adv={Math.round(
+                layer?.advanceWidth ?? defaultAdvanceForGlyph(slot.char, slot.unicode, upm)
+              )}
+              upm={upm}
+              asc={asc}
+              onActivate={onActivateSlot}
+              onMultiSelect={onMultiSelectSlot}
+              onHover={onHoverSlot}
+              onUpdateBearing={handleUpdateBearing}
+            />
           );
         })}
       </div>
     </div>
   );
-}
+});

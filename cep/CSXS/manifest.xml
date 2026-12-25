@@ -59,7 +59,12 @@
               <Width>1400</Width>
             </MaxSize>
           </Geometry>
-          <Icons/>
+          <Icons>
+            <Icon Type="Normal">./icons/ductus-light.png</Icon>
+            <Icon Type="RollOver">./icons/ductus-light.png</Icon>
+            <Icon Type="DarkNormal">./icons/ductus-dark.png</Icon>
+            <Icon Type="DarkRollOver">./icons/ductus-dark.png</Icon>
+          </Icons>
         </UI>
       </DispatchInfo>
     </Extension>
@@ -97,7 +102,12 @@
               <Width>900</Width>
             </MaxSize>
           </Geometry>
-          <Icons/>
+          <Icons>
+            <Icon Type="Normal">./icons/spacing-light.png</Icon>
+            <Icon Type="RollOver">./icons/spacing-light.png</Icon>
+            <Icon Type="DarkNormal">./icons/spacing-dark.png</Icon>
+            <Icon Type="DarkRollOver">./icons/spacing-dark.png</Icon>
+          </Icons>
         </UI>
       </DispatchInfo>
     </Extension>

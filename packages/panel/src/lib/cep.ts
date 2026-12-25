@@ -227,7 +227,11 @@ export function subscribeThemeChanges(
     "com.adobe.csxs.events.ThemeColorChanged",
     handler
   );
-  return () => {};
+  return () =>
+    window.__adobe_cep__?.removeEventListener?.(
+      "com.adobe.csxs.events.ThemeColorChanged",
+      handler
+    );
 }
 
 export function evalIllustratorScript<T = unknown>(
@@ -287,8 +291,61 @@ export async function pullSelectionFromIllustrator(
   );
 }
 
-export async function getDocumentSignatureFromIllustrator(): Promise<{ sig: string }> {
-  return evalIllustratorScript<{ sig: string }>("DuctusHost.getDocumentSignature()");
+export interface DocumentSignature {
+  /** Changes with every edit that changes the font; empty while the kerning preview is in front. */
+  sig: string;
+  /** What the active document is known by, and all open ones. */
+  document?: string;
+  open?: string[];
+}
+
+export async function getDocumentSignatureFromIllustrator(): Promise<DocumentSignature> {
+  return evalIllustratorScript<DocumentSignature>("DuctusHost.getDocumentSignature()");
+}
+
+export async function replaceOutlinesInIllustrator(opts: {
+  glyphs: { glyphName: string; contours: GlyphContour[] }[];
+  unitsPerEm: number;
+  descender: number;
+  layerName?: string;
+}): Promise<{ replaced: number }> {
+  return evalIllustratorScript<{ replaced: number }>(
+    `DuctusHost.replaceOutlines(${JSON.stringify(opts)})`
+  );
+}
+
+/** Pathfinder > Add, Object > Path > Outline Stroke and Object > Path > Simplify. */
+export type PathCommand = "unite" | "outlineStroke" | "simplify";
+
+export async function runPathCommandInIllustrator(opts: {
+  command: PathCommand;
+  glyphs: { glyphName: string; contours: GlyphContour[] }[];
+  unitsPerEm: number;
+  descender: number;
+}): Promise<{ changed: number }> {
+  return evalIllustratorScript<{ changed: number }>(
+    `DuctusHost.runPathCommand(${JSON.stringify(opts)})`
+  );
+}
+
+export interface DocumentFontData {
+  document: string;
+  data: string;
+  /** Names of all artboards. */
+  artboards: string[];
+}
+
+export async function readFontDataFromIllustrator(): Promise<DocumentFontData> {
+  return evalIllustratorScript<DocumentFontData>("DuctusHost.readFontData()");
+}
+
+export async function writeFontDataToIllustrator(opts: {
+  document: string;
+  data: string;
+}): Promise<{ written: boolean }> {
+  return evalIllustratorScript<{ written: boolean }>(
+    `DuctusHost.writeFontData(${JSON.stringify(opts)})`
+  );
 }
 
 export interface ActiveIllustratorGlyph {
