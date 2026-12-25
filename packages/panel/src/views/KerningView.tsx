@@ -273,7 +273,7 @@ export function KerningView() {
       {/* Single Clean Filter Row */}
       <div
         className="ai-kern-filter-wrap"
-        style={{ display: "flex", alignItems: "center", gap: 4, padding: "8px 10px 6px 10px" }}
+        style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 10px 6px 10px" }}
       >
         <input
           className="ai-kern-filter-input"
