@@ -13,23 +13,23 @@ interface FeatureRow {
   unicode: number | null;
 }
 
-const DEFAULT_FEATURES: FeatureRow[] = [
+const DEFAULT_LIGATURES: FeatureRow[] = [
   { tag: "liga", input: "f i", target: "f_i", label: "fi", unicode: 0xfb01 },
   { tag: "liga", input: "f l", target: "f_l", label: "fl", unicode: 0xfb02 },
   { tag: "liga", input: "f f", target: "f_f", label: "ff", unicode: 0xfb00 },
   { tag: "liga", input: "f f i", target: "f_f_i", label: "ffi", unicode: 0xfb03 },
   { tag: "liga", input: "f f l", target: "f_f_l", label: "ffl", unicode: 0xfb04 },
-  { tag: "dlig", input: "c t", target: "c_t", label: "ct", unicode: null }
+  { tag: "liga", input: "i j", target: "i_j", label: "ij", unicode: 0x0133 },
+  { tag: "liga", input: "T h", target: "T_h", label: "Th", unicode: null },
+  { tag: "dlig", input: "c t", target: "c_t", label: "ct", unicode: null },
+  { tag: "dlig", input: "s t", target: "s_t", label: "st", unicode: 0xfb06 },
+  { tag: "dlig", input: "s p", target: "s_p", label: "sp", unicode: null },
+  { tag: "dlig", input: "c k", target: "c_k", label: "ck", unicode: null },
+  { tag: "dlig", input: "c h", target: "c_h", label: "ch", unicode: null },
+  { tag: "calt", input: "hyphen greater", target: "arrowright", label: "→", unicode: 0x2192 },
+  { tag: "calt", input: "exclam equal", target: "notequal", label: "≠", unicode: 0x2260 },
+  { tag: "calt", input: "period period period", target: "ellipsis", label: "…", unicode: 0x2026 }
 ];
-
-function PenDrawIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M11.2 2.4l2.4 2.4-7.6 7.6-3.2.8.8-3.2 7.6-7.6z" />
-      <path d="M9.6 4l2.4 2.4" />
-    </svg>
-  );
-}
 
 export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
   const { state, dispatch } = useStudio();
@@ -71,7 +71,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
 
   const rows = useMemo<FeatureRow[]>(() => {
     const map = new Map<string, FeatureRow>();
-    for (const r of DEFAULT_FEATURES) map.set(r.target, r);
+    for (const r of DEFAULT_LIGATURES) map.set(r.target, r);
     for (const g of Object.values(project.glyphs)) {
       if (g.name.includes(".") && !map.has(g.name)) {
         const [base, ext] = g.name.split(".");
@@ -117,7 +117,6 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      {/* Clean Filter + Add Row */}
       <div
         className="ai-kern-filter-wrap"
         style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 10px 6px 10px" }}
@@ -145,10 +144,16 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
 
       {showAddRow && (
         <div
-          className="ai-kern-row"
-          style={{ paddingBottom: 6, borderBottom: "1px solid var(--ai-border)", marginBottom: 6 }}
+          style={{
+            display: "grid",
+            gridTemplateColumns: "48px 1fr 1fr 22px",
+            gap: 6,
+            padding: "0 10px 6px 10px",
+            borderBottom: "1px solid var(--ai-border)",
+            marginBottom: 6,
+            alignItems: "center"
+          }}
         >
-          <span />
           <input
             className="ai-kern-val"
             placeholder="ss01"
@@ -175,7 +180,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
         </div>
       )}
 
-      {/* Dense Flat Box-Grid List: [Toggle] | [liga] | [f i] | [fi] | [Draw Artboard] */}
+      {/* Clean Flat Box-Grid List (no pen or trash clutter — click row to draw artboard) */}
       <div className="ai-kern-list">
         {rows.map((row) => {
           const active = isRuleActive(row);
@@ -184,12 +189,14 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
             <div
               key={row.target}
               className={`ai-kern-row ${isSelected ? "is-selected" : ""}`}
+              style={{ gridTemplateColumns: "16px 46px 1fr 1fr" }}
               onClick={() => handleOpenRow(row)}
+              title={`Click to open '${row.target}' artboard`}
             >
               <button
                 type="button"
                 className="ai-kern-plus"
-                title={active ? `Disable ${row.tag} rule for ${row.label}` : `Enable ${row.tag} rule for ${row.label}`}
+                title={active ? `Disable ${row.tag} rule` : `Enable ${row.tag} rule`}
                 onClick={(e) => {
                   e.stopPropagation();
                   toggleRule(row);
@@ -222,17 +229,6 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
               </div>
               <div className="ai-kern-chip">{row.input}</div>
               <div className="ai-kern-chip">{row.label}</div>
-              <button
-                type="button"
-                className="ai-kern-trash"
-                title={`Draw '${row.target}' on Illustrator artboard`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleOpenRow(row);
-                }}
-              >
-                <PenDrawIcon />
-              </button>
             </div>
           );
         })}

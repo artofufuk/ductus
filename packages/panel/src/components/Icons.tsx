@@ -133,6 +133,15 @@ export function IconInfo({ size = 14 }: IconProps) {
   );
 }
 
+export function IconOpenType({ size = 14 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <ellipse cx="5.2" cy="8" rx="3" ry="4.4" />
+      <path d="M9.6 3.8 H14.2 M11.9 3.8 V12.2" />
+    </svg>
+  );
+}
+
 export function IconExport({ size = 14 }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
