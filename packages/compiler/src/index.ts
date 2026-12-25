@@ -9,14 +9,17 @@ export { subsetProject } from "./subset.js";
 export type { SubsetOptions, SubsetReport, SubsetResult } from "./subset.js";
 export { buildGsubFromFea, compileFeaLayout, glyphRange } from "./fea/index.js";
 export type { FeaLayout, FeaLayoutOptions, GsubBuildResult } from "./fea/index.js";
+export { kernsMarks } from "./positioning/index.js";
 export { readSfntTables } from "./sfnt.js";
+export { readFont } from "./read/index.js";
+export type { FontDecoders, ReadFontOptions, ReadFontResult } from "./read/index.js";
 export { encodeWoff2 } from "./woff2/index.js";
 export type { BrotliCompress, Woff2Options } from "./woff2/index.js";
 export { compileVariableTTF } from "./variable/index.js";
 export type { VariableCompileOptions, VariableCompileReport } from "./variable/index.js";
 export { iupKeep } from "./variable/iup.js";
 export { IncompatibleMastersError } from "./variable/masters.js";
-export { VariationModel } from "./variable/model.js";
+export { mapValue, normalizeValue, VariationModel } from "./variable/model.js";
 
 // Start loading the C++ kernels (wasm) early; the compilers use them once ready.
 preloadNativeCore();

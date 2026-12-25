@@ -1,0 +1,205 @@
+/** WOFF2 back to tables: the reverse of ../woff2, with the glyf and hmtx transforms. */
+import { BinaryWriter } from "../binary.js";
+import { KNOWN_TAGS } from "../woff2/tags.js";
+
+/** Reads one of the streams that WOFF2 takes tables apart into. */
+class Stream {
+  private at = 0;
+
+  constructor(private readonly data: Uint8Array) {}
+
+  get rest(): number {
+    return this.data.length - this.at;
+  }
+
+  bytes(length: number): Uint8Array {
+    if (length > this.rest) throw new Error("woff2: the file is cut short");
+    this.at += length;
+    return this.data.subarray(this.at - length, this.at);
+  }
+
+  u8(): number {
+    return this.bytes(1)[0];
+  }
+
+  u16(): number {
+    const [high, low] = this.bytes(2);
+    return (high << 8) | low;
+  }
+
+  i16(): number {
+    return (this.u16() << 16) >> 16;
+  }
+
+  u32(): number {
+    return this.u16() * 0x10000 + this.u16();
+  }
+
+  base128(): number {
+    let value = 0;
+    for (let i = 0; i < 5; i++) {
+      const byte = this.u8();
+      value = value * 128 + (byte & 0x7f);
+      if (!(byte & 0x80)) return value;
+    }
+    throw new Error("woff2: a table length is damaged");
+  }
+
+  /** 255UInt16. */
+  u255(): number {
+    const code = this.u8();
+    if (code === 253) return this.u16();
+    if (code === 254) return this.u8() + 506;
+    if (code === 255) return this.u8() + 253;
+    return code;
+  }
+}
+
+/** The move that a triplet flag and its bytes stand for (section 5.2). */
+function triplet(flag: number, glyphs: Stream): [dx: number, dy: number] {
+  const signed = (bit: number, value: number) => (flag & bit ? value : -value);
+  if (flag < 10) return [0, signed(1, ((flag & 14) << 7) + glyphs.u8())];
+  if (flag < 20) return [signed(1, (((flag - 10) & 14) << 7) + glyphs.u8()), 0];
+  if (flag < 84) {
+    const b = flag - 20;
+    const byte = glyphs.u8();
+    return [signed(1, 1 + (b & 0x30) + (byte >> 4)), signed(2, 1 + ((b & 0x0c) << 2) + (byte & 0x0f))];
+  }
+  if (flag < 120) {
+    const b = flag - 84;
+    return [signed(1, 1 + (Math.floor(b / 12) << 8) + glyphs.u8()), signed(2, 1 + (((b % 12) >> 2) << 8) + glyphs.u8())];
+  }
+  if (flag < 124) {
+    const [a, b, c] = glyphs.bytes(3);
+    return [signed(1, (a << 4) + (b >> 4)), signed(2, ((b & 0x0f) << 8) + c)];
+  }
+  return [signed(1, glyphs.u16()), signed(2, glyphs.u16())];
+}
+
+/** glyf and loca, with 32-bit offsets, and the left edge of every glyph. */
+function rebuildGlyf(data: Uint8Array): { glyf: Uint8Array; loca: Uint8Array; xMins: number[] } {
+  const header = new Stream(data);
+  header.u16();
+  header.u16(); // option flags: an overlap bitmap, which only matters to rasterizers
+  const glyphCount = header.u16();
+  header.u16();
+  const lengths = Array.from({ length: 7 }, () => header.u32());
+  const [contourCounts, pointCounts, flags, glyphs, components, boxes, instructions] = lengths.map((length) => new Stream(header.bytes(length)));
+  const bitmap = boxes.bytes(((glyphCount + 31) >> 5) << 2);
+
+  const w = new BinaryWriter(data.length * 2);
+  const loca = new BinaryWriter((glyphCount + 1) * 4);
+  const xMins: number[] = [];
+  for (let gid = 0; gid < glyphCount; gid++) {
+    loca.uint32(w.length);
+    xMins.push(0);
+    const contours = contourCounts.i16();
+    if (contours === 0) continue;
+    const ownBox = bitmap[gid >> 3] & (0x80 >> (gid & 7)) ? [boxes.i16(), boxes.i16(), boxes.i16(), boxes.i16()] : null;
+    if (contours < 0) {
+      const box = ownBox ?? [0, 0, 0, 0];
+      xMins[gid] = box[0];
+      w.int16(-1);
+      for (const value of box) w.int16(value);
+      let hasInstructions = false;
+      for (let more = true; more; ) {
+        const flag = components.u16();
+        more = (flag & 0x20) !== 0;
+        hasInstructions ||= (flag & 0x100) !== 0;
+        w.uint16(flag).bytes(components.bytes(2 + (flag & 1 ? 4 : 2) + (flag & 8 ? 2 : flag & 0x40 ? 4 : flag & 0x80 ? 8 : 0)));
+      }
+      if (hasInstructions) {
+        const length = glyphs.u255();
+        w.uint16(length).bytes(instructions.bytes(length));
+      }
+      w.pad4();
+      continue;
+    }
+    const ends: number[] = [];
+    for (let i = 0, end = -1; i < contours; i++) ends.push((end += pointCounts.u255()));
+    const points = Array.from({ length: ends[contours - 1] + 1 }, () => {
+      const flag = flags.u8();
+      const [dx, dy] = triplet(flag & 0x7f, glyphs);
+      return { onCurve: flag < 128, dx, dy };
+    });
+    const box = [Infinity, Infinity, -Infinity, -Infinity];
+    let [x, y] = [0, 0];
+    for (const { dx, dy } of points) {
+      x += dx;
+      y += dy;
+      box[0] = Math.min(box[0], x);
+      box[1] = Math.min(box[1], y);
+      box[2] = Math.max(box[2], x);
+      box[3] = Math.max(box[3], y);
+    }
+    w.int16(contours);
+    for (const value of ownBox ?? box) w.int16(value);
+    xMins[gid] = (ownBox ?? box)[0];
+    for (const end of ends) w.uint16(end);
+    const length = glyphs.u255();
+    w.uint16(length).bytes(instructions.bytes(length));
+    for (const { onCurve } of points) w.uint8(onCurve ? 1 : 0);
+    for (const { dx } of points) w.int16(dx);
+    for (const { dy } of points) w.int16(dy);
+    w.pad4();
+  }
+  loca.uint32(w.length);
+  return { glyf: w.toUint8Array(), loca: loca.toUint8Array(), xMins };
+}
+
+/** hmtx, whose side bearings may be left out where they are the left edges of the glyphs. */
+function rebuildHmtx(data: Uint8Array, longCount: number, xMins: number[]): Uint8Array {
+  const stream = new Stream(data);
+  const flags = stream.u8();
+  const advances = Array.from({ length: longCount }, () => stream.u16());
+  const w = new BinaryWriter(xMins.length * 4);
+  xMins.forEach((xMin, gid) => {
+    if (gid < longCount) w.uint16(advances[gid]);
+    w.int16(flags & (gid < longCount ? 1 : 2) ? xMin : stream.i16());
+  });
+  return w.toUint8Array();
+}
+
+export function rebuildWoff2(bytes: Uint8Array, decompress: ((data: Uint8Array) => Uint8Array) | undefined): Map<string, Uint8Array> {
+  if (!decompress) throw new Error("WOFF2 files need a Brotli decompressor");
+  const file = new Stream(bytes);
+  file.bytes(4);
+  if (file.u32() === 0x74746366) throw new Error("WOFF2 files with several fonts are not supported");
+  file.bytes(4);
+  const count = file.u16();
+  file.bytes(6);
+  const compressedLength = file.u32();
+  file.bytes(24);
+  const directory = Array.from({ length: count }, () => {
+    const flags = file.u8();
+    const tag = (flags & 0x3f) === 63 ? String.fromCharCode(...file.bytes(4)) : KNOWN_TAGS[flags & 0x3f];
+    const version = flags >> 6;
+    const length = file.base128();
+    // Version 3 of glyf and loca, and version 0 of every other table, is the table itself
+    const transformed = tag === "glyf" || tag === "loca" ? version !== 3 : version !== 0;
+    return { tag, transformed, stored: transformed ? file.base128() : length };
+  });
+
+  const data = new Stream(decompress(file.bytes(compressedLength)));
+  const tables = new Map<string, Uint8Array>();
+  const transformed = new Set<string>();
+  for (const entry of directory) {
+    tables.set(entry.tag, data.bytes(entry.stored));
+    if (entry.transformed) transformed.add(entry.tag);
+  }
+  if (transformed.has("glyf")) {
+    const { glyf, loca, xMins } = rebuildGlyf(tables.get("glyf")!);
+    tables.set("glyf", glyf).set("loca", loca);
+    const head = tables.get("head")?.slice();
+    if (head) {
+      head[50] = 0;
+      head[51] = 1; // 32-bit offsets
+      tables.set("head", head);
+    }
+    const hhea = tables.get("hhea");
+    if (transformed.has("hmtx") && hhea) {
+      tables.set("hmtx", rebuildHmtx(tables.get("hmtx")!, (hhea[34] << 8) | hhea[35], xMins));
+    }
+  }
+  return tables;
+}

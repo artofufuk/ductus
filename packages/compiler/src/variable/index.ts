@@ -26,6 +26,7 @@
  */
 import type { FontProject } from "@ductus/shared";
 import { compileTrueTypeOutlines } from "../glyphs/glyf.js";
+import { contourToTrueTypePoints } from "../glyphs/quadratic.js";
 import { withinLimits } from "../limits.js";
 import { compileResult, curveTolerance, type CompileOptions, type CompileReport, type CompileResult } from "../options.js";
 import { assembleSfnt } from "../sfnt.js";
@@ -77,21 +78,23 @@ export function compileVariableTTF(source: FontProject, options: VariableCompile
   // and anchor positions.
   const defaultProject = mastered.projects[defaultIndex];
   const anchorWarnings: string[] = [];
+  const attachments = anchorVariations(mastered, space, model, anchorWarnings);
+  const keepAll = glyphsToKeepWhole(mastered.projects, tolerance);
   const base = buildStaticFont(
     defaultProject,
     {
       ...options,
       subsetResult: subset && { ...subset, project: defaultProject },
-      anchorVariations: anchorVariations(mastered, space, model, anchorWarnings),
+      anchorVariations: attachments,
     },
-    (project, warnings) => compileTrueTypeOutlines(project, tolerance, warnings)
+    (project, warnings) => compileTrueTypeOutlines(project, tolerance, warnings, keepAll)
   );
   const { warnings } = base.report;
   warnings.push(...inputWarnings, ...anchorWarnings);
   const compiled = mastered.projects.map((project, i) => {
     if (i === defaultIndex) return { project, outlines: base.outlines };
     const own: string[] = [];
-    const outlines = compileTrueTypeOutlines(project, tolerance, own);
+    const outlines = compileTrueTypeOutlines(project, tolerance, own, keepAll);
     // What holds for the default master too has been said already.
     const news = own.filter((warning) => !base.report.warnings.includes(warning));
     warnings.push(...news.map((warning) => `master '${masters[i].name}': ${warning}`));
@@ -118,6 +121,7 @@ export function compileVariableTTF(source: FontProject, options: VariableCompile
     { tag: "HVAR", data: encodeHvar(glyphs.map(({ advance }) => advance), axisOrder) },
     ...(metrics.length > 0 ? [{ tag: "MVAR", data: encodeMvar(metrics, axisOrder) }] : []),
     { tag: "STAT", data: axes.stat },
+    ...(axes.avar ? [{ tag: "avar", data: axes.avar }] : []),
   ];
   warnings.push(...nameWarnings.filter((warning) => !warnings.includes(warning)));
   const report: VariableCompileReport = {
@@ -128,6 +132,24 @@ export function compileVariableTTF(source: FontProject, options: VariableCompile
     variedGlyphs: glyphs.filter(({ tuples }) => tuples.length > 0).length,
   };
   return compileResult(assembleSfnt(tables), report, options.validate);
+}
+
+/**
+ * Glyphs that have a point in some masters that others leave out: one that
+ * falls exactly halfway between its neighbors, or on top of one of them. All
+ * points of these are written, in every master.
+ */
+function glyphsToKeepWhole(projects: FontProject[], tolerance: number): Set<string> {
+  const shapeOf = (project: FontProject, name: string) =>
+    project.glyphs[name]?.contours.map((contour) => contourToTrueTypePoints(contour, tolerance).map(({ onCurve }) => (onCurve ? 1 : 0)).join("")).join("|");
+  const [first, ...others] = projects;
+  return new Set(
+    Object.keys(first.glyphs).filter((name) => {
+      if (first.glyphs[name].contours.length === 0) return false;
+      const shape = shapeOf(first, name);
+      return others.some((project) => shapeOf(project, name) !== shape);
+    })
+  );
 }
 
 function variationModel({ axes, masters }: DesignSpace): VariationModel {

@@ -10,6 +10,18 @@ export interface DrawnArtboard {
   drawing: IllustratorDrawing;
 }
 
+/** An artboard that shows what the project has already. */
+export interface UnchangedArtboard {
+  glyphName: string;
+  unchanged: true;
+}
+
+/** An artboard that is there but has not been read yet, as in a large font. */
+export interface PendingArtboard {
+  glyphName: string;
+  pending: true;
+}
+
 export interface SyncResult {
   /** The project given, itself, when nothing on the artboards is new. */
   project: FontProject;
@@ -59,10 +71,15 @@ function emptySpace(): GlyphData {
   return { name: "space", unicode: 0x20, character: " ", status: "approved", advanceWidth: 260, contours: [], anchors: [], components: [] };
 }
 
+/** Illustrator's artboards are not narrower than this, in points; marks without a width have one all the same. */
+const NARROWEST = 8;
+
 function drawnGlyph({ glyphName, advanceWidthPt, drawing }: DrawnArtboard, existing: GlyphData | undefined): GlyphData {
   const contours = drawing.paths.length > 0 ? illustratorDrawingToContours(drawing, true) : [];
   const unicode = existing?.unicode ?? codepointForGlyphName(glyphName);
   const character = unicode !== null ? String.fromCodePoint(unicode) : existing?.character;
+  const own = existing?.advanceWidth ?? NaN;
+  const isNarrower = advanceWidthPt <= NARROWEST + 0.01 && own / drawing.unitsPerPoint < NARROWEST;
   const next: GlyphData = {
     anchors: [],
     components: [],
@@ -72,7 +89,7 @@ function drawnGlyph({ glyphName, advanceWidthPt, drawing }: DrawnArtboard, exist
     unicode,
     ...(character !== undefined && { character }),
     status: contours.length > 0 ? "review" : "draft",
-    advanceWidth: Math.round(advanceWidthPt * drawing.unitsPerPoint),
+    advanceWidth: isNarrower ? own : Math.round(advanceWidthPt * drawing.unitsPerPoint),
     contours,
     sourceDrawing: drawing,
   };
@@ -89,19 +106,32 @@ function isComposite({ components, contours, sourceDrawing }: GlyphData): boolea
  * artboards. Glyphs whose artboard is gone are removed, apart from the space
  * and composites. Glyphs that did not change stay the same objects.
  */
-export function mergeArtboards(project: FontProject, artboards: readonly DrawnArtboard[]): SyncResult {
+export function mergeArtboards(project: FontProject, artboards: readonly (DrawnArtboard | UnchangedArtboard | PendingArtboard)[]): SyncResult {
   const glyphs: Record<string, GlyphData> = { space: project.glyphs.space ?? emptySpace() };
-  for (const artboard of artboards) glyphs[artboard.glyphName] = drawnGlyph(artboard, project.glyphs[artboard.glyphName]);
+  for (const artboard of artboards) {
+    const existing = project.glyphs[artboard.glyphName];
+    if (!("unchanged" in artboard) && !("pending" in artboard)) glyphs[artboard.glyphName] = drawnGlyph(artboard, existing);
+    else if (existing) glyphs[artboard.glyphName] = existing;
+  }
   for (const [name, glyph] of Object.entries(project.glyphs)) {
-    if (!glyphs[name] && isComposite(glyph)) glyphs[name] = glyph;
+    // One whose drawing came from an artboard goes with it; others never had one, as in a font that was opened
+    if (!glyphs[name] && (isComposite(glyph) || !glyph.sourceDrawing)) glyphs[name] = glyph;
   }
   const names = Object.keys(glyphs);
   const changed = names.length !== Object.keys(project.glyphs).length || names.some((name) => glyphs[name] !== project.glyphs[name]);
   return {
     project: changed ? { ...project, glyphs } : project,
-    drawnCount: artboards.filter(({ glyphName }) => glyphs[glyphName].contours.length > 0).length,
+    drawnCount: artboards.filter(({ glyphName }) => (glyphs[glyphName]?.contours.length ?? 0) > 0).length,
     changed,
   };
+}
+
+/** Stands in for the drawing of a glyph that has an artboard. */
+const ON_ARTBOARD: IllustratorDrawing = { origin: [0, 0], unitsPerPoint: 1, yDown: false, paths: [] };
+
+/** `glyph` after its outline was drawn on an artboard, which from then on holds it. */
+export function onArtboard(glyph: GlyphData): GlyphData {
+  return { ...glyph, sourceDrawing: ON_ARTBOARD };
 }
 
 /**
@@ -111,8 +141,7 @@ export function mergeArtboards(project: FontProject, artboards: readonly DrawnAr
 export function withoutDrawings(project: FontProject): FontProject {
   const glyphs = Object.entries(project.glyphs).map(([name, glyph]): [string, GlyphData] => {
     if (!glyph.sourceDrawing) return [name, glyph];
-    const { sourceDrawing: _, ...rest } = glyph;
-    return [name, { ...rest, contours: [] }];
+    return [name, { ...glyph, contours: [], sourceDrawing: ON_ARTBOARD }];
   });
   return { ...project, glyphs: Object.fromEntries(glyphs) };
 }

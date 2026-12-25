@@ -23,6 +23,23 @@ export interface PositioningTables {
   kerningPairs: number;
 }
 
+/** Lookup flag: glyphs that GDEF calls marks are not there for the lookup. */
+const IGNORE_MARKS = 0x0008;
+
+/**
+ * Whether kerning has to see the marks. It has not, when none is kerned:
+ * letters then keep their kerning with an accent between them, and it is as
+ * ufo2ft and Glyphs write the kern feature.
+ */
+export function kernsMarks({ glyphs, kerning, kerningClasses }: FontProject): boolean {
+  const marks = new Set(Object.values(glyphs).flatMap(({ name, anchors }) => (anchors?.some((anchor) => anchor.name.startsWith("_")) ? [name] : [])));
+  if (marks.size === 0) return true;
+  const membersOf = (side: string, classes: Record<string, string[]> | undefined) => classes?.[side] ?? [side];
+  return (kerning ?? []).some(({ left, right }) =>
+    [...membersOf(left, kerningClasses?.left), ...membersOf(right, kerningClasses?.right)].some((name) => marks.has(name))
+  );
+}
+
 export function buildPositioning(
   project: FontProject,
   { glyphs, glyphIds }: CompiledOutlines,
@@ -42,7 +59,11 @@ export function buildPositioning(
     { tag: "mark", type: 4, subtables: sources.mark ? markSubtables(glyphs, "base", variations) : [] },
     { tag: "mkmk", type: 6, subtables: sources.mkmk ? markSubtables(glyphs, "mark", variations) : [] },
   ].filter(({ subtables }) => subtables.length > 0);
-  const lookups: LayoutLookup[] = fromData.map(({ type, subtables }) => ({ type, flag: 0, subtables }));
+  const lookups: LayoutLookup[] = fromData.map(({ tag, type, subtables }) => ({
+    type,
+    flag: tag === "kern" && attaches && !kernsMarks(project) ? IGNORE_MARKS : 0,
+    subtables,
+  }));
   const features = fromData.map(({ tag }, i) => ({ tag, lookups: [i] }));
 
   let gpos: Uint8Array | null = null;

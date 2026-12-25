@@ -31,13 +31,13 @@ type GlyphRecord = { kind: "simple"; glyph: SimpleGlyph } | { kind: "composite";
 
 const EMPTY: GlyphRecord = { kind: "empty" };
 
-function glyphRecord(glyph: GlyphData, order: GlyphOrder, tolerance: number, warnings: string[]): GlyphRecord {
+function glyphRecord(glyph: GlyphData, order: GlyphOrder, tolerance: number, warnings: string[], keepAll: boolean): GlyphRecord {
   if (glyph.contours.length === 0 && canStayComposite(glyph, order)) {
     const components = placedComponents(glyph, order, warnings);
     return components.length > 0 ? { kind: "composite", components } : EMPTY;
   }
   const contours = glyph.components.length > 0 ? decomposedContours(glyph, order.byName, warnings) : glyph.contours;
-  const simple = buildSimpleGlyph(glyph.name, contours, tolerance, warnings);
+  const simple = buildSimpleGlyph(glyph.name, contours, tolerance, warnings, keepAll);
   return simple ? { kind: "simple", glyph: simple } : EMPTY;
 }
 
@@ -188,10 +188,18 @@ export interface TrueTypeOutlines extends CompiledOutlines {
   loca: Uint8Array;
 }
 
-/** Compiles a project's glyphs, with curves within `tolerance` font units of the drawing. */
-export function compileTrueTypeOutlines(project: FontProject, tolerance: number, warnings: string[]): TrueTypeOutlines {
+/**
+ * Compiles a project's glyphs, with curves within `tolerance` font units of
+ * the drawing. The glyphs in `keepAll` get every point written out.
+ */
+export function compileTrueTypeOutlines(
+  project: FontProject,
+  tolerance: number,
+  warnings: string[],
+  keepAll: ReadonlySet<string> = new Set()
+): TrueTypeOutlines {
   const order = orderGlyphs(project, warnings);
-  const records = order.glyphs.map((glyph) => glyphRecord(glyph, order, tolerance, warnings));
+  const records = order.glyphs.map((glyph) => glyphRecord(glyph, order, tolerance, warnings, keepAll.has(glyph.name)));
   const stats = resolveStats(records);
 
   const metrics = new MetricsBuilder(order);

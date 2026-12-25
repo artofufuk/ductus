@@ -1,0 +1,152 @@
+/** Sources of the Glyphs app, and fonts opened by their path. */
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { describe, it } from "node:test";
+import type { FontProject } from "@ductus/shared";
+import { contoursBounds, decomposeGlyph, generateFeatures, parseDesignspace, parseGlyphs, parseGlyphsPackage, serializeGlyphs, serializeUfoSources } from "../index.js";
+import { compileAllFormats, openFontFile } from "../node/index.js";
+import { makeBaseProject, makeGlyph, rectCCW } from "./helpers.js";
+
+const VERSION_1 = `{
+.appVersion = "1361";
+customParameters = ( { name = Axes; value = ( { Name = Weight; Tag = wght; } ); } );
+classes = ( { code = "A B"; name = Caps; } );
+familyName = "Old \\"Sans\\"";
+featurePrefixes = ( { code = "languagesystem DFLT dflt;\\nlanguagesystem cyrl dflt;"; name = Languagesystems; } );
+features = ( { code = "sub A by B;"; name = ss01; }, { code = "sub B by A;"; disabled = 1; name = ss02; } );
+fontMaster = (
+{ ascender = 750; capHeight = 700; customParameters = ( { name = "Axis Location"; value = ( { Axis = Weight; Location = 400; } ); } ); descender = -250; id = M1; italicAngle = 9; weightValue = 80; xHeight = 480; },
+{ ascender = 750; capHeight = 700; customParameters = ( { name = "Axis Location"; value = ( { Axis = Weight; Location = 900; } ); } ); descender = -250; id = M2; weight = Black; weightValue = 200; xHeight = 480; }
+);
+glyphs = (
+{ glyphname = A; layers = (
+{ anchors = ( { name = top; position = "{300, 700}"; } ); layerId = M1; paths = ( { closed = 1; nodes = ( "100 0 LINE", "100 700 LINE", "300 700 OFFCURVE", "500 500 OFFCURVE", "500 0 CURVE SMOOTH" ); } ); width = 600; },
+{ anchors = ( { name = top; position = "{320, 700}"; } ); layerId = M2; paths = ( { closed = 1; nodes = ( "50 0 LINE", "50 700 LINE", "300 700 OFFCURVE", "600 500 OFFCURVE", "600 0 CURVE SMOOTH" ); } ); width = 650; },
+{ associatedMasterId = M1; layerId = L3; name = "{140}"; paths = ( { closed = 1; nodes = ( "70 0 LINE", "70 700 LINE", "300 700 OFFCURVE", "540 500 OFFCURVE", "540 0 CURVE SMOOTH" ); } ); width = 620; }
+); leftKerningGroup = A; rightKerningGroup = A; unicode = 0041; },
+{ glyphname = acutecomb; layers = ( { anchors = ( { name = _top; position = "{0, 700}"; }, { name = top; position = "{10, 900}"; } ); layerId = M1; width = 0; }, { anchors = ( { name = _top; position = "{0, 700}"; }, { name = top; position = "{10, 900}"; } ); layerId = M2; width = 0; } ); unicode = 0301; },
+{ glyphname = Aacute; layers = ( { components = ( { name = A; }, { name = acutecomb; transform = "{1, 0, 0, 1, 300, 0}"; } ); layerId = M1; width = 600; }, { components = ( { name = A; }, { name = acutecomb; transform = "{1, 0, 0, 1, 320, 0}"; } ); layerId = M2; width = 650; } ); leftMetricsKey = A; unicode = "00C1,1EA4"; },
+{ export = 0; glyphname = B; layers = ( { components = ( { name = A; transform = "{0.8, 0.3, -0.2, 0.9, 5, 6}"; } ); layerId = M1; width = 500; } ); }
+);
+kerning = { M1 = { "@MMK_L_A" = { "@MMK_R_A" = -20; B = 15; }; }; M2 = { "@MMK_L_A" = { "@MMK_R_A" = -40; }; }; };
+instances = ( { interpolationWeight = 140; name = Medium; } );
+unitsPerEm = 1000; versionMajor = 3; versionMinor = 7;
+}`;
+
+const bounds = (project: FontProject, name: string, master?: string) => {
+  const box = contoursBounds(decomposeGlyph(project, name, master))!;
+  return [box.xMin, box.yMin, box.xMax, box.yMax].map(Math.round);
+};
+
+describe("Glyphs files", () => {
+  it("reads version 1 with its axes, groups, intermediate layers and features", () => {
+    const { project, warnings } = parseGlyphs(VERSION_1);
+    assert.deepEqual(warnings, ["Every master has its own kerning; that of 'Regular' was read"]);
+    assert.deepEqual([project.familyName, project.versionMajor, project.versionMinor], ['Old "Sans"', 3, 7]);
+    assert.deepEqual(project.axes.map(({ tag, min, default: def, max }) => [tag, min, def, max]), [["wght", 400, 400, 900]]);
+    assert.deepEqual(project.masters.map(({ name, location }) => [name, location.wght]), [["Regular", 400], ["Black", 900], ["{140}", 650]]);
+    assert.deepEqual(project.instances, [{ name: "Medium", location: { wght: 650 } }]);
+    assert.equal(project.metrics.italicAngle, -9);
+    const { A, Aacute, B } = project.glyphs;
+    assert.deepEqual(A.contours[0].nodes.map(({ x, y }) => [x, y]), [[500, 0], [100, 0], [100, 700]]);
+    assert.deepEqual([A.contours[0].nodes[2].degree, A.contours[0].nodes[2].outX, A.contours[0].nodes[0].inY, A.contours[0].nodes[0].smooth], [3, 300, 500, true]);
+    assert.deepEqual([Aacute.unicode, Aacute.unicodes, Aacute.leftMetricsKey, B.export], [0xc1, [0x1ea4], "=A", false]);
+    // A letter of components has the anchors of its parts, the top one from the mark that sits there
+    assert.deepEqual(Aacute.anchors, [{ name: "top", x: 310, y: 900 }]);
+    assert.deepEqual(project.kerningClasses, { left: { "@MMK_L_A": ["A"] }, right: { "@MMK_R_A": ["A"] } });
+    assert.deepEqual(project.kerning.map(({ left, right, value }) => [left, right, value]), [["@MMK_L_A", "@MMK_R_A", -20], ["@MMK_L_A", "B", 15]]);
+    const code = generateFeatures(project);
+    assert.match(code, /languagesystem cyrl dflt;/);
+    assert.match(code, /@Caps = \[A B\];/);
+    assert.match(code, /feature ss01 \{\s+sub A by B;/);
+    assert.doesNotMatch(code, /ss02/);
+  });
+
+  it("writes version 3, and reads the same font back from it", () => {
+    const { project } = parseGlyphs(VERSION_1);
+    const { project: again } = parseGlyphs(serializeGlyphs(project));
+    const layerless = ({ glyphs }: FontProject) => Object.fromEntries(Object.entries(glyphs).map(([name, { layers: _, components, ...glyph }]) => [name, glyph]));
+    assert.deepEqual(layerless(again), layerless(project));
+    for (const name of ["A", "Aacute", "B"]) assert.deepEqual(bounds(again, name), bounds(project, name));
+    assert.deepEqual(bounds(again, "A", again.masters[2].id), [70, 0, 540, 700]);
+    assert.deepEqual(again.masters.map(({ location }) => location), project.masters.map(({ location }) => location));
+    const { axes, kerning, kerningClasses, features, instances, metrics } = again;
+    assert.deepEqual({ axes, kerning, kerningClasses, features, instances, metrics }, Object.fromEntries((["axes", "kerning", "kerningClasses", "features", "instances", "metrics"] as const).map((key) => [key, project[key]])));
+  });
+
+  it("reads packages in the order that they give", () => {
+    const glyph = (name: string) => `{ glyphname = ${name}; layers = ( { layerId = m; shapes = ( { closed = 1; nodes = ( (0,0,l), (10,0,ls), (10,10,o), (5,20,o), (0,10,c) ); } ); width = 100; } ); unicode = (65,913); }`;
+    const { project } = parseGlyphsPackage(
+      new Map([
+        ["fontinfo.plist", '{ .formatVersion = 3; familyName = Pack; fontMaster = ( { id = m; metricValues = ( { pos = 720; } ); name = Regular; } ); metrics = ( { type = "cap height"; } ); unitsPerEm = 2000; }'],
+        ["order.plist", "( b, a )"],
+        ["glyphs/a.glyph", glyph("a")],
+        ["glyphs/b.glyph", glyph("b")],
+      ])
+    );
+    assert.deepEqual([project.glyphOrder, project.metrics.capHeight, project.metrics.unitsPerEm, project.glyphs.a.unicodes], [["b", "a"], 720, 2000, [913]]);
+  });
+
+  it("says where a file is damaged", () => {
+    assert.throws(() => parseGlyphs("{\nfontMaster = (\n{ id = 1; }"), /Line 3: ',' or '\)' expected/);
+    assert.throws(() => parseGlyphs("( a, b )"), /not a Glyphs file/);
+  });
+});
+
+describe("fonts opened by their path", () => {
+  const demo = () => {
+    const project = makeBaseProject({
+      A: makeGlyph("A", 0x41, 600, [rectCCW(50, 0, 550, 700)]),
+      "A.ss01": makeGlyph("A.ss01", null, 640, [rectCCW(30, 0, 610, 700)]),
+    });
+    project.features = [{ tag: "calt", title: "Calt", enabled: true, autoGenerate: false, code: "sub A A' by A.ss01;" }];
+    return project;
+  };
+
+  it("opens everything that it exports, with its features", async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "ductus-open-"));
+    const results = await compileAllFormats(demo(), directory, ["otf", "ttf", "woff2", "glyphs", "ufo"]);
+    const ufo = (await fs.readdir(directory)).find((name) => name.endsWith(".ufo"))!;
+    for (const file of [...results.map(({ outputPath }) => outputPath), path.join(directory, ufo)]) {
+      const { project } = openFontFile(file);
+      assert.deepEqual(bounds(project, "A.ss01"), [30, 0, 610, 700], file);
+      const tags = project.features.filter(({ enabled }) => enabled).map(({ tag }) => tag);
+      assert.ok(tags.includes("calt"), file);
+      assert.match(generateFeatures(project), /feature ss01/, file);
+    }
+    const damaged = path.join(directory, "x.vfj");
+    await fs.writeFile(damaged, "{}");
+    assert.throws(() => openFontFile(damaged), /Export the font from FontLab as UFO, Glyphs or OpenType/);
+    await fs.rm(directory, { recursive: true });
+  });
+
+  it("does not make features that a finished font does not have", async () => {
+    const project = demo();
+    project.features = [{ tag: "ss01", title: "", enabled: false, autoGenerate: true, code: "" }];
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "ductus-open-"));
+    const [{ outputPath }] = await compileAllFormats(project, directory, ["ttf"]);
+    assert.doesNotMatch(generateFeatures(openFontFile(outputPath).project), /ss01/);
+    await fs.rm(directory, { recursive: true });
+  });
+
+  it("follows the map of an axis in both directions", () => {
+    const project = demo();
+    const { metrics } = project;
+    project.axes = [{ tag: "wght", name: "Weight", min: 100, default: 400, max: 900, map: [[-1, -1], [0, 0], [0.6, 0.4], [1, 1]] }];
+    project.masters = [100, 400, 700, 900].map((wght) => ({ id: `w${wght}`, name: `W${wght}`, location: { wght }, metrics }));
+    for (const glyph of Object.values(project.glyphs)) glyph.layers = Object.fromEntries([100, 700, 900].map((wght) => [`w${wght}`, { ...glyph, layers: undefined }]));
+    const files = serializeUfoSources(project);
+    const ufos = new Map<string, Map<string, string>>();
+    for (const [file, text] of files) {
+      const [directory, ...rest] = file.split("/");
+      if (rest.length > 0) ufos.set(directory, (ufos.get(directory) ?? new Map()).set(rest.join("/"), text));
+    }
+    const xml = [...files].find(([name]) => name.endsWith(".designspace"))![1];
+    assert.match(xml, /<map input="700" output="600"\/>/);
+    const read = parseDesignspace(xml, ufos);
+    assert.deepEqual(read.axes, project.axes);
+    assert.deepEqual(read.masters.map(({ location }) => location.wght), [100, 400, 700, 900]);
+  });
+});

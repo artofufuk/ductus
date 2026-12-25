@@ -264,8 +264,9 @@ export interface TTPoint {
 /**
  * Convert a PostScript-direction GlyphContour into a TrueType-direction point ring
  * (outer CW, counters CCW) with implied on-curve midpoints omitted and integer coordinates.
+ * With `keepAll`, no point is left out, so that the masters of a variable font have as many.
  */
-export function contourToTrueTypePoints(contour: GlyphContour, tolerance: number): TTPoint[] {
+export function contourToTrueTypePoints(contour: GlyphContour, tolerance: number, keepAll = false): TTPoint[] {
   if (!contour.closed || contour.nodes.length < 2) {
     return [];
   }
@@ -283,7 +284,7 @@ export function contourToTrueTypePoints(contour: GlyphContour, tolerance: number
 
     // Check if curr is an implied on-curve midpoint between two quadratic off-curve controls
     let isImpliedMidpoint = false;
-    if (prev.degree === 2 && curr.degree === 2) {
+    if (!keepAll && prev.degree === 2 && curr.degree === 2) {
       const midX = 0.5 * (prev.outX + curr.outX);
       const midY = 0.5 * (prev.outY + curr.outY);
       if (Math.abs(curr.x - midX) <= 1e-3 && Math.abs(curr.y - midY) <= 1e-3) {
@@ -308,6 +309,8 @@ export function contourToTrueTypePoints(contour: GlyphContour, tolerance: number
   for (let i = ring.length - 1; i >= 1; i--) {
     reversed.push(ring[i]);
   }
+
+  if (keepAll) return reversed;
 
   // Collapse consecutive identical on-curve points (zero-length line segments)
   const cleaned: TTPoint[] = [];
