@@ -553,6 +553,22 @@ function StudioShell() {
 
   const baseWidthRef = useRef<number | null>(null);
 
+  // Guard against Illustrator restoring an old expanded drawer width on startup,
+  // and always collapse back to compact width on unload so Illustrator never caches the expanded drawer width.
+  useEffect(() => {
+    if (!isRunningInIllustrator()) return;
+    if (window.innerWidth > 460) {
+      resizeCepPanel(380, Math.min(window.innerHeight || 480, 520));
+    }
+    const onBeforeUnload = () => {
+      if (baseWidthRef.current !== null) {
+        resizeCepPanel(baseWidthRef.current, window.innerHeight);
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, []);
+
   const toggleDrawer = (tab: DrawerTab) => {
     setDrawerTab((prev) => {
       const next = prev === tab ? null : tab;
