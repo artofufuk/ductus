@@ -36,6 +36,7 @@ import {
   IconAccents,
   IconAlternates,
   IconAnchors,
+  IconDiagnostics,
   IconExport,
   IconInfo,
   IconKerning,
@@ -66,6 +67,7 @@ const UnicodeView = lazy(() => import("./views/UnicodeView").then((m) => ({ defa
 const MetricsView = lazy(() => import("./views/MetricsView").then((m) => ({ default: m.MetricsView })));
 const OutlineView = lazy(() => import("./views/OutlineView").then((m) => ({ default: m.OutlineView })));
 const AnchorsView = lazy(() => import("./views/AnchorsView").then((m) => ({ default: m.AnchorsView })));
+const DiagnosticsView = lazy(() => import("./views/DiagnosticsView").then((m) => ({ default: m.DiagnosticsView })));
 const KerningStage = lazy(() => import("./components/KerningStage").then((m) => ({ default: m.KerningStage })));
 
 type DrawerTab =
@@ -79,6 +81,7 @@ type DrawerTab =
   | "alternates"
   | "ot"
   | "opentype"
+  | "diagnostics"
   | "export";
 
 const DRAWER_WIDTH = 274;
@@ -869,10 +872,10 @@ function StudioShell() {
                       className="ai-warning-link"
                       onClick={() => {
                         setWarningsOpen(false);
-                        if (drawerTab !== "export") toggleDrawer("export");
+                        if (drawerTab !== "diagnostics") toggleDrawer("diagnostics");
                       }}
                     >
-                      Preflight…
+                      Problems Log…
                     </button>
                   </div>
                 </div>
@@ -1003,10 +1006,10 @@ function StudioShell() {
             className={`ai-flat-icon-btn ${bottomKernOpen ? "is-active" : ""}`}
             disabled={!hasOpenGlyphs}
             onClick={toggleBottomKern}
-            title={hasOpenGlyphs ? "Bottom Kerning Stage" : "Kerning Stage (open a glyph first)"}
+            title={hasOpenGlyphs ? "Toggle Bottom Kerning Panel" : "Kerning Panel (open a glyph first)"}
             aria-label="Kerning Stage"
           >
-            <IconKernStage size={14} />
+            <IconKernStage size={14} active={bottomKernOpen} />
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "proof" ? "is-active" : ""}`}
@@ -1058,6 +1061,15 @@ function StudioShell() {
             <IconInfo size={14} />
           </button>
           <button
+            className={`ai-flat-icon-btn ${drawerTab === "diagnostics" ? "is-active" : ""}`}
+            onClick={() => toggleDrawer("diagnostics")}
+            title={warnings.length > 0 ? `Problems Log (${warnings.length})` : "Problems & Warnings Log"}
+            aria-label="Problems Log"
+            style={warnings.length > 0 ? { color: "#f5a623" } : undefined}
+          >
+            <IconDiagnostics size={14} />
+          </button>
+          <button
             className={`ai-flat-icon-btn ${drawerTab === "export" ? "is-active" : ""}`}
             onClick={() => toggleDrawer("export")}
             title="Export & Preflight"
@@ -1089,6 +1101,7 @@ function StudioShell() {
               {drawerTab === "masters" && "Masters"}
               {drawerTab === "ot" && "OpenType"}
               {drawerTab === "opentype" && "Metadata"}
+              {drawerTab === "diagnostics" && "Problems"}
               {drawerTab === "export" && "Export"}
             </span>
             <button
@@ -1161,6 +1174,21 @@ function StudioShell() {
               {drawerTab === "masters" && <MastersView />}
               {drawerTab === "ot" && <OpenTypeView />}
               {drawerTab === "opentype" && <FeaturesView />}
+              {drawerTab === "diagnostics" && (
+                <DiagnosticsView
+                  onSelectGlyph={(name) => {
+                    const g = project.glyphs[name];
+                    if (g) {
+                      handleActivateSlot({
+                        name: g.name,
+                        unicode: g.unicode,
+                        char: g.character ?? g.name,
+                        drawn: g.contours.length > 0
+                      });
+                    }
+                  }}
+                />
+              )}
               {drawerTab === "export" && (
                 <ExportView
                   mcpConnected={mcpConnected}
