@@ -64,19 +64,20 @@ export function MenuSelect({
         onClick={() => setOpen((v) => !v)}
       >
         <span className="ai-menu-trigger-label">{current?.label ?? value}</span>
-        <svg
-          className="ai-menu-chevron"
-          width="10"
-          height="10"
-          viewBox="0 0 10 10"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.35"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M2.2 3.6 L5 6.4 L7.8 3.6" />
-        </svg>
+        <span className="ai-menu-chevron" aria-hidden="true">
+          <svg
+            width="8"
+            height="5"
+            viewBox="0 0 8 5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.55"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M1 1l3 3 3-3" />
+          </svg>
+        </span>
       </button>
 
       {open && (
