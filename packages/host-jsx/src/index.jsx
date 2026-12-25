@@ -10,6 +10,7 @@
 var DuctusHost = (function () {
   var initialArtboardWidths = {};
   var initialArtboardLefts = {};
+  var autoFitEnabled = true;
 
   function stringify(val) {
     if (typeof JSON !== "undefined" && JSON.stringify) {
@@ -346,7 +347,12 @@ var DuctusHost = (function () {
       }
     },
 
-    getActiveGlyph: function () {
+    setAutoFit: function (opts) {
+      autoFitEnabled = Boolean(opts && opts.enabled);
+      return ok({ enabled: autoFitEnabled });
+    },
+
+    getActiveGlyph: function (opts) {
       try {
         if (app.documents.length === 0) return ok({ glyphName: null });
         var doc = app.activeDocument;
@@ -355,23 +361,25 @@ var DuctusHost = (function () {
         }
         var count = doc.artboards.length;
         if (count === 0) return ok({ glyphName: null });
+        var upm = (opts && opts.unitsPerEm) ? Number(opts.unitsPerEm) : 1000;
+
+        var targetIdx = -1;
 
         // 1. If the user selected an object on the canvas, pick the artboard that owns it
         if (doc.selection && doc.selection.length > 0) {
           var sel = doc.selection[0];
           if (sel && sel.geometricBounds) {
             var gb = sel.geometricBounds;
-            var bestIdx = -1;
             var bestArea = 0;
             for (var i = 0; i < count; i++) {
               var r = doc.artboards[i].artboardRect;
               var area = overlapArea(gb, r);
               if (area > bestArea) {
                 bestArea = area;
-                bestIdx = i;
+                targetIdx = i;
               }
             }
-            if (bestIdx < 0) {
+            if (targetIdx < 0) {
               var cx = (gb[0] + gb[2]) / 2;
               var cy = (gb[1] + gb[3]) / 2;
               var bestDist = 160;
@@ -382,26 +390,60 @@ var DuctusHost = (function () {
                 var d = Math.sqrt(dx * dx + dy * dy);
                 if (d < bestDist) {
                   bestDist = d;
-                  bestIdx = j;
+                  targetIdx = j;
                 }
-              }
-            }
-            if (bestIdx >= 0) {
-              var selName = String(doc.artboards[bestIdx].name || "").replace(/^\s+|\s+$/g, "");
-              if (selName && selName.indexOf("Artboard ") !== 0 && selName.charAt(0) !== "_") {
-                return ok({ glyphName: selName });
               }
             }
           }
         }
 
         // 2. Otherwise fall back to the active artboard
-        var activeIdx = doc.artboards.getActiveArtboardIndex();
-        var abName = String(doc.artboards[activeIdx].name || "").replace(/^\s+|\s+$/g, "");
+        if (targetIdx < 0) {
+          targetIdx = doc.artboards.getActiveArtboardIndex();
+        }
+        if (targetIdx < 0 || targetIdx >= count) return ok({ glyphName: null });
+
+        var ab = doc.artboards[targetIdx];
+        var abName = String(ab.name || "").replace(/^\s+|\s+$/g, "");
         if (!abName || abName.indexOf("Artboard ") === 0 || abName.charAt(0) === "_") {
           return ok({ glyphName: null });
         }
-        return ok({ glyphName: abName });
+
+        var abRect = ab.artboardRect; // [left, top, right, bottom]
+        var abW = Math.abs(abRect[2] - abRect[0]);
+        var abH = Math.abs(abRect[1] - abRect[3]);
+        var upp = abH > 0 ? upm / abH : 1;
+        var advanceWidth = Math.round(abW * upp);
+
+        // Measure live artwork bounds on this artboard for real-time LSB / RSB
+        var minX = 1e9;
+        var maxX = -1e9;
+        var hasArtwork = false;
+        for (var li = 0; li < doc.layers.length; li++) {
+          var layer = doc.layers[li];
+          if (!isUserDrawLayer(layer)) continue;
+          for (var pi = 0; pi < layer.pageItems.length; pi++) {
+            var item = layer.pageItems[pi];
+            var igb = item.geometricBounds;
+            if (overlapArea(igb, abRect) > 0) {
+              if (igb[0] < minX) minX = igb[0];
+              if (igb[2] > maxX) maxX = igb[2];
+              hasArtwork = true;
+            }
+          }
+        }
+
+        var lsb = hasArtwork ? Math.round((minX - abRect[0]) * upp) : null;
+        var rsb = hasArtwork ? Math.round((abRect[2] - maxX) * upp) : null;
+
+        return ok({
+          glyphName: abName,
+          advanceWidth: advanceWidth,
+          lsb: lsb,
+          rsb: rsb,
+          hasArtwork: hasArtwork,
+          autoFit: autoFitEnabled
+        });
       } catch (e) {
         return fail(e);
       }
@@ -970,6 +1012,7 @@ var DuctusHost = (function () {
 
     autoFitArtboards: function (opts) {
       try {
+        if (!autoFitEnabled) return ok({ resized: 0 });
         var doc = null;
         for (var d0 = 0; d0 < app.documents.length; d0++) {
           if (String(app.documents[d0].name).indexOf("Ductus_Kerning") !== 0) {
