@@ -20,24 +20,20 @@ interface DisplayPair {
 
 function TrashIcon() {
   return (
-    <svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true">
-      {/* Top arched handle */}
+    <svg width="13" height="13" viewBox="0 0 18 18" fill="none" aria-hidden="true">
       <path
         d="M6.6 4.8V3.7c0-.9.7-1.5 1.6-1.5h1.6c.9 0 1.6.6 1.6 1.5v1.1"
         stroke="currentColor"
         strokeWidth="1.5"
         strokeLinecap="round"
       />
-      {/* Flat lid bar */}
-      <path d="M3.2 4.9h11.6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="square" />
-      {/* Straight rectangular bin */}
+      <path d="M3.2 4.9h11.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
       <path
         d="M4.6 5.2v9.2c0 .6.5 1.1 1.1 1.1h6.6c.6 0 1.1-.5 1.1-1.1V5.2"
         stroke="currentColor"
         strokeWidth="1.5"
         strokeLinejoin="round"
       />
-      {/* Three vertical ribs inside */}
       <path
         d="M6.9 7.5v5.6M9 7.5v5.6M11.1 7.5v5.6"
         stroke="currentColor"
@@ -53,7 +49,9 @@ export function KerningView() {
   const { project, selectedGlyphName } = state;
 
   const [tab, setTab] = useState<"pairs" | "groups">("pairs");
+  const [sampleText, setSampleText] = useState("AVO");
   const [pairFilter, setPairFilter] = useState("");
+  const [showAddRow, setShowAddRow] = useState(false);
   const [activeKey, setActiveKey] = useState<string>("");
   const [hiddenKeys, setHiddenKeys] = useState<Record<string, boolean>>({});
   const [newPairLeft, setNewPairLeft] = useState("");
@@ -87,7 +85,23 @@ export function KerningView() {
       });
   }, [project]);
 
-  // Combine explicit kerning pairs + auto-generated pairs from drawn glyphs
+  // Keep sampleText synced to drawn characters when user hasn't typed custom text
+  const defaultSample = useMemo(() => {
+    const chars = drawnGlyphs
+      .map((g) => g.character)
+      .filter((c): c is string => Boolean(c))
+      .slice(0, 8)
+      .join("");
+    return chars.length >= 2 ? chars : "AVO";
+  }, [drawnGlyphs]);
+
+  useEffect(() => {
+    if (sampleText === "AVO" && defaultSample !== "AVO") {
+      setSampleText(defaultSample);
+    }
+  }, [defaultSample, sampleText]);
+
+  // Combine explicit kerning pairs + pairs from sampleText + auto-generated pairs from drawn glyphs
   const allPairs = useMemo<DisplayPair[]>(() => {
     const map = new Map<string, DisplayPair>();
 
@@ -104,8 +118,31 @@ export function KerningView() {
       });
     }
 
-    // 2. Auto-generated pairs from every drawn glyph
-    const maxAuto = 400;
+    // 2. Adjacent pairs from sampleText
+    const chars = Array.from(sampleText.trim());
+    for (let i = 0; i < chars.length - 1; i++) {
+      const lc = chars[i];
+      const rc = chars[i + 1];
+      if (lc === " " || rc === " ") continue;
+      const lg = Object.values(project.glyphs).find((g) => g.character === lc);
+      const rg = Object.values(project.glyphs).find((g) => g.character === rc);
+      const lName = lg?.name ?? lc;
+      const rName = rg?.name ?? rc;
+      const key = `${lName}|${rName}`;
+      if (!map.has(key)) {
+        map.set(key, {
+          left: lName,
+          right: rName,
+          leftChar: lc,
+          rightChar: rc,
+          value: getKerningValue(project, lName, rName).value,
+          isExplicit: false
+        });
+      }
+    }
+
+    // 3. Auto-generated pairs from drawn glyphs
+    const maxAuto = 250;
     let added = 0;
     for (let i = 0; i < drawnGlyphs.length && added < maxAuto; i++) {
       for (let j = 0; j < drawnGlyphs.length && added < maxAuto; j++) {
@@ -126,13 +163,9 @@ export function KerningView() {
       }
     }
 
-    return Array.from(map.values()).sort((a, b) => {
-      const lc = a.leftChar.localeCompare(b.leftChar);
-      if (lc !== 0) return lc;
-      return a.rightChar.localeCompare(b.rightChar);
-    });
+    return Array.from(map.values());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project, drawnGlyphs]);
+  }, [project, drawnGlyphs, sampleText]);
 
   const visiblePairs = useMemo(() => {
     const q = pairFilter.trim().toLowerCase();
@@ -150,7 +183,6 @@ export function KerningView() {
     });
   }, [allPairs, pairFilter, hiddenKeys]);
 
-  // Auto-select first pair matching selectedGlyphName or first visible pair
   useEffect(() => {
     if (visiblePairs.length === 0) return;
     if (activeKey && visiblePairs.some((p) => `${p.left}|${p.right}` === activeKey)) {
@@ -165,7 +197,7 @@ export function KerningView() {
     return visiblePairs.find((p) => `${p.left}|${p.right}` === activeKey) ?? visiblePairs[0] ?? null;
   }, [visiblePairs, activeKey]);
 
-  // Live render selected pair onto separate Ductus_Kerning Illustrator document
+  // Live render selected pair onto Illustrator kerning preview
   useEffect(() => {
     if (!isRunningInIllustrator() || !activePair) return;
 
@@ -175,12 +207,12 @@ export function KerningView() {
     const rightGlyph = project.glyphs[rightName];
     if (!leftGlyph && !rightGlyph) return;
 
-    // Build a clean live sequence around the active pair using drawn glyphs
-    const ctxName = project.glyphs["H"] && getActiveGlyphLayer(project, project.glyphs["H"]).contours.length > 0
-      ? "H"
-      : leftName;
+    const ctxName =
+      project.glyphs["H"] && getActiveGlyphLayer(project, project.glyphs["H"]).contours.length > 0
+        ? "H"
+        : leftName;
     const sequence = [ctxName, leftName, rightName, ctxName];
-    const selectedIndex = 2; // kerning gap between sequence[1] (left) and sequence[2] (right)
+    const selectedIndex = 2;
 
     let cursor = 0;
     let prevName: string | null = null;
@@ -205,9 +237,7 @@ export function KerningView() {
         selectedIndex,
         activeKernValue: activePair.value,
         items
-      }).catch(() => {
-        /* ignore if Illustrator is busy */
-      });
+      }).catch(() => {});
     }, 100);
 
     return () => window.clearTimeout(t);
@@ -235,13 +265,6 @@ export function KerningView() {
     }
   };
 
-  const duplicateOrNudgePair = (pair: DisplayPair) => {
-    const key = `${pair.left}|${pair.right}`;
-    setActiveKey(key);
-    const nextVal = pair.value === 0 ? -20 : pair.value - 10;
-    updatePairValue(pair.left, pair.right, nextVal);
-  };
-
   const normalizeGroupKey = (side: "left" | "right", raw: string) => {
     const clean = raw.trim().replace(/^@MMK_[LR]_/, "").replace(/^@/, "");
     return side === "left" ? `@MMK_L_${clean}` : `@MMK_R_${clean}`;
@@ -265,6 +288,7 @@ export function KerningView() {
     setActiveKey(`${left}|${right}`);
     setNewPairLeft("");
     setNewPairRight("");
+    setShowAddRow(false);
   };
 
   const handleSaveClass = () => {
@@ -296,20 +320,18 @@ export function KerningView() {
     });
   };
 
-  const hiddenCount = allPairs.length - visiblePairs.length;
-
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      {/* Pairs / Groups Tabs */}
-      <div className="ai-kern-tabs">
+      {/* Slim Native Illustrator Underline Sub-Tabs (no chunky buttons) */}
+      <div className="ai-prop-tabs">
         <button
-          className={`ai-kern-tab-btn ${tab === "pairs" ? "is-active" : ""}`}
+          className={`ai-prop-tab ${tab === "pairs" ? "is-active" : ""}`}
           onClick={() => setTab("pairs")}
         >
           Pairs
         </button>
         <button
-          className={`ai-kern-tab-btn ${tab === "groups" ? "is-active" : ""}`}
+          className={`ai-prop-tab ${tab === "groups" ? "is-active" : ""}`}
           onClick={() => setTab("groups")}
         >
           Groups
@@ -318,57 +340,75 @@ export function KerningView() {
 
       {tab === "pairs" ? (
         <>
-          <div className="ai-kern-filter-wrap">
+          {/* Compact Sample Text & Filter Row */}
+          <div
+            className="ai-kern-filter-wrap"
+            style={{ display: "grid", gridTemplateColumns: "1fr 84px", gap: 4, padding: "6px 8px" }}
+          >
             <input
               className="ai-kern-filter-input"
-              placeholder="Filter pairs..."
+              placeholder="Sample text (e.g. AVO)..."
+              title="Type sample text to generate & preview kerning pairs"
+              value={sampleText}
+              onChange={(e) => setSampleText(e.target.value)}
+            />
+            <input
+              className="ai-kern-filter-input"
+              placeholder="Filter..."
               value={pairFilter}
               onChange={(e) => setPairFilter(e.target.value)}
             />
           </div>
 
-          <div
-            className="ai-kern-filter-wrap"
-            style={{ display: "grid", gridTemplateColumns: "1fr 1fr 48px 26px", gap: 4 }}
-          >
-            <input
-              className="ai-kern-filter-input"
-              placeholder="A or @A"
-              title="Left glyph or @Group"
-              value={newPairLeft}
-              onChange={(e) => setNewPairLeft(e.target.value)}
-            />
-            <input
-              className="ai-kern-filter-input"
-              placeholder="V or @V"
-              title="Right glyph or @Group"
-              value={newPairRight}
-              onChange={(e) => setNewPairRight(e.target.value)}
-            />
-            <input
-              type="number"
-              className="ai-kern-val"
-              value={newPairVal}
-              onChange={(e) => setNewPairVal(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") handleAddPair();
+          {/* Optional Add Pair Row (toggled by + in footer) */}
+          {showAddRow && (
+            <div
+              className="ai-kern-filter-wrap"
+              style={{
+                display: "grid",
+                gridTemplateColumns: "1fr 1fr 48px 24px",
+                gap: 4,
+                padding: "0 8px 6px 8px"
               }}
-            />
-            <button
-              className="ai-kern-tab-btn"
-              style={{ height: 22 }}
-              title="Add kerning pair (supports @Group)"
-              onClick={handleAddPair}
             >
-              +
-            </button>
-          </div>
+              <input
+                className="ai-kern-filter-input"
+                autoFocus
+                placeholder="A or @A"
+                value={newPairLeft}
+                onChange={(e) => setNewPairLeft(e.target.value)}
+              />
+              <input
+                className="ai-kern-filter-input"
+                placeholder="V or @V"
+                value={newPairRight}
+                onChange={(e) => setNewPairRight(e.target.value)}
+              />
+              <input
+                type="number"
+                className="ai-kern-val"
+                value={newPairVal}
+                onChange={(e) => setNewPairVal(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleAddPair();
+                  if (e.key === "Escape") setShowAddRow(false);
+                }}
+              />
+              <button
+                className="ai-flat-icon-btn"
+                style={{ width: 24, height: 22 }}
+                title="Add pair"
+                onClick={handleAddPair}
+              >
+                +
+              </button>
+            </div>
+          )}
 
+          {/* Clean Stacked Pair List (A V   -20   🗑) */}
           <div className="ai-kern-list">
             {visiblePairs.length === 0 ? (
-              <div className="ai-empty-note">
-                Draw glyphs on artboards or add a pair above.
-              </div>
+              <div className="ai-empty-note">Type sample text above or click + to add a pair.</div>
             ) : (
               visiblePairs.map((pair) => {
                 const key = `${pair.left}|${pair.right}`;
@@ -378,22 +418,22 @@ export function KerningView() {
                     key={key}
                     className={`ai-kern-row ${isSelected ? "is-selected" : ""}`}
                     onClick={() => setActiveKey(key)}
+                    style={{ gridTemplateColumns: "1fr 56px 22px", gap: 6, padding: "0 8px" }}
                   >
-                    <button
-                      className="ai-kern-plus"
-                      title="Tighten pair (-10)"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        duplicateOrNudgePair(pair);
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 6,
+                        minWidth: 0,
+                        fontSize: 12,
+                        fontWeight: 500,
+                        color: "var(--ai-text)"
                       }}
                     >
-                      −
-                    </button>
-                    <div className="ai-kern-chip" title={pair.left}>
-                      {pair.leftChar}
-                    </div>
-                    <div className="ai-kern-chip" title={pair.right}>
-                      {pair.rightChar}
+                      <span title={pair.left}>{pair.leftChar}</span>
+                      <span style={{ color: "var(--ai-text-subtle)", fontSize: 10 }}>/</span>
+                      <span title={pair.right}>{pair.rightChar}</span>
                     </div>
                     <input
                       type="number"
@@ -419,7 +459,7 @@ export function KerningView() {
                     />
                     <button
                       className="ai-kern-trash"
-                      title={pair.isExplicit ? "Reset kerning to 0" : "Hide pair"}
+                      title={pair.isExplicit ? "Reset kerning to 0" : "Remove from list"}
                       onClick={(e) => {
                         e.stopPropagation();
                         removePair(pair);
@@ -433,34 +473,45 @@ export function KerningView() {
             )}
           </div>
 
+          {/* Native Borderless Footer */}
           <div className="ai-kern-footer">
             <span>
               {visiblePairs.length} {visiblePairs.length === 1 ? "pair" : "pairs"}
-              {hiddenCount > 0 ? ` (${hiddenCount} hidden)` : ""}
             </span>
-            <button
-              className="ai-flat-icon-btn"
-              style={{ width: 22, height: 20 }}
-              title="Auto Kern drawn pairs"
-              aria-label="Auto Kern"
-              onClick={() => {
-                const res = autoKernProject(project);
-                if (res.pairsAdded > 0) {
-                  dispatch({ type: "COMMIT_PROJECT", project: res.project });
-                }
-              }}
-            >
-              <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M2 7h10M4.5 4.5L2 7l2.5 2.5M9.5 4.5L12 7l-2.5 2.5" />
-              </svg>
-            </button>
+            <div className="ai-row" style={{ gap: 2 }}>
+              <button
+                className={`ai-flat-icon-btn ${showAddRow ? "is-active" : ""}`}
+                style={{ width: 22, height: 20 }}
+                title="Add Pair"
+                aria-label="Add Pair"
+                onClick={() => setShowAddRow((v) => !v)}
+              >
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+                  <line x1="8" y1="3" x2="8" y2="13" />
+                  <line x1="3" y1="8" x2="13" y2="8" />
+                </svg>
+              </button>
+              <button
+                className="ai-flat-icon-btn"
+                style={{ width: 22, height: 20 }}
+                title="Auto Kern drawn pairs"
+                aria-label="Auto Kern"
+                onClick={() => {
+                  const res = autoKernProject(project);
+                  if (res.pairsAdded > 0) {
+                    dispatch({ type: "COMMIT_PROJECT", project: res.project });
+                  }
+                }}
+              >
+                <svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M2 7h10M4.5 4.5L2 7l2.5 2.5M9.5 4.5L12 7l-2.5 2.5" />
+                </svg>
+              </button>
+            </div>
           </div>
         </>
       ) : (
         <div className="ai-prop-section" style={{ borderBottom: "none", overflowY: "auto", flex: 1 }}>
-          <div style={{ fontSize: 10.5, color: "var(--ai-text-muted)", lineHeight: 1.4, marginBottom: 4 }}>
-            Group glyphs with matching left/right edges (e.g. A, Aacute, Agrave) so one kerning pair applies to all of them. Use <strong>@Name</strong> in Pairs.
-          </div>
           <div className="ai-prop-row">
             <span className="ai-prop-label">Side</span>
             <select
