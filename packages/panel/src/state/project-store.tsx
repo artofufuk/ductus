@@ -1,8 +1,13 @@
-import React, { createContext, useContext, useEffect, useReducer } from "react";
+import React, { createContext, useContext, useEffect, useReducer, useRef } from "react";
 import type { FontProject, GlyphData, GlyphLayer } from "@ductus/shared";
 import { correctDirection, defaultMasterId } from "@ductus/font-engine";
 import { DEMO_PROJECT } from "../data/demo-project";
-import { isRunningInIllustrator } from "../lib/cep";
+import {
+  broadcastProjectSync,
+  isRunningInIllustrator,
+  readLiveProjectSync,
+  subscribeProjectSync
+} from "../lib/cep";
 
 const STORAGE_KEY = "ductus.project.v1";
 const MAX_HISTORY = 100;
@@ -75,10 +80,29 @@ function createBlankProject(): FontProject {
   };
 }
 
-function loadInitialProject(): FontProject {
+function loadInitialProject(): { project: FontProject; selectedGlyphName?: string } {
+  const view =
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("view")
+      : null;
+  const isSecondaryPanel = view === "kerning" || view === "spacing" || view === "masters";
+
   if (isRunningInIllustrator()) {
+    if (isSecondaryPanel) {
+      const synced = readLiveProjectSync();
+      if (synced) {
+        try {
+          const parsed = JSON.parse(synced.projectJson) as FontProject;
+          if (parsed && parsed.schemaVersion === "1.0" && parsed.glyphs) {
+            return { project: parsed, selectedGlyphName: synced.selectedGlyphName };
+          }
+        } catch {
+          // Fall back to blank project
+        }
+      }
+    }
     // Inside Adobe Illustrator, start completely blank so only glyphs drawn on artboards appear black
-    return createBlankProject();
+    return { project: createBlankProject() };
   }
   if (typeof window !== "undefined") {
     try {
@@ -86,14 +110,14 @@ function loadInitialProject(): FontProject {
       if (saved) {
         const parsed = JSON.parse(saved) as FontProject;
         if (parsed && parsed.schemaVersion === "1.0" && parsed.glyphs) {
-          return parsed;
+          return { project: parsed };
         }
       }
     } catch {
       // Ignore corrupt local storage
     }
   }
-  return normalizeDemoProject(DEMO_PROJECT);
+  return { project: normalizeDemoProject(DEMO_PROJECT) };
 }
 
 function reducer(state: StudioState, action: StudioAction): StudioState {
@@ -233,29 +257,58 @@ const StudioContext = createContext<{
 } | null>(null);
 
 export function StudioProvider({ children }: { children: React.ReactNode }) {
+  const sourceIdRef = useRef(`panel-${Math.random().toString(36).slice(2)}`);
+  const lastAppliedSigRef = useRef<string>("");
+
   const [state, dispatch] = useReducer(reducer, undefined, () => {
-    const project = loadInitialProject();
+    const { project, selectedGlyphName } = loadInitialProject();
     return {
       project,
       past: [],
       future: [],
-      selectedGlyphName: project.glyphs.A ? "A" : Object.keys(project.glyphs)[0] ?? "",
+      selectedGlyphName:
+        selectedGlyphName ?? (project.glyphs.A ? "A" : Object.keys(project.glyphs)[0] ?? ""),
       selectedNodes: [],
-      statusMessage: "Ready"
+      statusMessage: ""
     };
   });
 
   useEffect(() => {
+    const json = JSON.stringify(state.project);
+    const sig = `${state.selectedGlyphName}|${json}`;
+    if (sig !== lastAppliedSigRef.current) {
+      lastAppliedSigRef.current = sig;
+      broadcastProjectSync(sourceIdRef.current, json, state.selectedGlyphName);
+    }
     if (isRunningInIllustrator()) return;
     const id = window.setTimeout(() => {
       try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state.project));
+        window.localStorage.setItem(STORAGE_KEY, json);
       } catch {
         // Ignore quota errors
       }
     }, 500);
     return () => window.clearTimeout(id);
-  }, [state.project]);
+  }, [state.project, state.selectedGlyphName]);
+
+  useEffect(() => {
+    return subscribeProjectSync(sourceIdRef.current, (envelope) => {
+      const sig = `${envelope.selectedGlyphName ?? ""}|${envelope.projectJson}`;
+      if (sig === lastAppliedSigRef.current) return;
+      try {
+        const parsed = JSON.parse(envelope.projectJson) as FontProject;
+        if (parsed && parsed.schemaVersion === "1.0" && parsed.glyphs) {
+          lastAppliedSigRef.current = sig;
+          dispatch({ type: "REPLACE_PROJECT_TRANSIENT", project: parsed });
+          if (envelope.selectedGlyphName) {
+            dispatch({ type: "SELECT_GLYPH", name: envelope.selectedGlyphName });
+          }
+        }
+      } catch {
+        // Ignore malformed payloads
+      }
+    });
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

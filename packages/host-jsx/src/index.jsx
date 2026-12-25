@@ -121,6 +121,189 @@ var DuctusHost = (function () {
     return layer;
   }
 
+  function isUserDrawLayer(layer) {
+    if (!layer || !layer.visible || layer.locked) return false;
+    var n = layer.name;
+    return (
+      n !== "Ductus_Metrics" &&
+      n !== "Ductus_Ghost" &&
+      n !== "Ductus_Kerning" &&
+      n !== "Ductus_LiveType"
+    );
+  }
+
+  function overlapArea(a, b) {
+    // Bounds: [left, top, right, bottom] where top > bottom
+    var ox = Math.min(a[2], b[2]) - Math.max(a[0], b[0]);
+    var oy = Math.min(a[1], b[1]) - Math.max(a[3], b[3]);
+    if (ox <= 0 || oy <= 0) return 0;
+    return ox * oy;
+  }
+
+  function findLayerByName(doc, name) {
+    for (var i = 0; i < doc.layers.length; i++) {
+      if (doc.layers[i].name === name) return doc.layers[i];
+    }
+    return null;
+  }
+
+  // Ensures no two artboards on the same row overlap or get closer than gapX.
+  // Collects each artboard's artwork, metric guides, and ghost outlines before
+  // moving anything so items are never shifted twice.
+  function reflowRowsNoOverlap(doc, gapX) {
+    var count = doc.artboards.length;
+    if (count < 2) return false;
+
+    var rects = [];
+    for (var i = 0; i < count; i++) {
+      var r = doc.artboards[i].artboardRect;
+      rects.push([r[0], r[1], r[2], r[3]]);
+    }
+
+    // Group artboard indices by row (top coordinate within 10pt)
+    var rows = [];
+    for (var ri = 0; ri < count; ri++) {
+      var top = rects[ri][1];
+      var placed = false;
+      for (var rj = 0; rj < rows.length; rj++) {
+        if (Math.abs(rows[rj].top - top) <= 10) {
+          rows[rj].indices.push(ri);
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        rows.push({ top: top, indices: [ri] });
+      }
+    }
+
+    // Compute required horizontal shift for each artboard
+    var shifts = [];
+    for (var si = 0; si < count; si++) shifts.push(0);
+    var anyShift = false;
+
+    for (var rk = 0; rk < rows.length; rk++) {
+      var idxs = rows[rk].indices;
+      if (idxs.length < 2) continue;
+      idxs.sort(function (a, b) {
+        return rects[a][0] - rects[b][0];
+      });
+      var prevRight = rects[idxs[0]][2];
+      for (var k = 1; k < idxs.length; k++) {
+        var idx = idxs[k];
+        var minLeft = prevRight + gapX;
+        var curLeft = rects[idx][0];
+        var curRight = rects[idx][2];
+        if (curLeft < minLeft) {
+          var dx = Math.ceil(minLeft - curLeft);
+          shifts[idx] = dx;
+          anyShift = true;
+          prevRight = curRight + dx;
+        } else {
+          prevRight = curRight;
+        }
+      }
+    }
+
+    if (!anyShift) return false;
+
+    // Assign each movable top-level pageItem to its best-matching artboard BEFORE moving
+    var ownedDraw = [];
+    var ownedGuides = [];
+    var ownedGhosts = [];
+    for (var oi = 0; oi < count; oi++) {
+      ownedDraw.push([]);
+      ownedGuides.push([]);
+      ownedGhosts.push([]);
+    }
+
+    function bestArtboardForBounds(gb) {
+      var bestIdx = -1;
+      var bestArea = 0;
+      for (var ai = 0; ai < count; ai++) {
+        var area = overlapArea(gb, rects[ai]);
+        if (area > bestArea) {
+          bestArea = area;
+          bestIdx = ai;
+        }
+      }
+      return bestIdx;
+    }
+
+    for (var li = 0; li < doc.layers.length; li++) {
+      var layer = doc.layers[li];
+      if (!isUserDrawLayer(layer)) continue;
+      for (var pi = 0; pi < layer.pageItems.length; pi++) {
+        var item = layer.pageItems[pi];
+        var owner = bestArtboardForBounds(item.geometricBounds);
+        if (owner >= 0 && shifts[owner] !== 0) {
+          ownedDraw[owner].push(item);
+        }
+      }
+    }
+
+    var guideLayer = findLayerByName(doc, "Ductus_Metrics");
+    if (guideLayer) {
+      var wasGuideLocked = guideLayer.locked;
+      guideLayer.locked = false;
+      for (var gi = 0; gi < guideLayer.pathItems.length; gi++) {
+        var gp = guideLayer.pathItems[gi];
+        var gOwner = bestArtboardForBounds(gp.geometricBounds);
+        if (gOwner >= 0 && shifts[gOwner] !== 0) {
+          ownedGuides[gOwner].push(gp);
+        }
+      }
+      for (var ga = 0; ga < count; ga++) {
+        if (shifts[ga] === 0) continue;
+        for (var g2 = 0; g2 < ownedGuides[ga].length; g2++) {
+          ownedGuides[ga][g2].translate(shifts[ga], 0);
+        }
+      }
+      guideLayer.locked = wasGuideLocked;
+    }
+
+    var ghostLayer = findLayerByName(doc, "Ductus_Ghost");
+    if (ghostLayer) {
+      var wasGhostLocked = ghostLayer.locked;
+      ghostLayer.locked = false;
+      for (var ghi = 0; ghi < ghostLayer.pageItems.length; ghi++) {
+        var ghp = ghostLayer.pageItems[ghi];
+        var ghOwner = bestArtboardForBounds(ghp.geometricBounds);
+        if (ghOwner >= 0 && shifts[ghOwner] !== 0) {
+          ownedGhosts[ghOwner].push(ghp);
+        }
+      }
+      for (var gha = 0; gha < count; gha++) {
+        if (shifts[gha] === 0) continue;
+        for (var gh2 = 0; gh2 < ownedGhosts[gha].length; gh2++) {
+          ownedGhosts[gha][gh2].translate(shifts[gha], 0);
+        }
+      }
+      ghostLayer.locked = wasGhostLocked;
+    }
+
+    for (var da = 0; da < count; da++) {
+      if (shifts[da] === 0) continue;
+      var oldR = rects[da];
+      var shiftedRect = [
+        oldR[0] + shifts[da],
+        oldR[1],
+        oldR[2] + shifts[da],
+        oldR[3]
+      ];
+      try {
+        doc.artboards[da].artboardRect = shiftedRect;
+        for (var d2 = 0; d2 < ownedDraw[da].length; d2++) {
+          ownedDraw[da][d2].translate(shifts[da], 0);
+        }
+      } catch (_reflowBoundsErr) {
+        // Ignore if shifting would exceed Illustrator's 16383pt canvas limit
+      }
+    }
+
+    return true;
+  }
+
   return {
     getStatus: function () {
       try {
@@ -398,8 +581,8 @@ var DuctusHost = (function () {
         if (app.documents.length === 0) {
           var preset = new DocumentPreset();
           preset.title = (opts && opts.familyName) ? String(opts.familyName) + " (Ductus)" : "Ductus Font";
-          preset.width = 240;
-          preset.height = 240;
+          preset.width = 119;
+          preset.height = 180;
           preset.colorMode = DocumentColorSpace.RGB;
           preset.units = RulerUnits.Points;
           try {
@@ -451,9 +634,13 @@ var DuctusHost = (function () {
           baseline: 0,
           descender: -200
         };
-        var cellSizePt = (opts && opts.cellSizePt) || 240;
-        var gapPt = Math.round(cellSizePt * 0.25);
-        var columns = 10;
+        var cellHeightPt = (opts && opts.cellHeightPt) || (opts && opts.cellSizePt) || 180;
+        var upm = metrics.unitsPerEm || 1000;
+        var advanceWidth = (opts && opts.advanceWidth) ? Number(opts.advanceWidth) : Math.round(upm * 0.6);
+        var cellWidthPt = Math.max(40, Math.round(cellHeightPt * (advanceWidth / upm)));
+        var gapX = 24;
+        var gapY = 36;
+        var maxRowWidth = 2800;
 
         // Go to the artboard of this glyph if there is one
         for (var i = 0; i < doc.artboards.length; i++) {
@@ -464,7 +651,7 @@ var DuctusHost = (function () {
           }
         }
 
-        // The grid of artboards starts in the top left corner of the canvas
+        // Row-packed vertical-rectangle artboards starting from the top-left of the canvas
         var reused = false;
         var ab;
         var abRect;
@@ -481,13 +668,13 @@ var DuctusHost = (function () {
             var cx = candidates[ci0];
             var cy = -cx;
             try {
-              ab.artboardRect = [cx, cy, cx + cellSizePt, cy - cellSizePt];
+              ab.artboardRect = [cx, cy, cx + cellWidthPt, cy - cellHeightPt];
               placed = true;
               break;
             } catch (_boundsErr) {}
           }
           if (!placed) {
-            ab.artboardRect = [0, 0, cellSizePt, -cellSizePt];
+            ab.artboardRect = [0, 0, cellWidthPt, -cellHeightPt];
           }
           ab.name = glyphName;
           abRect = ab.artboardRect;
@@ -495,13 +682,14 @@ var DuctusHost = (function () {
         } else {
           var baseRect = doc.artboards[0].artboardRect; // [left, top, right, bottom]
           var baseLeft = baseRect[0];
-          var baseTop = baseRect[1];
-          var idx = doc.artboards.length;
-          var col = idx % columns;
-          var row = Math.floor(idx / columns);
-          var left = baseLeft + col * (cellSizePt + gapPt);
-          var top = baseTop - row * (cellSizePt + gapPt);
-          abRect = [left, top, left + cellSizePt, top - cellSizePt];
+          var lastRect = doc.artboards[doc.artboards.length - 1].artboardRect;
+          var left = lastRect[2] + gapX;
+          var top = lastRect[1];
+          if (left + cellWidthPt > baseLeft + maxRowWidth) {
+            left = baseLeft;
+            top = lastRect[3] - gapY;
+          }
+          abRect = [left, top, left + cellWidthPt, top - cellHeightPt];
           ab = doc.artboards.add(abRect);
           ab.name = glyphName;
         }
@@ -511,7 +699,7 @@ var DuctusHost = (function () {
         doc.artboards.setActiveArtboardIndex(abIndex);
 
         // Metric guides, on a locked layer
-        var scale = cellSizePt / (metrics.unitsPerEm || 1000);
+        var scale = cellHeightPt / upm;
         var guideLayer = getOrCreateLayer(doc, "Ductus_Metrics");
         guideLayer.locked = false;
 
@@ -611,6 +799,245 @@ var DuctusHost = (function () {
 
         try { app.executeMenuCommand("fitin"); } catch (_e2) {}
         return ok({ action: "created", glyphName: glyphName, index: abIndex });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    updateGlyphArtboardMetrics: function (opts) {
+      try {
+        var doc = null;
+        for (var d0 = 0; d0 < app.documents.length; d0++) {
+          if (String(app.documents[d0].name).indexOf("Ductus_Kerning") !== 0) {
+            doc = app.documents[d0];
+            break;
+          }
+        }
+        if (!doc) return ok({ updated: false });
+
+        var glyphName = String((opts && opts.glyphName) || "");
+        var upm = (opts && opts.unitsPerEm) || 1000;
+        var advanceWidth = Number((opts && opts.advanceWidth) || 0);
+        var deltaLsb = Number((opts && opts.deltaLsb) || 0);
+
+        var targetAb = null;
+        for (var i = 0; i < doc.artboards.length; i++) {
+          if (doc.artboards[i].name === glyphName) {
+            targetAb = doc.artboards[i];
+            break;
+          }
+        }
+        if (!targetAb) return ok({ updated: false });
+
+        var oldRect = targetAb.artboardRect; // [left, top, right, bottom]
+        var abHeightPt = Math.abs(oldRect[1] - oldRect[3]);
+        var scale = abHeightPt / upm;
+        var newWidthPt = Math.max(24, Math.round(advanceWidth * scale));
+        var newRect = [oldRect[0], oldRect[1], oldRect[0] + newWidthPt, oldRect[3]];
+
+        // Shift artwork horizontally when LSB changed
+        if (deltaLsb !== 0) {
+          var dxPt = deltaLsb * scale;
+          for (var li = 0; li < doc.layers.length; li++) {
+            var layer = doc.layers[li];
+            if (!layer.visible || layer.locked) continue;
+            if (
+              layer.name === "Ductus_Metrics" ||
+              layer.name === "Ductus_Ghost" ||
+              layer.name === "Ductus_Kerning" ||
+              layer.name === "Ductus_LiveType"
+            ) {
+              continue;
+            }
+            for (var pi = 0; pi < layer.pageItems.length; pi++) {
+              var item = layer.pageItems[pi];
+              if (rectsIntersect(item.geometricBounds, oldRect)) {
+                item.translate(dxPt, 0);
+              }
+            }
+          }
+        }
+
+        targetAb.artboardRect = newRect;
+
+        // Resize metric guides inside this artboard to match the new width
+        var guideLayer = getOrCreateLayer(doc, "Ductus_Metrics");
+        guideLayer.locked = false;
+        for (var gi = 0; gi < guideLayer.pathItems.length; gi++) {
+          var gp = guideLayer.pathItems[gi];
+          if (!gp.guides || gp.pathPoints.length < 2) continue;
+          if (rectsIntersect(gp.geometricBounds, oldRect)) {
+            var gy = gp.pathPoints[0].anchor[1];
+            gp.setEntirePath([
+              [newRect[0], gy],
+              [newRect[2], gy]
+            ]);
+          }
+        }
+        guideLayer.locked = true;
+
+        reflowRowsNoOverlap(doc, 24);
+        return ok({ updated: true, widthPt: newWidthPt });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    autoFitArtboards: function (opts) {
+      try {
+        var doc = null;
+        for (var d0 = 0; d0 < app.documents.length; d0++) {
+          if (String(app.documents[d0].name).indexOf("Ductus_Kerning") !== 0) {
+            doc = app.documents[d0];
+            break;
+          }
+        }
+        if (!doc) return ok({ resized: 0 });
+
+        var padPt = (opts && opts.padPt) ? Number(opts.padPt) : 10;
+        var gapX = (opts && opts.gapX) ? Number(opts.gapX) : 24;
+        var count = doc.artboards.length;
+        if (count === 0) return ok({ resized: 0 });
+
+        var rects = [];
+        for (var i = 0; i < count; i++) {
+          var r = doc.artboards[i].artboardRect;
+          rects.push([r[0], r[1], r[2], r[3]]);
+        }
+
+        // Assign each top-level user drawing item to its primary artboard
+        // (largest overlap, or nearest artboard within 160pt when drawn/dragged outside)
+        var itemsByAb = [];
+        for (var k0 = 0; k0 < count; k0++) itemsByAb.push([]);
+
+        function distToRect(gb, r) {
+          var cx = (gb[0] + gb[2]) / 2;
+          var cy = (gb[1] + gb[3]) / 2;
+          var dx = cx < r[0] ? r[0] - cx : cx > r[2] ? cx - r[2] : 0;
+          var dy = cy > r[1] ? cy - r[1] : cy < r[3] ? r[3] - cy : 0;
+          return Math.sqrt(dx * dx + dy * dy);
+        }
+
+        for (var li = 0; li < doc.layers.length; li++) {
+          var layer = doc.layers[li];
+          if (!isUserDrawLayer(layer)) continue;
+          for (var pi = 0; pi < layer.pageItems.length; pi++) {
+            var item = layer.pageItems[pi];
+            var gb = item.geometricBounds; // [left, top, right, bottom]
+            var bestIdx = -1;
+            var bestArea = 0;
+            for (var ai = 0; ai < count; ai++) {
+              var area = overlapArea(gb, rects[ai]);
+              if (area > bestArea) {
+                bestArea = area;
+                bestIdx = ai;
+              }
+            }
+            if (bestIdx < 0) {
+              var bestDist = 160;
+              for (var aj = 0; aj < count; aj++) {
+                var d = distToRect(gb, rects[aj]);
+                if (d < bestDist) {
+                  bestDist = d;
+                  bestIdx = aj;
+                }
+              }
+            }
+            if (bestIdx >= 0) {
+              itemsByAb[bestIdx].push(item);
+            }
+          }
+        }
+
+        var guideLayer = findLayerByName(doc, "Ductus_Metrics");
+        var wasGuideLocked = guideLayer ? guideLayer.locked : true;
+        if (guideLayer) guideLayer.locked = false;
+
+        var resized = 0;
+        for (var a = 0; a < count; a++) {
+          var ab = doc.artboards[a];
+          var name = String(ab.name || "").replace(/^\s+|\s+$/g, "");
+          if (!name || name.indexOf("Artboard ") === 0 || name.charAt(0) === "_") continue;
+
+          var items = itemsByAb[a];
+          if (items.length === 0) continue;
+
+          var minX = 1e9;
+          var maxX = -1e9;
+          for (var j = 0; j < items.length; j++) {
+            var b = items[j].geometricBounds;
+            if (b[0] < minX) minX = b[0];
+            if (b[2] > maxX) maxX = b[2];
+          }
+
+          var oldRect = rects[a];
+          var newLeft = oldRect[0];
+          var newRight = oldRect[2];
+          var changed = false;
+
+          if (minX < oldRect[0] + padPt - 0.5) {
+            newLeft = Math.floor(minX - padPt);
+            changed = true;
+          }
+          if (maxX > oldRect[2] - padPt + 0.5) {
+            newRight = Math.ceil(maxX + padPt);
+            changed = true;
+          }
+
+          if (changed) {
+            var newRect = [newLeft, oldRect[1], newRight, oldRect[3]];
+            var appliedRect = false;
+            try {
+              ab.artboardRect = newRect;
+              appliedRect = true;
+            } catch (_edgeErr) {
+              // If left-expanding hits Illustrator's canvas edge, keep left fixed and shift artwork right
+              if (newLeft < oldRect[0]) {
+                var pushRight = oldRect[0] - newLeft;
+                var fallbackRect = [oldRect[0], oldRect[1], newRight + pushRight, oldRect[3]];
+                try {
+                  ab.artboardRect = fallbackRect;
+                  for (var s0 = 0; s0 < items.length; s0++) {
+                    items[s0].translate(pushRight, 0);
+                  }
+                  newRect = fallbackRect;
+                  appliedRect = true;
+                } catch (_edgeErr2) {}
+              }
+            }
+            if (appliedRect) {
+              if (guideLayer) {
+                for (var gi = 0; gi < guideLayer.pathItems.length; gi++) {
+                  var gp = guideLayer.pathItems[gi];
+                  if (!gp.guides || gp.pathPoints.length < 2) continue;
+                  var gy = gp.pathPoints[0].anchor[1];
+                  var gx0 = gp.pathPoints[0].anchor[0];
+                  var gx1 = gp.pathPoints[1].anchor[0];
+                  if (
+                    gy <= oldRect[1] + 2 &&
+                    gy >= oldRect[3] - 2 &&
+                    Math.max(gx0, gx1) >= oldRect[0] - 2 &&
+                    Math.min(gx0, gx1) <= oldRect[2] + 2
+                  ) {
+                    gp.setEntirePath([
+                      [newRect[0], gy],
+                      [newRect[2], gy]
+                    ]);
+                  }
+                }
+              }
+              rects[a] = newRect;
+              resized++;
+            }
+          }
+        }
+
+        if (guideLayer) guideLayer.locked = wasGuideLocked;
+
+        if (resized > 0) {
+          reflowRowsNoOverlap(doc, gapX);
+        }
+        return ok({ resized: resized });
       } catch (e) {
         return fail(e);
       }

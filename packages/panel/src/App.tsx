@@ -2,45 +2,430 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { IllustratorThemeId } from "@ductus/shared";
 import { compileTTF } from "@ductus/compiler";
 import {
+  applyMetricsKeys,
+  autoSpaceProject,
+  buildAllComposites,
   codepointForGlyphName,
   glyphNameForCodepoint,
   illustratorDrawingToContours,
   parseUfo,
-  serializeUfoSources,
-  setAdvanceWidth
+  serializeUfoSources
 } from "@ductus/font-engine";
 import {
+  autoFitArtboardsInIllustrator,
   detectIllustratorTheme,
   getDocumentSignatureFromIllustrator,
   prepareDocumentInIllustrator,
   insertLiveTypeSampleInIllustrator,
   isRunningInIllustrator,
+  openKerningExtension,
+  openMastersExtension,
   openOrCreateGlyphArtboardInIllustrator,
+  openSpacingExtension,
   pullArtboardsFromIllustrator,
+  readAutoFitSetting,
   resizeCepPanel,
-  subscribeThemeChanges
+  subscribeThemeChanges,
+  updateGlyphArtboardMetricsInIllustrator,
+  writeAutoFitSetting
 } from "./lib/cep";
+import {
+  defaultAdvanceForGlyph,
+  getContoursHorizontalBounds,
+  shiftContoursX
+} from "./lib/glyph-metrics";
 import { hotInstallLiveFont } from "./lib/live-font";
 import { connectMcpBridge } from "./lib/bridge";
 import { UNICODE_BLOCKS } from "./data/unicode-blocks";
 import { DEMO_PROJECT } from "./data/demo-project";
-import { getActiveGlyphLayer, StudioProvider, useStudio } from "./state/project-store";
+import {
+  getActiveGlyphLayer,
+  StudioProvider,
+  updateActiveGlyphLayer,
+  useStudio
+} from "./state/project-store";
 import { MenuSelect, type MenuOption } from "./components/MenuSelect";
 import {
   IconExport,
-  IconKerning,
   IconSync,
   IconTypeTool
 } from "./components/Icons";
 import { GlyphsView, type GlyphSlot } from "./views/GlyphsView";
 import { KerningView } from "./views/KerningView";
+import { MastersView } from "./views/MastersView";
 import { FeaturesView } from "./views/FeaturesView";
 import { ExportView } from "./views/ExportView";
 
-type DrawerTab = "kerning" | "opentype" | "export";
+type DrawerTab = "kerning" | "masters" | "opentype" | "export";
 
 const COMPACT_WIDTH = 360;
 const EXPANDED_WIDTH = 620;
+
+function MastersPanelShell() {
+  const [theme, setTheme] = useState<IllustratorThemeId>(() => detectIllustratorTheme());
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.setAttribute("data-ai-theme", theme);
+    root.classList.remove("spectrum--darkest", "spectrum--dark", "spectrum--light");
+    if (theme === "darkest") root.classList.add("spectrum--darkest");
+    else if (theme === "medium-dark") root.classList.add("spectrum--dark");
+    else root.classList.add("spectrum--light");
+  }, [theme]);
+
+  useEffect(() => subscribeThemeChanges(setTheme), []);
+
+  return (
+    <div className="ai-shell">
+      <div className="ai-main" style={{ borderTop: "none", borderBottom: "none" }}>
+        <MastersView />
+      </div>
+    </div>
+  );
+}
+
+function KerningPanelShell() {
+  const [theme, setTheme] = useState<IllustratorThemeId>(() => detectIllustratorTheme());
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.setAttribute("data-ai-theme", theme);
+    root.classList.remove("spectrum--darkest", "spectrum--dark", "spectrum--light");
+    if (theme === "darkest") root.classList.add("spectrum--darkest");
+    else if (theme === "medium-dark") root.classList.add("spectrum--dark");
+    else root.classList.add("spectrum--light");
+  }, [theme]);
+
+  useEffect(() => subscribeThemeChanges(setTheme), []);
+
+  return (
+    <div className="ai-shell">
+      <div className="ai-main" style={{ borderTop: "none", borderBottom: "none" }}>
+        <KerningView />
+      </div>
+    </div>
+  );
+}
+
+function SpacingPanelShell() {
+  const { state, dispatch } = useStudio();
+  const { project } = state;
+  const [theme, setTheme] = useState<IllustratorThemeId>(() => detectIllustratorTheme());
+  const [autoFitArtboard, setAutoFitArtboard] = useState<boolean>(() => readAutoFitSetting());
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.setAttribute("data-ai-theme", theme);
+    root.classList.remove("spectrum--darkest", "spectrum--dark", "spectrum--light");
+    if (theme === "darkest") root.classList.add("spectrum--darkest");
+    else if (theme === "medium-dark") root.classList.add("spectrum--dark");
+    else root.classList.add("spectrum--light");
+  }, [theme]);
+
+  useEffect(() => subscribeThemeChanges(setTheme), []);
+
+  const activeGlyphName = state.selectedGlyphName;
+  const activeGlyph = activeGlyphName ? project.glyphs[activeGlyphName] : undefined;
+  const activeLayer = activeGlyph ? getActiveGlyphLayer(project, activeGlyph) : null;
+  const activeBounds = useMemo(
+    () => (activeLayer ? getContoursHorizontalBounds(activeLayer.contours) : null),
+    [activeLayer]
+  );
+  const currentWidth = Math.round(
+    activeLayer?.advanceWidth ??
+      defaultAdvanceForGlyph(activeGlyph?.character, activeGlyph?.unicode, project.metrics.unitsPerEm)
+  );
+  const currentLsb = activeBounds ? Math.round(activeBounds.minX) : null;
+  const currentRsb = activeBounds ? Math.round(currentWidth - activeBounds.maxX) : null;
+
+  const [lsbDraft, setLsbDraft] = useState("");
+  const [rsbDraft, setRsbDraft] = useState("");
+  const [widthDraft, setWidthDraft] = useState("");
+
+  useEffect(() => {
+    setLsbDraft(activeGlyph?.leftMetricsKey || (currentLsb === null ? "" : String(currentLsb)));
+  }, [activeGlyphName, activeGlyph?.leftMetricsKey, currentLsb]);
+
+  useEffect(() => {
+    setRsbDraft(activeGlyph?.rightMetricsKey || (currentRsb === null ? "" : String(currentRsb)));
+  }, [activeGlyphName, activeGlyph?.rightMetricsKey, currentRsb]);
+
+  useEffect(() => {
+    setWidthDraft(activeGlyph?.widthMetricsKey || String(currentWidth));
+  }, [activeGlyphName, activeGlyph?.widthMetricsKey, currentWidth]);
+
+  const commitMetricsKeyOrNumber = (
+    field: "leftMetricsKey" | "rightMetricsKey" | "widthMetricsKey",
+    raw: string
+  ) => {
+    if (!activeGlyphName || !activeGlyph) return;
+    const trimmed = raw.trim();
+    if (trimmed.startsWith("=")) {
+      const withKey = {
+        ...project,
+        glyphs: {
+          ...project.glyphs,
+          [activeGlyphName]: {
+            ...activeGlyph,
+            [field]: trimmed
+          }
+        }
+      };
+      const applied = applyMetricsKeys(withKey);
+      dispatch({ type: "COMMIT_PROJECT", project: applied.project });
+      if (isRunningInIllustrator()) {
+        for (const name of applied.changed) {
+          const g = applied.project.glyphs[name];
+          if (!g) continue;
+          const layer = getActiveGlyphLayer(applied.project, g);
+          updateGlyphArtboardMetricsInIllustrator({
+            glyphName: name,
+            advanceWidth: layer.advanceWidth,
+            deltaLsb: 0,
+            unitsPerEm: applied.project.metrics.unitsPerEm
+          }).catch(() => {});
+        }
+      }
+      return;
+    }
+
+    const num = Number(trimmed);
+    if (trimmed === "" || Number.isNaN(num)) return;
+    // Clear metrics key when user types an explicit number
+    const cleared =
+      activeGlyph[field] !== undefined
+        ? {
+            ...project,
+            glyphs: {
+              ...project.glyphs,
+              [activeGlyphName]: { ...activeGlyph, [field]: undefined }
+            }
+          }
+        : project;
+    const applyNum = (nextWidth: number, deltaLsb = 0) => {
+      const clampedWidth = Math.max(0, Math.round(nextWidth));
+      let updated = updateActiveGlyphLayer(cleared, activeGlyphName, (layer) => ({
+        ...layer,
+        advanceWidth: clampedWidth,
+        contours: deltaLsb !== 0 ? shiftContoursX(layer.contours, deltaLsb) : layer.contours
+      }));
+      const cascaded = applyMetricsKeys(updated);
+      updated = cascaded.project;
+      dispatch({ type: "COMMIT_PROJECT", project: updated });
+      if (isRunningInIllustrator()) {
+        updateGlyphArtboardMetricsInIllustrator({
+          glyphName: activeGlyphName,
+          advanceWidth: clampedWidth,
+          deltaLsb,
+          unitsPerEm: updated.metrics.unitsPerEm
+        }).catch(() => {});
+        for (const dep of cascaded.changed) {
+          if (dep === activeGlyphName) continue;
+          const dg = updated.glyphs[dep];
+          if (!dg) continue;
+          updateGlyphArtboardMetricsInIllustrator({
+            glyphName: dep,
+            advanceWidth: getActiveGlyphLayer(updated, dg).advanceWidth,
+            deltaLsb: 0,
+            unitsPerEm: updated.metrics.unitsPerEm
+          }).catch(() => {});
+        }
+      }
+    };
+
+    if (field === "leftMetricsKey" && currentLsb !== null) {
+      const dx = Math.round(num) - currentLsb;
+      if (dx !== 0) applyNum(currentWidth + dx, dx);
+    } else if (field === "rightMetricsKey" && activeBounds) {
+      applyNum(Math.max(0, Math.round(activeBounds.maxX + num)), 0);
+    } else if (field === "widthMetricsKey") {
+      applyNum(num, 0);
+    }
+  };
+
+  const commitGlyphSpacing = (nextWidth: number, deltaLsb = 0) => {
+    if (!activeGlyphName || !activeGlyph) return;
+    const clampedWidth = Math.max(0, Math.round(nextWidth));
+    const updated = updateActiveGlyphLayer(project, activeGlyphName, (layer) => ({
+      ...layer,
+      advanceWidth: clampedWidth,
+      contours: deltaLsb !== 0 ? shiftContoursX(layer.contours, deltaLsb) : layer.contours
+    }));
+    const cascaded = applyMetricsKeys(updated);
+    dispatch({ type: "COMMIT_PROJECT", project: cascaded.project });
+    if (isRunningInIllustrator()) {
+      updateGlyphArtboardMetricsInIllustrator({
+        glyphName: activeGlyphName,
+        advanceWidth: clampedWidth,
+        deltaLsb,
+        unitsPerEm: cascaded.project.metrics.unitsPerEm
+      }).catch(() => {});
+    }
+  };
+
+  const handleChangeLsb = (nextLsb: number) => {
+    if (currentLsb === null || Number.isNaN(nextLsb)) return;
+    const dx = Math.round(nextLsb) - currentLsb;
+    if (dx === 0) return;
+    commitGlyphSpacing(currentWidth + dx, dx);
+  };
+
+  const handleChangeRsb = (nextRsb: number) => {
+    if (!activeBounds || Number.isNaN(nextRsb)) return;
+    commitGlyphSpacing(Math.max(0, Math.round(activeBounds.maxX + nextRsb)), 0);
+  };
+
+  const handleChangeWidth = (nextWidth: number) => {
+    if (Number.isNaN(nextWidth)) return;
+    commitGlyphSpacing(nextWidth, 0);
+  };
+
+  const toggleAutoFit = () => {
+    setAutoFitArtboard((prev) => {
+      const next = !prev;
+      writeAutoFitSetting(next);
+      return next;
+    });
+  };
+
+  return (
+    <div className="ai-shell" style={{ justifyContent: "center" }}>
+      <div className="ai-metrics-strip" style={{ borderTop: "none", height: "100%" }} aria-label="Glyph Spacing">
+        <label className="ai-metric-cell" title="Left Sidebearing (number or metrics key like =H, =O*0.95, =|n)">
+          <span>LSB</span>
+          <input
+            type="text"
+            className="ai-metric-input ai-mono"
+            disabled={currentLsb === null && !activeGlyph?.leftMetricsKey}
+            value={lsbDraft}
+            placeholder="–"
+            onChange={(e) => setLsbDraft(e.target.value)}
+            onBlur={() => commitMetricsKeyOrNumber("leftMetricsKey", lsbDraft)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                commitMetricsKeyOrNumber("leftMetricsKey", lsbDraft);
+                return;
+              }
+              if (currentLsb === null || lsbDraft.trim().startsWith("=")) return;
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                handleChangeLsb(currentLsb + (e.shiftKey ? 10 : 1));
+              } else if (e.key === "ArrowDown") {
+                e.preventDefault();
+                handleChangeLsb(currentLsb - (e.shiftKey ? 10 : 1));
+              }
+            }}
+          />
+        </label>
+
+        <label className="ai-metric-cell" title="Right Sidebearing (number or metrics key like =H, =O, =|n)">
+          <span>RSB</span>
+          <input
+            type="text"
+            className="ai-metric-input ai-mono"
+            disabled={currentRsb === null && !activeGlyph?.rightMetricsKey}
+            value={rsbDraft}
+            placeholder="–"
+            onChange={(e) => setRsbDraft(e.target.value)}
+            onBlur={() => commitMetricsKeyOrNumber("rightMetricsKey", rsbDraft)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                commitMetricsKeyOrNumber("rightMetricsKey", rsbDraft);
+                return;
+              }
+              if (currentRsb === null || rsbDraft.trim().startsWith("=")) return;
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                handleChangeRsb(currentRsb + (e.shiftKey ? 10 : 1));
+              } else if (e.key === "ArrowDown") {
+                e.preventDefault();
+                handleChangeRsb(currentRsb - (e.shiftKey ? 10 : 1));
+              }
+            }}
+          />
+        </label>
+
+        <label className="ai-metric-cell" title="Advance Width (number or metrics key like =H)">
+          <span>W</span>
+          <input
+            type="text"
+            className="ai-metric-input ai-mono"
+            disabled={!activeGlyph}
+            value={widthDraft}
+            onChange={(e) => setWidthDraft(e.target.value)}
+            onBlur={() => commitMetricsKeyOrNumber("widthMetricsKey", widthDraft)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                commitMetricsKeyOrNumber("widthMetricsKey", widthDraft);
+                return;
+              }
+              if (widthDraft.trim().startsWith("=")) return;
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                handleChangeWidth(currentWidth + (e.shiftKey ? 10 : 1));
+              } else if (e.key === "ArrowDown") {
+                e.preventDefault();
+                handleChangeWidth(currentWidth - (e.shiftKey ? 10 : 1));
+              }
+            }}
+          />
+        </label>
+
+        <button
+          className="ai-flat-icon-btn"
+          style={{ width: 22, height: 20, flexShrink: 0 }}
+          onClick={() => {
+            const res = autoSpaceProject(project);
+            if (res.spaced.length === 0) return;
+            dispatch({ type: "COMMIT_PROJECT", project: res.project });
+            if (isRunningInIllustrator()) {
+              for (const name of res.spaced) {
+                const g = res.project.glyphs[name];
+                if (!g) continue;
+                updateGlyphArtboardMetricsInIllustrator({
+                  glyphName: name,
+                  advanceWidth: getActiveGlyphLayer(res.project, g).advanceWidth,
+                  deltaLsb: 0,
+                  unitsPerEm: res.project.metrics.unitsPerEm
+                }).catch(() => {});
+              }
+            }
+          }}
+          title="Smart Optical Auto-Space all drawn glyphs"
+          aria-label="Auto-Space"
+        >
+          <svg width="11" height="11" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M2 7h10M4.5 4.5L2 7l2.5 2.5M9.5 4.5L12 7l-2.5 2.5" />
+          </svg>
+        </button>
+
+        <button
+          className={`ai-flat-icon-btn ${autoFitArtboard ? "is-active" : ""}`}
+          style={{ width: 22, height: 20, flexShrink: 0 }}
+          onClick={toggleAutoFit}
+          title={
+            autoFitArtboard
+              ? "Auto-fit artboard ON (expands with glyph, click to lock)"
+              : "Artboard width LOCKED (click to enable auto-fit)"
+          }
+          aria-label={autoFitArtboard ? "Lock Artboard Width" : "Enable Auto-Fit Artboard"}
+        >
+          {autoFitArtboard ? (
+            <svg width="11" height="11" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="6.5" width="8" height="5.5" rx="1" />
+              <path d="M5 6.5V4.5a2 2 0 0 1 3.8-.8" />
+            </svg>
+          ) : (
+            <svg width="11" height="11" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="6.5" width="8" height="5.5" rx="1" />
+              <path d="M5 6.5V4.5a2 2 0 0 1 4 0v2" />
+            </svg>
+          )}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function StudioShell() {
   const { state, dispatch } = useStudio();
@@ -150,7 +535,11 @@ function StudioShell() {
     setSelectedSlot(slot);
     const existing = project.glyphs[slot.name];
     const activeMaster = project.masters.find((m) => m.id === project.activeMasterId);
-    const contours = existing ? getActiveGlyphLayer(project, existing).contours : [];
+    const activeLayer = existing ? getActiveGlyphLayer(project, existing) : null;
+    const contours = activeLayer ? activeLayer.contours : [];
+    const advanceWidth =
+      activeLayer?.advanceWidth ??
+      defaultAdvanceForGlyph(slot.char, slot.unicode, project.metrics.unitsPerEm);
 
     if (!existing) {
       dispatch({
@@ -164,7 +553,7 @@ function StudioShell() {
               unicode: slot.unicode,
               character: slot.char,
               status: "draft",
-              advanceWidth: 600,
+              advanceWidth,
               contours: [],
               anchors: [],
               components: []
@@ -186,7 +575,8 @@ function StudioShell() {
         glyphChar: slot.char,
         metrics: project.metrics,
         layerName: activeMaster?.illustratorLayerName,
-        cellSizePt: 240,
+        cellHeightPt: 180,
+        advanceWidth,
         contours
       });
       dispatch({
@@ -248,6 +638,9 @@ function StudioShell() {
     if (syncingRef.current) return;
     syncingRef.current = true;
     try {
+      if (readAutoFitSetting()) {
+        await autoFitArtboardsInIllustrator({ padPt: 10, gapX: 24 }).catch(() => {});
+      }
       const curr = projectRef.current;
       const { artboards } = await pullArtboardsFromIllustrator({
         unitsPerEm: curr.metrics.unitsPerEm,
@@ -438,24 +831,6 @@ function StudioShell() {
     }
   };
 
-  const handleGlobalSpacing = (delta: number) => {
-    let next = project;
-    for (const g of Object.values(project.glyphs)) {
-      const layer = getActiveGlyphLayer(project, g);
-      next = setAdvanceWidth(
-        next,
-        g.name,
-        Math.max(0, layer.advanceWidth + delta),
-        project.activeMasterId
-      );
-    }
-    dispatch({
-      type: "COMMIT_PROJECT",
-      project: next,
-      message: `Letter spacing ${delta > 0 ? `+${delta}` : delta}`
-    });
-  };
-
   const showOptions: MenuOption[] = useMemo(
     () =>
       UNICODE_BLOCKS.map((b, idx) => ({
@@ -468,19 +843,19 @@ function StudioShell() {
 
   return (
     <div className="ai-split-shell">
-      {/* MAIN PANEL: Authentic 3-Zone Illustrator Anatomy */}
+      {/* MAIN PANEL: Clean Native Illustrator Anatomy (Ductus panel = Glyphs) */}
       <div className="ai-main-col" style={{ minWidth: 320 }}>
         {/* ZONE 1: Single-Row Top Bar (Show + Unicode + Native Flyout Menu ≡) */}
         <header className="ai-native-topbar">
           <div className="ai-row" style={{ flex: 1, minWidth: 0 }}>
-            <span style={{ color: "#cccccc", fontSize: 11.5 }}>Show:</span>
+            <span style={{ color: "var(--ai-text-muted)", fontSize: 11 }}>Show:</span>
             <MenuSelect
               value={blockId}
               options={showOptions}
               onChange={setBlockId}
               width={162}
             />
-            <span className="ai-mono" style={{ fontSize: 11, color: "#bdbdbd" }}>
+            <span className="ai-mono" style={{ fontSize: 11, color: "var(--ai-text-muted)" }}>
               {(() => {
                 const active = hoveredSlot ?? selectedSlot;
                 if (active?.unicode !== null && active?.unicode !== undefined) {
@@ -493,12 +868,12 @@ function StudioShell() {
 
           <div ref={flyoutRef} className="ai-flyout-wrap">
             <button
-              className={`ai-flat-icon-btn ${flyoutOpen ? "is-active" : ""}`}
+              className={`ai-panel-menu-btn ${flyoutOpen ? "is-active" : ""}`}
               onClick={() => setFlyoutOpen((v) => !v)}
               title="Panel Options"
               aria-label="Panel Menu"
             >
-              <svg width="13" height="11" viewBox="0 0 14 12" fill="currentColor">
+              <svg width="12" height="10" viewBox="0 0 14 12" fill="currentColor">
                 <rect x="1" y="1" width="12" height="1.3" rx="0.5" />
                 <rect x="1" y="5.3" width="12" height="1.3" rx="0.5" />
                 <rect x="1" y="9.6" width="12" height="1.3" rx="0.5" />
@@ -514,7 +889,7 @@ function StudioShell() {
                     handleNewProject();
                   }}
                 >
-                  <span>New Font Project</span>
+                  <span>New Project</span>
                 </button>
                 <button
                   className="ai-flyout-item"
@@ -523,7 +898,7 @@ function StudioShell() {
                     ufoOpenRef.current?.click();
                   }}
                 >
-                  <span>Open UFO...</span>
+                  <span>Open UFO…</span>
                 </button>
                 <button
                   className="ai-flyout-item"
@@ -532,30 +907,52 @@ function StudioShell() {
                     handleSaveUfo();
                   }}
                 >
-                  <span>Save UFO / Designspace...</span>
+                  <span>Save UFO…</span>
+                </button>
+                <button
+                  className="ai-flyout-item"
+                  onClick={() => {
+                    setFlyoutOpen(false);
+                    const res = buildAllComposites(project);
+                    if (res.built.length > 0) {
+                      dispatch({ type: "COMMIT_PROJECT", project: res.project });
+                    }
+                  }}
+                >
+                  <span>Build Accents</span>
                 </button>
                 <div className="ai-menu-divider" />
                 <button
                   className="ai-flyout-item"
                   onClick={() => {
                     setFlyoutOpen(false);
-                    handleGlobalSpacing(10);
+                    openSpacingExtension();
                   }}
                 >
-                  <span>Increase Letter Space</span>
-                  <span className="ai-flyout-shortcut">+10</span>
+                  <span>Spacing…</span>
                 </button>
                 <button
                   className="ai-flyout-item"
                   onClick={() => {
                     setFlyoutOpen(false);
-                    handleGlobalSpacing(-10);
+                    if (!openKerningExtension()) {
+                      toggleDrawer("kerning");
+                    }
                   }}
                 >
-                  <span>Decrease Letter Space</span>
-                  <span className="ai-flyout-shortcut">-10</span>
+                  <span>Kerning…</span>
                 </button>
-                <div className="ai-menu-divider" />
+                <button
+                  className="ai-flyout-item"
+                  onClick={() => {
+                    setFlyoutOpen(false);
+                    if (!openMastersExtension()) {
+                      toggleDrawer("masters");
+                    }
+                  }}
+                >
+                  <span>Masters &amp; Variable…</span>
+                </button>
                 <button
                   className="ai-flyout-item"
                   onClick={() => {
@@ -563,7 +960,7 @@ function StudioShell() {
                     toggleDrawer("opentype");
                   }}
                 >
-                  <span>Font Info &amp; OpenType...</span>
+                  <span>Font Info…</span>
                 </button>
                 <button
                   className="ai-flyout-item"
@@ -572,7 +969,7 @@ function StudioShell() {
                     toggleDrawer("export");
                   }}
                 >
-                  <span>Export All Formats &amp; QA...</span>
+                  <span>Export &amp; Preflight…</span>
                 </button>
               </div>
             )}
@@ -613,7 +1010,7 @@ function StudioShell() {
           </div>
         )}
 
-        {/* ZONE 2: Full-Height Clean Glyph Grid (85% of panel) */}
+        {/* ZONE 2: Full-Height Clean Glyph Grid */}
         <GlyphsView
           blockId={blockId}
           search={anyCharInput}
@@ -622,22 +1019,8 @@ function StudioShell() {
           onHoverSlot={setHoveredSlot}
         />
 
-        {/* ZONE 3: Native Illustrator Borderless Footer Toolbar (like Layers / Swatches) */}
-        <footer className="ai-native-footer">
-          <span
-            style={{
-              fontSize: 10,
-              color: "#a8a8a8",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-              minWidth: 0,
-              paddingLeft: 2
-            }}
-          >
-            {state.statusMessage}
-          </span>
-
+        {/* ZONE 3: Clean Native Illustrator Borderless Footer (right-aligned icons only) */}
+        <footer className="ai-native-footer" style={{ justifyContent: "flex-end" }}>
           <div className="ai-row" style={{ gap: 2, flexShrink: 0, paddingRight: 10 }}>
             <button
               className={`ai-flat-icon-btn ${showAddBar ? "is-active" : ""}`}
@@ -667,14 +1050,6 @@ function StudioShell() {
               <IconTypeTool />
             </button>
             <button
-              className={`ai-flat-icon-btn ${drawerTab === "kerning" ? "is-active" : ""}`}
-              onClick={() => toggleDrawer("kerning")}
-              title="Artboard Kerning"
-              aria-label="Kerning"
-            >
-              <IconKerning />
-            </button>
-            <button
               className="ai-flat-icon-btn"
               onClick={handleExportTTF}
               title="Export TTF"
@@ -686,12 +1061,13 @@ function StudioShell() {
         </footer>
       </div>
 
-      {/* RIGHT-EXPANDING NATIVE DRAWER (only when Kerning / OpenType / Export is toggled) */}
+      {/* RIGHT-EXPANDING NATIVE DRAWER (for Font Info / Export, or Kerning in browser preview) */}
       {drawerTab && (
         <aside className="ai-side-drawer">
           <div className="ai-native-topbar">
             <span style={{ fontSize: 11, fontWeight: 600, color: "#e6e6e6" }}>
               {drawerTab === "kerning" && "Kerning"}
+              {drawerTab === "masters" && "Masters & Variable"}
               {drawerTab === "opentype" && "Font Info & OpenType"}
               {drawerTab === "export" && "Export & Preflight"}
             </span>
@@ -710,6 +1086,7 @@ function StudioShell() {
 
           <div className="ai-main" style={{ borderTop: "none", borderBottom: "none" }}>
             {drawerTab === "kerning" && <KerningView />}
+            {drawerTab === "masters" && <MastersView />}
             {drawerTab === "opentype" && <FeaturesView />}
             {drawerTab === "export" && (
               <ExportView
@@ -735,9 +1112,22 @@ function StudioShell() {
 }
 
 export function App() {
+  const view =
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("view")
+      : null;
+
   return (
     <StudioProvider>
-      <StudioShell />
+      {view === "kerning" ? (
+        <KerningPanelShell />
+      ) : view === "spacing" ? (
+        <SpacingPanelShell />
+      ) : view === "masters" ? (
+        <MastersPanelShell />
+      ) : (
+        <StudioShell />
+      )}
     </StudioProvider>
   );
 }

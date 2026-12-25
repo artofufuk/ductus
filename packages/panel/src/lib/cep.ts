@@ -6,10 +6,21 @@ import type {
   IllustratorThemeId
 } from "@ductus/shared";
 
+interface AdobeCepEvent {
+  type: string;
+  scope: string;
+  appId: string;
+  extensionId: string;
+  data: string;
+}
+
 interface AdobeCepGlobal {
   evalScript: (script: string, callback?: (result: string) => void) => void;
   getHostEnvironment: () => string;
-  addEventListener: (type: string, listener: () => void) => void;
+  addEventListener: (type: string, listener: (event?: { data?: string }) => void) => void;
+  removeEventListener?: (type: string, listener: (event?: { data?: string }) => void) => void;
+  dispatchEvent?: (event: AdobeCepEvent) => void;
+  requestOpenExtension?: (extensionId: string, params?: string) => void;
   resizeContent?: (width: number, height: number) => void;
 }
 
@@ -27,6 +38,146 @@ export interface PulledArtboard {
 
 export function isRunningInIllustrator(): boolean {
   return typeof window !== "undefined" && Boolean(window.__adobe_cep__);
+}
+
+export function openKerningExtension(): boolean {
+  if (!isRunningInIllustrator()) return false;
+  try {
+    window.__adobe_cep__?.requestOpenExtension?.("com.artofufuk.ductus.kerning", "");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function openSpacingExtension(): boolean {
+  if (!isRunningInIllustrator()) return false;
+  try {
+    window.__adobe_cep__?.requestOpenExtension?.("com.artofufuk.ductus.spacing", "");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function openMastersExtension(): boolean {
+  if (!isRunningInIllustrator()) return false;
+  try {
+    window.__adobe_cep__?.requestOpenExtension?.("com.artofufuk.ductus.masters", "");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const SYNC_EVENT_TYPE = "com.artofufuk.ductus.project_sync";
+const LIVE_STORAGE_KEY = "ductus.live.v1";
+const AUTOFIT_STORAGE_KEY = "ductus.autofit.v1";
+
+export function readAutoFitSetting(): boolean {
+  try {
+    const raw = window.localStorage.getItem(AUTOFIT_STORAGE_KEY);
+    return raw === null ? true : raw === "1";
+  } catch {
+    return true;
+  }
+}
+
+export function writeAutoFitSetting(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(AUTOFIT_STORAGE_KEY, enabled ? "1" : "0");
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export interface LiveSyncEnvelope {
+  projectJson: string;
+  selectedGlyphName?: string;
+}
+
+export function broadcastProjectSync(
+  sourceId: string,
+  projectJson: string,
+  selectedGlyphName?: string
+): void {
+  const envelope: LiveSyncEnvelope = { projectJson, selectedGlyphName };
+  const envelopeJson = JSON.stringify(envelope);
+  const payload = JSON.stringify({ sourceId, envelopeJson });
+  try {
+    window.localStorage.setItem(LIVE_STORAGE_KEY, envelopeJson);
+  } catch {
+    // Ignore storage quota errors
+  }
+  if (!isRunningInIllustrator()) return;
+  try {
+    window.__adobe_cep__?.dispatchEvent?.({
+      type: SYNC_EVENT_TYPE,
+      scope: "APPLICATION",
+      appId: "ILST",
+      extensionId: "",
+      data: payload
+    });
+  } catch {
+    // Ignore host dispatch errors
+  }
+}
+
+export function readLiveProjectSync(): LiveSyncEnvelope | null {
+  try {
+    const raw = window.localStorage.getItem(LIVE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as LiveSyncEnvelope;
+    if (parsed && typeof parsed.projectJson === "string") return parsed;
+    return { projectJson: raw };
+  } catch {
+    return null;
+  }
+}
+
+export function subscribeProjectSync(
+  sourceId: string,
+  onReceive: (envelope: LiveSyncEnvelope) => void
+): () => void {
+  const deliver = (raw: string) => {
+    try {
+      const parsed = JSON.parse(raw) as LiveSyncEnvelope;
+      if (parsed && typeof parsed.projectJson === "string") {
+        onReceive(parsed);
+      } else {
+        onReceive({ projectJson: raw });
+      }
+    } catch {
+      // Ignore malformed payloads
+    }
+  };
+
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === LIVE_STORAGE_KEY && e.newValue) {
+      deliver(e.newValue);
+    }
+  };
+  window.addEventListener("storage", onStorage);
+
+  if (!isRunningInIllustrator()) {
+    return () => window.removeEventListener("storage", onStorage);
+  }
+
+  const onCep = (event?: { data?: string }) => {
+    if (!event?.data) return;
+    try {
+      const parsed = JSON.parse(event.data) as { sourceId?: string; envelopeJson?: string };
+      if (parsed.sourceId === sourceId || !parsed.envelopeJson) return;
+      deliver(parsed.envelopeJson);
+    } catch {
+      // Ignore malformed events
+    }
+  };
+  window.__adobe_cep__!.addEventListener(SYNC_EVENT_TYPE, onCep);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.__adobe_cep__?.removeEventListener?.(SYNC_EVENT_TYPE, onCep);
+  };
 }
 
 export function resizeCepPanel(width: number, height?: number): void {
@@ -187,10 +338,32 @@ export async function openOrCreateGlyphArtboardInIllustrator(opts: {
   metrics: FontVerticalMetrics;
   layerName?: string;
   cellSizePt?: number;
+  cellHeightPt?: number;
+  advanceWidth?: number;
   contours?: GlyphContour[];
 }): Promise<{ action: "created" | "focused"; glyphName: string; index: number }> {
   return evalIllustratorScript<{ action: "created" | "focused"; glyphName: string; index: number }>(
     `DuctusHost.openOrCreateGlyphArtboard(${JSON.stringify(opts)})`
+  );
+}
+
+export async function updateGlyphArtboardMetricsInIllustrator(opts: {
+  glyphName: string;
+  advanceWidth: number;
+  deltaLsb?: number;
+  unitsPerEm: number;
+}): Promise<{ updated: boolean; widthPt?: number }> {
+  return evalIllustratorScript<{ updated: boolean; widthPt?: number }>(
+    `DuctusHost.updateGlyphArtboardMetrics(${JSON.stringify(opts)})`
+  );
+}
+
+export async function autoFitArtboardsInIllustrator(opts?: {
+  padPt?: number;
+  gapX?: number;
+}): Promise<{ resized: number }> {
+  return evalIllustratorScript<{ resized: number }>(
+    `DuctusHost.autoFitArtboards(${JSON.stringify(opts ?? { padPt: 10, gapX: 24 })})`
   );
 }
 

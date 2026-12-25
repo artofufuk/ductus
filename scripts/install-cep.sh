@@ -14,6 +14,7 @@ done
 
 echo "Installing Ductus CEP bundle into $EXT_DIR..."
 rm -rf "$EXT_DIR"
+rm -rf "$HOME/Library/Caches/CSXS/cep_cache/"*ductus* 2>/dev/null || true
 mkdir -p "$EXT_DIR/CSXS" "$EXT_DIR/client" "$EXT_DIR/host"
 cp "$REPO_ROOT/cep/CSXS/manifest.xml" "$EXT_DIR/CSXS/manifest.xml"
 cp "$REPO_ROOT/cep/.debug" "$EXT_DIR/.debug"
