@@ -435,13 +435,14 @@ export function KerningView() {
 
           <div className="ai-kern-footer">
             <span>
-              {visiblePairs.length} pairs
+              {visiblePairs.length} {visiblePairs.length === 1 ? "pair" : "pairs"}
               {hiddenCount > 0 ? ` (${hiddenCount} hidden)` : ""}
             </span>
             <button
-              className="ai-btn sm"
-              style={{ height: 18, fontSize: 10 }}
-              title="Compute optical kerning for drawn pairs"
+              className="ai-flat-icon-btn"
+              style={{ width: 22, height: 20 }}
+              title="Auto Kern drawn pairs"
+              aria-label="Auto Kern"
               onClick={() => {
                 const res = autoKernProject(project);
                 if (res.pairsAdded > 0) {
@@ -449,7 +450,9 @@ export function KerningView() {
                 }
               }}
             >
-              Auto Kern
+              <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M2 7h10M4.5 4.5L2 7l2.5 2.5M9.5 4.5L12 7l-2.5 2.5" />
+              </svg>
             </button>
           </div>
         </>
