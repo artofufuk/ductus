@@ -10,6 +10,7 @@ import {
 } from "@ductus/font-engine";
 import {
   autoFitArtboardsInIllustrator,
+  focusExistingGlyphArtboardInIllustrator,
   getDocumentSignatureFromIllustrator,
   insertLiveTypeSampleInIllustrator,
   isRunningInIllustrator,
@@ -853,6 +854,7 @@ function StudioShell() {
                           setWarningsOpen(false);
                           if (w.glyphName && project.glyphs[w.glyphName]) {
                             dispatch({ type: "SELECT_GLYPH", name: w.glyphName });
+                            focusExistingGlyphArtboardInIllustrator(w.glyphName);
                           }
                           if (drawerTab !== "diagnostics") toggleDrawer("diagnostics");
                         }}
@@ -1201,6 +1203,7 @@ function StudioShell() {
                 <DiagnosticsView
                   onSelectGlyph={(name) => {
                     dispatch({ type: "SELECT_GLYPH", name });
+                    focusExistingGlyphArtboardInIllustrator(name);
                   }}
                 />
               )}

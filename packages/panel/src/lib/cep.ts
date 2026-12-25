@@ -290,6 +290,14 @@ export interface ActiveIllustratorGlyph {
   autoFit?: boolean;
 }
 
+export function focusExistingGlyphArtboardInIllustrator(glyphName: string): void {
+  if (!isRunningInIllustrator() || !glyphName) return;
+  const safe = JSON.stringify(glyphName);
+  window.__adobe_cep__?.evalScript(
+    `(function(){try{if(!app.documents.length)return;var d=app.activeDocument;for(var i=0;i<d.artboards.length;i++){if(d.artboards[i].name===${safe}){d.artboards.setActiveArtboardIndex(i);var r=d.artboards[i].artboardRect;d.activeView.centerPoint=[(r[0]+r[2])/2,(r[1]+r[3])/2];return;}}}catch(e){}})()`
+  );
+}
+
 export async function getActiveGlyphFromIllustrator(
   unitsPerEm = 1000
 ): Promise<ActiveIllustratorGlyph> {
