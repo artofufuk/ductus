@@ -96,7 +96,14 @@ describe("host script", () => {
     assert.equal(result.artboards.length, 1);
     const [{ glyphName, advanceWidthPt, drawing }] = result.artboards;
     assert.deepEqual([glyphName, advanceWidthPt, drawing.unitsPerPoint, drawing.origin], ["A", 100, 10, [100, -80]]);
-    assert.deepEqual(drawing.paths.map(({ pathPoints }) => pathPoints.map(({ anchor }) => anchor)), [[[110, -20], [150, -20], [150, -90]]]);
+    assert.deepEqual(drawing.paths.map(({ closed, points }) => [closed, points.length, ...points.filter((_, i) => i % 7 < 2)]), [[true, 21, 110, -20, 150, -20, 150, -90]]);
+    // What the panel has drawn itself is not read again, and a large font comes in parts
+    const host = hostWith(document);
+    const pull = (opts) => JSON.parse(host.pullArtboards({ unitsPerEm: 1000, descender: -200, ...opts })).result;
+    const [{ key, unchanged }] = pull({ known: { A: "drawn" } }).artboards;
+    assert.equal(unchanged, true);
+    assert.equal(pull({ known: { A: key } }).artboards[0].unchanged, true);
+    assert.deepEqual(pull({ budgetMs: -1 }), { artboards: [{ glyphName: "A", key: "", pending: true }], pending: 1 });
   });
 
   it("notices every edit that changes the font, and nothing else", () => {
@@ -163,6 +170,12 @@ describe("host script", () => {
     send([at(0, 0), at(600, 0), at(600, 700), at(0, 700)]);
     assert.equal(layer.pageItems.length, 0);
     assert.deepEqual([added.length, added[0].pathPoints.length, added[0].fillColor, added[0].closed], [1, 4, "ink", true]);
+    // Illustrator lists the newest first
+    added.length = 0;
+    layer.pageItems = [shape];
+    const triangle = [at(0, 0), at(9, 0), at(9, 9)];
+    host.replaceOutlines({ unitsPerEm: 1000, descender: -200, glyphs: [{ glyphName: "A", contours: [{ closed: true, nodes: triangle }, { closed: true, nodes: [...triangle, at(0, 9)] }] }] });
+    assert.deepEqual(added.map(({ pathPoints }) => pathPoints.length), [4, 3]);
   });
 
   it("keeps the panel's data in the document's metadata, once", () => {
@@ -187,6 +200,136 @@ describe("host script", () => {
     const document = { name: "Font.ai", artboards: [], layers: [] };
     const answer = JSON.parse(hostWith(document, { app: { documents: [document], activeDocument: document, textFonts } }).insertLiveTypeSample({ postscriptName: "Mine", familyName: "Mine" }));
     assert.deepEqual(answer, { ok: true, result: { foundFont: false, fontName: null } });
+  });
+
+  it("reads the points of an artboard again only when something on it changed", () => {
+    const shape = (x) => pathItem([[x + 10, -20], [x + 50, -20], [x + 50, -90]], { length: 190, area: 1400 });
+    const shapes = [shape(0), shape(200)];
+    let reads = 0;
+    for (const item of shapes) {
+      const points = item.pathPoints;
+      item.pathPoints = new Proxy(points, { get: (target, key) => (/^\d+$/.test(String(key)) && reads++, target[key]) });
+    }
+    const document = {
+      name: "Font.ai",
+      artboards: [0, 200].map((x, i) => ({ name: `g${i}`, artboardRect: [x, 0, x + 100, -100] })),
+      layers: [{ name: "Master_Regular", visible: true, locked: false, pageItems: shapes }],
+      pathItems: [],
+    };
+    const pull = (known) => {
+      reads = 0;
+      return JSON.parse(hostWith(document).pullArtboards({ unitsPerEm: 1000, descender: -200, known })).result.artboards;
+    };
+    const first = pull();
+    assert.equal(reads, 6);
+    const known = Object.fromEntries(first.map(({ glyphName, key }) => [glyphName, key]));
+    assert.deepEqual(pull(known), first.map(({ glyphName, key }) => ({ glyphName, key, unchanged: true })));
+    assert.equal(reads, 0);
+    shapes[1].length = 191.5; // a handle moved
+    const [same, other] = pull(known);
+    assert.deepEqual([same.unchanged, other.unchanged, other.drawing.paths.length, reads], [true, undefined, 1, 3]);
+    document.artboards[0].artboardRect = [0, 0, 120, -100];
+    assert.equal(pull(known)[0].advanceWidthPt, 120);
+  });
+
+  it("keeps parts of a mark that stand above the artboard, and leaves those of the next row", () => {
+    const at = (y0, y1) => pathItem([[10, y0], [50, y0], [50, y1], [10, y1]]);
+    const document = {
+      name: "Font.ai",
+      artboards: [{ name: "ring", artboardRect: [0, 0, 100, -180] }],
+      layers: [{ name: "Master_Regular", visible: true, locked: false, pageItems: [at(-5, 30), at(5, 20), at(38, 60)] }],
+      pathItems: [],
+    };
+    const { artboards } = JSON.parse(hostWith(document).pullArtboards({ unitsPerEm: 1000, descender: -200 })).result;
+    assert.equal(artboards[0].drawing.paths.length, 2);
+  });
+
+  it("gives every path to one artboard, a mark beside its own to that", () => {
+    const board = (name, left, width) => ({ name, artboardRect: [left, 0, left + width, -180] });
+    const shape = (x0, y0, x1, y1) => pathItem([[x0, y0], [x1, y0], [x1, y1]]);
+    const document = {
+      name: "Font.ai",
+      artboards: [board("a", 0, 100), board("gravecomb", 230, 8), board("f", 262, 60), board("T", 346, 100)],
+      layers: [
+        {
+          name: "Master_Regular",
+          visible: true,
+          locked: false,
+          // The mark stands before its artboard, the f reaches over the T
+          pageItems: [shape(10, -20, 90, -150), shape(196, -20, 214, -40), shape(265, -10, 350, -150), shape(352, -20, 440, -150)],
+        },
+      ],
+      pathItems: [],
+    };
+    const { artboards } = JSON.parse(hostWith(document).pullArtboards({ unitsPerEm: 1000, descender: -200 })).result;
+    assert.deepEqual(artboards.map(({ glyphName, drawing }) => [glyphName, drawing.paths.map(({ points }) => points[0])]), [["a", [10]], ["gravecomb", [196]], ["f", [265]], ["T", [352]]]);
+  });
+
+  it("asks and tells in Illustrator's own windows, with messages on again", () => {
+    const shown = [];
+    const host = hostWith({ name: "Font.ai", artboards: [], layers: [], pathItems: [] }, {
+      alert: (...args) => shown.push(args),
+      confirm: (...args) => (shown.push(args), true),
+      UserInteractionLevel: { DISPLAYALERTS: 1, DONTDISPLAYALERTS: 2 }
+    });
+    assert.deepEqual(JSON.parse(host.showAlert({ title: "T", message: "M", isError: true })), { ok: true, result: {} });
+    assert.deepEqual(JSON.parse(host.askUser({ title: "T", message: "Q?" })), { ok: true, result: { yes: true } });
+    assert.deepEqual(shown, [["M", "T", true], ["T\n\nQ?", false, "T"]]);
+  });
+
+  it("looks at the document once, however many glyphs it is given", () => {
+    let reads = 0;
+    const at = (x, y) => ({ x, y, inX: x, inY: y, outX: x, outY: y });
+    const count = 30;
+    const layer = { name: "Master_Regular", visible: true, locked: false };
+    layer.pageItems = Array.from({ length: count }, (_, i) => {
+      const item = pathItem([[i * 200 + 10, -80], [i * 200 + 50, -80], [i * 200 + 50, -10]], { layer });
+      const bounds = item.geometricBounds;
+      return Object.defineProperty(item, "geometricBounds", { get: () => (reads++, bounds) });
+    });
+    const artboards = Array.from({ length: count }, (_, i) => ({ name: `g${i}`, artboardRect: [i * 200, 0, i * 200 + 100, -100] }));
+    const document = { name: "Font.ai", artboards, layers: [layer], pathItems: [] };
+    const glyphs = artboards.map(({ name }) => ({ glyphName: name, contours: [{ closed: true, nodes: [at(0, 0), at(500, 0), at(500, 700)] }] }));
+    assert.deepEqual(JSON.parse(hostWith(document).replaceOutlines({ unitsPerEm: 1000, descender: -200, glyphs })), { ok: true, result: { replaced: count } });
+    assert.equal(reads, count);
+  });
+
+  it("fits an artboard to new artwork, and leaves a glyph that stands out on purpose", () => {
+    const Q = pathItem([[10, -20], [125, -20], [125, -90]]);
+    const document = {
+      name: "Font.ai",
+      artboards: [{ name: "Q", artboardRect: [0, 0, 100, -180] }],
+      layers: [{ name: "Master_Regular", visible: true, locked: false, pageItems: [Q] }],
+    };
+    const host = hostWith(document);
+    const fit = () => {
+      assert.equal(JSON.parse(host.autoFitArtboards({ padPt: 10 })).ok, true);
+      return document.artboards[0].artboardRect[2];
+    };
+    assert.equal(fit(), 100); // as it was opened
+    assert.equal(fit(), 100);
+    Q.geometricBounds = [10, -20, 130, -90]; // somebody draws on
+    assert.equal(fit(), 140);
+    Q.geometricBounds = [10, -20, 90, -90];
+    assert.equal(fit(), 100);
+  });
+
+  it("keeps the measures of two fonts apart when they have the same letters", () => {
+    const font = (name, left, width) => ({
+      name,
+      artboards: [{ name: "s", artboardRect: [left, 0, left + width, -180] }],
+      layers: [{ name: "Master_Regular", visible: true, locked: false, pageItems: [pathItem([[left + 5, -20], [left + width - 5, -20], [left + width - 5, -90]])] }],
+    });
+    const [first, second] = [font("First.ai", 0, 100), font("Second.ai", 500, 60)];
+    const app = { version: "30.0", documents: [first, second], activeDocument: first };
+    const host = hostWith(first, { app });
+    const rects = () => [first, second].map(({ artboards }) => artboards[0].artboardRect.join());
+    const before = rects();
+    for (const document of [first, second, first, second]) {
+      app.activeDocument = document;
+      assert.equal(JSON.parse(host.autoFitArtboards({ padPt: 10 })).ok, true);
+      assert.deepEqual(rects(), before);
+    }
   });
 
   it("answers with the reason when it cannot do something", () => {

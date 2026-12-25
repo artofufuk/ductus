@@ -1,0 +1,83 @@
+/** Files, folders and compression, from the Node that runs in Illustrator's panels. */
+import type { FontFiles } from "@ductus/font-engine";
+import { nodeModule } from "./node";
+
+export interface NodeFs {
+  readFileSync(path: string): Uint8Array;
+  readFileSync(path: string, encoding: "utf8"): string;
+  writeFileSync(path: string, data: Uint8Array | string, options?: { mode?: number }): void;
+  mkdirSync(path: string, options?: { recursive?: boolean }): void;
+  readdirSync(path: string): string[];
+  statSync(path: string): { isDirectory(): boolean; mtimeMs: number };
+  renameSync(from: string, to: string): void;
+  unlinkSync(path: string): void;
+}
+
+export interface NodeSystem {
+  fs: NodeFs;
+  path: {
+    join(...parts: string[]): string;
+    dirname(path: string): string;
+    basename(path: string, extension?: string): string;
+    extname(path: string): string;
+  };
+  os: { homedir(): string; platform(): string; tmpdir(): string };
+  zlib: {
+    brotliCompressSync(data: Uint8Array): Uint8Array;
+    brotliDecompressSync(data: Uint8Array): Uint8Array;
+    inflateSync(data: Uint8Array): Uint8Array;
+  } | null;
+}
+
+/** Null in a browser. */
+export function nodeSystem(): NodeSystem | null {
+  const [fs, path, os] = [nodeModule<NodeFs>("fs"), nodeModule<NodeSystem["path"]>("path"), nodeModule<NodeSystem["os"]>("os")];
+  return fs && path && os ? { fs, path, os, zlib: nodeModule<NonNullable<NodeSystem["zlib"]>>("zlib") } : null;
+}
+
+export function fontFiles({ fs, zlib }: NodeSystem): FontFiles {
+  const list = (directory: string, prefix = ""): string[] =>
+    fs.readdirSync(`${directory}/${prefix}`).flatMap((name) => {
+      const own = `${prefix}${name}`;
+      return fs.statSync(`${directory}/${own}`).isDirectory() ? list(directory, `${own}/`) : [own];
+    });
+  return {
+    readText: (path) => fs.readFileSync(path, "utf8"),
+    readBytes: (path) => new Uint8Array(fs.readFileSync(path)),
+    list: (directory) => list(directory),
+    ...(zlib && {
+      inflate: (data: Uint8Array) => new Uint8Array(zlib.inflateSync(data)),
+      brotliDecompress: (data: Uint8Array) => new Uint8Array(zlib.brotliDecompressSync(data)),
+    }),
+  };
+}
+
+interface DialogResult {
+  err: number;
+  data: unknown;
+}
+
+interface CepFiles {
+  showOpenDialogEx?: (multiple: boolean, directory: boolean, title: string, start: string, types: string[], prefix: string, prompt: string) => DialogResult;
+  showSaveDialogEx?: (title: string, start: string, types: string[], name: string, prefix: string, prompt: string, label: string) => DialogResult;
+}
+
+const dialogs = (): CepFiles => (window as unknown as { cep?: { fs?: CepFiles } }).cep?.fs ?? {};
+const pathOf = (data: unknown): string | null => {
+  const own = Array.isArray(data) ? data[0] : data;
+  return typeof own === "string" && own !== "" ? decodeURIComponent(own.replace(/^file:\/\//, "")) : null;
+};
+
+/** Asks with the open dialog of the system; null when it was cancelled. */
+export function askWhatToOpen(title: string, directory: string, types: readonly string[]): string | null {
+  const { showOpenDialogEx } = dialogs();
+  if (!showOpenDialogEx) throw new Error("The open dialog needs Illustrator");
+  return pathOf(showOpenDialogEx(false, false, title, directory, [...types], "Font", "Open").data);
+}
+
+/** Asks with the save dialog of the system; null when it was cancelled. */
+export function askWhereToSave(directory: string, name: string, extension: string | null): string | null {
+  const { showSaveDialogEx } = dialogs();
+  if (!showSaveDialogEx) throw new Error("The save dialog needs Illustrator");
+  return pathOf(showSaveDialogEx("Export Font", directory, extension ? [extension] : [], name, "Font", "Export", "Save As:").data);
+}

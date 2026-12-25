@@ -1,7 +1,7 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
-import { generateFeatures } from "@ductus/font-engine";
+import { applyFeatureCode, generateFeatures, hasFeature, setFeatureEnabled } from "@ductus/font-engine";
 import { useStudio } from "../state/project-store";
 
 interface OtFeatureDef {
@@ -22,6 +22,35 @@ const OPENTYPE_FEATURES: OtFeatureDef[] = [
   { tag: "kern", name: "Kerning", group: "GPOS" },
   { tag: "mark", name: "Mark Positioning", group: "GPOS" }
 ];
+
+const FEATURE_NAMES: Record<string, string> = {
+  aalt: "All Alternates",
+  c2sc: "Small Capitals from Capitals",
+  case: "Case-Sensitive Forms",
+  ccmp: "Glyph Composition",
+  dnom: "Denominators",
+  hist: "Historical Forms",
+  lnum: "Lining Figures",
+  numr: "Numerators",
+  onum: "Oldstyle Figures",
+  ordn: "Ordinals",
+  pnum: "Proportional Figures",
+  rlig: "Required Ligatures",
+  rvrn: "Required Variation Alternates",
+  salt: "Stylistic Alternates",
+  sinf: "Scientific Inferiors",
+  subs: "Subscript",
+  sups: "Superscript",
+  swsh: "Swash",
+  titl: "Titling Alternates",
+  zero: "Slashed Zero"
+};
+
+function featureName(tag: string): string {
+  const set = /^ss(\d\d)$/.exec(tag)?.[1];
+  const variant = /^cv(\d\d)$/.exec(tag)?.[1];
+  return FEATURE_NAMES[tag] ?? (set ? `Stylistic Set ${set}` : variant ? `Character Variant ${variant}` : tag);
+}
 
 function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -62,10 +91,18 @@ export function OpenTypeView() {
 
   const generatedFea = useMemo(() => generateFeatures(project), [project]);
 
-  const unifiedFea =
-    project.rawFeaHeader && project.rawFeaHeader.trim().length > 0
-      ? project.rawFeaHeader
-      : generatedFea;
+  /** What is being typed; it is taken over when the typing stops, or the text would move under the cursor. */
+  const [draft, setDraft] = useState<string | null>(null);
+  const unifiedFea = draft ?? generatedFea;
+  const commitDraft = () => {
+    if (draft === null) return;
+    const next = applyFeatureCode(project, draft);
+    if (next !== project) dispatch({ type: "COMMIT_PROJECT", project: next });
+    setDraft(null);
+  };
+  const commitRef = useRef(commitDraft);
+  commitRef.current = commitDraft;
+  useEffect(() => () => commitRef.current(), []);
 
   const lineCount = useMemo(() => Math.max(1, unifiedFea.split("\n").length), [unifiedFea]);
 
@@ -102,37 +139,26 @@ export function OpenTypeView() {
     }
   };
 
-  const isEnabled = (tag: string) =>
-    (project.rawFeaHeader ?? "").includes(`feature ${tag}`) ||
-    generatedFea.includes(`feature ${tag}`);
+  const isEnabled = (tag: string) => hasFeature(project, tag, generatedFea);
 
-  const toggleFeature = (tag: string) => {
-    const current = project.rawFeaHeader ?? "";
-    const regex = new RegExp(`feature ${tag}\\s*\\{[\\s\\S]*?\\}\\s*${tag};\\n?`, "g");
-    if (regex.test(current)) {
-      dispatch({
-        type: "COMMIT_PROJECT",
-        project: { ...project, rawFeaHeader: current.replace(regex, "").trim() }
-      });
-    } else {
-      const stub = `feature ${tag} {\n  # ${tag} rules\n} ${tag};`;
-      dispatch({
-        type: "COMMIT_PROJECT",
-        project: {
-          ...project,
-          rawFeaHeader: current ? `${current.trim()}\n\n${stub}` : stub
-        }
-      });
-    }
-  };
+  const toggleFeature = (tag: string) =>
+    dispatch({ type: "COMMIT_PROJECT", project: setFeatureEnabled(project, tag, !isEnabled(tag)) });
+
+  /** The usual features, and whatever else the font has. */
+  const features = useMemo(() => {
+    const known = new Set(OPENTYPE_FEATURES.map(({ tag }) => tag));
+    const own = new Set([...project.features.filter(({ code }) => code.trim()).map(({ tag }) => tag), ...[...generatedFea.matchAll(/^feature (\w{4}) /gm)].map(([, tag]) => tag)]);
+    const others = [...own].filter((tag) => !known.has(tag) && tag !== "mkmk").sort();
+    return [...OPENTYPE_FEATURES, ...others.map((tag): OtFeatureDef => ({ tag, name: featureName(tag), group: "GSUB" }))];
+  }, [project.features, generatedFea]);
 
   const visible = useMemo(() => {
     const q = showFilter ? filter.trim().toLowerCase() : "";
-    if (!q) return OPENTYPE_FEATURES;
-    return OPENTYPE_FEATURES.filter(
+    if (!q) return features;
+    return features.filter(
       (f) => f.tag.includes(q) || f.name.toLowerCase().includes(q) || f.group.toLowerCase().includes(q)
     );
-  }, [filter, showFilter]);
+  }, [features, filter, showFilter]);
 
   const handleCopyFea = () => {
     try {
@@ -219,13 +245,9 @@ export function OpenTypeView() {
                 autoCorrect="off"
                 wrap="off"
                 value={unifiedFea}
+                onBlur={commitDraft}
                 onScroll={handleCodeScroll}
-                onChange={(e) =>
-                  dispatch({
-                    type: "COMMIT_PROJECT",
-                    project: { ...project, rawFeaHeader: e.target.value }
-                  })
-                }
+                onChange={(e) => setDraft(e.target.value)}
               />
             </div>
           </div>

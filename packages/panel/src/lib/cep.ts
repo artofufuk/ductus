@@ -3,6 +3,8 @@ import type {
   GlyphContour,
   IllustratorDocumentStatus,
   IllustratorDrawing,
+  IllustratorPath,
+  IllustratorPathPoint,
   IllustratorThemeId
 } from "@ductus/shared";
 
@@ -17,8 +19,9 @@ interface AdobeCepEvent {
 interface AdobeCepGlobal {
   evalScript: (script: string, callback?: (result: string) => void) => void;
   getHostEnvironment: () => string;
-  addEventListener: (type: string, listener: (event?: { data?: string }) => void) => void;
-  removeEventListener?: (type: string, listener: (event?: { data?: string }) => void) => void;
+  getExtensionId?: () => string;
+  addEventListener: (type: string, listener: (event?: { data?: unknown }) => void) => void;
+  removeEventListener?: (type: string, listener: (event?: { data?: unknown }) => void) => void;
   dispatchEvent?: (event: AdobeCepEvent) => void;
   requestOpenExtension?: (extensionId: string, params?: string) => void;
   closeExtension?: () => void;
@@ -31,11 +34,11 @@ declare global {
   }
 }
 
-export interface PulledArtboard {
+export type PulledArtboard = {
   glyphName: string;
-  advanceWidthPt: number;
-  drawing: IllustratorDrawing;
-}
+  /** Changes with the artwork; give it back as `known` to skip the artboard while it is the same. */
+  key: string;
+} & ({ advanceWidthPt: number; drawing: IllustratorDrawing } | { unchanged: true } | { pending: true });
 
 export function isRunningInIllustrator(): boolean {
   return typeof window !== "undefined" && Boolean(window.__adobe_cep__);
@@ -62,6 +65,8 @@ export function openExportExtension(): boolean {
 }
 
 const SYNC_EVENT_TYPE = "com.artofufuk.ductus.project_sync";
+/** Sent by a panel or dialog that has just opened; the one with the font answers with a sync. */
+const REQUEST_EVENT_TYPE = "com.artofufuk.ductus.project_request";
 const LIVE_STORAGE_KEY = "ductus.live.v1";
 const AUTOFIT_STORAGE_KEY = "ductus.autofit.v1";
 
@@ -94,23 +99,52 @@ export function broadcastProjectSync(
 ): void {
   const envelope: LiveSyncEnvelope = { projectJson, selectedGlyphName };
   const envelopeJson = JSON.stringify(envelope);
-  const payload = JSON.stringify({ sourceId, envelopeJson });
+  if (isRunningInIllustrator()) {
+    dispatchToPanels(SYNC_EVENT_TYPE, JSON.stringify({ sourceId, envelopeJson }));
+    return;
+  }
+  // In a browser the panels are tabs, which share a storage
   try {
     window.localStorage.setItem(LIVE_STORAGE_KEY, envelopeJson);
   } catch {
     // Ignore storage quota errors
   }
+}
+
+/** Every extension has a storage of its own, so events are the only way between them. */
+function dispatchToPanels(type: string, data: string): void {
   if (!isRunningInIllustrator()) return;
   try {
-    window.__adobe_cep__?.dispatchEvent?.({
-      type: SYNC_EVENT_TYPE,
-      scope: "APPLICATION",
-      appId: "ILST",
-      extensionId: "",
-      data: payload
-    });
+    const cep = window.__adobe_cep__;
+    // Without the sender's id the event is refused
+    cep?.dispatchEvent?.({ type, scope: "APPLICATION", appId: "ILST", extensionId: cep.getExtensionId?.() ?? "", data });
   } catch {
     // Ignore host dispatch errors
+  }
+}
+
+/** Asks the main panel for the font. */
+export function requestProjectSync(sourceId: string): void {
+  dispatchToPanels(REQUEST_EVENT_TYPE, JSON.stringify({ sourceId }));
+}
+
+/** Runs `answer` when another panel asks for the font. */
+export function onProjectRequest(sourceId: string, answer: () => void): () => void {
+  if (!isRunningInIllustrator()) return () => {};
+  const listener = (event?: { data?: unknown }) => {
+    if ((eventData(event) as { sourceId?: string } | null)?.sourceId !== sourceId) answer();
+  };
+  window.__adobe_cep__!.addEventListener(REQUEST_EVENT_TYPE, listener);
+  return () => window.__adobe_cep__?.removeEventListener?.(REQUEST_EVENT_TYPE, listener);
+}
+
+/** What an event carries: JSON, which some versions of CEP have parsed already. */
+function eventData(event?: { data?: unknown }): unknown {
+  if (typeof event?.data !== "string") return event?.data ?? null;
+  try {
+    return JSON.parse(event.data);
+  } catch {
+    return null;
   }
 }
 
@@ -154,15 +188,10 @@ export function subscribeProjectSync(
     return () => window.removeEventListener("storage", onStorage);
   }
 
-  const onCep = (event?: { data?: string }) => {
-    if (!event?.data) return;
-    try {
-      const parsed = JSON.parse(event.data) as { sourceId?: string; envelopeJson?: string };
-      if (parsed.sourceId === sourceId || !parsed.envelopeJson) return;
-      deliver(parsed.envelopeJson);
-    } catch {
-      // Ignore malformed events
-    }
+  const onCep = (event?: { data?: unknown }) => {
+    const parsed = eventData(event) as { sourceId?: string; envelopeJson?: string } | null;
+    if (!parsed?.envelopeJson || parsed.sourceId === sourceId) return;
+    deliver(parsed.envelopeJson);
   };
   window.__adobe_cep__!.addEventListener(SYNC_EVENT_TYPE, onCep);
   return () => {
@@ -239,12 +268,12 @@ export function evalIllustratorScript<T = unknown>(
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     if (!isRunningInIllustrator()) {
-      reject(new Error("Standalone preview mode (Adobe Illustrator host not attached)."));
+      reject(new Error("This works in Illustrator only"));
       return;
     }
     window.__adobe_cep__!.evalScript(expression, (raw) => {
       if (!raw || raw === "EvalScript error.") {
-        reject(new Error(raw || "Empty response from ExtendScript host."));
+        reject(new Error("Illustrator is busy or did not answer. Finish what is open there and try again"));
         return;
       }
       try {
@@ -255,7 +284,8 @@ export function evalIllustratorScript<T = unknown>(
           resolve(parsed.result as T);
         }
       } catch (err) {
-        reject(new Error(`Invalid JSON from Illustrator: ${String(err)}`));
+        console.error("Illustrator's answer cannot be read", err, raw.slice(0, 200));
+        reject(new Error("Illustrator's answer cannot be read. Try again"));
       }
     });
   });
@@ -311,6 +341,28 @@ export async function replaceOutlinesInIllustrator(opts: {
 }): Promise<{ replaced: number }> {
   return evalIllustratorScript<{ replaced: number }>(
     `DuctusHost.replaceOutlines(${JSON.stringify(opts)})`
+  );
+}
+
+/** How far artwork stands out of the em box, in units: above and below for the whole font, left and right for the glyph. */
+export interface GlyphRoom {
+  above: number;
+  below: number;
+  left: number;
+  right: number;
+}
+
+export async function drawGlyphsInIllustrator(opts: {
+  glyphs: { glyphName: string; advanceWidth: number; contours: GlyphContour[]; room: GlyphRoom }[];
+  metrics: FontVerticalMetrics;
+  layerName?: string;
+  /** The document was made for this font and has nothing else in it. */
+  isNew?: boolean;
+  /** Shows all artboards when done. */
+  isLast: boolean;
+}): Promise<{ drawn: number; artboards: number }> {
+  return evalIllustratorScript<{ drawn: number; artboards: number }>(
+    `DuctusHost.drawGlyphs(${JSON.stringify(opts)})`
   );
 }
 
@@ -390,14 +442,44 @@ export async function previewVariableGlyphInIllustrator(opts: {
   );
 }
 
+/** The key of artwork that the panel has just drawn and need not read back. */
+export const TRUSTED_KEY = "drawn";
+/** How long Illustrator may stand still for one part of a large font. */
+const READING_MS = 800;
+
+/** A path as the host script writes it: anchor, left and right handle and 1 for a smooth point, seven numbers each. */
+interface FlatPath {
+  closed: boolean;
+  points: number[];
+}
+
+function unpackPath({ closed, points }: FlatPath): IllustratorPath {
+  const pathPoints: IllustratorPathPoint[] = [];
+  for (let i = 0; i + 7 <= points.length; i += 7) {
+    pathPoints.push({
+      anchor: [points[i], points[i + 1]],
+      leftDirection: [points[i + 2], points[i + 3]],
+      rightDirection: [points[i + 4], points[i + 5]],
+      pointType: points[i + 6] ? "smooth" : "corner"
+    });
+  }
+  return { closed, pathPoints };
+}
+
 export async function pullArtboardsFromIllustrator(opts: {
   unitsPerEm: number;
   descender?: number;
   layerName?: string;
-}): Promise<{ artboards: PulledArtboard[] }> {
-  return evalIllustratorScript<{ artboards: PulledArtboard[] }>(
-    `DuctusHost.pullArtboards(${JSON.stringify(opts)})`
+  known?: Record<string, string>;
+}): Promise<{ artboards: PulledArtboard[]; pending: number }> {
+  const { artboards, pending } = await evalIllustratorScript<{ artboards: PulledArtboard[]; pending?: number }>(
+    `DuctusHost.pullArtboards(${JSON.stringify({ ...opts, budgetMs: READING_MS })})`
   );
+  for (const artboard of artboards) {
+    if (!("drawing" in artboard)) continue;
+    artboard.drawing.paths = artboard.drawing.paths.map((path) => ("points" in path ? unpackPath(path as unknown as FlatPath) : path));
+  }
+  return { artboards, pending: pending ?? 0 };
 }
 
 export async function createGlyphArtboardsInIllustrator(opts: {
@@ -409,6 +491,10 @@ export async function createGlyphArtboardsInIllustrator(opts: {
   return evalIllustratorScript<{ created: number }>(
     `DuctusHost.createGlyphArtboards(${JSON.stringify(opts)})`
   );
+}
+
+export async function newDocumentInIllustrator(opts: { title: string }): Promise<{ document: string }> {
+  return evalIllustratorScript<{ document: string }>(`DuctusHost.newDocument(${JSON.stringify(opts)})`);
 }
 
 export async function prepareDocumentInIllustrator(opts: {
