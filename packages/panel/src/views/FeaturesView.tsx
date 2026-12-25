@@ -46,7 +46,8 @@ export function FeaturesView() {
   };
 
   return (
-    <div className="ai-char-panel" style={{ height: "100%", boxSizing: "border-box", overflowY: "auto" }}>
+    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+      <div className="ai-char-panel" style={{ flex: 1, overflowY: "auto" }}>
       <div className="ai-form-row">
         <span className="ai-form-label">Family</span>
         <input
@@ -123,58 +124,53 @@ export function FeaturesView() {
         </>
       )}
 
-      {/* Minimal Illustrator OpenType-panel style icon row pinned to bottom */}
-      <div
-        className="ai-char-actions-row"
-        style={{
-          marginTop: "auto",
-          borderTop: "1px solid #494949",
-          paddingTop: 6
-        }}
-      >
+      </div>
+
+      {/* Exact same 26px native footer height & 22x20 icon size as left panel */}
+      <footer className="ai-native-footer">
         <button
           type="button"
-          className={`ai-char-tile-btn ${hasFeatureTag("liga") ? "is-active" : ""}`}
+          className={`ai-flat-icon-btn ${hasFeatureTag("liga") ? "is-active" : ""}`}
           title="Standard Ligatures (liga)"
           onClick={() => toggleFeatureStub("liga")}
         >
-          <span style={{ fontFamily: "Georgia, serif", fontSize: 12 }}>fi</span>
+          <span style={{ fontFamily: "Georgia, serif", fontSize: 11.5 }}>fi</span>
         </button>
         <button
           type="button"
-          className={`ai-char-tile-btn ${hasFeatureTag("kern") ? "is-active" : ""}`}
+          className={`ai-flat-icon-btn ${hasFeatureTag("kern") ? "is-active" : ""}`}
           title="Kerning (kern)"
           onClick={() => toggleFeatureStub("kern")}
         >
-          <span style={{ fontSize: 10.5, letterSpacing: "-0.04em", fontWeight: 600 }}>AV</span>
+          <span style={{ fontSize: 10, letterSpacing: "-0.04em", fontWeight: 600 }}>AV</span>
         </button>
         <button
           type="button"
-          className={`ai-char-tile-btn ${hasFeatureTag("smcp") ? "is-active" : ""}`}
+          className={`ai-flat-icon-btn ${hasFeatureTag("smcp") ? "is-active" : ""}`}
           title="Small Caps (smcp)"
           onClick={() => toggleFeatureStub("smcp")}
         >
-          <span style={{ fontFamily: "Georgia, serif", fontSize: 11 }}>Tt</span>
+          <span style={{ fontFamily: "Georgia, serif", fontSize: 10.5 }}>Tt</span>
         </button>
         <button
           type="button"
-          className={`ai-char-tile-btn ${hasFeatureTag("tnum") ? "is-active" : ""}`}
+          className={`ai-flat-icon-btn ${hasFeatureTag("tnum") ? "is-active" : ""}`}
           title="Tabular Figures (tnum)"
           onClick={() => toggleFeatureStub("tnum")}
         >
-          <span className="ai-mono" style={{ fontSize: 10.5 }}>12</span>
+          <span className="ai-mono" style={{ fontSize: 10 }}>12</span>
         </button>
         <button
           type="button"
-          className={`ai-char-tile-btn ${showFea ? "is-active" : ""}`}
+          className={`ai-flat-icon-btn ${showFea ? "is-active" : ""}`}
           title="OpenType FEA Code"
           onClick={() => setShowFea((v) => !v)}
         >
-          <span className="ai-mono" style={{ fontSize: 10 }}>&lt;/&gt;</span>
+          <span className="ai-mono" style={{ fontSize: 9.5 }}>&lt;/&gt;</span>
         </button>
         <button
           type="button"
-          className="ai-char-tile-btn"
+          className="ai-flat-icon-btn"
           title="Save UFO / Designspace"
           onClick={handleSaveUfo}
         >
@@ -184,7 +180,7 @@ export function FeaturesView() {
             <rect x="4.5" y="9" width="7" height="4.5" />
           </svg>
         </button>
-      </div>
+      </footer>
     </div>
   );
 }

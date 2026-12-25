@@ -13,6 +13,7 @@ interface MenuSelectProps {
   width?: number | string;
   align?: "left" | "right";
   direction?: "down" | "up";
+  className?: string;
 }
 
 /**
@@ -25,7 +26,8 @@ export function MenuSelect({
   onChange,
   width = 160,
   align = "left",
-  direction = "down"
+  direction = "down",
+  className
 }: MenuSelectProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -53,7 +55,7 @@ export function MenuSelect({
   return (
     <div
       ref={rootRef}
-      className="ai-menu-select"
+      className={`ai-menu-select ${className ?? ""}`}
       style={{ width }}
     >
       <button

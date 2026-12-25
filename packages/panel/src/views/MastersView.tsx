@@ -13,6 +13,7 @@ import {
 } from "../lib/cep";
 import { getActiveGlyphLayer, useStudio } from "../state/project-store";
 import { StepperField, type StepperPreset } from "../components/StepperField";
+import { MenuSelect, type MenuOption } from "../components/MenuSelect";
 
 const WEIGHT_PRESETS: StepperPreset[] = [
   { label: "100 Thin", value: 100 },
@@ -305,43 +306,40 @@ export function MastersView() {
   const wdthVal = location.wdth ?? project.axes.find((a) => a.tag === "wdth")?.default ?? 100;
   const slntVal = location.slnt ?? project.axes.find((a) => a.tag === "slnt")?.default ?? 0;
 
-  return (
-    <div className="ai-char-panel" style={{ height: "100%", boxSizing: "border-box" }}>
-      {/* Top 2 Character-panel Comboboxes: Family & Active Master */}
-      <div className="ai-char-select-wrap" title="Font Family Name">
-        <input
-          type="text"
-          className="ai-char-select-input"
-          style={{ cursor: "text" }}
-          value={project.familyName}
-          onChange={(e) =>
-            dispatch({
-              type: "COMMIT_PROJECT",
-              project: { ...project, familyName: e.target.value }
-            })
-          }
-        />
-      </div>
+  const masterOptions: MenuOption[] = useMemo(
+    () => [
+      ...project.masters.map((m) => ({ value: m.id, label: m.name })),
+      { value: "__add__", label: "+ New Master…", dividerBefore: true }
+    ],
+    [project.masters]
+  );
 
-      <div className="ai-char-select-wrap" title="Active Master">
-        <select
-          className="ai-char-select-input"
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+      <div className="ai-char-panel" style={{ flex: 1, overflowY: "auto" }}>
+        {/* Top 2 Character-panel Comboboxes: Family & Active Master */}
+        <div className="ai-char-select-wrap" title="Font Family Name">
+          <input
+            type="text"
+            className="ai-char-select-input"
+            style={{ cursor: "text" }}
+            value={project.familyName}
+            onChange={(e) =>
+              dispatch({
+                type: "COMMIT_PROJECT",
+                project: { ...project, familyName: e.target.value }
+              })
+            }
+          />
+        </div>
+
+        <MenuSelect
+          className="ai-menu-select--char"
+          width="100%"
           value={project.activeMasterId}
-          onChange={(e) => handleSelectMaster(e.target.value)}
-        >
-          {project.masters.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name}
-            </option>
-          ))}
-          <option value="__add__">+ New Master…</option>
-        </select>
-        <span className="ai-char-select-chevron" aria-hidden="true">
-          <svg width="8" height="5" viewBox="0 0 8 5" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M1 1l3 3 3-3" />
-          </svg>
-        </span>
-      </div>
+          options={masterOptions}
+          onChange={handleSelectMaster}
+        />
 
       {/* Block 1: 2×2 Variable Axes */}
       <div className="ai-char-grid">
@@ -435,18 +433,13 @@ export function MastersView() {
         />
       </div>
 
-      {/* Single-row icon bar pinned cleanly to the bottom */}
-      <div
-        className="ai-char-actions-row"
-        style={{
-          marginTop: "auto",
-          borderTop: "1px solid #494949",
-          paddingTop: 6
-        }}
-      >
+      </div>
+
+      {/* Exact same 26px native footer height & 22x20 icon size as left panel */}
+      <footer className="ai-native-footer">
         <button
           type="button"
-          className={`ai-char-tile-btn ${livePreview ? "is-active" : ""}`}
+          className={`ai-flat-icon-btn ${livePreview ? "is-active" : ""}`}
           title="Live Variable Preview on Artboard"
           onClick={() => setLivePreview((v) => !v)}
         >
@@ -457,7 +450,7 @@ export function MastersView() {
         </button>
         <button
           type="button"
-          className="ai-char-tile-btn"
+          className="ai-flat-icon-btn"
           title="Sync Metric Guides to Artboards"
           onClick={() => {
             if (isRunningInIllustrator()) {
@@ -473,7 +466,7 @@ export function MastersView() {
         </button>
         <button
           type="button"
-          className="ai-char-tile-btn"
+          className="ai-flat-icon-btn"
           title="Optical Auto-Space All Drawn Glyphs"
           onClick={() => {
             const res = autoSpaceProject(project);
@@ -490,7 +483,7 @@ export function MastersView() {
         </button>
         <button
           type="button"
-          className="ai-char-tile-btn"
+          className="ai-flat-icon-btn"
           title="Optical Auto-Kern Drawn Pairs"
           onClick={() => {
             const res = autoKernProject(project);
@@ -499,11 +492,11 @@ export function MastersView() {
             }
           }}
         >
-          <span style={{ fontSize: 10.5, letterSpacing: "-0.04em", fontWeight: 600 }}>AV</span>
+          <span style={{ fontSize: 10, letterSpacing: "-0.04em", fontWeight: 600 }}>AV</span>
         </button>
         <button
           type="button"
-          className="ai-char-tile-btn"
+          className="ai-flat-icon-btn"
           title="Instantiate Static Font at Current Coordinates"
           onClick={handleFreezeInstance}
         >
@@ -514,7 +507,7 @@ export function MastersView() {
         </button>
         <button
           type="button"
-          className="ai-char-tile-btn"
+          className="ai-flat-icon-btn"
           title="Add New Master"
           onClick={handleAddMaster}
         >
@@ -523,7 +516,7 @@ export function MastersView() {
             <line x1="3" y1="8" x2="13" y2="8" />
           </svg>
         </button>
-      </div>
+      </footer>
     </div>
   );
 }
