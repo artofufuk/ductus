@@ -334,7 +334,33 @@ export function KerningStage({
     dragRef.current = { startX: e.clientX, startVal, left, right, scale };
   };
 
+  useEffect(() => {
+    if (typeMode) {
+      stageRef.current?.focus();
+    }
+  }, [typeMode]);
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (typeMode && onChangeTypedText) {
+      if (e.key === "Backspace") {
+        e.preventDefault();
+        const chars = Array.from(typedText);
+        if (chars.length > 0) {
+          onChangeTypedText(chars.slice(0, -1).join(""));
+        }
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onToggleTypeMode?.();
+        return;
+      }
+      if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        onChangeTypedText(typedText + e.key);
+        return;
+      }
+    }
     if (e.key === "ArrowLeft") {
       e.preventDefault();
       const step = e.shiftKey ? stepSize * 2 : e.altKey ? 1 : stepSize;
@@ -392,49 +418,21 @@ export function KerningStage({
 
   return (
     <section className="ai-bottom-kern" aria-label="Interactive Kerning Stage">
-      {typeMode && onChangeTypedText && (
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-            height: 26,
-            padding: "0 8px",
-            background: "#383838",
-            borderBottom: "1px solid #2b2b2b",
-            flexShrink: 0
-          }}
-        >
-          <input
-            className="ai-form-input"
-            autoFocus
-            style={{
-              flex: 1,
-              minWidth: 0,
-              height: 20,
-              fontSize: 11,
-              background: "#323232",
-              borderColor: "#575757"
-            }}
-            placeholder="Type live text to test & kern (e.g. AVATAR, şeker, Çiçek)..."
-            value={typedText}
-            onChange={(e) => onChangeTypedText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                onToggleTypeMode?.();
-              }
-            }}
-          />
-        </div>
-      )}
-
-      {/* Live Draggable SVG Kerning Canvas (Close X cleanly aligned top-right) */}
+      {/* Live Draggable SVG Kerning Canvas (Direct on-canvas typing when typeMode is active) */}
       <div
         ref={stageRef}
         tabIndex={0}
         className={`ai-bottom-kern-stage ${darkStage ? "is-dark" : ""}`}
+        style={{ cursor: typeMode ? "text" : undefined }}
+        onClick={() => {
+          if (typeMode) stageRef.current?.focus();
+        }}
         onKeyDown={handleKeyDown}
-        title="Click a glyph to inspect LSB/W/RSB/Unicode · Drag or ←/→ to kern"
+        title={
+          typeMode
+            ? "Type directly on canvas · Backspace deletes · ←/→ kerns"
+            : "Click a glyph to inspect LSB/W/RSB/Unicode · Drag or ←/→ to kern"
+        }
       >
         <button
           type="button"
@@ -623,6 +621,18 @@ export function KerningStage({
               </g>
             );
           })}
+          {/* Direct-on-canvas live text caret when typing mode is active */}
+          {typeMode && (
+            <line
+              x1={layout.totalWidth + 18}
+              y1={Math.max(40, asc - cap - 40)}
+              x2={layout.totalWidth + 18}
+              y2={asc + 60}
+              stroke="#4b9cf5"
+              strokeWidth={10}
+              strokeLinecap="round"
+            />
+          )}
         </svg>
       </div>
 
