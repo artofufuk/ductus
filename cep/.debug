@@ -5,14 +5,4 @@
       <Host Name="ILST" Port="8092"/>
     </HostList>
   </Extension>
-  <Extension Id="com.artofufuk.ductus.kerning">
-    <HostList>
-      <Host Name="ILST" Port="8093"/>
-    </HostList>
-  </Extension>
-  <Extension Id="com.artofufuk.ductus.spacing">
-    <HostList>
-      <Host Name="ILST" Port="8094"/>
-    </HostList>
-  </Extension>
 </ExtensionList>
