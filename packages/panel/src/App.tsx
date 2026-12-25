@@ -106,17 +106,23 @@ function SpacingPanelShell() {
   useEffect(() => {
     if (!isRunningInIllustrator()) return;
     let busy = false;
+    let initialCheck = true;
     const poll = async () => {
       if (busy) return;
       busy = true;
       try {
         const res = await getActiveGlyphFromIllustrator(project.metrics.unitsPerEm);
         if (res.glyphName) {
+          initialCheck = false;
           setLiveGlyph(res);
           if (typeof res.autoFit === "boolean") setAutoFitArtboard(res.autoFit);
           if (res.glyphName !== state.selectedGlyphName) {
             dispatch({ type: "SELECT_GLYPH", name: res.glyphName });
           }
+        } else if (initialCheck) {
+          // Do not stay open on startup when no glyph artboard has been created yet
+          initialCheck = false;
+          window.__adobe_cep__?.closeExtension?.();
         }
       } catch {
         // Ignore transient busy states during drag

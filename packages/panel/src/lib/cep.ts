@@ -21,6 +21,7 @@ interface AdobeCepGlobal {
   removeEventListener?: (type: string, listener: (event?: { data?: string }) => void) => void;
   dispatchEvent?: (event: AdobeCepEvent) => void;
   requestOpenExtension?: (extensionId: string, params?: string) => void;
+  closeExtension?: () => void;
   resizeContent?: (width: number, height: number) => void;
 }
 
