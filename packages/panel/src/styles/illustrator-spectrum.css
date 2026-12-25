@@ -1795,15 +1795,15 @@ body,
 }
 
 .ai-fea-gutter {
-  width: 22px;
+  width: 24px;
   flex-shrink: 0;
-  padding: 6px 5px 6px 0;
+  padding: 6px 0;
   background: #353535;
   border-right: 1px solid #4a4a4a;
   color: #787878;
   font-size: 9.5px;
   line-height: 16px;
-  text-align: right;
+  text-align: center;
   overflow: hidden;
   user-select: none;
 }
@@ -1869,24 +1869,32 @@ body,
   border-radius: 1px;
 }
 
-/* Terminal / IDE-style Unicode List */
+/* Unified Terminal / IDE-style Table (Unicode, Ligatures — matches OpenType FEA) */
 .ai-term-box {
   flex: 1;
   min-width: 0;
   min-height: 0;
-  background: #3c3c3c;
+  background: linear-gradient(
+    to right,
+    #353535 0,
+    #353535 24px,
+    #4a4a4a 24px,
+    #4a4a4a 25px,
+    #3c3c3c 25px,
+    #3c3c3c 100%
+  );
   border: 1px solid #5e5e5e;
   border-radius: 2px;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 4px 0;
+  padding: 0;
 }
 
 .ai-term-row {
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) 64px;
+  grid-template-columns: 25px minmax(0, 1fr) 64px;
   align-items: center;
-  height: 20px;
+  height: 22px;
   padding-right: 8px;
   font-size: 11px;
   color: #dcdcdc;
@@ -1898,17 +1906,17 @@ body,
 }
 
 .ai-term-row.is-selected {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.13);
   color: #ffffff;
 }
 
 .ai-term-ln {
-  text-align: right;
-  padding-right: 6px;
+  width: 24px;
+  text-align: center;
+  padding: 0;
   font-size: 9.5px;
   color: #787878;
-  border-right: 1px solid #4c4c4c;
-  line-height: 20px;
+  line-height: 22px;
   user-select: none;
 }
 
@@ -1942,6 +1950,20 @@ body,
   text-align: right;
   outline: none;
   box-sizing: border-box;
+}
+
+/* Live Vector Preview Stage inside Outline & Metrics drawers */
+.ai-live-glyph-box {
+  width: 100%;
+  height: 106px;
+  background: #363636;
+  border: 1px solid #5a5a5a;
+  border-radius: 2px;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 /* Native Adobe Illustrator Minimal Flat List (OpenType, Anchors) */

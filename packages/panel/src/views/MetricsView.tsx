@@ -177,7 +177,14 @@ export function MetricsView() {
     }
   };
 
-  const handleApplyParametricSpacing = () => {
+  const applyLiveOpticalSpacing = (params: {
+    base: number;
+    round: number;
+    diag: number;
+    del: number;
+    floor: number;
+    bias: number;
+  }) => {
     if (targetNames.length === 0) return;
     let next = project;
     const touched: string[] = [];
@@ -191,19 +198,19 @@ export function MetricsView() {
 
       const ch = g.character ?? name;
       const lFactor = ROUND_LEFT.has(ch)
-        ? roundPct / 100
+        ? params.round / 100
         : DIAG_LEFT.has(ch)
-          ? diagPct / 100
+          ? params.diag / 100
           : 1;
       const rFactor = ROUND_RIGHT.has(ch)
-        ? roundPct / 100
+        ? params.round / 100
         : DIAG_RIGHT.has(ch)
-          ? diagPct / 100
+          ? params.diag / 100
           : 1;
 
-      const biasRatio = biasPct / 100;
-      const targetLsb = Math.max(minSb, Math.round(baseSb * lFactor * (1 + biasRatio) + delta));
-      const targetRsb = Math.max(minSb, Math.round(baseSb * rFactor * (1 - biasRatio) + delta));
+      const biasRatio = params.bias / 100;
+      const targetLsb = Math.max(params.floor, Math.round(params.base * lFactor * (1 + biasRatio) + params.del));
+      const targetRsb = Math.max(params.floor, Math.round(params.base * rFactor * (1 - biasRatio) + params.del));
       const glyphW = Math.round(bounds.maxX - bounds.minX);
       const nextWidth = Math.max(20, glyphW + targetLsb + targetRsb);
       const dx = Math.round(targetLsb - bounds.minX);
@@ -283,7 +290,7 @@ export function MetricsView() {
           width="100%"
         />
 
-        {/* 2x2 Parametric Optical Rhythm ("Bolluk") Grid */}
+        {/* 2x2 Parametric Optical Rhythm ("Bolluk") Grid — Live Instant Update */}
         <div className="ai-char-grid">
           <StepperField
             icon={<IconBaseSb />}
@@ -293,7 +300,10 @@ export function MetricsView() {
             step={5}
             title="Base Sidebearing (overall looseness / bolluk in UPM)"
             presets={BASE_PRESETS}
-            onChange={setBaseSb}
+            onChange={(v) => {
+              setBaseSb(v);
+              applyLiveOpticalSpacing({ base: v, round: roundPct, diag: diagPct, del: delta, floor: minSb, bias: biasPct });
+            }}
           />
           <StepperField
             icon={<IconRoundFactor />}
@@ -304,7 +314,10 @@ export function MetricsView() {
             suffix="%"
             title="Round Optical Factor (O, C, G, o, e, c)"
             presets={ROUND_PRESETS}
-            onChange={setRoundPct}
+            onChange={(v) => {
+              setRoundPct(v);
+              applyLiveOpticalSpacing({ base: baseSb, round: v, diag: diagPct, del: delta, floor: minSb, bias: biasPct });
+            }}
           />
           <StepperField
             icon={<IconDiagFactor />}
@@ -315,7 +328,10 @@ export function MetricsView() {
             suffix="%"
             title="Diagonal Optical Factor (A, V, W, Y, K, v, w)"
             presets={DIAG_PRESETS}
-            onChange={setDiagPct}
+            onChange={(v) => {
+              setDiagPct(v);
+              applyLiveOpticalSpacing({ base: baseSb, round: roundPct, diag: v, del: delta, floor: minSb, bias: biasPct });
+            }}
           />
           <StepperField
             icon={<IconDelta />}
@@ -325,7 +341,10 @@ export function MetricsView() {
             step={5}
             title="Tracking Delta (uniform +/- loosen or tighten)"
             presets={DELTA_PRESETS}
-            onChange={setDelta}
+            onChange={(v) => {
+              setDelta(v);
+              applyLiveOpticalSpacing({ base: baseSb, round: roundPct, diag: diagPct, del: v, floor: minSb, bias: biasPct });
+            }}
           />
         </div>
 
@@ -339,7 +358,10 @@ export function MetricsView() {
             step={5}
             title="Minimum Sidebearing Floor (UPM)"
             presets={MIN_SB_PRESETS}
-            onChange={setMinSb}
+            onChange={(v) => {
+              setMinSb(v);
+              applyLiveOpticalSpacing({ base: baseSb, round: roundPct, diag: diagPct, del: delta, floor: v, bias: biasPct });
+            }}
           />
           <StepperField
             icon={<IconBias />}
@@ -350,19 +372,12 @@ export function MetricsView() {
             suffix="%"
             title="Left / Right Sidebearing Optical Bias"
             presets={BIAS_PRESETS}
-            onChange={setBiasPct}
+            onChange={(v) => {
+              setBiasPct(v);
+              applyLiveOpticalSpacing({ base: baseSb, round: roundPct, diag: diagPct, del: delta, floor: minSb, bias: v });
+            }}
           />
         </div>
-
-        <button
-          type="button"
-          className="ai-btn-accent"
-          disabled={targetNames.length === 0}
-          style={{ opacity: targetNames.length === 0 ? 0.45 : 1 }}
-          onClick={handleApplyParametricSpacing}
-        >
-          Apply Spacing ({targetNames.length})
-        </button>
 
         <div className="ai-char-divider" />
 
