@@ -1446,13 +1446,17 @@ body,
 }
 
 .ai-menu-select--char .ai-menu-chevron {
-  width: 18px;
+  width: 16px;
   height: 20px;
-  padding: 5px 4px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   box-sizing: border-box;
   background: #4f4f4f;
   border-left: 1px solid #5d5d5d;
   color: #e8e8e8;
+  opacity: 1;
 }
 
 .ai-menu-select--char .ai-menu-popover {
