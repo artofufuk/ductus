@@ -226,26 +226,19 @@ export function OpenTypeView() {
           </div>
         </div>
       ) : (
-        <div className="ai-kern-list">
+        <div className="ai-flat-list">
           {visible.map((feat) => {
             const active = isEnabled(feat.tag);
             return (
               <div
                 key={feat.tag}
-                className={`ai-kern-row ${active ? "is-active" : "is-muted"}`}
-                style={{ gridTemplateColumns: "46px minmax(0, 1fr) 42px" }}
+                className={`ai-flat-row ${active ? "is-active" : ""}`}
                 onClick={() => toggleFeature(feat.tag)}
                 title={active ? `Active (${feat.tag}) — click to disable` : `Inactive (${feat.tag}) — click to enable`}
               >
-                <div className="ai-kern-chip ai-mono" style={{ fontSize: 10 }}>
-                  {feat.tag}
-                </div>
-                <div className="ai-kern-chip" style={{ justifyContent: "flex-start", padding: "0 6px" }}>
-                  {feat.name}
-                </div>
-                <div className="ai-kern-chip ai-mono" style={{ fontSize: 9.5 }}>
-                  {feat.group}
-                </div>
+                <span className="ai-flat-tag ai-mono">{feat.tag}</span>
+                <span className="ai-flat-name">{feat.name}</span>
+                <span className="ai-flat-meta ai-mono">{feat.group}</span>
               </div>
             );
           })}

@@ -170,11 +170,20 @@ function StudioShell() {
   );
 
   useEffect(() => {
-    if (!hasOpenGlyphs && drawerTab === "kerning") {
-      closeDrawer();
+    if (!hasOpenGlyphs) {
+      if (leftOpen) closeLeftDrawer();
+      if (
+        drawerTab === "kerning" ||
+        drawerTab === "outline" ||
+        drawerTab === "anchors" ||
+        drawerTab === "metrics" ||
+        drawerTab === "proof"
+      ) {
+        closeDrawer();
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasOpenGlyphs, drawerTab]);
+  }, [hasOpenGlyphs, drawerTab, leftOpen]);
 
   // Keep drawer width safely clamped to window width on resize so nothing ever overflows right
   useEffect(() => {
@@ -368,6 +377,7 @@ function StudioShell() {
         advanceWidth,
         contours
       });
+      openSpacingExtension();
       dispatch({
         type: "SET_STATUS",
         message:
@@ -781,8 +791,9 @@ function StudioShell() {
           <button
             className={`ai-flat-icon-btn ${leftOpen ? "is-active" : ""}`}
             style={{ marginRight: "auto" }}
+            disabled={!hasOpenGlyphs}
             onClick={toggleLeftDrawer}
-            title="Unicode List (Added Glyphs)"
+            title={hasOpenGlyphs ? "Unicode List (Added Glyphs)" : "Unicode List (add a glyph first)"}
             aria-label="Unicode List"
           >
             <IconUnicode size={14} />
@@ -797,6 +808,7 @@ function StudioShell() {
           </button>
           <button
             className="ai-flat-icon-btn"
+            disabled={!hasOpenGlyphs}
             onClick={handleSyncFromIllustrator}
             title="Sync Artboards from Illustrator"
             aria-label="Sync"
@@ -805,6 +817,7 @@ function StudioShell() {
           </button>
           <button
             className="ai-flat-icon-btn"
+            disabled={!hasOpenGlyphs}
             onClick={handleLiveTypeOnArtboard}
             title="Live Type (T)"
             aria-label="Live Type"
@@ -813,6 +826,7 @@ function StudioShell() {
           </button>
           <button
             className="ai-flat-icon-btn"
+            disabled={!hasOpenGlyphs}
             onClick={() => openSpacingExtension()}
             title="Spacing Bar (LSB / RSB / Width)"
             aria-label="Spacing"
@@ -821,14 +835,16 @@ function StudioShell() {
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "outline" ? "is-active" : ""}`}
+            disabled={!hasOpenGlyphs}
             onClick={() => toggleDrawer("outline")}
-            title="Outline Cleanup & Transform"
+            title="Outline Weight, Cleanup & Transform"
             aria-label="Outline"
           >
             <IconOutline size={14} />
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "anchors" ? "is-active" : ""}`}
+            disabled={!hasOpenGlyphs}
             onClick={() => toggleDrawer("anchors")}
             title="Mark Anchors (top / bottom)"
             aria-label="Anchors"
@@ -837,6 +853,7 @@ function StudioShell() {
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "metrics" ? "is-active" : ""}`}
+            disabled={!hasOpenGlyphs}
             onClick={() => toggleDrawer("metrics")}
             title="Optical Auto-Spacing & Metrics Keys"
             aria-label="Metrics"
@@ -854,6 +871,7 @@ function StudioShell() {
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "proof" ? "is-active" : ""}`}
+            disabled={!hasOpenGlyphs}
             onClick={() => toggleDrawer("proof")}
             title="Live Type Tester & Waterfall"
             aria-label="Type Tester"

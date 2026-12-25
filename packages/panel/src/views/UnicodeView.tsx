@@ -7,8 +7,24 @@ interface UnicodeViewProps {
 }
 
 function formatHex(cp: number | null): string {
-  if (cp === null || cp === undefined) return "";
+  if (cp === null || cp === undefined) return "----";
   return `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
+}
+
+function highlightText(text: string, query: string): React.ReactNode {
+  const q = query.trim();
+  if (!q) return text;
+  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const parts = text.split(new RegExp(`(${escaped})`, "gi"));
+  return parts.map((p, i) =>
+    i % 2 === 1 ? (
+      <mark key={i} className="ai-fea-match">
+        {p}
+      </mark>
+    ) : (
+      <React.Fragment key={i}>{p}</React.Fragment>
+    )
+  );
 }
 
 export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {
@@ -20,8 +36,10 @@ export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {
   const [editingName, setEditingName] = useState<string | null>(null);
   const [draftHex, setDraftHex] = useState("");
 
+  const activeQuery = showFilter ? filter.trim() : "";
+
   const addedGlyphs = useMemo(() => {
-    const q = showFilter ? filter.trim().toLowerCase() : "";
+    const q = activeQuery.toLowerCase();
     return Object.values(project.glyphs)
       .filter((g) => g.name !== ".notdef" && g.name !== "space")
       .sort((a, b) => {
@@ -36,14 +54,14 @@ export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {
         const ch = (g.character ?? "").toLowerCase();
         return g.name.toLowerCase().includes(q) || hex.includes(q) || ch.includes(q);
       });
-  }, [project.glyphs, filter, showFilter]);
+  }, [project.glyphs, activeQuery]);
 
   const commitUnicode = (glyphName: string, raw: string) => {
     setEditingName(null);
     const glyph = project.glyphs[glyphName];
     if (!glyph) return;
     const cleaned = raw.trim().replace(/^U\+/i, "").replace(/^0x/i, "");
-    if (!cleaned) {
+    if (!cleaned || cleaned === "----") {
       if (glyph.unicode !== null) {
         dispatch({
           type: "COMMIT_PROJECT",
@@ -110,13 +128,13 @@ export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {
       {showFilter && (
         <div
           className="ai-kern-filter-wrap"
-          style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 10px 6px 10px" }}
+          style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 8px 6px 8px" }}
         >
           <input
             className="ai-kern-filter-input"
             autoFocus
             style={{ flex: 1, minWidth: 0 }}
-            placeholder="Filter glyph or U+..."
+            placeholder="Search glyph or U+..."
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             onKeyDown={(e) => {
@@ -129,77 +147,75 @@ export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {
         </div>
       )}
 
-      <div className="ai-kern-list">
-        {addedGlyphs.length === 0 ? (
-          <div className="ai-empty-note">
-            Added glyphs and their Unicode codepoints will appear here.
-          </div>
-        ) : (
-          addedGlyphs.map((g) => {
-            const ch =
-              g.character ?? (g.unicode !== null ? String.fromCodePoint(g.unicode) : g.name);
-            const displayLabel = g.name === ch ? ch : `${ch}  ${g.name}`;
-            const isSelected = selectedGlyphName === g.name;
-            const isEditing = editingName === g.name;
-            return (
-              <div
-                key={g.name}
-                className={`ai-kern-row ${isSelected ? "is-selected" : ""}`}
-                style={{ gridTemplateColumns: "minmax(0, 1fr) 74px" }}
-                onClick={() => onOpenGlyph(g.name, ch, g.unicode)}
-                title={`${g.name} · ${formatHex(g.unicode) || "Unencoded"}`}
-              >
+      {/* IDE / Terminal-style Unicode table with line numbers */}
+      <div
+        style={{
+          flex: 1,
+          minHeight: 0,
+          padding: showFilter ? "0 8px 8px 8px" : "8px",
+          display: "flex"
+        }}
+      >
+        <div className="ai-term-box ai-mono">
+          {addedGlyphs.length === 0 ? (
+            <div className="ai-empty-note" style={{ fontFamily: "inherit" }}>
+              No glyphs added yet.
+            </div>
+          ) : (
+            addedGlyphs.map((g, idx) => {
+              const ch =
+                g.character ?? (g.unicode !== null ? String.fromCodePoint(g.unicode) : g.name);
+              const label = g.name === ch ? ch : `${ch} ${g.name}`;
+              const hex = formatHex(g.unicode);
+              const isSelected = selectedGlyphName === g.name;
+              const isEditing = editingName === g.name;
+              return (
                 <div
-                  className="ai-kern-chip"
-                  style={{ justifyContent: "flex-start", padding: "0 8px", color: "#e6e6e6", fontWeight: 500 }}
+                  key={g.name}
+                  className={`ai-term-row ${isSelected ? "is-selected" : ""}`}
+                  onClick={() => onOpenGlyph(g.name, ch, g.unicode)}
                 >
-                  {displayLabel}
+                  <span className="ai-term-ln">{idx + 1}</span>
+                  <span className="ai-term-label">{highlightText(label, activeQuery)}</span>
+                  {isEditing ? (
+                    <input
+                      className="ai-term-edit ai-mono"
+                      autoFocus
+                      value={draftHex}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => setDraftHex(e.target.value)}
+                      onBlur={() => commitUnicode(g.name, draftHex)}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === "Enter") commitUnicode(g.name, draftHex);
+                        if (e.key === "Escape") setEditingName(null);
+                      }}
+                    />
+                  ) : (
+                    <span
+                      className="ai-term-hex"
+                      title="Click to edit Unicode codepoint"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditingName(g.name);
+                        setDraftHex(g.unicode !== null ? hex : "");
+                      }}
+                    >
+                      {highlightText(hex, activeQuery)}
+                    </span>
+                  )}
                 </div>
-                {isEditing ? (
-                  <input
-                    className="ai-kern-val ai-mono"
-                    style={{ fontSize: 10 }}
-                    autoFocus
-                    value={draftHex}
-                    onClick={(e) => e.stopPropagation()}
-                    onChange={(e) => setDraftHex(e.target.value)}
-                    onBlur={() => commitUnicode(g.name, draftHex)}
-                    onKeyDown={(e) => {
-                      e.stopPropagation();
-                      if (e.key === "Enter") commitUnicode(g.name, draftHex);
-                      if (e.key === "Escape") setEditingName(null);
-                    }}
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    className="ai-kern-chip ai-mono"
-                    style={{
-                      fontSize: 10,
-                      color: g.unicode !== null ? "#e4e4e4" : "#888888",
-                      cursor: "text"
-                    }}
-                    title="Click to edit Unicode hex"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setEditingName(g.name);
-                      setDraftHex(formatHex(g.unicode));
-                    }}
-                  >
-                    {formatHex(g.unicode) || "—"}
-                  </button>
-                )}
-              </div>
-            );
-          })
-        )}
+              );
+            })
+          )}
+        </div>
       </div>
 
       <footer className="ai-native-footer">
         <button
           type="button"
           className={`ai-flat-icon-btn ${showFilter ? "is-active" : ""}`}
-          title="Filter Added Glyphs"
+          title="Search Unicode List"
           aria-label="Filter"
           onClick={() =>
             setShowFilter((v) => {
