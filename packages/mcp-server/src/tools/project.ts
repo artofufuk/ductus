@@ -17,11 +17,35 @@ import {
   setKerningPair,
   setSidebearings,
 } from "@ductus/font-engine";
-import { readUfoDirectory } from "@ductus/font-engine/node";
+import { openFontFile, readUfoDirectory } from "@ductus/font-engine/node";
 import type { Workspace } from "../project.js";
 import { json, text } from "./result.js";
 
 export function registerProjectTools(server: McpServer, workspace: Workspace): void {
+  server.registerTool(
+    "studio_open_font",
+    {
+      description:
+        "Open a font or font source from disk as the active Ductus project: .otf, .ttf, .woff, .woff2 (variable fonts with their masters), .glyphs and .glyphspackage, .ufo, or .designspace with its UFOs. Kerning, anchors and OpenType features are read too; `warnings` lists what the file has and the project cannot hold.",
+      inputSchema: { path: z.string().min(1) },
+    },
+    async ({ path: file }) => {
+      const { project, warnings } = openFontFile(file);
+      workspace.project = project;
+      const { familyName, styleName, glyphs, masters, axes, kerning, features } = project;
+      return json({
+        familyName,
+        styleName,
+        glyphCount: Object.keys(glyphs).length,
+        masters: masters.map(({ name, location }) => ({ name, location })),
+        axes: axes.map(({ tag, min, default: def, max }) => ({ tag, min, default: def, max })),
+        kerningCount: kerning.length,
+        features: features.filter(({ enabled }) => enabled).map(({ tag }) => tag),
+        warnings,
+      });
+    }
+  );
+
   server.registerTool(
     "studio_open_ufo",
     {
