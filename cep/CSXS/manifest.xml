@@ -47,11 +47,11 @@
           <Menu>Ductus</Menu>
           <Geometry>
             <Size>
-              <Height>700</Height>
-              <Width>360</Width>
+              <Height>520</Height>
+              <Width>380</Width>
             </Size>
             <MinSize>
-              <Height>420</Height>
+              <Height>360</Height>
               <Width>300</Width>
             </MinSize>
             <MaxSize>
