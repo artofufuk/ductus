@@ -5,7 +5,11 @@ import {
   getKerningValue,
   setKerningPair
 } from "@ductus/font-engine";
-import { isRunningInIllustrator, renderKerningOnArtboard } from "../lib/cep";
+import {
+  deleteGlyphArtboardInIllustrator,
+  isRunningInIllustrator,
+  renderKerningOnArtboard
+} from "../lib/cep";
 import { getActiveGlyphLayer, useStudio } from "../state/project-store";
 
 interface DisplayPair {
@@ -64,22 +68,18 @@ export function KerningView() {
     return s;
   };
 
-  // All glyphs the user has actually drawn (contours or components)
-  const drawnGlyphs = useMemo(() => {
+  // Include ALL open/created glyph artboards automatically (even before contours are drawn)
+  const openGlyphs = useMemo(() => {
     return Object.values(project.glyphs)
-      .filter((g) => {
-        if (g.name === ".notdef" || g.name === "space") return false;
-        const layer = getActiveGlyphLayer(project, g);
-        return layer.contours.length > 0 || (layer.components?.length ?? 0) > 0;
-      })
+      .filter((g) => g.name !== ".notdef" && g.name !== "space")
       .sort((a, b) => {
         const ca = a.character ?? a.name;
         const cb = b.character ?? b.name;
         return ca.localeCompare(cb);
       });
-  }, [project]);
+  }, [project.glyphs]);
 
-  // Combine explicit kerning pairs + auto-generated pairs from drawn glyphs
+  // Combine explicit kerning pairs + auto-generated pairs from every open glyph artboard
   const allPairs = useMemo<DisplayPair[]>(() => {
     const map = new Map<string, DisplayPair>();
 
@@ -97,10 +97,10 @@ export function KerningView() {
 
     const maxAuto = 300;
     let added = 0;
-    for (let i = 0; i < drawnGlyphs.length && added < maxAuto; i++) {
-      for (let j = 0; j < drawnGlyphs.length && added < maxAuto; j++) {
-        const l = drawnGlyphs[i];
-        const r = drawnGlyphs[j];
+    for (let i = 0; i < openGlyphs.length && added < maxAuto; i++) {
+      for (let j = 0; j < openGlyphs.length && added < maxAuto; j++) {
+        const l = openGlyphs[i];
+        const r = openGlyphs[j];
         const key = `${l.name}|${r.name}`;
         if (!map.has(key)) {
           map.set(key, {
@@ -122,7 +122,7 @@ export function KerningView() {
       return a.rightChar.localeCompare(b.rightChar);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project, drawnGlyphs]);
+  }, [project, openGlyphs]);
 
   const visiblePairs = useMemo(() => {
     const q = pairFilter.trim().toLowerCase();
@@ -209,6 +209,22 @@ export function KerningView() {
     });
   };
 
+  const handleDeleteGlyphArtboard = (glyphName: string) => {
+    const nextGlyphs = { ...project.glyphs };
+    delete nextGlyphs[glyphName];
+    const nextKerning = project.kerning.filter(
+      (p) => p.left !== glyphName && p.right !== glyphName
+    );
+    dispatch({
+      type: "COMMIT_PROJECT",
+      project: { ...project, glyphs: nextGlyphs, kerning: nextKerning },
+      message: `Deleted '${glyphName}' artboard`
+    });
+    if (isRunningInIllustrator()) {
+      deleteGlyphArtboardInIllustrator({ glyphName }).catch(() => {});
+    }
+  };
+
   const removePair = (pair: DisplayPair) => {
     const key = `${pair.left}|${pair.right}`;
     if (pair.isExplicit) {
@@ -250,10 +266,71 @@ export function KerningView() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      {/* Single Clean Top Row: Filter + Add Pair + Auto Kern (No Pairs/Groups header) */}
+      {/* Open Artboards Strip — every open glyph automatically appears here; × deletes its Illustrator artboard too */}
+      {openGlyphs.length > 0 && (
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            gap: 4,
+            padding: "6px 8px",
+            borderBottom: "1px solid var(--ai-border)",
+            maxHeight: 68,
+            overflowY: "auto"
+          }}
+        >
+          {openGlyphs.map((g) => (
+            <span
+              key={g.name}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 4,
+                height: 20,
+                padding: "0 5px",
+                borderRadius: 3,
+                background: g.name === selectedGlyphName ? "#555555" : "#404040",
+                border: "1px solid #5f5f5f",
+                fontSize: 11,
+                color: "#ececec"
+              }}
+            >
+              <span
+                style={{ cursor: "pointer" }}
+                title={`Filter pairs with ${g.character ?? g.name}`}
+                onClick={() =>
+                  setPairFilter((prev) =>
+                    prev === (g.character ?? g.name) ? "" : (g.character ?? g.name)
+                  )
+                }
+              >
+                {g.character ?? g.name}
+              </span>
+              <button
+                type="button"
+                title={`Delete '${g.name}' & remove its Illustrator artboard`}
+                onClick={() => handleDeleteGlyphArtboard(g.name)}
+                style={{
+                  border: "none",
+                  background: "transparent",
+                  color: "#a8a8a8",
+                  cursor: "pointer",
+                  padding: 0,
+                  fontSize: 11,
+                  lineHeight: 1
+                }}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* Single Clean Filter Row */}
       <div
         className="ai-kern-filter-wrap"
-        style={{ display: "flex", alignItems: "center", gap: 4, padding: "7px 8px 6px 8px" }}
+        style={{ display: "flex", alignItems: "center", gap: 4, padding: "6px 8px" }}
       >
         <input
           className="ai-kern-filter-input"
@@ -277,7 +354,7 @@ export function KerningView() {
         <button
           className="ai-flat-icon-btn"
           style={{ width: 22, height: 22, flexShrink: 0 }}
-          title="Auto Kern drawn glyphs"
+          title="Auto Kern open glyphs"
           aria-label="Auto Kern"
           onClick={() => {
             const res = autoKernProject(project);
@@ -322,11 +399,7 @@ export function KerningView() {
               if (e.key === "Escape") setShowAddRow(false);
             }}
           />
-          <button
-            className="ai-kern-plus"
-            title="Save Pair"
-            onClick={handleAddPair}
-          >
+          <button className="ai-kern-plus" title="Save Pair" onClick={handleAddPair}>
             +
           </button>
         </div>
@@ -335,7 +408,7 @@ export function KerningView() {
       {/* Dense Tactile Box-Grid Kerning List (+ | [v] | [a] | [-90] | 🗑) */}
       <div className="ai-kern-list">
         {visiblePairs.length === 0 ? (
-          <div className="ai-empty-note">Draw glyphs on artboards or click + to add a pair.</div>
+          <div className="ai-empty-note">Open glyphs on artboards or click + to add a pair.</div>
         ) : (
           visiblePairs.map((pair) => {
             const key = `${pair.left}|${pair.right}`;
@@ -386,7 +459,7 @@ export function KerningView() {
                 />
                 <button
                   className="ai-kern-trash"
-                  title={pair.isExplicit ? "Reset kerning to 0" : "Remove pair"}
+                  title={pair.isExplicit ? "Reset kerning to 0" : "Hide pair"}
                   onClick={(e) => {
                     e.stopPropagation();
                     removePair(pair);

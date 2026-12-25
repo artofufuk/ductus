@@ -108,3 +108,29 @@ export function IconMasters({ size = 13 }: IconProps) {
     </svg>
   );
 }
+
+export function IconProof({ size = 13 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor">
+      <text x="1" y="12.5" fontSize="10.5" fontWeight="600" fontFamily="-apple-system, sans-serif">Aa</text>
+    </svg>
+  );
+}
+
+export function IconAccents({ size = 13 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M9.5 1.8 L7.4 3.8" />
+      <path d="M4.2 13.5 L8 5.2 L11.8 13.5" />
+      <path d="M5.6 10.7 H10.4" />
+    </svg>
+  );
+}
+
+export function IconAlternates({ size = 13 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor">
+      <text x="2.2" y="12.8" fontSize="11.5" fontWeight="600" fontFamily="Georgia, serif">fi</text>
+    </svg>
+  );
+}

@@ -285,10 +285,22 @@ export function MastersView() {
   };
 
   const handleFreezeInstance = () => {
-    const label = Object.entries(location)
-      .map(([k, v]) => `${k}${Math.round(v)}`)
-      .join("_");
-    const staticProj = instantiateProject(project, location, label);
+    const wght = Math.round(location.wght ?? 400);
+    const label =
+      wght <= 250
+        ? "Thin"
+        : wght <= 350
+          ? "Light"
+          : wght <= 450
+            ? "Regular"
+            : wght <= 550
+              ? "Medium"
+              : wght <= 650
+                ? "SemiBold"
+                : wght <= 750
+                  ? "Bold"
+                  : "Black";
+    const staticProj = instantiateProject(project, location, `${label} (Static)`);
     dispatch({ type: "COMMIT_PROJECT", project: staticProj });
   };
 
