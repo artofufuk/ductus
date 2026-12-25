@@ -492,6 +492,8 @@ function StudioShell() {
 
   const [blockId, setBlockId] = useState<string>("entire");
   const [drawerTab, setDrawerTab] = useState<DrawerTab | null>(null);
+  const [drawerWidth, setDrawerWidth] = useState<number>(DRAWER_WIDTH);
+  const [draggingSplit, setDraggingSplit] = useState<boolean>(false);
   const [warningsOpen, setWarningsOpen] = useState(false);
   const [showAddBar, setShowAddBar] = useState(false);
   const [anyCharInput, setAnyCharInput] = useState("");
@@ -575,10 +577,10 @@ function StudioShell() {
       if (prev === null && next !== null) {
         const currentW = Math.max(320, Math.round(window.innerWidth || 380));
         baseWidthRef.current = currentW;
-        resizeCepPanel(currentW + DRAWER_WIDTH, window.innerHeight);
+        resizeCepPanel(currentW + drawerWidth, window.innerHeight);
       } else if (prev !== null && next === null) {
         const targetW =
-          baseWidthRef.current ?? Math.max(320, Math.round((window.innerWidth || 654) - DRAWER_WIDTH));
+          baseWidthRef.current ?? Math.max(320, Math.round((window.innerWidth || 654) - drawerWidth));
         baseWidthRef.current = null;
         resizeCepPanel(targetW, window.innerHeight);
       }
@@ -590,12 +592,32 @@ function StudioShell() {
     setDrawerTab((prev) => {
       if (prev !== null) {
         const targetW =
-          baseWidthRef.current ?? Math.max(320, Math.round((window.innerWidth || 654) - DRAWER_WIDTH));
+          baseWidthRef.current ?? Math.max(320, Math.round((window.innerWidth || 654) - drawerWidth));
         baseWidthRef.current = null;
         resizeCepPanel(targetW, window.innerHeight);
       }
       return null;
     });
+  };
+
+  const handleStartSplitDrag = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = drawerWidth;
+    setDraggingSplit(true);
+    const onMove = (ev: MouseEvent) => {
+      const dx = startX - ev.clientX;
+      const maxW = Math.max(260, Math.min(520, window.innerWidth - 200));
+      const nextW = Math.max(210, Math.min(maxW, Math.round(startW + dx)));
+      setDrawerWidth(nextW);
+    };
+    const onUp = () => {
+      setDraggingSplit(false);
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
   };
 
   const handleActivateSlot = async (slot: GlyphSlot) => {
@@ -1098,9 +1120,15 @@ function StudioShell() {
         </footer>
       </div>
 
-      {/* RIGHT-EXPANDING NATIVE DRAWER (Font Info & Export, or Kerning/Masters in browser preview) */}
+      {/* DRAGGABLE CENTER DIVIDER + RIGHT-EXPANDING NATIVE DRAWER */}
       {drawerTab && (
-        <aside className="ai-side-drawer">
+        <>
+          <div
+            className={`ai-drawer-resizer ${draggingSplit ? "is-dragging" : ""}`}
+            onMouseDown={handleStartSplitDrag}
+            title="Drag to resize right panel"
+          />
+          <aside className="ai-side-drawer" style={{ width: drawerWidth }}>
           <div className="ai-native-topbar">
             <span style={{ fontSize: 11, fontWeight: 600, color: "#e6e6e6" }}>
               {drawerTab === "kerning" && "Kerning"}
@@ -1178,7 +1206,8 @@ function StudioShell() {
               />
             )}
           </div>
-        </aside>
+          </aside>
+        </>
       )}
     </div>
   );
