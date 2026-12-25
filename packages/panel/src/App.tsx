@@ -60,8 +60,6 @@ import { ExportView } from "./views/ExportView";
 
 type DrawerTab = "kerning" | "masters" | "opentype" | "export";
 
-const DRAWER_WIDTH = 256;
-
 function useIllustratorTheme() {
   const [theme, setTheme] = useState<IllustratorThemeId>(() => detectIllustratorTheme());
 
@@ -535,33 +533,12 @@ function StudioShell() {
     });
   }, [dispatch]);
 
-  const baseWidthRef = useRef<number | null>(null);
-
   const toggleDrawer = (tab: DrawerTab) => {
-    setDrawerTab((prev) => {
-      const next = prev === tab ? null : tab;
-      if (prev === null && next !== null) {
-        const currentW = Math.max(300, Math.round(window.innerWidth || 360));
-        baseWidthRef.current = currentW;
-        resizeCepPanel(currentW + DRAWER_WIDTH);
-      } else if (prev !== null && next === null) {
-        const targetW = baseWidthRef.current ?? Math.max(300, Math.round((window.innerWidth || 616) - DRAWER_WIDTH));
-        baseWidthRef.current = null;
-        resizeCepPanel(targetW);
-      }
-      return next;
-    });
+    setDrawerTab((prev) => (prev === tab ? null : tab));
   };
 
   const closeDrawer = () => {
-    setDrawerTab((prev) => {
-      if (prev !== null) {
-        const targetW = baseWidthRef.current ?? Math.max(300, Math.round((window.innerWidth || 616) - DRAWER_WIDTH));
-        baseWidthRef.current = null;
-        resizeCepPanel(targetW);
-      }
-      return null;
-    });
+    setDrawerTab(null);
   };
 
   const handleActivateSlot = async (slot: GlyphSlot) => {
@@ -790,7 +767,7 @@ function StudioShell() {
   return (
     <div className="ai-split-shell">
       {/* MAIN PANEL: Pure Native Illustrator Glyphs Panel (No inner tab bar) */}
-      <div className="ai-main-col" style={{ minWidth: 300 }}>
+      <div className="ai-main-col">
         <header className="ai-native-topbar">
           <div className="ai-row" style={{ flex: 1, minWidth: 0 }}>
             <span style={{ color: "var(--ai-text-muted)", fontSize: 11 }}>Show:</span>

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   autoKernProject,
   autoSpaceProject,
-  checkCompatibility,
+  buildAllComposites,
   instantiateProject,
   interpolateGlyph
 } from "@ductus/font-engine";
@@ -71,7 +71,6 @@ const DESC_PRESETS: StepperPreset[] = [
   { label: "-250", value: -250 }
 ];
 
-/* Exact Illustrator Character-panel style crisp monochrome icons */
 function IconWeight() {
   return (
     <svg width="18" height="16" viewBox="0 0 18 16" fill="currentColor">
@@ -159,14 +158,6 @@ export function MastersView() {
     for (const a of project.axes) loc[a.tag] = a.default;
     return loc;
   });
-
-  const compatIssues = useMemo(() => {
-    const all = [];
-    for (const name of Object.keys(project.glyphs)) {
-      all.push(...checkCompatibility(project, name));
-    }
-    return all;
-  }, [project]);
 
   const activeGlyph = selectedGlyphName ? project.glyphs[selectedGlyphName] : undefined;
   const activeHasContours = activeGlyph
@@ -447,15 +438,39 @@ export function MastersView() {
 
       <div className="ai-char-divider" />
 
-      {/* Block 3: Character-panel style typographic tools strip */}
+      {/* Block 3: Character-panel style quick weight/style toggles */}
       <div className="ai-char-actions-row">
+        <button
+          type="button"
+          className={`ai-char-tile-btn ${wghtVal >= 650 ? "is-active" : ""}`}
+          title="Toggle Bold (700 / 400)"
+          onClick={() => ensureAndSetAxis("wght", wghtVal >= 650 ? 400 : 700)}
+        >
+          <span style={{ fontFamily: "Georgia, serif", fontWeight: 700, fontSize: 12 }}>B</span>
+        </button>
+        <button
+          type="button"
+          className={`ai-char-tile-btn ${slntVal <= -6 ? "is-active" : ""}`}
+          title="Toggle Italic Slant (-12° / 0°)"
+          onClick={() => ensureAndSetAxis("slnt", slntVal <= -6 ? 0 : -12)}
+        >
+          <span style={{ fontFamily: "Georgia, serif", fontStyle: "italic", fontSize: 12 }}>I</span>
+        </button>
+        <button
+          type="button"
+          className={`ai-char-tile-btn ${wdthVal <= 90 ? "is-active" : ""}`}
+          title="Toggle Condensed (85% / 100%)"
+          onClick={() => ensureAndSetAxis("wdth", wdthVal <= 90 ? 100 : 85)}
+        >
+          <span style={{ fontSize: 10.5, letterSpacing: "-0.06em" }}>TT</span>
+        </button>
         <button
           type="button"
           className={`ai-char-tile-btn ${livePreview ? "is-active" : ""}`}
           title="Live Variable Preview on Artboard"
           onClick={() => setLivePreview((v) => !v)}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25">
             <path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z" />
             <circle cx="8" cy="8" r="2" />
           </svg>
@@ -470,51 +485,10 @@ export function MastersView() {
             }
           }}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round">
             <line x1="2" y1="4" x2="14" y2="4" strokeDasharray="2 1.5" />
             <line x1="2" y1="8" x2="14" y2="8" />
             <line x1="2" y1="12" x2="14" y2="12" strokeDasharray="2 1.5" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          className="ai-char-tile-btn"
-          title="Auto-Space All Drawn Glyphs"
-          onClick={() => {
-            const res = autoSpaceProject(project);
-            if (res.spaced.length > 0) {
-              dispatch({ type: "COMMIT_PROJECT", project: res.project });
-            }
-          }}
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">
-            <line x1="2.5" y1="3" x2="2.5" y2="13" />
-            <line x1="13.5" y1="3" x2="13.5" y2="13" />
-            <path d="M5 8h6M6.6 6.4L5 8l1.6 1.6M9.4 6.4L11 8l-1.6 1.6" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          className="ai-char-tile-btn"
-          title="Auto-Kern Drawn Pairs"
-          onClick={() => {
-            const res = autoKernProject(project);
-            if (res.pairsAdded > 0) {
-              dispatch({ type: "COMMIT_PROJECT", project: res.project });
-            }
-          }}
-        >
-          <span style={{ fontSize: 10.5, letterSpacing: "-0.04em", fontWeight: 600 }}>AV</span>
-        </button>
-        <button
-          type="button"
-          className="ai-char-tile-btn"
-          title="Instantiate Static Font at Current Coordinates"
-          onClick={handleFreezeInstance}
-        >
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="3" y="3" width="10" height="10" rx="1.5" />
-            <path d="M5.8 8.2L7.4 9.8L10.4 6.4" />
           </svg>
         </button>
         <button
@@ -530,37 +504,93 @@ export function MastersView() {
         </button>
       </div>
 
-      <div className="ai-char-divider" />
-
-      {/* Block 4: Compact Masters Selector (matching Character's Snap to Glyph bottom area) */}
-      <div className="ai-char-subhead">
-        <span>Masters</span>
-        <span style={{ fontSize: 10, color: compatIssues.length === 0 ? "#9e9e9e" : "var(--ai-error)" }}>
-          {compatIssues.length === 0 ? `${project.masters.length} ready` : `${compatIssues.length} issue`}
-        </span>
-      </div>
-
-      <div className="ai-char-master-list">
-        {project.masters.map((m) => {
-          const isActive = m.id === project.activeMasterId;
-          const locSummary = Object.entries(m.location)
-            .map(([k, v]) => `${k} ${v}`)
-            .join(" · ");
-          return (
-            <button
-              key={m.id}
-              type="button"
-              className={`ai-char-master-item ${isActive ? "is-active" : ""}`}
-              onClick={() => handleSelectMaster(m.id)}
-              title={m.illustratorLayerName ? `Layer: ${m.illustratorLayerName}` : m.name}
-            >
-              <span>{m.name}</span>
-              <span className="ai-mono" style={{ fontSize: 10, color: "#a6a6a6" }}>
-                {locSummary || "Default"}
-              </span>
-            </button>
-          );
-        })}
+      {/* Block 4: Second row of compact native font engineering tools */}
+      <div className="ai-char-actions-row">
+        <button
+          type="button"
+          className="ai-char-tile-btn"
+          title="Optical Auto-Space All Drawn Glyphs"
+          onClick={() => {
+            const res = autoSpaceProject(project);
+            if (res.spaced.length > 0) {
+              dispatch({ type: "COMMIT_PROJECT", project: res.project });
+            }
+          }}
+        >
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">
+            <line x1="2.5" y1="3" x2="2.5" y2="13" />
+            <line x1="13.5" y1="3" x2="13.5" y2="13" />
+            <path d="M5 8h6M6.6 6.4L5 8l1.6 1.6M9.4 6.4L11 8l-1.6 1.6" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="ai-char-tile-btn"
+          title="Optical Auto-Kern Drawn Pairs"
+          onClick={() => {
+            const res = autoKernProject(project);
+            if (res.pairsAdded > 0) {
+              dispatch({ type: "COMMIT_PROJECT", project: res.project });
+            }
+          }}
+        >
+          <span style={{ fontSize: 10.5, letterSpacing: "-0.04em", fontWeight: 600 }}>AV</span>
+        </button>
+        <button
+          type="button"
+          className="ai-char-tile-btn"
+          title="Build Accented Composite Glyphs (Á, Ö, Ş, Ğ…)"
+          onClick={() => {
+            const res = buildAllComposites(project);
+            if (res.built.length > 0) {
+              dispatch({ type: "COMMIT_PROJECT", project: res.project });
+            }
+          }}
+        >
+          <span style={{ fontFamily: "Georgia, serif", fontSize: 12 }}>Á</span>
+        </button>
+        <button
+          type="button"
+          className="ai-char-tile-btn"
+          title="Instantiate Static Font at Current Coordinates"
+          onClick={handleFreezeInstance}
+        >
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="3" y="3" width="10" height="10" rx="1.5" />
+            <path d="M5.8 8.2L7.4 9.8L10.4 6.4" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="ai-char-tile-btn"
+          title="Reset Coordinates to Master Defaults"
+          onClick={() => {
+            const loc: Record<string, number> = {};
+            for (const a of project.axes) loc[a.tag] = a.default;
+            setLocation(loc);
+          }}
+        >
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M3.5 8a4.5 4.5 0 1 1 1.3 3.2" />
+            <path d="M3.5 4.5V8H7" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="ai-char-tile-btn"
+          title="Reset Vertical Metrics to Standard (720 / 520 / 800 / -200)"
+          onClick={() =>
+            updateActiveMetrics({
+              unitsPerEm: 1000,
+              capHeight: 720,
+              xHeight: 520,
+              ascender: 800,
+              descender: -200
+            })
+          }
+        >
+          <span style={{ fontSize: 10, fontWeight: 600 }}>1K</span>
+        </button>
       </div>
     </div>
   );
