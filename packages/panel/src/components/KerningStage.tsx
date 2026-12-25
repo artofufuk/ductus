@@ -27,6 +27,7 @@ interface KerningStageProps {
   sequence: string[];
   activePairIndex: number;
   onSelectPairIndex: (idx: number) => void;
+  onStepGlobalPair?: (dir: -1 | 1) => void;
   onClearSequence?: () => void;
   onClose: () => void;
 }
@@ -43,6 +44,7 @@ export function KerningStage({
   sequence,
   activePairIndex,
   onSelectPairIndex,
+  onStepGlobalPair,
   onClearSequence,
   onClose
 }: KerningStageProps) {
@@ -525,16 +527,20 @@ export function KerningStage({
                   else onSelectPairIndex(0);
                 }}
               >
-                {/* Subtle underline under the clicked glyph (Glyphs/FontLab active glyph marker) */}
+                {/* Glyphs/FontLab-style metric grid box around the clicked glyph (no thick black bar) */}
                 {isClickedGlyph && (
-                  <line
-                    x1={12}
-                    y1={asc - desc + 18}
-                    x2={Math.max(24, item.advance - 12)}
-                    y2={asc - desc + 18}
-                    stroke={darkStage ? "#dcdcdc" : "#404040"}
-                    strokeWidth={10}
-                  />
+                  <g pointerEvents="none">
+                    <rect
+                      x={0}
+                      y={0}
+                      width={item.advance}
+                      height={asc - desc}
+                      fill={darkStage ? "rgba(75, 156, 245, 0.06)" : "rgba(75, 156, 245, 0.045)"}
+                      stroke={darkStage ? "#6aa4e8" : "#7aaee8"}
+                      strokeWidth={3.5}
+                      strokeDasharray="16 14"
+                    />
+                  </g>
                 )}
                 {showSidebearings && (
                   <>
@@ -746,8 +752,13 @@ export function KerningStage({
           <button
             type="button"
             className="ai-flat-icon-btn"
-            disabled={pairCount <= 1}
-            onClick={() => onSelectPairIndex((clampedIdx - 1 + pairCount) % pairCount)}
+            onClick={() => {
+              if (pairCount > 1) {
+                onSelectPairIndex((clampedIdx - 1 + pairCount) % pairCount);
+              } else {
+                onStepGlobalPair?.(-1);
+              }
+            }}
             title="Previous Pair (Shift+Tab)"
             aria-label="Previous Pair"
           >
@@ -758,8 +769,13 @@ export function KerningStage({
           <button
             type="button"
             className="ai-flat-icon-btn"
-            disabled={pairCount <= 1}
-            onClick={() => onSelectPairIndex((clampedIdx + 1) % pairCount)}
+            onClick={() => {
+              if (pairCount > 1) {
+                onSelectPairIndex((clampedIdx + 1) % pairCount);
+              } else {
+                onStepGlobalPair?.(1);
+              }
+            }}
             title="Next Pair (Tab)"
             aria-label="Next Pair"
           >
