@@ -35,7 +35,7 @@ const BASE_PRESETS: StepperPreset[] = [
 const ROUND_PRESETS: StepperPreset[] = [
   { label: "55%", value: 55 },
   { label: "65%", value: 65 },
-  { label: "70%", value: 70 },
+  { label: "68%", value: 68 },
   { label: "80%", value: 80 },
   { label: "100%", value: 100 }
 ];
@@ -43,7 +43,7 @@ const ROUND_PRESETS: StepperPreset[] = [
 const DIAG_PRESETS: StepperPreset[] = [
   { label: "20%", value: 20 },
   { label: "30%", value: 30 },
-  { label: "40%", value: 40 },
+  { label: "38%", value: 38 },
   { label: "55%", value: 55 },
   { label: "75%", value: 75 }
 ];
@@ -140,8 +140,35 @@ export function MetricsView() {
   const [delta, setDelta] = useState<number>(0);
   const [minSb, setMinSb] = useState<number>(10);
   const [biasPct, setBiasPct] = useState<number>(0);
+  const [gridStep, setGridStep] = useState<number>(1);
 
   const activeGlyph = selectedGlyphName ? project.glyphs[selectedGlyphName] : undefined;
+  const activeLayer = activeGlyph ? getActiveGlyphLayer(project, activeGlyph) : null;
+
+  const activeMetrics = useMemo(() => {
+    if (!activeLayer) return { lsb: 0, rsb: 0, width: 0, hasContours: false };
+    const b = getContoursHorizontalBounds(activeLayer.contours);
+    if (!b) return { lsb: 0, rsb: 0, width: Math.round(activeLayer.advanceWidth), hasContours: false };
+    const lsb = Math.round(b.minX);
+    const width = Math.round(activeLayer.advanceWidth);
+    const rsb = Math.round(width - b.maxX);
+    return { lsb, rsb, width, hasContours: true };
+  }, [activeLayer]);
+
+  const classPreview = useMemo(() => {
+    const calc = (factor: number) => {
+      const biasRatio = biasPct / 100;
+      const snap = (v: number) => (gridStep > 1 ? Math.round(v / gridStep) * gridStep : Math.round(v));
+      const l = Math.max(minSb, snap(baseSb * factor * (1 + biasRatio) + delta));
+      const r = Math.max(minSb, snap(baseSb * factor * (1 - biasRatio) + delta));
+      return { l, r };
+    };
+    return {
+      straight: calc(1),
+      round: calc(roundPct / 100),
+      diag: calc(diagPct / 100)
+    };
+  }, [baseSb, roundPct, diagPct, delta, minSb, biasPct, gridStep]);
 
   const targetNames = useMemo(() => {
     const names: string[] = [];
@@ -184,8 +211,11 @@ export function MetricsView() {
     del: number;
     floor: number;
     bias: number;
+    step?: number;
   }) => {
     if (targetNames.length === 0) return;
+    const snapStep = params.step ?? gridStep;
+    const snap = (v: number) => (snapStep > 1 ? Math.round(v / snapStep) * snapStep : Math.round(v));
     let next = project;
     const touched: string[] = [];
 
@@ -209,10 +239,10 @@ export function MetricsView() {
           : 1;
 
       const biasRatio = params.bias / 100;
-      const targetLsb = Math.max(params.floor, Math.round(params.base * lFactor * (1 + biasRatio) + params.del));
-      const targetRsb = Math.max(params.floor, Math.round(params.base * rFactor * (1 - biasRatio) + params.del));
+      const targetLsb = Math.max(params.floor, snap(params.base * lFactor * (1 + biasRatio) + params.del));
+      const targetRsb = Math.max(params.floor, snap(params.base * rFactor * (1 - biasRatio) + params.del));
       const glyphW = Math.round(bounds.maxX - bounds.minX);
-      const nextWidth = Math.max(20, glyphW + targetLsb + targetRsb);
+      const nextWidth = Math.max(20, snap(glyphW + targetLsb + targetRsb));
       const dx = Math.round(targetLsb - bounds.minX);
 
       next = updateActiveGlyphLayer(next, name, (l) => ({
@@ -254,6 +284,50 @@ export function MetricsView() {
     syncArtboards(cascaded.project, cascaded.changed);
   };
 
+  const handleEqualizeSidebearings = () => {
+    if (targetNames.length === 0) return;
+    let next = project;
+    for (const name of targetNames) {
+      const g = next.glyphs[name];
+      if (!g) continue;
+      const layer = getActiveGlyphLayer(next, g);
+      const b = getContoursHorizontalBounds(layer.contours);
+      if (!b) continue;
+      const totalSb = Math.max(0, layer.advanceWidth - (b.maxX - b.minX));
+      const targetLsb = Math.round(totalSb / 2);
+      const dx = Math.round(targetLsb - b.minX);
+      if (dx !== 0) {
+        next = updateActiveGlyphLayer(next, name, (l) => ({
+          ...l,
+          contours: shiftContoursX(l.contours, dx)
+        }));
+      }
+    }
+    dispatch({
+      type: "COMMIT_PROJECT",
+      project: next,
+      message: `Centered ${targetNames.length} glyph(s)`
+    });
+    syncArtboards(next, targetNames);
+  };
+
+  const handleCycleGridSnap = () => {
+    const order = [1, 2, 5, 10];
+    const nextStep = order[(order.indexOf(gridStep) + 1) % order.length];
+    setGridStep(nextStep);
+    if (targetNames.length > 0 && nextStep > 1) {
+      applyLiveOpticalSpacing({
+        base: baseSb,
+        round: roundPct,
+        diag: diagPct,
+        del: delta,
+        floor: minSb,
+        bias: biasPct,
+        step: nextStep
+      });
+    }
+  };
+
   const handleResetDefaults = () => {
     setBaseSb(60);
     setRoundPct(68);
@@ -261,6 +335,7 @@ export function MetricsView() {
     setDelta(0);
     setMinSb(10);
     setBiasPct(0);
+    setGridStep(1);
   };
 
   const handleApplyKeysOnly = () => {
@@ -290,7 +365,7 @@ export function MetricsView() {
           width="100%"
         />
 
-        {/* 2x2 Parametric Optical Rhythm ("Bolluk") Grid — Live Instant Update */}
+        {/* 2x3 Live Parametric Optical Rhythm Controls */}
         <div className="ai-char-grid">
           <StepperField
             icon={<IconBaseSb />}
@@ -298,7 +373,7 @@ export function MetricsView() {
             min={0}
             max={300}
             step={5}
-            title="Base Sidebearing (overall looseness / bolluk in UPM)"
+            title="Base Sidebearing — straight stems (UPM)"
             presets={BASE_PRESETS}
             onChange={(v) => {
               setBaseSb(v);
@@ -339,17 +414,13 @@ export function MetricsView() {
             min={-150}
             max={250}
             step={5}
-            title="Tracking Delta (uniform +/- loosen or tighten)"
+            title="Tracking Delta — uniform +/- adjustment"
             presets={DELTA_PRESETS}
             onChange={(v) => {
               setDelta(v);
               applyLiveOpticalSpacing({ base: baseSb, round: roundPct, diag: diagPct, del: v, floor: minSb, bias: biasPct });
             }}
           />
-        </div>
-
-        {/* 2x1 Safety Floor & Left/Right Optical Bias */}
-        <div className="ai-char-grid">
           <StepperField
             icon={<IconMinFloor />}
             value={minSb}
@@ -379,13 +450,60 @@ export function MetricsView() {
           />
         </div>
 
+        {/* Live Computed Optical Class Rhythm (LSB / RSB in UPM) */}
+        <div className="ai-eng-grid ai-mono" title="Live resulting sidebearings per optical shape class (LSB / RSB in UPM)">
+          <div className="ai-eng-cell">
+            <span className="ai-eng-head">
+              <span>Straight</span>
+              <span>H</span>
+            </span>
+            <span className="ai-eng-val">
+              {classPreview.straight.l} / {classPreview.straight.r}
+            </span>
+          </div>
+          <div className="ai-eng-cell">
+            <span className="ai-eng-head">
+              <span>Round</span>
+              <span>O</span>
+            </span>
+            <span className="ai-eng-val">
+              {classPreview.round.l} / {classPreview.round.r}
+            </span>
+          </div>
+          <div className="ai-eng-cell">
+            <span className="ai-eng-head">
+              <span>Diag</span>
+              <span>A</span>
+            </span>
+            <span className="ai-eng-val">
+              {classPreview.diag.l} / {classPreview.diag.r}
+            </span>
+          </div>
+        </div>
+
         <div className="ai-char-divider" />
 
-        {/* Parametric Metrics Keys for Selected Glyph (=H, =O*0.95, =|n) */}
+        {/* Live Selected Glyph Telemetry + Parametric Metrics Keys (=H, =O*0.95, =|n) */}
         <div className="ai-form-row">
           <span className="ai-form-label">Glyph</span>
-          <div className="ai-form-input ai-mono" style={{ display: "flex", alignItems: "center", color: "#cccccc", background: "#383838" }}>
-            {activeGlyph ? `${activeGlyph.character ?? activeGlyph.name} (${activeGlyph.name})` : "None"}
+          <div
+            className="ai-form-input ai-mono"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              color: "#d4d4d4",
+              background: "#383838"
+            }}
+          >
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {activeGlyph ? activeGlyph.name : "None"}
+            </span>
+            <span style={{ fontSize: 9.5, color: "#9c9c9c", flexShrink: 0, marginLeft: 6 }}>
+              {activeMetrics.hasContours
+                ? `${activeMetrics.lsb} · ${activeMetrics.width} · ${activeMetrics.rsb}`
+                : `W ${activeMetrics.width}`}
+            </span>
           </div>
         </div>
         <div className="ai-form-row">
@@ -420,7 +538,7 @@ export function MetricsView() {
         </div>
       </div>
 
-      {/* Uniform 26px Native Footer */}
+      {/* Uniform 26px Engineering Footer (Reset, Snap Grid, Symmetrize, Apply Keys, Auto-Space) */}
       <footer className="ai-native-footer">
         <button
           type="button"
@@ -432,6 +550,30 @@ export function MetricsView() {
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
             <path d="M3.2 8 A4.8 4.8 0 1 0 4.6 4.6" />
             <path d="M3 2.5 V5.2 H5.7" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className={`ai-flat-icon-btn ${gridStep > 1 ? "is-active" : ""}`}
+          title={`Metrics Snap Grid: ${gridStep} UPM (click to cycle 1 / 2 / 5 / 10)`}
+          aria-label="Grid Snap"
+          onClick={handleCycleGridSnap}
+        >
+          <span className="ai-mono" style={{ fontSize: 9.5, fontWeight: 600 }}>
+            {gridStep}
+          </span>
+        </button>
+        <button
+          type="button"
+          className="ai-flat-icon-btn"
+          title="Center / Equalize Left & Right Sidebearings"
+          aria-label="Equalize Sidebearings"
+          disabled={targetNames.length === 0}
+          onClick={handleEqualizeSidebearings}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
+            <line x1="8" y1="2.5" x2="8" y2="13.5" strokeDasharray="2 2" />
+            <rect x="4.2" y="5.5" width="7.6" height="5" rx="0.5" />
           </svg>
         </button>
         <button

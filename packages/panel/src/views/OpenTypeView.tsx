@@ -149,7 +149,13 @@ export function OpenTypeView() {
       {showFilter && (
         <div
           className="ai-kern-filter-wrap"
-          style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 10px 6px 10px" }}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            padding: "7px 8px",
+            borderBottom: "1px solid var(--ai-border)"
+          }}
         >
           <div style={{ position: "relative", flex: 1, minWidth: 0, display: "flex", alignItems: "center" }}>
             <input
@@ -185,14 +191,7 @@ export function OpenTypeView() {
       )}
 
       {showCode ? (
-        <div
-          style={{
-            flex: 1,
-            minHeight: 0,
-            padding: showFilter ? "0 8px 8px 8px" : "8px",
-            display: "flex"
-          }}
-        >
+        <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
           <div className="ai-fea-ide">
             <div ref={gutterRef} className="ai-fea-gutter ai-mono" aria-hidden="true">
               {Array.from({ length: lineCount }, (_, i) => (

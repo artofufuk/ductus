@@ -1777,7 +1777,7 @@ body,
   border-color: #828282;
 }
 
-/* Unified IDE-style OpenType FEA Editor (Line Numbers + White Search Highlight) */
+/* Unified IDE-style OpenType FEA Editor (Full-Bleed Pane, No Outer Mask Box) */
 .ai-fea-ide {
   flex: 1;
   min-width: 0;
@@ -1785,13 +1785,9 @@ body,
   display: flex;
   flex-direction: row;
   background: #3c3c3c;
-  border: 1px solid #636363;
-  border-radius: 2px;
+  border: none;
+  border-radius: 0;
   overflow: hidden;
-}
-
-.ai-fea-ide:focus-within {
-  border-color: #828282;
 }
 
 .ai-fea-gutter {
@@ -1869,7 +1865,7 @@ body,
   border-radius: 1px;
 }
 
-/* Unified Terminal / IDE-style Table (Unicode, Ligatures — matches OpenType FEA) */
+/* Unified Terminal / IDE-style Table (Full-Bleed Pane: Unicode, Ligatures, Diacritics) */
 .ai-term-box {
   flex: 1;
   min-width: 0;
@@ -1883,8 +1879,8 @@ body,
     #3c3c3c 25px,
     #3c3c3c 100%
   );
-  border: 1px solid #5e5e5e;
-  border-radius: 2px;
+  border: none;
+  border-radius: 0;
   overflow-y: auto;
   overflow-x: hidden;
   padding: 0;
@@ -2105,9 +2101,47 @@ body,
   pointer-events: none;
 }
 
+/* Compact Engineering Metrics Readout Table */
+.ai-eng-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  border: 1px solid #575757;
+  border-radius: 2px;
+  overflow: hidden;
+  background: #3a3a3a;
+}
+
+.ai-eng-cell {
+  padding: 4px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  border-right: 1px solid #4c4c4c;
+  min-width: 0;
+}
+
+.ai-eng-cell:last-child {
+  border-right: none;
+}
+
+.ai-eng-head {
+  font-size: 9.5px;
+  color: #9a9a9a;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ai-eng-val {
+  font-size: 10.5px;
+  color: #e6e6e6;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .ai-main-col {
   flex: 1 1 0;
-  min-width: 220px;
+  min-width: 280px;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -2144,8 +2178,8 @@ body,
 
 .ai-side-drawer {
   flex: 0 0 auto;
-  min-width: 210px;
-  max-width: calc(100% - 220px);
+  min-width: 220px;
+  max-width: calc(100% - 280px);
   display: flex;
   flex-direction: column;
   height: 100%;

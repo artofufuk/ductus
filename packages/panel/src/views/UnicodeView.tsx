@@ -158,7 +158,13 @@ export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {
       {showFilter && (
         <div
           className="ai-kern-filter-wrap"
-          style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 8px 6px 8px" }}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            padding: "7px 8px",
+            borderBottom: "1px solid var(--ai-border)"
+          }}
         >
           <input
             className="ai-kern-filter-input"
@@ -177,15 +183,8 @@ export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {
         </div>
       )}
 
-      {/* Unified IDE / Terminal Unicode Box */}
-      <div
-        style={{
-          flex: 1,
-          minHeight: 0,
-          padding: showFilter ? "0 8px 8px 8px" : "8px",
-          display: "flex"
-        }}
-      >
+      {/* Full-Bleed IDE / Terminal Unicode View */}
+      <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
         <div className="ai-term-box ai-mono">
           {addedGlyphs.length === 0 ? (
             <div className="ai-empty-note" style={{ fontFamily: "inherit", paddingLeft: 28 }}>

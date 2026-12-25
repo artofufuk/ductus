@@ -185,17 +185,24 @@ function StudioShell() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasOpenGlyphs, drawerTab, leftOpen]);
 
-  // Keep drawer width safely clamped to window width on resize so nothing ever overflows right
+  // Keep drawer width safely bounded proportionally so neither side ever collapses too small
   useEffect(() => {
     const onResize = () => {
+      const minMainW = Math.max(280, Math.round(window.innerWidth * 0.46));
       setDrawerWidth((w) => {
-        const maxW = Math.max(210, window.innerWidth - 220);
-        return Math.max(210, Math.min(w, maxW));
+        const leftReserve = leftOpen ? leftWidth : 0;
+        const maxW = Math.max(236, Math.min(420, window.innerWidth - minMainW - leftReserve));
+        return Math.max(236, Math.min(w, maxW));
+      });
+      setLeftWidth((w) => {
+        const rightReserve = drawerTab ? drawerWidth : 0;
+        const maxW = Math.max(216, Math.min(340, window.innerWidth - minMainW - rightReserve));
+        return Math.max(216, Math.min(w, maxW));
       });
     };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  }, []);
+  }, [leftOpen, leftWidth, drawerTab, drawerWidth]);
 
   const baseWidthRef = useRef<number | null>(null);
 
@@ -242,8 +249,9 @@ function StudioShell() {
     const onMove = (ev: MouseEvent) => {
       const dx = ev.clientX - startX;
       const rightReserve = drawerTab ? drawerWidth : 0;
-      const maxW = Math.max(200, Math.min(420, window.innerWidth - 220 - rightReserve));
-      const nextW = Math.max(200, Math.min(maxW, Math.round(startW + dx)));
+      const minMainW = Math.max(280, Math.round(window.innerWidth * 0.46));
+      const maxW = Math.max(216, Math.min(340, window.innerWidth - minMainW - rightReserve));
+      const nextW = Math.max(216, Math.min(maxW, Math.round(startW + dx)));
       if (splitRafRef.current !== null) {
         window.cancelAnimationFrame(splitRafRef.current);
       }
@@ -302,8 +310,10 @@ function StudioShell() {
     setDraggingSplit(true);
     const onMove = (ev: MouseEvent) => {
       const dx = startX - ev.clientX;
-      const maxW = Math.max(210, Math.min(480, window.innerWidth - 220));
-      const nextW = Math.max(210, Math.min(maxW, Math.round(startW + dx)));
+      const leftReserve = leftOpen ? leftWidth : 0;
+      const minMainW = Math.max(280, Math.round(window.innerWidth * 0.46));
+      const maxW = Math.max(236, Math.min(420, window.innerWidth - minMainW - leftReserve));
+      const nextW = Math.max(236, Math.min(maxW, Math.round(startW + dx)));
       if (splitRafRef.current !== null) {
         window.cancelAnimationFrame(splitRafRef.current);
       }
