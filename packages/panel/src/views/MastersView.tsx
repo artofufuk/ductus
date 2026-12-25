@@ -1,12 +1,105 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   checkCompatibility,
   instantiateProject,
   interpolateGlyph
 } from "@ductus/font-engine";
-import { isRunningInIllustrator, prepareDocumentInIllustrator } from "../lib/cep";
+import {
+  isRunningInIllustrator,
+  prepareDocumentInIllustrator,
+  previewVariableGlyphInIllustrator
+} from "../lib/cep";
 import { getActiveGlyphLayer, useStudio } from "../state/project-store";
-import { contoursToSvgPath } from "../lib/svg-path";
+import { StepperField, type StepperPreset } from "../components/StepperField";
+
+const WEIGHT_PRESETS: StepperPreset[] = [
+  { label: "100 Thin", value: 100 },
+  { label: "300 Light", value: 300 },
+  { label: "400 Regular", value: 400 },
+  { label: "500 Medium", value: 500 },
+  { label: "600 SemiBold", value: 600 },
+  { label: "700 Bold", value: 700 },
+  { label: "900 Black", value: 900 }
+];
+
+const WIDTH_PRESETS: StepperPreset[] = [
+  { label: "75% Condensed", value: 75 },
+  { label: "85% Narrow", value: 85 },
+  { label: "100% Normal", value: 100 },
+  { label: "115% Wide", value: 115 },
+  { label: "125% Extended", value: 125 }
+];
+
+const SLANT_PRESETS: StepperPreset[] = [
+  { label: "0° Upright", value: 0 },
+  { label: "-6° Subtle", value: -6 },
+  { label: "-12° Italic", value: -12 }
+];
+
+function AxisIcon({ tag }: { tag: string }) {
+  if (tag === "wght") {
+    return (
+      <svg width="16" height="14" viewBox="0 0 18 16" fill="currentColor">
+        <text x="1" y="13" fontSize="13" fontWeight="800" fontFamily="serif">T</text>
+        <text x="10" y="13" fontSize="9" fontWeight="400" fontFamily="serif">T</text>
+      </svg>
+    );
+  }
+  if (tag === "wdth") {
+    return (
+      <svg width="16" height="14" viewBox="0 0 18 16" fill="none" stroke="currentColor" strokeWidth="1.25">
+        <path d="M5 3h8M9 3v7" strokeLinecap="round" />
+        <path d="M2 13h14M4 11l-2 2 2 2M14 11l2 2-2 2" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  if (tag === "slnt" || tag === "ital") {
+    return (
+      <svg width="16" height="14" viewBox="0 0 18 16" fill="none" stroke="currentColor" strokeWidth="1.25">
+        <circle cx="9" cy="8" r="6" />
+        <path d="M7.5 11.5L10.5 4.5M8 4.5h4" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg width="16" height="14" viewBox="0 0 18 16" fill="none" stroke="currentColor" strokeWidth="1.25">
+      <path d="M4 3h10M9 3v10" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function MetricIcon({ kind }: { kind: "cap" | "x" | "asc" | "desc" }) {
+  if (kind === "cap") {
+    return (
+      <svg width="16" height="14" viewBox="0 0 18 16" fill="none" stroke="currentColor" strokeWidth="1.2">
+        <path d="M3 2v12M1.5 4L3 2l1.5 2M1.5 12L3 14l1.5-2" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M7.5 3.5h7M11 3.5v9" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (kind === "x") {
+    return (
+      <svg width="16" height="14" viewBox="0 0 18 16" fill="none" stroke="currentColor" strokeWidth="1.2">
+        <path d="M3 5v9M1.5 7L3 5l1.5 2M1.5 12L3 14l1.5-2" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M8 6.5l5 6M13 6.5l-5 6" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (kind === "asc") {
+    return (
+      <svg width="16" height="14" viewBox="0 0 18 16" fill="none" stroke="currentColor" strokeWidth="1.2">
+        <path d="M2 3h14" strokeDasharray="2 2" />
+        <path d="M9 13V4.5M6.5 7L9 4.5 11.5 7" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg width="16" height="14" viewBox="0 0 18 16" fill="none" stroke="currentColor" strokeWidth="1.2">
+      <path d="M2 13h14" strokeDasharray="2 2" />
+      <path d="M9 3v8.5M6.5 9L9 11.5 11.5 9" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
 
 export function MastersView() {
   const { state, dispatch } = useStudio();
@@ -36,17 +129,52 @@ export function MastersView() {
     return interpolateGlyph(project, selectedGlyphName, location);
   }, [project, selectedGlyphName, activeHasContours, location]);
 
-  const handleAddWeightAxis = () => {
-    if (project.axes.some((a) => a.tag === "wght")) return;
-    const nextAxes = [
-      ...project.axes,
-      { tag: "wght", name: "Weight", min: 100, default: 400, max: 900 }
-    ];
+  // Live vector preview directly on the Illustrator artboard (Ductus_Preview layer)
+  useEffect(() => {
+    if (!isRunningInIllustrator() || !selectedGlyphName) return;
+    if (!interpolated || interpolated.contours.length === 0) return;
+    const t = window.setTimeout(() => {
+      previewVariableGlyphInIllustrator({
+        glyphName: selectedGlyphName,
+        unitsPerEm: project.metrics.unitsPerEm,
+        descender: project.metrics.descender,
+        contours: interpolated.contours
+      }).catch(() => {});
+    }, 90);
+    return () => window.clearTimeout(t);
+  }, [interpolated, project.metrics.descender, project.metrics.unitsPerEm, selectedGlyphName]);
+
+  // Clear temporary artboard preview when Masters drawer closes
+  useEffect(() => {
+    return () => {
+      if (isRunningInIllustrator()) {
+        previewVariableGlyphInIllustrator({
+          glyphName: "",
+          unitsPerEm: 1000,
+          descender: -200,
+          contours: []
+        }).catch(() => {});
+      }
+    };
+  }, []);
+
+  const handleAddAxis = (tag: "wght" | "wdth" | "slnt") => {
+    if (project.axes.some((a) => a.tag === tag)) return;
+    const def =
+      tag === "wght"
+        ? { tag: "wght", name: "Weight", min: 100, default: 400, max: 900 }
+        : tag === "wdth"
+          ? { tag: "wdth", name: "Width", min: 75, default: 100, max: 125 }
+          : { tag: "slnt", name: "Slant", min: -15, default: 0, max: 15 };
+    const nextAxes = [...project.axes, def];
     const nextMasters = project.masters.map((m, idx) => ({
       ...m,
-      location: { ...m.location, wght: m.location.wght ?? (idx === 0 ? 400 : 700) }
+      location: {
+        ...m.location,
+        [tag]: m.location[tag] ?? (idx === 0 ? def.default : tag === "wght" ? 700 : def.max)
+      }
     }));
-    setLocation((prev) => ({ ...prev, wght: 400 }));
+    setLocation((prev) => ({ ...prev, [tag]: def.default }));
     dispatch({
       type: "COMMIT_PROJECT",
       project: { ...project, axes: nextAxes, masters: nextMasters }
@@ -55,6 +183,10 @@ export function MastersView() {
 
   const handleSelectMaster = (masterId: string, layerName?: string) => {
     dispatch({ type: "SET_ACTIVE_MASTER", masterId });
+    const picked = project.masters.find((m) => m.id === masterId);
+    if (picked) {
+      setLocation((prev) => ({ ...prev, ...picked.location }));
+    }
     if (isRunningInIllustrator() && layerName) {
       prepareDocumentInIllustrator({
         familyName: project.familyName,
@@ -106,112 +238,130 @@ export function MastersView() {
       .map(([k, v]) => `${k}${Math.round(v)}`)
       .join("_");
     const staticProj = instantiateProject(project, location, label);
+    dispatch({ type: "COMMIT_PROJECT", project: staticProj });
+  };
+
+  const updateActiveMetrics = (patch: Partial<typeof project.metrics>) => {
     dispatch({
       type: "COMMIT_PROJECT",
-      project: staticProj
+      project: {
+        ...project,
+        metrics: { ...project.metrics, ...patch }
+      }
     });
   };
 
-  const interpPath = interpolated
-    ? contoursToSvgPath(interpolated.contours, project.metrics.ascender)
-    : "";
+  const presetsFor = (tag: string): StepperPreset[] | undefined => {
+    if (tag === "wght") return WEIGHT_PRESETS;
+    if (tag === "wdth") return WIDTH_PRESETS;
+    if (tag === "slnt") return SLANT_PRESETS;
+    return undefined;
+  };
+
+  const suffixFor = (tag: string): string => {
+    if (tag === "wdth") return "%";
+    if (tag === "slnt") return "°";
+    return "";
+  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      {/* Variable Axes */}
+      {/* Variable Axes: Native Illustrator Character-panel 2-column stepper grid (no sliders) */}
       <div className="ai-prop-section">
         <div className="ai-prop-title">
-          <span>Variable Axes</span>
-          {project.axes.length === 0 ? (
-            <button
-              className="spectrum-ActionButton spectrum-ActionButton--sizeS"
-              onClick={handleAddWeightAxis}
-            >
-              <span className="spectrum-ActionButton-label">+ Weight</span>
-            </button>
-          ) : (
-            <button
-              className="spectrum-ActionButton spectrum-ActionButton--sizeS"
-              onClick={handleFreezeInstance}
-            >
-              <span className="spectrum-ActionButton-label">Instantiate</span>
-            </button>
-          )}
+          <span>Axes</span>
+          <div className="ai-row" style={{ gap: 4 }}>
+            {!project.axes.some((a) => a.tag === "wght") && (
+              <button
+                className="spectrum-ActionButton spectrum-ActionButton--sizeS"
+                onClick={() => handleAddAxis("wght")}
+              >
+                <span className="spectrum-ActionButton-label">+ Weight</span>
+              </button>
+            )}
+            {project.axes.length > 0 && !project.axes.some((a) => a.tag === "slnt") && (
+              <button
+                className="spectrum-ActionButton spectrum-ActionButton--sizeS"
+                onClick={() => handleAddAxis("slnt")}
+              >
+                <span className="spectrum-ActionButton-label">+ Slant</span>
+              </button>
+            )}
+            {project.axes.length > 0 && (
+              <button
+                className="spectrum-ActionButton spectrum-ActionButton--sizeS"
+                onClick={handleFreezeInstance}
+              >
+                <span className="spectrum-ActionButton-label">Instantiate</span>
+              </button>
+            )}
+          </div>
         </div>
 
-        {project.axes.length === 0 ? (
-          <div style={{ fontSize: 10.5, color: "var(--ai-text-subtle)", padding: "2px 0" }}>
-            No variable axes defined.
-          </div>
-        ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            {project.axes.map((axis) => {
-              const val = Math.round(location[axis.tag] ?? axis.default);
-              return (
-                <div key={axis.tag} className="ai-axis-row">
-                  <span className="ai-axis-label" title={`${axis.name} (${axis.tag}) [${axis.min}..${axis.max}]`}>
-                    {axis.name}
-                  </span>
-                  <input
-                    type="range"
-                    className="ai-slider"
-                    min={axis.min}
-                    max={axis.max}
-                    value={val}
-                    onChange={(e) =>
-                      setLocation((prev) => ({ ...prev, [axis.tag]: Number(e.target.value) }))
-                    }
-                  />
-                  <input
-                    type="number"
-                    className="ai-metric-input ai-mono"
-                    style={{ width: 44, flexShrink: 0 }}
-                    min={axis.min}
-                    max={axis.max}
-                    value={val}
-                    onChange={(e) => {
-                      const n = Number(e.target.value);
-                      if (!Number.isNaN(n)) {
-                        const clamped = Math.max(axis.min, Math.min(axis.max, n));
-                        setLocation((prev) => ({ ...prev, [axis.tag]: clamped }));
-                      }
-                    }}
-                  />
-                </div>
-              );
-            })}
+        {project.axes.length > 0 && (
+          <div className="ai-char-grid">
+            {project.axes.map((axis) => (
+              <StepperField
+                key={axis.tag}
+                icon={<AxisIcon tag={axis.tag} />}
+                title={`${axis.name} (${axis.tag}) [${axis.min}..${axis.max}]`}
+                value={location[axis.tag] ?? axis.default}
+                min={axis.min}
+                max={axis.max}
+                step={axis.tag === "wght" ? 10 : 1}
+                suffix={suffixFor(axis.tag)}
+                presets={presetsFor(axis.tag)}
+                onChange={(next) =>
+                  setLocation((prev) => ({ ...prev, [axis.tag]: next }))
+                }
+              />
+            ))}
           </div>
         )}
+      </div>
 
-        {/* Compact Native Preview Box */}
-        <div className="ai-interp-preview">
-          {interpPath ? (
-            <svg
-              viewBox={`-60 -60 ${Math.max((interpolated?.advanceWidth ?? 600) + 120, 740)} ${
-                project.metrics.unitsPerEm + 120
-              }`}
-              width="100%"
-              height="84"
-              preserveAspectRatio="xMidYMid meet"
-            >
-              <line
-                x1={-60}
-                y1={project.metrics.ascender}
-                x2={900}
-                y2={project.metrics.ascender}
-                stroke="var(--ai-border-control)"
-                strokeWidth="4"
-                strokeDasharray="16 14"
-              />
-              <path d={interpPath} fill="var(--ai-text)" fillRule="nonzero" />
-            </svg>
-          ) : (
-            <span className="ai-interp-empty">
-              {activeHasContours
-                ? `Incompatible contours in ${selectedGlyphName}`
-                : "Draw a glyph to preview"}
-            </span>
-          )}
+      {/* Master Metrics: Native Illustrator 2-column stepper grid */}
+      <div className="ai-prop-section">
+        <div className="ai-prop-title">
+          <span>Metrics</span>
+        </div>
+        <div className="ai-char-grid">
+          <StepperField
+            icon={<MetricIcon kind="cap" />}
+            title="Cap Height (UPM)"
+            value={project.metrics.capHeight}
+            min={0}
+            max={2000}
+            step={10}
+            onChange={(v) => updateActiveMetrics({ capHeight: v })}
+          />
+          <StepperField
+            icon={<MetricIcon kind="x" />}
+            title="x-Height (UPM)"
+            value={project.metrics.xHeight}
+            min={0}
+            max={2000}
+            step={10}
+            onChange={(v) => updateActiveMetrics({ xHeight: v })}
+          />
+          <StepperField
+            icon={<MetricIcon kind="asc" />}
+            title="Ascender (UPM)"
+            value={project.metrics.ascender}
+            min={0}
+            max={2000}
+            step={10}
+            onChange={(v) => updateActiveMetrics({ ascender: v })}
+          />
+          <StepperField
+            icon={<MetricIcon kind="desc" />}
+            title="Descender (UPM)"
+            value={project.metrics.descender}
+            min={-1000}
+            max={0}
+            step={10}
+            onChange={(v) => updateActiveMetrics({ descender: v })}
+          />
         </div>
       </div>
 
@@ -249,7 +399,7 @@ export function MastersView() {
         </div>
       </div>
 
-      {/* Quiet Native Compatibility Footer */}
+      {/* Quiet Compatibility Footer */}
       <div className="ai-prop-section" style={{ borderBottom: "none", padding: "7px 10px" }}>
         <div className="ai-prop-title" style={{ fontWeight: 500 }}>
           <span style={{ color: "var(--ai-text-muted)", fontSize: 10.5 }}>Compatibility</span>
