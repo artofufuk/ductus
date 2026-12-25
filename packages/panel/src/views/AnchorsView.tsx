@@ -174,29 +174,29 @@ export function AnchorsView() {
       <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
         <div
           className="ai-term-box ai-term-box--right-gutter ai-mono"
-          style={{ ["--rg-w" as string]: "86px" }}
+          style={{ ["--rg-w" as string]: "82px" }}
         >
           {!activeGlyph ? (
             <div
               className="ai-term-row"
-              style={{ gridTemplateColumns: "25px minmax(0, 1fr) 87px", paddingRight: 0, cursor: "default" }}
+              style={{ gridTemplateColumns: "25px minmax(0, 1fr) 83px", paddingRight: 0, cursor: "default" }}
             >
               <span className="ai-term-ln">1</span>
-              <span className="ai-term-label" style={{ color: "#888888" }}>
+              <span className="ai-term-label" style={{ color: "#808080" }}>
                 select glyph
               </span>
-              <span className="ai-term-rg">—</span>
+              <span className="ai-term-rg" />
             </div>
           ) : visibleAnchors.length === 0 ? (
             <div
               className="ai-term-row"
-              style={{ gridTemplateColumns: "25px minmax(0, 1fr) 87px", paddingRight: 0, cursor: "default" }}
+              style={{ gridTemplateColumns: "25px minmax(0, 1fr) 83px", paddingRight: 0, cursor: "default" }}
             >
               <span className="ai-term-ln">1</span>
-              <span className="ai-term-label" style={{ color: "#888888" }}>
+              <span className="ai-term-label" style={{ color: "#808080" }}>
                 no anchors on {activeGlyph.name}
               </span>
-              <span className="ai-term-rg">0</span>
+              <span className="ai-term-rg" />
             </div>
           ) : (
             visibleAnchors.map(({ anchor, origIdx }, idx) => {
@@ -205,7 +205,7 @@ export function AnchorsView() {
                 <div
                   key={`${anchor.name}-${origIdx}`}
                   className={`ai-term-row ${isSelected ? "is-selected" : ""}`}
-                  style={{ gridTemplateColumns: "25px minmax(0, 1fr) 87px", paddingRight: 0 }}
+                  style={{ gridTemplateColumns: "25px minmax(0, 1fr) 83px", paddingRight: 0 }}
                   onClick={() => setSelectedIdx(idx)}
                 >
                   <span className="ai-term-ln">{idx + 1}</span>
@@ -230,9 +230,8 @@ export function AnchorsView() {
                     className="ai-term-rg"
                     style={{
                       display: "grid",
-                      gridTemplateColumns: "1fr 1fr",
-                      gap: 2,
-                      padding: "0 4px",
+                      gridTemplateColumns: "1fr 6px 1fr",
+                      padding: "0 5px",
                       alignItems: "center"
                     }}
                   >
@@ -243,13 +242,14 @@ export function AnchorsView() {
                         width: "100%",
                         fontSize: 10,
                         textAlign: "right",
-                        color: isSelected ? "#ffffff" : "#bdbdbd"
+                        color: isSelected ? "#ffffff" : "#c8c8c8"
                       }}
                       title="X (UPM)"
                       value={Math.round(anchor.x)}
                       onFocus={() => setSelectedIdx(idx)}
                       onChange={(e) => handleUpdateAnchor(origIdx, { x: Number(e.target.value) || 0 })}
                     />
+                    <span style={{ fontSize: 9.5, color: "#686868", textAlign: "center" }}>,</span>
                     <input
                       type="number"
                       className="ai-inline-plain ai-mono"
@@ -257,7 +257,7 @@ export function AnchorsView() {
                         width: "100%",
                         fontSize: 10,
                         textAlign: "right",
-                        color: isSelected ? "#ffffff" : "#bdbdbd"
+                        color: isSelected ? "#ffffff" : "#c8c8c8"
                       }}
                       title="Y (UPM)"
                       value={Math.round(anchor.y)}
@@ -268,6 +268,27 @@ export function AnchorsView() {
                 </div>
               );
             })
+          )}
+
+          {/* Continuous IDE empty numbered rows */}
+          {Array.from(
+            { length: Math.max(0, 26 - Math.max(1, visibleAnchors.length)) },
+            (_, i) => (
+              <div
+                key={`empty-${i}`}
+                className="ai-term-row"
+                style={{
+                  gridTemplateColumns: "25px minmax(0, 1fr) 83px",
+                  paddingRight: 0,
+                  cursor: "default",
+                  pointerEvents: "none"
+                }}
+              >
+                <span className="ai-term-ln">{Math.max(1, visibleAnchors.length) + i + 1}</span>
+                <span className="ai-term-label" />
+                <span className="ai-term-rg" />
+              </div>
+            )
           )}
         </div>
       </div>
