@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   autoKernProject,
   autoSpaceProject,
-  buildAllComposites,
   instantiateProject,
   interpolateGlyph
 } from "@ductus/font-engine";
@@ -307,7 +306,7 @@ export function MastersView() {
   const slntVal = location.slnt ?? project.axes.find((a) => a.tag === "slnt")?.default ?? 0;
 
   return (
-    <div className="ai-char-panel">
+    <div className="ai-char-panel" style={{ height: "100%", boxSizing: "border-box" }}>
       {/* Top 2 Character-panel Comboboxes: Family & Active Master */}
       <div className="ai-char-select-wrap" title="Font Family Name">
         <input
@@ -436,34 +435,15 @@ export function MastersView() {
         />
       </div>
 
-      <div className="ai-char-divider" />
-
-      {/* Block 3: Character-panel style quick weight/style toggles */}
-      <div className="ai-char-actions-row">
-        <button
-          type="button"
-          className={`ai-char-tile-btn ${wghtVal >= 650 ? "is-active" : ""}`}
-          title="Toggle Bold (700 / 400)"
-          onClick={() => ensureAndSetAxis("wght", wghtVal >= 650 ? 400 : 700)}
-        >
-          <span style={{ fontFamily: "Georgia, serif", fontWeight: 700, fontSize: 12 }}>B</span>
-        </button>
-        <button
-          type="button"
-          className={`ai-char-tile-btn ${slntVal <= -6 ? "is-active" : ""}`}
-          title="Toggle Italic Slant (-12° / 0°)"
-          onClick={() => ensureAndSetAxis("slnt", slntVal <= -6 ? 0 : -12)}
-        >
-          <span style={{ fontFamily: "Georgia, serif", fontStyle: "italic", fontSize: 12 }}>I</span>
-        </button>
-        <button
-          type="button"
-          className={`ai-char-tile-btn ${wdthVal <= 90 ? "is-active" : ""}`}
-          title="Toggle Condensed (85% / 100%)"
-          onClick={() => ensureAndSetAxis("wdth", wdthVal <= 90 ? 100 : 85)}
-        >
-          <span style={{ fontSize: 10.5, letterSpacing: "-0.06em" }}>TT</span>
-        </button>
+      {/* Single-row icon bar pinned cleanly to the bottom */}
+      <div
+        className="ai-char-actions-row"
+        style={{
+          marginTop: "auto",
+          borderTop: "1px solid #494949",
+          paddingTop: 6
+        }}
+      >
         <button
           type="button"
           className={`ai-char-tile-btn ${livePreview ? "is-active" : ""}`}
@@ -491,21 +471,6 @@ export function MastersView() {
             <line x1="2" y1="12" x2="14" y2="12" strokeDasharray="2 1.5" />
           </svg>
         </button>
-        <button
-          type="button"
-          className="ai-char-tile-btn"
-          title="Add New Master"
-          onClick={handleAddMaster}
-        >
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
-            <line x1="8" y1="3" x2="8" y2="13" />
-            <line x1="3" y1="8" x2="13" y2="8" />
-          </svg>
-        </button>
-      </div>
-
-      {/* Block 4: Second row of compact native font engineering tools */}
-      <div className="ai-char-actions-row">
         <button
           type="button"
           className="ai-char-tile-btn"
@@ -539,19 +504,6 @@ export function MastersView() {
         <button
           type="button"
           className="ai-char-tile-btn"
-          title="Build Accented Composite Glyphs (Á, Ö, Ş, Ğ…)"
-          onClick={() => {
-            const res = buildAllComposites(project);
-            if (res.built.length > 0) {
-              dispatch({ type: "COMMIT_PROJECT", project: res.project });
-            }
-          }}
-        >
-          <span style={{ fontFamily: "Georgia, serif", fontSize: 12 }}>Á</span>
-        </button>
-        <button
-          type="button"
-          className="ai-char-tile-btn"
           title="Instantiate Static Font at Current Coordinates"
           onClick={handleFreezeInstance}
         >
@@ -563,33 +515,13 @@ export function MastersView() {
         <button
           type="button"
           className="ai-char-tile-btn"
-          title="Reset Coordinates to Master Defaults"
-          onClick={() => {
-            const loc: Record<string, number> = {};
-            for (const a of project.axes) loc[a.tag] = a.default;
-            setLocation(loc);
-          }}
+          title="Add New Master"
+          onClick={handleAddMaster}
         >
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M3.5 8a4.5 4.5 0 1 1 1.3 3.2" />
-            <path d="M3.5 4.5V8H7" />
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+            <line x1="8" y1="3" x2="8" y2="13" />
+            <line x1="3" y1="8" x2="13" y2="8" />
           </svg>
-        </button>
-        <button
-          type="button"
-          className="ai-char-tile-btn"
-          title="Reset Vertical Metrics to Standard (720 / 520 / 800 / -200)"
-          onClick={() =>
-            updateActiveMetrics({
-              unitsPerEm: 1000,
-              capHeight: 720,
-              xHeight: 520,
-              ascender: 800,
-              descender: -200
-            })
-          }
-        >
-          <span style={{ fontSize: 10, fontWeight: 600 }}>1K</span>
         </button>
       </div>
     </div>
