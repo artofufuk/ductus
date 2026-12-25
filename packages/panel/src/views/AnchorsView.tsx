@@ -8,7 +8,7 @@ import {
 
 function TrashIcon() {
   return (
-    <svg width="13" height="13" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+    <svg width="12" height="12" viewBox="0 0 18 18" fill="none" aria-hidden="true">
       <path d="M6.6 4.8V3.7c0-.9.7-1.5 1.6-1.5h1.6c.9 0 1.6.6 1.6 1.5v1.1" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" />
       <path d="M3.2 4.9h11.6" stroke="currentColor" strokeWidth="1.45" strokeLinecap="square" />
       <path d="M4.6 5.2v9.2c0 .6.5 1.1 1.1 1.1h6.6c.6 0 1.1-.5 1.1-1.1V5.2" stroke="currentColor" strokeWidth="1.45" strokeLinejoin="round" />
@@ -119,17 +119,17 @@ export function AnchorsView() {
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "minmax(0, 1fr) 54px",
+            gridTemplateColumns: "minmax(0, 1fr) 48px",
             gap: 6,
-            padding: "8px 10px 8px 10px",
+            padding: "8px 10px",
             borderBottom: "1px solid var(--ai-border)",
             alignItems: "center"
           }}
         >
           <input
-            className="ai-kern-val ai-mono"
+            className="ai-form-input ai-mono"
             autoFocus
-            placeholder="top, bottom, _top, ogonek..."
+            placeholder="top, bottom, _top..."
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             onKeyDown={(e) => {
@@ -148,43 +148,46 @@ export function AnchorsView() {
         </div>
       )}
 
-      <div className="ai-kern-list">
+      {/* Clean Native Illustrator Flat Anchor List */}
+      <div className="ai-flat-list">
         {!activeGlyph ? (
-          <div className="ai-empty-note">Select a glyph to edit mark attachment anchors.</div>
+          <div className="ai-empty-note">Select a glyph to edit anchors.</div>
         ) : visibleAnchors.length === 0 ? (
           <div className="ai-empty-note">
-            No anchors on &apos;{activeGlyph.name}&apos;. Click + or Auto-Place below.
+            No anchors on &apos;{activeGlyph.name}&apos;.
           </div>
         ) : (
           visibleAnchors.map((anc, idx) => (
             <div
               key={`${anc.name}-${idx}`}
-              className="ai-kern-row"
-              style={{ gridTemplateColumns: "minmax(0, 1fr) 48px 48px 22px" }}
+              className="ai-flat-row"
+              style={{ gridTemplateColumns: "minmax(0, 1fr) 44px 44px 20px", gap: 5, padding: "3px 8px 3px 10px" }}
             >
               <input
-                className="ai-kern-val ai-mono"
-                style={{ textAlign: "left", padding: "0 6px" }}
+                className="ai-inline-plain ai-mono"
                 value={anc.name}
                 onChange={(e) => handleUpdateAnchor(idx, { name: e.target.value })}
               />
               <input
                 type="number"
-                className="ai-kern-val ai-mono"
-                title="Anchor X (UPM)"
+                className="ai-form-input ai-mono"
+                style={{ height: 20, padding: "0 4px", textAlign: "right" }}
+                title="X (UPM)"
                 value={Math.round(anc.x)}
                 onChange={(e) => handleUpdateAnchor(idx, { x: Number(e.target.value) || 0 })}
               />
               <input
                 type="number"
-                className="ai-kern-val ai-mono"
-                title="Anchor Y (UPM)"
+                className="ai-form-input ai-mono"
+                style={{ height: 20, padding: "0 4px", textAlign: "right" }}
+                title="Y (UPM)"
                 value={Math.round(anc.y)}
                 onChange={(e) => handleUpdateAnchor(idx, { y: Number(e.target.value) || 0 })}
               />
               <button
                 type="button"
                 className="ai-kern-trash"
+                style={{ width: 20, height: 20 }}
                 title="Delete Anchor"
                 onClick={() => handleDeleteAnchor(idx)}
               >
@@ -195,7 +198,6 @@ export function AnchorsView() {
         )}
       </div>
 
-      {/* Uniform 26px Native Footer (Filter + Add + Auto-Place) */}
       <footer className="ai-native-footer">
         <button
           type="button"
@@ -217,7 +219,7 @@ export function AnchorsView() {
         <button
           type="button"
           className={`ai-flat-icon-btn ${showAddRow ? "is-active" : ""}`}
-          title="Add Anchor (top, bottom, _top, ogonek)"
+          title="Add Anchor"
           aria-label="Add Anchor"
           disabled={!activeGlyph}
           onClick={() => setShowAddRow((v) => !v)}
