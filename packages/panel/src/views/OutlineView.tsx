@@ -9,7 +9,6 @@ import {
   signedContourArea,
   transformContours
 } from "@ductus/font-engine";
-import { contoursToSvgPath } from "../lib/svg-path";
 import {
   getActiveGlyphLayer,
   updateActiveGlyphLayer,
@@ -26,18 +25,20 @@ const SCOPE_OPTIONS: MenuOption[] = [
 ];
 
 const WEIGHT_PRESETS: StepperPreset[] = [
-  { label: "-20", value: -20 },
-  { label: "-10", value: -10 },
+  { label: "-20 Light", value: -20 },
+  { label: "-10 Thin", value: -10 },
   { label: "0", value: 0 },
-  { label: "+10", value: 10 },
-  { label: "+20", value: 20 },
-  { label: "+35", value: 35 }
+  { label: "+10 Medium", value: 10 },
+  { label: "+20 Bold", value: 20 },
+  { label: "+35 Heavy", value: 35 }
 ];
 
 const SCALE_PRESETS: StepperPreset[] = [
-  { label: "90%", value: 90 },
+  { label: "85%", value: 85 },
+  { label: "95%", value: 95 },
   { label: "100%", value: 100 },
-  { label: "110%", value: 110 }
+  { label: "105%", value: 105 },
+  { label: "115%", value: 115 }
 ];
 
 const SLANT_PRESETS: StepperPreset[] = [
@@ -50,18 +51,30 @@ const SLANT_PRESETS: StepperPreset[] = [
 
 const ROTATE_PRESETS: StepperPreset[] = [
   { label: "-15°", value: -15 },
+  { label: "-5°", value: -5 },
   { label: "0°", value: 0 },
+  { label: "5°", value: 5 },
   { label: "15°", value: 15 }
 ];
 
 const SHIFT_PRESETS: StepperPreset[] = [
   { label: "-40", value: -40 },
+  { label: "-10", value: -10 },
   { label: "0", value: 0 },
+  { label: "+10", value: 10 },
   { label: "+40", value: 40 }
 ];
 
-function offsetContourWeight(contours: GlyphContour[], delta: number): GlyphContour[] {
-  if (delta === 0) return contours;
+/**
+ * Independent Horizontal & Vertical stem offset (Glyphs/FontLab Offset Curve).
+ * Expands outer contours (CCW) and tightens counters (CW) along contour normals.
+ */
+function offsetContourAnisotropic(
+  contours: GlyphContour[],
+  deltaH: number,
+  deltaV: number
+): GlyphContour[] {
+  if (deltaH === 0 && deltaV === 0) return contours;
   return contours.map((c) => {
     const n = c.nodes.length;
     if (!c.closed || n < 3) return c;
@@ -90,8 +103,8 @@ function offsetContourWeight(contours: GlyphContour[], delta: number): GlyphCont
         nx = nx1;
         ny = ny1;
       }
-      const ox = nx * delta;
-      const oy = ny * delta;
+      const ox = nx * deltaH;
+      const oy = ny * deltaV;
       return {
         ...node,
         x: node.x + ox,
@@ -106,11 +119,20 @@ function offsetContourWeight(contours: GlyphContour[], delta: number): GlyphCont
   });
 }
 
-function IconWeightOffset() {
+function IconStemH() {
   return (
     <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeLinecap="round">
-      <line x1="5" y1="4" x2="5" y2="14" strokeWidth="1.2" />
+      <line x1="5.5" y1="4" x2="5.5" y2="14" strokeWidth="1.2" />
       <line x1="12.5" y1="4" x2="12.5" y2="14" strokeWidth="2.8" />
+    </svg>
+  );
+}
+
+function IconStemV() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeLinecap="round">
+      <line x1="4" y1="5.5" x2="14" y2="5.5" strokeWidth="1.2" />
+      <line x1="4" y1="12.5" x2="14" y2="12.5" strokeWidth="2.8" />
     </svg>
   );
 }
@@ -148,6 +170,15 @@ function IconRotate() {
   );
 }
 
+function IconShiftX() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="4.5" y1="3.5" x2="4.5" y2="14.5" />
+      <path d="M7.5 9 H14 M11.8 6.8 L14 9 L11.8 11.2" />
+    </svg>
+  );
+}
+
 function IconShiftY() {
   return (
     <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
@@ -162,38 +193,35 @@ export function OutlineView() {
   const { project, selectedGlyphName } = state;
 
   const [scope, setScope] = useState<OutlineScope>("selected");
-  const [weightDelta, setWeightDelta] = useState(0);
+  const [weightH, setWeightH] = useState(0);
+  const [weightV, setWeightV] = useState(0);
   const [scaleX, setScaleX] = useState(100);
   const [scaleY, setScaleY] = useState(100);
   const [slantDeg, setSlantDeg] = useState(0);
   const [rotateDeg, setRotateDeg] = useState(0);
+  const [shiftX, setShiftX] = useState(0);
   const [shiftY, setShiftY] = useState(0);
 
   const baseSnapshotRef = useRef<Record<string, GlyphContour[]> | null>(null);
   const activeGlyph = selectedGlyphName ? project.glyphs[selectedGlyphName] : undefined;
   const activeLayer = activeGlyph ? getActiveGlyphLayer(project, activeGlyph) : null;
 
-  const asc = project.metrics.ascender || 800;
-  const desc = project.metrics.descender || -200;
   const cap = project.metrics.capHeight || 720;
-  const xh = project.metrics.xHeight || 520;
+  const adv = activeLayer?.advanceWidth || 600;
 
   const stats = useMemo(() => {
     if (!activeLayer || activeLayer.contours.length === 0) {
-      return { contours: 0, nodes: 0, open: 0, width: 0, height: 0, pathD: "" };
+      return { contours: 0, nodes: 0, width: 0, height: 0 };
     }
     const nodes = activeLayer.contours.reduce((acc, c) => acc + c.nodes.length, 0);
-    const open = activeLayer.contours.filter((c) => !c.closed).length;
     const b = contoursBounds(activeLayer.contours);
     return {
       contours: activeLayer.contours.length,
       nodes,
-      open,
       width: b ? Math.round(b.xMax - b.xMin) : 0,
-      height: b ? Math.round(b.yMax - b.yMin) : 0,
-      pathD: contoursToSvgPath(activeLayer.contours, asc)
+      height: b ? Math.round(b.yMax - b.yMin) : 0
     };
-  }, [activeLayer, asc]);
+  }, [activeLayer]);
 
   const targetNames = useMemo(() => {
     if (scope === "selected") {
@@ -204,13 +232,14 @@ export function OutlineView() {
       .map((g) => g.name);
   }, [scope, project, activeGlyph, activeLayer]);
 
-  // Instant live parametric application (no Apply button required)
-  const applyLiveParams = (nextParams: {
-    w: number;
+  const applyLiveParams = (p: {
+    wh: number;
+    wv: number;
     sx: number;
     sy: number;
     sl: number;
     rot: number;
+    dx: number;
     dy: number;
   }) => {
     if (targetNames.length === 0) return;
@@ -223,10 +252,10 @@ export function OutlineView() {
       baseSnapshotRef.current = snap;
     }
 
-    const sx = nextParams.sx / 100;
-    const sy = nextParams.sy / 100;
-    const skew = Math.tan((nextParams.sl * Math.PI) / 180);
-    const rad = (nextParams.rot * Math.PI) / 180;
+    const sx = p.sx / 100;
+    const sy = p.sy / 100;
+    const skew = Math.tan((p.sl * Math.PI) / 180);
+    const rad = (p.rot * Math.PI) / 180;
     const cos = Math.cos(rad);
     const sin = Math.sin(rad);
 
@@ -235,15 +264,15 @@ export function OutlineView() {
       const orig = baseSnapshotRef.current[name];
       if (!orig) continue;
       let out = correctDirection(orig);
-      if (nextParams.w !== 0) {
-        out = offsetContourWeight(out, nextParams.w);
+      if (p.wh !== 0 || p.wv !== 0) {
+        out = offsetContourAnisotropic(out, p.wh, p.wv);
       }
-      if (sx !== 1 || sy !== 1 || skew !== 0 || rad !== 0 || nextParams.dy !== 0) {
+      if (sx !== 1 || sy !== 1 || skew !== 0 || rad !== 0 || p.dx !== 0 || p.dy !== 0) {
         const a = sx * cos - skew * sy * sin;
         const b = sx * sin + skew * sy * cos;
         const c = -sy * sin;
         const d = sy * cos;
-        out = transformContours(out, [a, b, c, d, 0, nextParams.dy]);
+        out = transformContours(out, [a, b, c, d, p.dx, p.dy]);
       }
       next = updateActiveGlyphLayer(next, name, (layer) => ({
         ...layer,
@@ -253,15 +282,21 @@ export function OutlineView() {
     dispatch({ type: "COMMIT_PROJECT", project: next });
   };
 
-  const applyOp = (label: string, fn: (contours: GlyphContour[]) => GlyphContour[]) => {
-    if (targetNames.length === 0) return;
+  const resetInputs = () => {
     baseSnapshotRef.current = null;
-    setWeightDelta(0);
+    setWeightH(0);
+    setWeightV(0);
     setScaleX(100);
     setScaleY(100);
     setSlantDeg(0);
     setRotateDeg(0);
+    setShiftX(0);
     setShiftY(0);
+  };
+
+  const applyOp = (label: string, fn: (contours: GlyphContour[]) => GlyphContour[]) => {
+    if (targetNames.length === 0) return;
+    resetInputs();
     let next = project;
     for (const name of targetNames) {
       next = updateActiveGlyphLayer(next, name, (layer) => ({
@@ -276,8 +311,16 @@ export function OutlineView() {
     });
   };
 
-  const upm = project.metrics.unitsPerEm || 1000;
-  const adv = activeLayer?.advanceWidth || 600;
+  const currentParams = {
+    wh: weightH,
+    wv: weightV,
+    sx: scaleX,
+    sy: scaleY,
+    sl: slantDeg,
+    rot: rotateDeg,
+    dx: shiftX,
+    dy: shiftY
+  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", minWidth: 0 }}>
@@ -293,79 +336,32 @@ export function OutlineView() {
           width="100%"
         />
 
-        {/* Live Vector Outline Preview with Baseline / x-Height / Cap-Height */}
-        <div className="ai-live-glyph-box">
-          {stats.pathD ? (
-            <svg
-              viewBox={`${-80} ${-80} ${adv + 160} ${upm + 160}`}
-              style={{ width: "100%", height: "100%", display: "block" }}
-              preserveAspectRatio="xMidYMid meet"
-            >
-              <line x1={-60} y1={asc} x2={adv + 60} y2={asc} stroke="#5a8bd0" strokeWidth={6} strokeOpacity={0.55} />
-              <line x1={-60} y1={asc - xh} x2={adv + 60} y2={asc - xh} stroke="#666666" strokeWidth={4} strokeDasharray="16 14" />
-              <line x1={-60} y1={asc - cap} x2={adv + 60} y2={asc - cap} stroke="#666666" strokeWidth={4} strokeDasharray="16 14" />
-              <line x1={0} y1={0} x2={0} y2={asc - desc} stroke="#555555" strokeWidth={4} />
-              <line x1={adv} y1={0} x2={adv} y2={asc - desc} stroke="#555555" strokeWidth={4} />
-              <path d={stats.pathD} fill="#ececec" fillRule="evenodd" />
-            </svg>
-          ) : (
-            <span className="ai-mono" style={{ fontSize: 10.5, color: "#808080" }}>
-              {activeGlyph ? `'${activeGlyph.name}' — no contours yet` : "Select a drawn glyph"}
-            </span>
-          )}
-          <span
-            className="ai-mono"
-            style={{
-              position: "absolute",
-              left: 6,
-              bottom: 4,
-              fontSize: 9.5,
-              color: "#9a9a9a"
-            }}
-          >
-            {activeGlyph ? activeGlyph.name : "—"}
-          </span>
-          <span
-            className="ai-mono"
-            style={{
-              position: "absolute",
-              right: 6,
-              bottom: 4,
-              fontSize: 9.5,
-              color: "#9a9a9a"
-            }}
-          >
-            {stats.contours}c · {stats.nodes}n · {stats.width}×{stats.height}
-          </span>
-        </div>
-
-        {/* 2x3 Live Parametric Weight & Transform Steppers (instant update, no Apply button) */}
+        {/* Row 1: Anisotropic Stem Offset (H-Stem & V-Stem Contrast) */}
         <div className="ai-char-grid">
           <StepperField
-            icon={<IconWeightOffset />}
-            value={weightDelta}
+            icon={<IconStemH />}
+            value={weightH}
             min={-60}
             max={80}
             step={5}
-            title="Stem Weight (+/- UPM thicken or thin live)"
+            title="Horizontal Stem Weight Offset (+/- UPM)"
             presets={WEIGHT_PRESETS}
             onChange={(v) => {
-              setWeightDelta(v);
-              applyLiveParams({ w: v, sx: scaleX, sy: scaleY, sl: slantDeg, rot: rotateDeg, dy: shiftY });
+              setWeightH(v);
+              applyLiveParams({ ...currentParams, wh: v });
             }}
           />
           <StepperField
-            icon={<IconSlant />}
-            value={slantDeg}
-            min={-30}
-            max={30}
-            step={1}
-            suffix="°"
-            title="Oblique Slant Angle (°)"
-            presets={SLANT_PRESETS}
+            icon={<IconStemV />}
+            value={weightV}
+            min={-60}
+            max={80}
+            step={5}
+            title="Vertical Stem / Bar Weight Offset (+/- UPM)"
+            presets={WEIGHT_PRESETS}
             onChange={(v) => {
-              setSlantDeg(v);
-              applyLiveParams({ w: weightDelta, sx: scaleX, sy: scaleY, sl: v, rot: rotateDeg, dy: shiftY });
+              setWeightV(v);
+              applyLiveParams({ ...currentParams, wv: v });
             }}
           />
           <StepperField
@@ -379,7 +375,7 @@ export function OutlineView() {
             presets={SCALE_PRESETS}
             onChange={(v) => {
               setScaleX(v);
-              applyLiveParams({ w: weightDelta, sx: v, sy: scaleY, sl: slantDeg, rot: rotateDeg, dy: shiftY });
+              applyLiveParams({ ...currentParams, sx: v });
             }}
           />
           <StepperField
@@ -393,7 +389,27 @@ export function OutlineView() {
             presets={SCALE_PRESETS}
             onChange={(v) => {
               setScaleY(v);
-              applyLiveParams({ w: weightDelta, sx: scaleX, sy: v, sl: slantDeg, rot: rotateDeg, dy: shiftY });
+              applyLiveParams({ ...currentParams, sy: v });
+            }}
+          />
+        </div>
+
+        <div className="ai-char-divider" />
+
+        {/* Row 2: Slant, Rotate, Shift X, Shift Y */}
+        <div className="ai-char-grid">
+          <StepperField
+            icon={<IconSlant />}
+            value={slantDeg}
+            min={-30}
+            max={30}
+            step={1}
+            suffix="°"
+            title="Oblique Slant Angle (°)"
+            presets={SLANT_PRESETS}
+            onChange={(v) => {
+              setSlantDeg(v);
+              applyLiveParams({ ...currentParams, sl: v });
             }}
           />
           <StepperField
@@ -403,11 +419,24 @@ export function OutlineView() {
             max={180}
             step={5}
             suffix="°"
-            title="Rotate (°)"
+            title="Rotation Angle (°)"
             presets={ROTATE_PRESETS}
             onChange={(v) => {
               setRotateDeg(v);
-              applyLiveParams({ w: weightDelta, sx: scaleX, sy: scaleY, sl: slantDeg, rot: v, dy: shiftY });
+              applyLiveParams({ ...currentParams, rot: v });
+            }}
+          />
+          <StepperField
+            icon={<IconShiftX />}
+            value={shiftX}
+            min={-300}
+            max={300}
+            step={10}
+            title="Horizontal Shift (UPM)"
+            presets={SHIFT_PRESETS}
+            onChange={(v) => {
+              setShiftX(v);
+              applyLiveParams({ ...currentParams, dx: v });
             }}
           />
           <StepperField
@@ -416,13 +445,29 @@ export function OutlineView() {
             min={-300}
             max={300}
             step={10}
-            title="Baseline Shift (UPM)"
+            title="Vertical Baseline Shift (UPM)"
             presets={SHIFT_PRESETS}
             onChange={(v) => {
               setShiftY(v);
-              applyLiveParams({ w: weightDelta, sx: scaleX, sy: scaleY, sl: slantDeg, rot: rotateDeg, dy: v });
+              applyLiveParams({ ...currentParams, dy: v });
             }}
           />
+        </div>
+
+        {/* Compact Engineering Telemetry Strip (Contours / Nodes / Bounds) */}
+        <div className="ai-eng-grid ai-mono" title={activeGlyph ? `${activeGlyph.name} outline geometry` : "Outline geometry"}>
+          <div className="ai-eng-cell">
+            <span className="ai-eng-head">Contours</span>
+            <span className="ai-eng-val">{stats.contours}</span>
+          </div>
+          <div className="ai-eng-cell">
+            <span className="ai-eng-head">Nodes</span>
+            <span className="ai-eng-val">{stats.nodes}</span>
+          </div>
+          <div className="ai-eng-cell">
+            <span className="ai-eng-head">Bounds</span>
+            <span className="ai-eng-val">{stats.width}×{stats.height}</span>
+          </div>
         </div>
       </div>
 
