@@ -51,10 +51,11 @@ function TrashIcon() {
 export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
   const { state, dispatch } = useStudio();
   const { project, selectedGlyphName } = state;
+  const [showFilter, setShowFilter] = useState(false);
   const [filter, setFilter] = useState("");
 
   const visibleRows = useMemo(() => {
-    const q = filter.trim().toLowerCase();
+    const q = showFilter ? filter.trim().toLowerCase() : "";
     if (!q) return DIACRITIC_ROWS;
     return DIACRITIC_ROWS.filter(
       (r) =>
@@ -62,7 +63,7 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
         r.name.toLowerCase().includes(q) ||
         r.recipe.toLowerCase().includes(q)
     );
-  }, [filter]);
+  }, [filter, showFilter]);
 
   const handleBuildAll = () => {
     const res = buildAllComposites(project);
@@ -85,31 +86,28 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      {/* Clean Filter + Build All Row (matching Kerning) */}
-      <div
-        className="ai-kern-filter-wrap"
-        style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 10px 6px 10px" }}
-      >
-        <input
-          className="ai-kern-filter-input"
-          style={{ flex: 1, minWidth: 0 }}
-          placeholder="Filter"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-        />
-        <button
-          className="ai-flat-icon-btn"
-          style={{ width: 22, height: 22, flexShrink: 0 }}
-          title="Build All Accented Composites"
-          aria-label="Build All"
-          onClick={handleBuildAll}
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", minWidth: 0 }}>
+      {showFilter && (
+        <div
+          className="ai-kern-filter-wrap"
+          style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 10px 6px 10px" }}
         >
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M8 2.5V13.5M2.5 8H13.5" />
-          </svg>
-        </button>
-      </div>
+          <input
+            className="ai-kern-filter-input"
+            autoFocus
+            style={{ flex: 1, minWidth: 0 }}
+            placeholder="Filter"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setFilter("");
+                setShowFilter(false);
+              }
+            }}
+          />
+        </div>
+      )}
 
       {/* Dense Flat Box-Grid List (matching Kerning) */}
       <div className="ai-kern-list">
@@ -164,6 +162,38 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
           );
         })}
       </div>
+
+      {/* Uniform 26px Native Footer (Filter + Build All) */}
+      <footer className="ai-native-footer">
+        <button
+          type="button"
+          className={`ai-flat-icon-btn ${showFilter ? "is-active" : ""}`}
+          title="Filter Diacritics"
+          aria-label="Filter"
+          onClick={() =>
+            setShowFilter((v) => {
+              if (v) setFilter("");
+              return !v;
+            })
+          }
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="7" cy="7" r="4.3" />
+            <line x1="10.3" y1="10.3" x2="13.5" y2="13.5" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="ai-flat-icon-btn"
+          title="Build All Accented Composites"
+          aria-label="Build All"
+          onClick={handleBuildAll}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M8 3V13M3 8H13" />
+          </svg>
+        </button>
+      </footer>
     </div>
   );
 }
