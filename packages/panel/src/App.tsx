@@ -60,6 +60,8 @@ import { ExportView } from "./views/ExportView";
 
 type DrawerTab = "kerning" | "masters" | "opentype" | "export";
 
+const DRAWER_WIDTH = 274;
+
 function useIllustratorTheme() {
   const [theme, setTheme] = useState<IllustratorThemeId>(() => detectIllustratorTheme());
 
@@ -533,12 +535,35 @@ function StudioShell() {
     });
   }, [dispatch]);
 
+  const baseWidthRef = useRef<number | null>(null);
+
   const toggleDrawer = (tab: DrawerTab) => {
-    setDrawerTab((prev) => (prev === tab ? null : tab));
+    setDrawerTab((prev) => {
+      const next = prev === tab ? null : tab;
+      if (prev === null && next !== null) {
+        const currentW = Math.max(320, Math.round(window.innerWidth || 380));
+        baseWidthRef.current = currentW;
+        resizeCepPanel(currentW + DRAWER_WIDTH, window.innerHeight);
+      } else if (prev !== null && next === null) {
+        const targetW =
+          baseWidthRef.current ?? Math.max(320, Math.round((window.innerWidth || 654) - DRAWER_WIDTH));
+        baseWidthRef.current = null;
+        resizeCepPanel(targetW, window.innerHeight);
+      }
+      return next;
+    });
   };
 
   const closeDrawer = () => {
-    setDrawerTab(null);
+    setDrawerTab((prev) => {
+      if (prev !== null) {
+        const targetW =
+          baseWidthRef.current ?? Math.max(320, Math.round((window.innerWidth || 654) - DRAWER_WIDTH));
+        baseWidthRef.current = null;
+        resizeCepPanel(targetW, window.innerHeight);
+      }
+      return null;
+    });
   };
 
   const handleActivateSlot = async (slot: GlyphSlot) => {
