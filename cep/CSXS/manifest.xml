@@ -8,6 +8,7 @@
   <ExtensionList>
     <Extension Id="com.artofufuk.ductus.panel" Version="0.2.0"/>
     <Extension Id="com.artofufuk.ductus.spacing" Version="0.2.0"/>
+    <Extension Id="com.artofufuk.ductus.export" Version="0.2.0"/>
   </ExtensionList>
 
   <ExecutionEnvironment>
@@ -94,6 +95,43 @@
             <MaxSize>
               <Height>480</Height>
               <Width>900</Width>
+            </MaxSize>
+          </Geometry>
+          <Icons/>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+
+    <Extension Id="com.artofufuk.ductus.export">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/index.html?view=export</MainPath>
+          <ScriptPath>./host/index.jsx</ScriptPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+            <Parameter>--allow-file-access-from-files</Parameter>
+            <Parameter>--disable-site-isolation-trials</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>false</AutoVisible>
+        </Lifecycle>
+        <UI>
+          <Type>ModalDialog</Type>
+          <Menu>Export Font</Menu>
+          <Geometry>
+            <Size>
+              <Height>248</Height>
+              <Width>520</Width>
+            </Size>
+            <MinSize>
+              <Height>236</Height>
+              <Width>460</Width>
+            </MinSize>
+            <MaxSize>
+              <Height>320</Height>
+              <Width>720</Width>
             </MaxSize>
           </Geometry>
           <Icons/>
