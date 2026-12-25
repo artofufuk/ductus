@@ -18,7 +18,7 @@ interface MenuSelectProps {
 
 /**
  * Custom Adobe Illustrator-style popover dropdown matching Illustrator's
- * dark #484848 menu list with checkmark and #53a4f5 selected accent.
+ * dark #484848 menu list with checkmark and neutral selected state.
  */
 export function MenuSelect({
   value,
