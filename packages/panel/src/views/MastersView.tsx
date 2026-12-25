@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  autoKernProject,
+  autoSpaceProject,
+  checkCompatibility,
   instantiateProject,
   interpolateGlyph
 } from "@ductus/font-engine";
@@ -150,11 +153,20 @@ export function MastersView() {
   const { state, dispatch } = useStudio();
   const { project, selectedGlyphName } = state;
 
+  const [livePreview, setLivePreview] = useState(true);
   const [location, setLocation] = useState<Record<string, number>>(() => {
     const loc: Record<string, number> = {};
     for (const a of project.axes) loc[a.tag] = a.default;
     return loc;
   });
+
+  const compatIssues = useMemo(() => {
+    const all = [];
+    for (const name of Object.keys(project.glyphs)) {
+      all.push(...checkCompatibility(project, name));
+    }
+    return all;
+  }, [project]);
 
   const activeGlyph = selectedGlyphName ? project.glyphs[selectedGlyphName] : undefined;
   const activeHasContours = activeGlyph
@@ -162,14 +174,22 @@ export function MastersView() {
     : false;
 
   const interpolated = useMemo(() => {
-    if (!selectedGlyphName || !activeHasContours) return null;
+    if (!selectedGlyphName || !activeHasContours || !livePreview) return null;
     return interpolateGlyph(project, selectedGlyphName, location);
-  }, [project, selectedGlyphName, activeHasContours, location]);
+  }, [project, selectedGlyphName, activeHasContours, livePreview, location]);
 
   // Live vector preview directly on the Illustrator artboard (Ductus_Preview layer)
   useEffect(() => {
     if (!isRunningInIllustrator() || !selectedGlyphName) return;
-    if (!interpolated || interpolated.contours.length === 0) return;
+    if (!livePreview || !interpolated || interpolated.contours.length === 0) {
+      previewVariableGlyphInIllustrator({
+        glyphName: "",
+        unitsPerEm: project.metrics.unitsPerEm,
+        descender: project.metrics.descender,
+        contours: []
+      }).catch(() => {});
+      return;
+    }
     const t = window.setTimeout(() => {
       previewVariableGlyphInIllustrator({
         glyphName: selectedGlyphName,
@@ -179,7 +199,7 @@ export function MastersView() {
       }).catch(() => {});
     }, 90);
     return () => window.clearTimeout(t);
-  }, [interpolated, project.metrics.descender, project.metrics.unitsPerEm, selectedGlyphName]);
+  }, [interpolated, livePreview, project.metrics.descender, project.metrics.unitsPerEm, selectedGlyphName]);
 
   useEffect(() => {
     return () => {
@@ -297,7 +317,7 @@ export function MastersView() {
 
   return (
     <div className="ai-char-panel">
-      {/* Exact Illustrator Character-panel top 2 comboboxes: Font Family & Master */}
+      {/* Top 2 Character-panel Comboboxes: Family & Active Master */}
       <div className="ai-char-select-wrap" title="Font Family Name">
         <input
           type="text"
@@ -333,7 +353,7 @@ export function MastersView() {
         </span>
       </div>
 
-      {/* Block 1: 2×2 Variable Axes (Weight, UPM, Width, Slant) */}
+      {/* Block 1: 2×2 Variable Axes */}
       <div className="ai-char-grid">
         <StepperField
           icon={<IconWeight />}
@@ -381,7 +401,7 @@ export function MastersView() {
 
       <div className="ai-char-divider" />
 
-      {/* Block 2: 2×2 Vertical Metrics (Cap Height, x-Height, Ascender, Descender) */}
+      {/* Block 2: 2×2 Vertical Metrics */}
       <div className="ai-char-grid">
         <StepperField
           icon={<IconCapHeight />}
@@ -427,32 +447,30 @@ export function MastersView() {
 
       <div className="ai-char-divider" />
 
-      {/* Minimal Illustrator Character-panel style flat icon strip (no bottom footer bar) */}
+      {/* Block 3: Character-panel style typographic tools strip */}
       <div className="ai-char-actions-row">
         <button
           type="button"
-          className="ai-flat-icon-btn"
-          title="Add Master"
-          aria-label="Add Master"
-          onClick={handleAddMaster}
+          className={`ai-char-tile-btn ${livePreview ? "is-active" : ""}`}
+          title="Live Variable Preview on Artboard"
+          onClick={() => setLivePreview((v) => !v)}
         >
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
-            <line x1="8" y1="3" x2="8" y2="13" />
-            <line x1="3" y1="8" x2="13" y2="8" />
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25">
+            <path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z" />
+            <circle cx="8" cy="8" r="2" />
           </svg>
         </button>
         <button
           type="button"
-          className="ai-flat-icon-btn"
-          title="Sync Guides to Illustrator Artboards"
-          aria-label="Sync Guides"
+          className="ai-char-tile-btn"
+          title="Sync Metric Guides to Artboards"
           onClick={() => {
             if (isRunningInIllustrator()) {
               syncGuidesInIllustrator(project.metrics).catch(() => {});
             }
           }}
         >
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round">
             <line x1="2" y1="4" x2="14" y2="4" strokeDasharray="2 1.5" />
             <line x1="2" y1="8" x2="14" y2="8" />
             <line x1="2" y1="12" x2="14" y2="12" strokeDasharray="2 1.5" />
@@ -460,9 +478,38 @@ export function MastersView() {
         </button>
         <button
           type="button"
-          className="ai-flat-icon-btn"
+          className="ai-char-tile-btn"
+          title="Auto-Space All Drawn Glyphs"
+          onClick={() => {
+            const res = autoSpaceProject(project);
+            if (res.spaced.length > 0) {
+              dispatch({ type: "COMMIT_PROJECT", project: res.project });
+            }
+          }}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">
+            <line x1="2.5" y1="3" x2="2.5" y2="13" />
+            <line x1="13.5" y1="3" x2="13.5" y2="13" />
+            <path d="M5 8h6M6.6 6.4L5 8l1.6 1.6M9.4 6.4L11 8l-1.6 1.6" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="ai-char-tile-btn"
+          title="Auto-Kern Drawn Pairs"
+          onClick={() => {
+            const res = autoKernProject(project);
+            if (res.pairsAdded > 0) {
+              dispatch({ type: "COMMIT_PROJECT", project: res.project });
+            }
+          }}
+        >
+          <span style={{ fontSize: 10.5, letterSpacing: "-0.04em", fontWeight: 600 }}>AV</span>
+        </button>
+        <button
+          type="button"
+          className="ai-char-tile-btn"
           title="Instantiate Static Font at Current Coordinates"
-          aria-label="Instantiate"
           onClick={handleFreezeInstance}
         >
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
@@ -470,6 +517,50 @@ export function MastersView() {
             <path d="M5.8 8.2L7.4 9.8L10.4 6.4" />
           </svg>
         </button>
+        <button
+          type="button"
+          className="ai-char-tile-btn"
+          title="Add New Master"
+          onClick={handleAddMaster}
+        >
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+            <line x1="8" y1="3" x2="8" y2="13" />
+            <line x1="3" y1="8" x2="13" y2="8" />
+          </svg>
+        </button>
+      </div>
+
+      <div className="ai-char-divider" />
+
+      {/* Block 4: Compact Masters Selector (matching Character's Snap to Glyph bottom area) */}
+      <div className="ai-char-subhead">
+        <span>Masters</span>
+        <span style={{ fontSize: 10, color: compatIssues.length === 0 ? "#9e9e9e" : "var(--ai-error)" }}>
+          {compatIssues.length === 0 ? `${project.masters.length} ready` : `${compatIssues.length} issue`}
+        </span>
+      </div>
+
+      <div className="ai-char-master-list">
+        {project.masters.map((m) => {
+          const isActive = m.id === project.activeMasterId;
+          const locSummary = Object.entries(m.location)
+            .map(([k, v]) => `${k} ${v}`)
+            .join(" · ");
+          return (
+            <button
+              key={m.id}
+              type="button"
+              className={`ai-char-master-item ${isActive ? "is-active" : ""}`}
+              onClick={() => handleSelectMaster(m.id)}
+              title={m.illustratorLayerName ? `Layer: ${m.illustratorLayerName}` : m.name}
+            >
+              <span>{m.name}</span>
+              <span className="ai-mono" style={{ fontSize: 10, color: "#a6a6a6" }}>
+                {locSummary || "Default"}
+              </span>
+            </button>
+          );
+        })}
       </div>
     </div>
   );

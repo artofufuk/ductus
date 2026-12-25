@@ -528,6 +528,9 @@ function StudioShell() {
   useEffect(() => {
     if (!isRunningInIllustrator()) return;
 
+    // Enforce balanced default startup size (380x520) while remaining user-resizable
+    resizeCepPanel(380, 520);
+
     const activeMaster = projectRef.current.masters.find(
       (m) => m.id === projectRef.current.activeMasterId
     );
