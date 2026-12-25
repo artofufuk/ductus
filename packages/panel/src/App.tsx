@@ -810,24 +810,34 @@ function StudioShell() {
             </span>
           </div>
 
-          {warnings.length > 0 && (
+          {warnings.length > 0 && (() => {
+            const hasErrors = warnings.some((w) => w.severity === "error");
+            return (
             <div ref={warningsRef} className="ai-warning-wrap">
               <button
                 type="button"
                 className="ai-warning-trigger"
                 onClick={() => setWarningsOpen((v) => !v)}
-                title="View font preflight warnings"
+                title={hasErrors ? "View font errors & warnings" : "View font preflight warnings"}
               >
-                <svg width="13" height="12" viewBox="0 0 16 14" aria-hidden="true">
-                  <path
-                    d="M7.15 1.15a1 1 0 0 1 1.7 0l6.25 10.9A1 1 0 0 1 14.25 13.5H1.75a1 1 0 0 1-.85-1.45L7.15 1.15Z"
-                    fill="#f5a623"
-                  />
-                  <rect x="7.25" y="4.8" width="1.5" height="4.4" rx="0.6" fill="#232323" />
-                  <circle cx="8" cy="11.1" r="0.9" fill="#232323" />
-                </svg>
-                <span className="ai-warning-text">
-                  {warnings.length} {warnings.length === 1 ? "Warning" : "Warnings"}
+                {hasErrors ? (
+                  <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
+                    <circle cx="8" cy="8" r="6.5" fill="#e5534b" />
+                    <rect x="7.2" y="4.2" width="1.6" height="4.8" rx="0.6" fill="#ffffff" />
+                    <circle cx="8" cy="11.2" r="0.95" fill="#ffffff" />
+                  </svg>
+                ) : (
+                  <svg width="13" height="12" viewBox="0 0 16 14" aria-hidden="true">
+                    <path
+                      d="M7.15 1.15a1 1 0 0 1 1.7 0l6.25 10.9A1 1 0 0 1 14.25 13.5H1.75a1 1 0 0 1-.85-1.45L7.15 1.15Z"
+                      fill="#f5a623"
+                    />
+                    <rect x="7.25" y="4.8" width="1.5" height="4.4" rx="0.6" fill="#232323" />
+                    <circle cx="8" cy="11.1" r="0.9" fill="#232323" />
+                  </svg>
+                )}
+                <span className="ai-warning-text" style={hasErrors ? { color: "#ff9b96" } : undefined}>
+                  {warnings.length} {hasErrors ? (warnings.length === 1 ? "Error" : "Issues") : (warnings.length === 1 ? "Warning" : "Warnings")}
                 </span>
               </button>
 
@@ -842,17 +852,15 @@ function StudioShell() {
                         onClick={() => {
                           setWarningsOpen(false);
                           if (w.glyphName && project.glyphs[w.glyphName]) {
-                            const g = project.glyphs[w.glyphName];
-                            handleActivateSlot({
-                              name: g.name,
-                              unicode: g.unicode,
-                              char: g.character ?? g.name,
-                              drawn: g.contours.length > 0
-                            });
+                            dispatch({ type: "SELECT_GLYPH", name: w.glyphName });
                           }
+                          if (drawerTab !== "diagnostics") toggleDrawer("diagnostics");
                         }}
                       >
-                        <span className="ai-warning-glyph ai-mono">
+                        <span
+                          className="ai-warning-glyph ai-mono"
+                          style={{ color: w.severity === "error" ? "#ff7b72" : "#f5a623" }}
+                        >
                           {w.glyphName ?? "Font"}
                         </span>
                         <span className="ai-warning-msg">{w.message}</span>
@@ -881,7 +889,8 @@ function StudioShell() {
                 </div>
               )}
             </div>
-          )}
+            );
+          })()}
         </header>
 
         {showAddBar && (
@@ -1065,9 +1074,23 @@ function StudioShell() {
             onClick={() => toggleDrawer("diagnostics")}
             title={warnings.length > 0 ? `Problems Log (${warnings.length})` : "Problems & Warnings Log"}
             aria-label="Problems Log"
-            style={warnings.length > 0 ? { color: "#f5a623" } : undefined}
+            style={
+              warnings.some((w) => w.severity === "error")
+                ? { color: "#e5534b" }
+                : warnings.length > 0
+                  ? { color: "#f5a623" }
+                  : undefined
+            }
           >
-            <IconDiagnostics size={14} />
+            {warnings.some((w) => w.severity === "error") ? (
+              <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                <circle cx="8" cy="8" r="6.2" fill="#e5534b" />
+                <rect x="7.2" y="4.2" width="1.6" height="4.8" rx="0.6" fill="#ffffff" />
+                <circle cx="8" cy="11.2" r="0.95" fill="#ffffff" />
+              </svg>
+            ) : (
+              <IconDiagnostics size={14} />
+            )}
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "export" ? "is-active" : ""}`}
@@ -1177,15 +1200,7 @@ function StudioShell() {
               {drawerTab === "diagnostics" && (
                 <DiagnosticsView
                   onSelectGlyph={(name) => {
-                    const g = project.glyphs[name];
-                    if (g) {
-                      handleActivateSlot({
-                        name: g.name,
-                        unicode: g.unicode,
-                        char: g.character ?? g.name,
-                        drawn: g.contours.length > 0
-                      });
-                    }
+                    dispatch({ type: "SELECT_GLYPH", name });
                   }}
                 />
               )}

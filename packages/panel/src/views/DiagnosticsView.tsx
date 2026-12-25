@@ -30,15 +30,76 @@ function highlightText(text: string, query: string): React.ReactNode {
   );
 }
 
+function SeverityIcon({ severity }: { severity: "error" | "warning" | "info" }) {
+  if (severity === "error") {
+    return (
+      <svg width="13" height="13" viewBox="0 0 16 16" aria-label="Error">
+        <circle cx="8" cy="8" r="6.5" fill="#e5534b" />
+        <rect x="7.2" y="4.2" width="1.6" height="4.8" rx="0.6" fill="#ffffff" />
+        <circle cx="8" cy="11.2" r="0.95" fill="#ffffff" />
+      </svg>
+    );
+  }
+  if (severity === "warning") {
+    return (
+      <svg width="13" height="12" viewBox="0 0 16 14" aria-label="Warning">
+        <path
+          d="M7.15 1.15a1 1 0 0 1 1.7 0l6.25 10.9A1 1 0 0 1 14.25 13.5H1.75a1 1 0 0 1-.85-1.45L7.15 1.15Z"
+          fill="#f5a623"
+        />
+        <rect x="7.25" y="4.8" width="1.5" height="4.4" rx="0.6" fill="#232323" />
+        <circle cx="8" cy="11.1" r="0.9" fill="#232323" />
+      </svg>
+    );
+  }
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" aria-label="Info">
+      <circle cx="8" cy="8" r="6.2" fill="none" stroke="#8a8a8a" strokeWidth="1.3" />
+      <rect x="7.3" y="6.8" width="1.4" height="4.4" rx="0.5" fill="#9a9a9a" />
+      <circle cx="8" cy="4.7" r="0.85" fill="#9a9a9a" />
+    </svg>
+  );
+}
+
+function fixHintForCode(code: string): string {
+  switch (code) {
+    case "OPEN_CONTOUR":
+      return "Close this path in Illustrator (Cmd+J) so the font compiler can export it.";
+    case "WRONG_WINDING":
+      return "Click Fix below to reverse contour direction (CW outer / CCW inner).";
+    case "MISSING_EXTREMA":
+      return "Click Fix below to insert horizontal/vertical extrema nodes.";
+    case "OFF_GRID":
+      return "Click Fix below to snap coordinates to integer UPM grid.";
+    case "SELF_INTERSECTION":
+      return "Remove overlapping path segments in Illustrator (Pathfinder → Unite).";
+    case "ZERO_LENGTH_SEGMENT":
+      return "Remove duplicate coincident anchor points on this contour.";
+    case "NEGATIVE_ADVANCE":
+      return "Increase advance width (W) in Spacing to >= 0.";
+    default:
+      return "Inspect this glyph and run Auto-Fix if applicable.";
+  }
+}
+
+const SEVERITY_RANK: Record<string, number> = { error: 0, warning: 1, info: 2 };
+
 export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
   const { state, dispatch } = useStudio();
   const { project, selectedGlyphName } = state;
 
   const [showFilter, setShowFilter] = useState(false);
   const [filter, setFilter] = useState("");
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [selectedIdx, setSelectedIdx] = useState<number>(0);
 
-  const issues = useMemo(() => auditProject(project), [project]);
+  const issues = useMemo(() => {
+    const raw = auditProject(project).filter((i) => i.code !== "EMPTY_GLYPH");
+    return [...raw].sort(
+      (a, b) => (SEVERITY_RANK[a.severity] ?? 3) - (SEVERITY_RANK[b.severity] ?? 3)
+    );
+  }, [project]);
+
   const activeQuery = showFilter ? filter.trim() : "";
 
   const items = useMemo(() => {
@@ -75,8 +136,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
     let fixed = 0;
     for (const g of Object.values(project.glyphs)) {
       if (g.name === ".notdef" || g.name === "space") continue;
-      const before = g.contours;
-      if (before.length === 0) continue;
+      if (g.contours.length === 0) continue;
       next = updateActiveGlyphLayer(next, g.name, (layer) => ({
         ...layer,
         contours: roundContours(addExtremes(correctDirection(layer.contours)))
@@ -142,13 +202,13 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
       <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
         <div
           className="ai-term-box ai-term-box--right-gutter ai-mono"
-          style={{ ["--rg-w" as string]: "42px" }}
+          style={{ ["--rg-w" as string]: "28px" }}
         >
           {items.length === 0 ? (
             <div
               className="ai-term-row"
               style={{
-                gridTemplateColumns: "25px minmax(0, 1fr) 43px",
+                gridTemplateColumns: "25px minmax(0, 1fr) 29px",
                 paddingRight: 0,
                 cursor: "default"
               }}
@@ -163,57 +223,91 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
             </div>
           ) : (
             items.map((issue, idx) => {
-              const isSelected = selectedIdx === idx;
-              const isErr = issue.severity === "error";
               const glyphLabel = issue.glyphName ?? "Font";
+              const rowKey = `${issue.code}-${glyphLabel}-${idx}`;
+              const isSelected = selectedIdx === idx;
+              const isExpanded = expandedKey === rowKey || (expandedKey === null && idx === 0);
               return (
-                <div
-                  key={`${issue.code}-${glyphLabel}-${idx}`}
-                  className={`ai-term-row ${isSelected ? "is-selected" : ""}`}
-                  style={{
-                    gridTemplateColumns: "25px 52px minmax(0, 1fr) 43px",
-                    paddingRight: 0
-                  }}
-                  onClick={() => {
-                    setSelectedIdx(idx);
-                    if (issue.glyphName && project.glyphs[issue.glyphName]) {
-                      onSelectGlyph(issue.glyphName);
-                    }
-                  }}
-                  title={`[${issue.code}] ${glyphLabel}: ${issue.message}`}
-                >
-                  <span className="ai-term-ln">{idx + 1}</span>
-                  <span
-                    className="ai-term-label"
+                <React.Fragment key={rowKey}>
+                  <div
+                    className={`ai-term-row ${isSelected ? "is-selected" : ""}`}
                     style={{
-                      paddingLeft: 7,
-                      paddingRight: 4,
-                      color: isSelected ? "#ffffff" : "#e0e0e0",
-                      fontWeight: 600
+                      gridTemplateColumns: "25px 46px minmax(0, 1fr) 29px",
+                      paddingRight: 0
                     }}
-                  >
-                    {highlightText(glyphLabel, activeQuery)}
-                  </span>
-                  <span
-                    className="ai-term-label"
-                    style={{
-                      paddingLeft: 2,
-                      color: isSelected ? "#ffffff" : "#b8b8b8"
+                    onClick={() => {
+                      setSelectedIdx(idx);
+                      setExpandedKey((prev) => (prev === rowKey ? "__none__" : rowKey));
+                      if (issue.glyphName && project.glyphs[issue.glyphName]) {
+                        onSelectGlyph(issue.glyphName);
+                      }
                     }}
+                    title={`[${issue.code}] ${glyphLabel}: ${issue.message}`}
                   >
-                    {highlightText(issue.message, activeQuery)}
-                  </span>
-                  <span
-                    className="ai-term-rg"
-                    style={{
-                      fontSize: 9.5,
-                      fontWeight: 600,
-                      color: isErr ? "#ff7b72" : "#f5a623"
-                    }}
-                  >
-                    {isErr ? "ERR" : "WARN"}
-                  </span>
-                </div>
+                    <span className="ai-term-ln">{idx + 1}</span>
+                    <span
+                      className="ai-term-label"
+                      style={{
+                        paddingLeft: 7,
+                        paddingRight: 4,
+                        color: isSelected ? "#ffffff" : "#e4e4e4",
+                        fontWeight: 600
+                      }}
+                    >
+                      {highlightText(glyphLabel, activeQuery)}
+                    </span>
+                    <span
+                      className="ai-term-label"
+                      style={{
+                        paddingLeft: 2,
+                        color:
+                          issue.severity === "error"
+                            ? "#ff9b96"
+                            : issue.severity === "warning"
+                              ? "#f6c978"
+                              : "#bdbdbd"
+                      }}
+                    >
+                      {highlightText(issue.code, activeQuery)}
+                    </span>
+                    <span
+                      className="ai-term-rg"
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center"
+                      }}
+                    >
+                      <SeverityIcon severity={issue.severity} />
+                    </span>
+                  </div>
+
+                  {isExpanded && (
+                    <div
+                      style={{
+                        marginLeft: 25,
+                        marginRight: 29,
+                        padding: "5px 8px 7px 8px",
+                        background: "#333333",
+                        borderTop: "1px solid #454545",
+                        borderBottom: "1px solid #454545",
+                        fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif",
+                        fontSize: 10.5,
+                        lineHeight: 1.45,
+                        color: "#e6e6e6",
+                        whiteSpace: "normal",
+                        wordBreak: "break-word"
+                      }}
+                    >
+                      <div style={{ marginBottom: 3 }}>
+                        {highlightText(issue.message, activeQuery)}
+                      </div>
+                      <div style={{ fontSize: 10, color: "#9a9a9a" }}>
+                        {fixHintForCode(issue.code)}
+                      </div>
+                    </div>
+                  )}
+                </React.Fragment>
               );
             })
           )}
