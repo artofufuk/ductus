@@ -152,6 +152,50 @@ var DuctusHost = (function () {
     return null;
   }
 
+  function updateArtboardSpacingLabel(guideLayer, abName, abRect, lsb, rsb, advanceWidth) {
+    if (!guideLayer || !abName || !abRect) return;
+    try {
+      var labelName = "Ductus_SB_" + abName;
+      var tf = null;
+      for (var i = 0; i < guideLayer.textFrames.length; i++) {
+        if (guideLayer.textFrames[i].name === labelName) {
+          tf = guideLayer.textFrames[i];
+          break;
+        }
+      }
+      var text =
+        lsb !== null && lsb !== undefined && rsb !== null && rsb !== undefined
+          ? "LSB " + lsb + "   W " + advanceWidth + "   RSB " + rsb
+          : "W " + advanceWidth;
+      var cx = (abRect[0] + abRect[2]) / 2;
+      var yPos = abRect[3] - 11;
+      if (!tf) {
+        tf = guideLayer.textFrames.pointText([cx, yPos]);
+        tf.name = labelName;
+        var c = new RGBColor();
+        c.red = 138;
+        c.green = 138;
+        c.blue = 138;
+        tf.textRange.characterAttributes.fillColor = c;
+        tf.textRange.characterAttributes.size = 7.5;
+        try {
+          tf.textRange.paragraphAttributes.justification = Justification.CENTER;
+        } catch (_jErr) {}
+      } else {
+        tf.position = [cx, yPos];
+      }
+      tf.contents = text;
+      // Re-center after setting contents so text stays dead-center under the artboard
+      try {
+        var gb = tf.geometricBounds;
+        var curCx = (gb[0] + gb[2]) / 2;
+        if (Math.abs(curCx - cx) > 0.5) {
+          tf.translate(cx - curCx, 0);
+        }
+      } catch (_cErr) {}
+    } catch (_lblErr) {}
+  }
+
   // Ensures no two artboards on the same row overlap or get closer than gapX.
   // Collects each artboard's artwork, metric guides, and ghost outlines before
   // moving anything so items are never shifted twice.
@@ -961,6 +1005,7 @@ var DuctusHost = (function () {
           ]);
           line.guides = true;
         }
+        updateArtboardSpacingLabel(guideLayer, glyphName, abRect, null, null, Math.round(advanceWidth));
         guideLayer.locked = true;
 
         // A faint reference character, centered on the artboard and standing on the baseline
@@ -1288,6 +1333,28 @@ var DuctusHost = (function () {
               rects[a] = newRect;
               resized++;
             }
+          }
+
+          if (guideLayer) {
+            var curR = rects[a];
+            var curH = Math.abs(curR[1] - curR[3]);
+            var curW = Math.abs(curR[2] - curR[0]);
+            var curUpp = curH > 0 ? 1000 / curH : 1;
+            var curAdv = Math.round(curW * curUpp);
+            var curLsb = null;
+            var curRsb = null;
+            if (items.length > 0) {
+              var mMin = 1e9;
+              var mMax = -1e9;
+              for (var mi = 0; mi < items.length; mi++) {
+                var mb = items[mi].geometricBounds;
+                if (mb[0] < mMin) mMin = mb[0];
+                if (mb[2] > mMax) mMax = mb[2];
+              }
+              curLsb = Math.round((mMin - curR[0]) * curUpp);
+              curRsb = Math.round((curR[2] - mMax) * curUpp);
+            }
+            updateArtboardSpacingLabel(guideLayer, name, curR, curLsb, curRsb, curAdv);
           }
         }
 
