@@ -92,14 +92,13 @@ var DuctusHost = (function () {
     return !(a[2] < b[0] || a[0] > b[2] || a[3] > b[1] || a[1] < b[3]);
   }
 
-  function findBaselineGuideY(doc, artboardRect) {
-    var guides = {};
+  // The metric guides of a document. Reading Illustrator's objects is slow, so
+  // what looks at several artboards reads them once and passes them on.
+  function readMetricGuides(doc) {
+    var found = [];
     for (var i = 0; i < doc.pathItems.length; i++) {
       var p = doc.pathItems[i];
       if (!p.guides || p.pathPoints.length < 1) continue;
-      if (artboardRect && !rectsIntersect(p.geometricBounds, artboardRect)) {
-        continue;
-      }
       var name = (p.name || "").toLowerCase();
       if (
         name === "baseline" ||
@@ -108,10 +107,213 @@ var DuctusHost = (function () {
         name === "ascender" ||
         name === "descender"
       ) {
-        guides[name] = p.pathPoints[0].anchor[1];
+        found.push({ name: name, bounds: p.geometricBounds, y: p.pathPoints[0].anchor[1] });
       }
     }
+    return found;
+  }
+
+  function findBaselineGuideY(doc, artboardRect, metricGuides) {
+    var all = metricGuides || readMetricGuides(doc);
+    var guides = {};
+    for (var i = 0; i < all.length; i++) {
+      if (artboardRect && !rectsIntersect(all[i].bounds, artboardRect)) continue;
+      guides[all[i].name] = all[i].y;
+    }
     return guides;
+  }
+
+  function isKerningDocument(doc) {
+    return String(doc.name).indexOf("Ductus_Kerning") === 0;
+  }
+
+  // The document of the font: the active one, unless that is the kerning preview
+  function fontDocument() {
+    if (app.documents.length === 0) return null;
+    if (!isKerningDocument(app.activeDocument)) return app.activeDocument;
+    for (var i = 0; i < app.documents.length; i++) {
+      if (!isKerningDocument(app.documents[i])) return app.documents[i];
+    }
+    return null;
+  }
+
+  // What a document is known by: its path, or its name until it is saved
+  function documentKey(doc) {
+    try {
+      if (doc.path && String(doc.path) !== "") return String(doc.fullName);
+    } catch (_unsaved) {}
+    return String(doc.name);
+  }
+
+  function findArtboardIndex(doc, name) {
+    for (var i = 0; i < doc.artboards.length; i++) {
+      if (String(doc.artboards[i].name || "").replace(/^\s+|\s+$/g, "") === name) return i;
+    }
+    return -1;
+  }
+
+  // The paths that the user drew on an artboard, the ones that a sync reads
+  function drawnPathsOn(doc, artboardRect) {
+    var all = [];
+    for (var li = 0; li < doc.layers.length; li++) {
+      var layer = doc.layers[li];
+      if (!isUserDrawLayer(layer)) continue;
+      for (var pi = 0; pi < layer.pageItems.length; pi++) {
+        collectPathItems(layer.pageItems[pi], all);
+      }
+    }
+    var rects = [];
+    for (var ai = 0; ai < doc.artboards.length; ai++) rects.push(doc.artboards[ai].artboardRect);
+    var found = [];
+    for (var i = 0; i < all.length; i++) {
+      var bounds = all[i].geometricBounds;
+      if (!rectsIntersect(bounds, artboardRect)) continue;
+      // A shape that only reaches in from the next artboard belongs to that one
+      var own = overlapArea(bounds, artboardRect);
+      var isOwn = true;
+      for (var r = 0; r < rects.length; r++) {
+        if (overlapArea(bounds, rects[r]) > own + 0.01) isOwn = false;
+      }
+      if (isOwn) found.push(all[i]);
+    }
+    return found;
+  }
+
+  // Where the origin of the glyph is on its artboard, and how many points a unit has
+  function glyphFrame(doc, artboardRect, unitsPerEm, descender) {
+    var scale = Math.abs(artboardRect[1] - artboardRect[3]) / (unitsPerEm || 1000);
+    var guides = findBaselineGuideY(doc, artboardRect);
+    return {
+      x: artboardRect[0],
+      y: guides.baseline !== undefined ? guides.baseline : artboardRect[3] - (descender || 0) * scale,
+      scale: scale
+    };
+  }
+
+  function placePoint(point, node, frame) {
+    point.anchor = [frame.x + node.x * frame.scale, frame.y + node.y * frame.scale];
+    point.leftDirection = [frame.x + node.inX * frame.scale, frame.y + node.inY * frame.scale];
+    point.rightDirection = [frame.x + node.outX * frame.scale, frame.y + node.outY * frame.scale];
+    point.pointType = node.smooth ? PointType.SMOOTH : PointType.CORNER;
+  }
+
+  // One compound path, so that counters stay open
+  function drawContours(layer, contours, frame, fillColor) {
+    var compound = layer.compoundPathItems.add();
+    for (var c = 0; c < contours.length; c++) {
+      var nodes = contours[c].nodes || [];
+      if (nodes.length < 2) continue;
+      var path = compound.pathItems.add();
+      for (var n = 0; n < nodes.length; n++) placePoint(path.pathPoints.add(), nodes[n], frame);
+      path.closed = Boolean(contours[c].closed);
+      path.evenodd = false;
+      path.filled = true;
+      path.stroked = false;
+      if (fillColor) path.fillColor = fillColor;
+    }
+    return compound;
+  }
+
+  function hasSamePoints(paths, contours) {
+    if (paths.length !== contours.length) return false;
+    for (var i = 0; i < paths.length; i++) {
+      if (paths[i].pathPoints.length !== contours[i].nodes.length) return false;
+    }
+    return true;
+  }
+
+  // Puts the outline of a glyph on its artboard. Paths whose points only moved
+  // keep their appearance; else they are drawn again as one compound path.
+  function replaceOutline(doc, glyph, opts, always) {
+    var index = findArtboardIndex(doc, String(glyph.glyphName));
+    if (index < 0) return null;
+    var rect = doc.artboards[index].artboardRect;
+    var frame = glyphFrame(doc, rect, opts.unitsPerEm, opts.descender);
+    var paths = drawnPathsOn(doc, rect);
+    var contours = glyph.contours || [];
+    if (!always && hasSamePoints(paths, contours)) {
+      for (var i = 0; i < paths.length; i++) {
+        var points = paths[i].pathPoints;
+        for (var k = 0; k < points.length; k++) placePoint(points[k], contours[i].nodes[k], frame);
+      }
+      return paths;
+    }
+    var color = null;
+    if (paths.length > 0 && paths[0].filled) color = paths[0].fillColor;
+    var layer = paths.length > 0 ? paths[0].layer : null;
+    if (!layer) {
+      layer = getOrCreateLayer(doc, String(opts.layerName || "Master_Regular"));
+      layer.locked = false;
+    }
+    for (var r = paths.length - 1; r >= 0; r--) paths[r].remove();
+    return contours.length > 0 ? [drawContours(layer, contours, frame, color)] : [];
+  }
+
+  // Commands of Illustrator that would ask something would wait for an answer
+  // that nobody sees, and the panel with them.
+  function withoutAlerts(action) {
+    var level = app.userInteractionLevel;
+    app.userInteractionLevel = UserInteractionLevel.DONTDISPLAYALERTS;
+    try {
+      return action();
+    } finally {
+      app.userInteractionLevel = level;
+    }
+  }
+
+  // Fonts for the reference character by range of code points. Illustrator's
+  // default, Myriad Pro, shows an empty box for most scripts.
+  var REFERENCE_FONTS = [
+    [0x0530, 0x058f, ["Mshtakan", "NotoSansArmenian-Regular", "Sylfaen"]],
+    [0x0590, 0x05ff, ["ArialHebrew", "ArialMT", "SegoeUI"]],
+    [0x0600, 0x077f, ["GeezaPro", "ArialMT", "SegoeUI"]],
+    [0xfb50, 0xfeff, ["GeezaPro", "ArialMT", "SegoeUI"]],
+    [0x0900, 0x097f, ["KohinoorDevanagari-Regular", "NirmalaUI", "Mangal"]],
+    [0x0e00, 0x0e7f, ["Thonburi", "LeelawadeeUI", "Tahoma"]],
+    [0x10a0, 0x10ff, ["HelveticaNeue", "SegoeUI", "Sylfaen"]],
+    [0x1100, 0x11ff, ["AppleSDGothicNeo-Regular", "MalgunGothic"]],
+    [0xac00, 0xd7af, ["AppleSDGothicNeo-Regular", "MalgunGothic"]],
+    [0x3040, 0x30ff, ["HiraKakuProN-W3", "HiraginoSans-W3", "YuGothic-Regular", "KozGoPr6N-Regular"]],
+    [0x3400, 0x9fff, ["PingFangSC-Regular", "MicrosoftYaHei", "HiraKakuProN-W3", "KozGoPr6N-Regular"]],
+    [0x2190, 0x27bf, ["ArialUnicodeMS", "AppleSymbols", "SegoeUISymbol"]]
+  ];
+  var DEFAULT_REFERENCE_FONTS = ["HelveticaNeue", "ArialMT"];
+  var FALLBACK_REFERENCE_FONTS = ["ArialUnicodeMS", "SegoeUI", "ArialMT"];
+
+  function firstFont(names) {
+    for (var i = 0; i < names.length; i++) {
+      try {
+        return app.textFonts.getByName(names[i]);
+      } catch (_missing) {}
+    }
+    return null;
+  }
+
+  function referenceFont(character) {
+    var code = character.charCodeAt(0);
+    var names = code < 0x0500 && !(code >= 0x0300 && code <= 0x036f) ? DEFAULT_REFERENCE_FONTS : [];
+    for (var i = 0; i < REFERENCE_FONTS.length; i++) {
+      if (code >= REFERENCE_FONTS[i][0] && code <= REFERENCE_FONTS[i][1]) names = REFERENCE_FONTS[i][2];
+    }
+    return firstFont(names) || firstFont(FALLBACK_REFERENCE_FONTS);
+  }
+
+  // The panel's data travels in the metadata of the document, encoded as a URI
+  var DATA_NAMESPACE = "https://github.com/artofufuk/ductus/ns/1.0/";
+
+  function readData(xmp) {
+    var match = /ductus:font(?:="([^"]*)"|>([^<]*)<)/.exec(xmp);
+    return match ? match[1] || match[2] || "" : "";
+  }
+
+  function withData(xmp, data) {
+    var clean = xmp
+      .replace(/<rdf:Description[^>]*>\s*<ductus:font>[^<]*<\/ductus:font>\s*<\/rdf:Description>/g, "")
+      .replace(/<ductus:font>[^<]*<\/ductus:font>/g, "")
+      .replace(/\s+ductus:font="[^"]*"/g, "");
+    var entry =
+      '<rdf:Description rdf:about="" xmlns:ductus="' + DATA_NAMESPACE + '"><ductus:font>' + data + "</ductus:font></rdf:Description>";
+    return clean.replace("</rdf:RDF>", entry + "</rdf:RDF>");
   }
 
   function getOrCreateLayer(doc, layerName) {
@@ -622,7 +824,18 @@ var DuctusHost = (function () {
         }
         var parts = [doc.name, doc.artboards.length];
         var itemCount = 0;
-        var sum = 0;
+        var hash = 7;
+        // Depends on the order of the values, so that changes do not cancel out
+        function mix(value) {
+          hash = (hash * 31 + Math.round(value * 10) + 1e9) % 2147483647;
+        }
+        for (var ai = 0; ai < doc.artboards.length; ai++) {
+          var ab = doc.artboards[ai];
+          var abRect = ab.artboardRect;
+          var abName = String(ab.name || "");
+          for (var ci = 0; ci < abName.length; ci++) mix(abName.charCodeAt(ci));
+          for (var ri = 0; ri < 4; ri++) mix(abRect[ri]);
+        }
         for (var li = 0; li < doc.layers.length; li++) {
           var layer = doc.layers[li];
           if (!layer.visible || layer.locked) continue;
@@ -643,16 +856,121 @@ var DuctusHost = (function () {
           for (var k = 0; k < items.length; k++) {
             var it = items[k];
             var gb = it.geometricBounds;
-            sum +=
-              Math.round(gb[0] * 10) +
-              Math.round(gb[1] * 10) +
-              Math.round(gb[2] * 10) +
-              Math.round(gb[3] * 10) +
-              it.pathPoints.length * 31;
+            for (var gi = 0; gi < 4; gi++) mix(gb[gi]);
+            mix(it.pathPoints.length);
+            // A point or handle can move without changing the bounds
+            mix(Number(it.length) || 0);
+            mix(Number(it.area) || 0);
           }
         }
-        parts.push(itemCount, sum);
-        return ok({ sig: parts.join("|") });
+        parts.push(itemCount, hash);
+        var open = [];
+        for (var oi = 0; oi < app.documents.length; oi++) open.push(documentKey(app.documents[oi]));
+        return ok({ sig: parts.join("|"), document: documentKey(doc), open: open });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    // The outlines of glyphs that were changed in the panel
+    replaceOutlines: function (opts) {
+      try {
+        var doc = fontDocument();
+        if (!doc) return ok({ replaced: 0 });
+        var glyphs = opts.glyphs || [];
+        var replaced = 0;
+        for (var i = 0; i < glyphs.length; i++) {
+          if (replaceOutline(doc, glyphs[i], opts, false)) replaced++;
+        }
+        return ok({ replaced: replaced });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    // Illustrator's own path commands, on the artboards of the glyphs given:
+    // Pathfinder > Add, Object > Path > Outline Stroke, Object > Path > Simplify
+    runPathCommand: function (opts) {
+      try {
+        var doc = fontDocument();
+        if (!doc) return ok({ changed: 0 });
+        doc.activate();
+        var command = String(opts.command);
+        var glyphs = opts.glyphs || [];
+        var changed = 0;
+
+        if (command === "simplify") {
+          var picked = [];
+          for (var s = 0; s < glyphs.length; s++) {
+            var at = findArtboardIndex(doc, String(glyphs[s].glyphName));
+            if (at >= 0) picked = picked.concat(drawnPathsOn(doc, doc.artboards[at].artboardRect));
+          }
+          if (picked.length === 0) return ok({ changed: 0 });
+          doc.selection = picked;
+          app.executeMenuCommand("simplify menu item");
+          return ok({ changed: glyphs.length });
+        }
+
+        return withoutAlerts(function () {
+          for (var i = 0; i < glyphs.length; i++) {
+            var index = findArtboardIndex(doc, String(glyphs[i].glyphName));
+            if (index < 0) continue;
+            if (command === "outlineStroke") {
+              var stroked = [];
+              var paths = drawnPathsOn(doc, doc.artboards[index].artboardRect);
+              for (var p = 0; p < paths.length; p++) {
+                if (paths[p].stroked && paths[p].strokeWidth > 0) stroked.push(paths[p]);
+              }
+              if (stroked.length === 0) continue;
+              app.redraw();
+              doc.selection = stroked;
+              app.executeMenuCommand("OffsetPath v22");
+            } else if (command === "unite") {
+              if (!glyphs[i].contours || glyphs[i].contours.length === 0) continue;
+              // Pathfinder takes groups only, and has to know which contours are counters
+              var compound = replaceOutline(doc, glyphs[i], opts, true)[0];
+              app.redraw();
+              doc.selection = [compound];
+              app.executeMenuCommand("group");
+              app.redraw();
+              app.executeMenuCommand("Live Pathfinder Add");
+              app.redraw();
+              app.executeMenuCommand("expandStyle");
+              app.redraw();
+              app.executeMenuCommand("ungroup");
+            }
+            changed++;
+          }
+          doc.selection = null;
+          app.redraw();
+          return ok({ changed: changed });
+        });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    readFontData: function () {
+      try {
+        var doc = fontDocument();
+        if (!doc) return ok({ document: "", data: "", artboards: [] });
+        var names = [];
+        for (var i = 0; i < doc.artboards.length; i++) names.push(String(doc.artboards[i].name || ""));
+        return ok({ document: documentKey(doc), data: readData(doc.XMPString), artboards: names });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    writeFontData: function (opts) {
+      try {
+        for (var i = 0; i < app.documents.length; i++) {
+          var doc = app.documents[i];
+          if (documentKey(doc) !== String(opts.document)) continue;
+          doc.XMPString = withData(doc.XMPString, String(opts.data));
+          return ok({ written: true });
+        }
+        return ok({ written: false });
       } catch (e) {
         return fail(e);
       }
@@ -687,6 +1005,12 @@ var DuctusHost = (function () {
           }
         }
 
+        var candidateBounds = [];
+        for (var bi = 0; bi < candidatePaths.length; bi++) {
+          candidateBounds.push(candidatePaths[bi].geometricBounds);
+        }
+        var metricGuides = readMetricGuides(doc);
+
         var results = [];
         for (var ai = 0; ai < doc.artboards.length; ai++) {
           var ab = doc.artboards[ai];
@@ -698,7 +1022,7 @@ var DuctusHost = (function () {
           var abHeightPt = Math.abs(abRect[1] - abRect[3]);
           var unitsPerPoint = abHeightPt > 0 ? unitsPerEm / abHeightPt : 1;
 
-          var guides = findBaselineGuideY(doc, abRect);
+          var guides = findBaselineGuideY(doc, abRect, metricGuides);
           var originX = abRect[0];
           var originY =
             guides.baseline !== undefined
@@ -707,9 +1031,8 @@ var DuctusHost = (function () {
 
           var paths = [];
           for (var ci = 0; ci < candidatePaths.length; ci++) {
-            var item = candidatePaths[ci];
-            if (rectsIntersect(item.geometricBounds, abRect)) {
-              paths.push(pathItemToData(item));
+            if (rectsIntersect(candidateBounds[ci], abRect)) {
+              paths.push(pathItemToData(candidatePaths[ci]));
             }
           }
 
@@ -972,6 +1295,8 @@ var DuctusHost = (function () {
             ghostLayer.locked = false;
             var tf = ghostLayer.textFrames.add();
             tf.contents = ghostChar;
+            var ghostFont = referenceFont(ghostChar);
+            if (ghostFont) tf.textRange.characterAttributes.textFont = ghostFont;
             var capPt = (metrics.capHeight || 720) * scale;
             tf.textRange.characterAttributes.size = Math.round(capPt * 1.38);
             var ghostColor = new RGBColor();
@@ -1015,25 +1340,8 @@ var DuctusHost = (function () {
           var glyphMidX = minX <= maxX ? ((minX + maxX) / 2) * scale : 0;
           var originX = abCenterX - glyphMidX;
 
-          var group = drawLayer.groupItems.add();
-          group.name = "Glyph_" + glyphName;
-          for (var ci = 0; ci < contours.length; ci++) {
-            var contour = contours[ci];
-            var nodes = contour.nodes || [];
-            if (nodes.length < 2) continue;
-            var pathItem = group.pathItems.add();
-            pathItem.closed = Boolean(contour.closed);
-            pathItem.filled = true;
-            pathItem.stroked = false;
-            for (var ni = 0; ni < nodes.length; ni++) {
-              var n = nodes[ni];
-              var pp = pathItem.pathPoints.add();
-              pp.anchor = [originX + n.x * scale, baselineY + n.y * scale];
-              pp.leftDirection = [originX + n.inX * scale, baselineY + n.inY * scale];
-              pp.rightDirection = [originX + n.outX * scale, baselineY + n.outY * scale];
-              pp.pointType = n.smooth ? PointType.SMOOTH : PointType.CORNER;
-            }
-          }
+          var drawn = drawContours(drawLayer, contours, { x: originX, y: baselineY, scale: scale }, null);
+          drawn.name = "Glyph_" + glyphName;
         }
 
         try {
@@ -1456,14 +1764,14 @@ var DuctusHost = (function () {
         baseLine.filled = false;
         baseLine.stroked = true;
         baseLine.strokeWidth = 0.75;
-        var cyan = new RGBColor();
-        cyan.red = 75; cyan.green = 156; cyan.blue = 245;
-        baseLine.strokeColor = cyan;
+        var guideGrey = new RGBColor();
+        guideGrey.red = 170; guideGrey.green = 170; guideGrey.blue = 170;
+        baseLine.strokeColor = guideGrey;
 
         var black = new RGBColor();
         black.red = 18; black.green = 18; black.blue = 18;
-        var pink = new RGBColor();
-        pink.red = 230; pink.green = 90; pink.blue = 80;
+        var bandGrey = new RGBColor();
+        bandGrey.red = 90; bandGrey.green = 90; bandGrey.blue = 90;
 
         for (var k = 0; k < items.length; k++) {
           var it = items[k];
@@ -1476,7 +1784,7 @@ var DuctusHost = (function () {
           vLine.filled = false;
           vLine.stroked = true;
           vLine.strokeWidth = 0.5;
-          vLine.strokeColor = cyan;
+          vLine.strokeColor = guideGrey;
           vLine.opacity = 35;
 
           // The kerning of the selected pair, as a band with its value
@@ -1485,13 +1793,13 @@ var DuctusHost = (function () {
             var band = layer.pathItems.rectangle(abRect[1] - 30, gx - bandW / 2, bandW, boardH - 60);
             band.stroked = false;
             band.filled = true;
-            band.fillColor = pink;
+            band.fillColor = bandGrey;
             band.opacity = 24;
 
             var lbl = layer.textFrames.add();
             lbl.contents = String(activeKernValue);
             lbl.textRange.characterAttributes.size = 13;
-            lbl.textRange.characterAttributes.fillColor = pink;
+            lbl.textRange.characterAttributes.fillColor = bandGrey;
             lbl.position = [gx - 10, baselineY - 18];
           }
 
@@ -1546,6 +1854,9 @@ var DuctusHost = (function () {
           }
         }
 
+        // Another font would show other letters, or empty boxes
+        if (!matchedFont) return ok({ foundFont: false, fontName: null });
+
         var ab = doc.artboards[doc.artboards.getActiveArtboardIndex()];
         var r = ab.artboardRect;
         var layer = getOrCreateLayer(doc, "Ductus_LiveType");
@@ -1555,16 +1866,11 @@ var DuctusHost = (function () {
         var tf = layer.textFrames.add();
         tf.contents = sampleText;
         tf.textRange.characterAttributes.size = 48;
-        if (matchedFont) {
-          tf.textRange.characterAttributes.textFont = matchedFont;
-        }
+        tf.textRange.characterAttributes.textFont = matchedFont;
         tf.position = [r[0] + 24, r[1] - 48];
         doc.selection = [tf];
 
-        return ok({
-          foundFont: Boolean(matchedFont),
-          fontName: matchedFont ? matchedFont.name : null
-        });
+        return ok({ foundFont: true, fontName: matchedFont.name });
       } catch (e) {
         return fail(e);
       }
