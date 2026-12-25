@@ -138,24 +138,22 @@ export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {
           addedGlyphs.map((g) => {
             const ch =
               g.character ?? (g.unicode !== null ? String.fromCodePoint(g.unicode) : g.name);
+            const displayLabel = g.name === ch ? ch : `${ch}  ${g.name}`;
             const isSelected = selectedGlyphName === g.name;
             const isEditing = editingName === g.name;
             return (
               <div
                 key={g.name}
                 className={`ai-kern-row ${isSelected ? "is-selected" : ""}`}
-                style={{ gridTemplateColumns: "28px minmax(0, 1fr) 68px" }}
+                style={{ gridTemplateColumns: "minmax(0, 1fr) 74px" }}
                 onClick={() => onOpenGlyph(g.name, ch, g.unicode)}
                 title={`${g.name} · ${formatHex(g.unicode) || "Unencoded"}`}
               >
-                <div className="ai-kern-chip" style={{ fontWeight: 500 }}>
-                  {ch}
-                </div>
                 <div
                   className="ai-kern-chip"
-                  style={{ justifyContent: "flex-start", padding: "0 6px", color: "#d4d4d4" }}
+                  style={{ justifyContent: "flex-start", padding: "0 8px", color: "#e6e6e6", fontWeight: 500 }}
                 >
-                  {g.name}
+                  {displayLabel}
                 </div>
                 {isEditing ? (
                   <input

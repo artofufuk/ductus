@@ -35,12 +35,14 @@ import { MenuSelect, type MenuOption } from "./components/MenuSelect";
 import {
   IconAccents,
   IconAlternates,
+  IconAnchors,
   IconExport,
   IconInfo,
   IconKerning,
   IconMasters,
   IconMetrics,
   IconOpenType,
+  IconOutline,
   IconPlus,
   IconProof,
   IconSpacing,
@@ -61,8 +63,12 @@ const AlternatesView = lazy(() => import("./views/AlternatesView").then((m) => (
 const SpacingView = lazy(() => import("./views/SpacingView").then((m) => ({ default: m.SpacingView })));
 const UnicodeView = lazy(() => import("./views/UnicodeView").then((m) => ({ default: m.UnicodeView })));
 const MetricsView = lazy(() => import("./views/MetricsView").then((m) => ({ default: m.MetricsView })));
+const OutlineView = lazy(() => import("./views/OutlineView").then((m) => ({ default: m.OutlineView })));
+const AnchorsView = lazy(() => import("./views/AnchorsView").then((m) => ({ default: m.AnchorsView })));
 
 type DrawerTab =
+  | "outline"
+  | "anchors"
   | "metrics"
   | "kerning"
   | "masters"
@@ -362,8 +368,6 @@ function StudioShell() {
         advanceWidth,
         contours
       });
-      // Automatically open the floating Spacing bar for the newly created/active glyph
-      openSpacingExtension();
       dispatch({
         type: "SET_STATUS",
         message:
@@ -816,6 +820,22 @@ function StudioShell() {
             <IconSpacing size={14} />
           </button>
           <button
+            className={`ai-flat-icon-btn ${drawerTab === "outline" ? "is-active" : ""}`}
+            onClick={() => toggleDrawer("outline")}
+            title="Outline Cleanup & Transform"
+            aria-label="Outline"
+          >
+            <IconOutline size={14} />
+          </button>
+          <button
+            className={`ai-flat-icon-btn ${drawerTab === "anchors" ? "is-active" : ""}`}
+            onClick={() => toggleDrawer("anchors")}
+            title="Mark Anchors (top / bottom)"
+            aria-label="Anchors"
+          >
+            <IconAnchors size={14} />
+          </button>
+          <button
             className={`ai-flat-icon-btn ${drawerTab === "metrics" ? "is-active" : ""}`}
             onClick={() => toggleDrawer("metrics")}
             title="Optical Auto-Spacing & Metrics Keys"
@@ -902,6 +922,8 @@ function StudioShell() {
           <aside ref={drawerRef} className="ai-side-drawer" style={{ width: drawerWidth }}>
           <div className="ai-native-topbar ai-drawer-topbar">
             <span style={{ fontSize: 11, fontWeight: 600, color: "#e6e6e6" }}>
+              {drawerTab === "outline" && "Outline"}
+              {drawerTab === "anchors" && "Anchors"}
               {drawerTab === "metrics" && "Metrics"}
               {drawerTab === "kerning" && "Kerning"}
               {drawerTab === "proof" && "Proof"}
@@ -935,6 +957,8 @@ function StudioShell() {
 
           <div className="ai-main" style={{ borderTop: "none", borderBottom: "none" }}>
             <Suspense fallback={null}>
+              {drawerTab === "outline" && <OutlineView />}
+              {drawerTab === "anchors" && <AnchorsView />}
               {drawerTab === "metrics" && <MetricsView />}
               {drawerTab === "kerning" && <KerningView />}
               {drawerTab === "proof" && <ProofView />}

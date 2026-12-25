@@ -163,6 +163,30 @@ export function IconMetrics({ size = 14 }: IconProps) {
   );
 }
 
+export function IconOutline({ size = 14 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 12.5 C3 6.5 6.5 3.5 12.5 3.5" />
+      <rect x="1.8" y="11.3" width="2.4" height="2.4" fill="currentColor" stroke="none" />
+      <rect x="11.3" y="2.3" width="2.4" height="2.4" fill="currentColor" stroke="none" />
+      <circle cx="5.2" cy="4.8" r="1.1" />
+      <line x1="6.3" y1="4.8" x2="11.3" y2="3.5" strokeWidth="1" />
+    </svg>
+  );
+}
+
+export function IconAnchors({ size = 14 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
+      <circle cx="8" cy="8" r="2.6" />
+      <line x1="8" y1="2.2" x2="8" y2="5.4" />
+      <line x1="8" y1="10.6" x2="8" y2="13.8" />
+      <line x1="2.2" y1="8" x2="5.4" y2="8" />
+      <line x1="10.6" y1="8" x2="13.8" y2="8" />
+    </svg>
+  );
+}
+
 export function IconExport({ size = 14 }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
