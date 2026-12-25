@@ -1,16 +1,19 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   autoKernProject,
-  decomposeGlyph,
   getKerningValue,
   setKerningPair
 } from "@ductus/font-engine";
 import {
   deleteGlyphArtboardInIllustrator,
-  isRunningInIllustrator,
-  renderKerningOnArtboard
+  isRunningInIllustrator
 } from "../lib/cep";
-import { getActiveGlyphLayer, useStudio } from "../state/project-store";
+import { useStudio } from "../state/project-store";
+
+interface KerningViewProps {
+  selectedSequence?: string[];
+  onSelectPair?: (left: string, right: string) => void;
+}
 
 interface DisplayPair {
   left: string;
@@ -47,7 +50,7 @@ function TrashIcon() {
   );
 }
 
-export function KerningView() {
+export function KerningView({ selectedSequence = [], onSelectPair }: KerningViewProps) {
   const { state, dispatch } = useStudio();
   const { project, selectedGlyphName } = state;
 
@@ -80,9 +83,28 @@ export function KerningView() {
       });
   }, [project.glyphs]);
 
-  // Combine explicit kerning pairs + auto-generated pairs from every open glyph artboard
+  // Combine multi-selected sequence pairs + explicit kerning pairs + auto-generated pairs
   const allPairs = useMemo<DisplayPair[]>(() => {
     const map = new Map<string, DisplayPair>();
+
+    if (selectedSequence.length >= 2) {
+      for (let i = 0; i < selectedSequence.length - 1; i++) {
+        const l = selectedSequence[i];
+        const r = selectedSequence[i + 1];
+        const key = `${l}|${r}`;
+        if (!map.has(key)) {
+          map.set(key, {
+            left: l,
+            right: r,
+            leftChar: shortLabel(l),
+            rightChar: shortLabel(r),
+            value: getKerningValue(project, l, r).value,
+            isExplicit: true
+          });
+        }
+      }
+      return Array.from(map.values());
+    }
 
     for (const p of project.kerning) {
       const key = `${p.left}|${p.right}`;
@@ -123,7 +145,7 @@ export function KerningView() {
       return a.rightChar.localeCompare(b.rightChar);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project, openGlyphs]);
+  }, [project, openGlyphs, selectedSequence]);
 
   const visiblePairs = useMemo(() => {
     const q = showFilter ? pairFilter.trim().toLowerCase() : "";
@@ -155,51 +177,12 @@ export function KerningView() {
     return visiblePairs.find((p) => `${p.left}|${p.right}` === activeKey) ?? visiblePairs[0] ?? null;
   }, [visiblePairs, activeKey]);
 
-  // Live render selected pair onto Illustrator kerning preview
+  // Sync active pair to the inline bottom KerningStage (never opens a separate Illustrator artboard)
   useEffect(() => {
-    if (!isRunningInIllustrator() || !activePair) return;
-
-    const leftName = activePair.left.replace(/^@MMK_L_/, "");
-    const rightName = activePair.right.replace(/^@MMK_R_/, "");
-    const leftGlyph = project.glyphs[leftName];
-    const rightGlyph = project.glyphs[rightName];
-    if (!leftGlyph && !rightGlyph) return;
-
-    const ctxName =
-      project.glyphs["H"] && getActiveGlyphLayer(project, project.glyphs["H"]).contours.length > 0
-        ? "H"
-        : leftName;
-    const sequence = [ctxName, leftName, rightName, ctxName];
-    const selectedIndex = 2;
-
-    let cursor = 0;
-    let prevName: string | null = null;
-    const items = sequence.map((gName) => {
-      if (prevName) {
-        cursor += getKerningValue(project, prevName, gName).value;
-      }
-      const g = project.glyphs[gName];
-      const layer = g ? getActiveGlyphLayer(project, g) : null;
-      const advance = layer ? layer.advanceWidth : Math.round(project.metrics.unitsPerEm * 0.5);
-      const contours = g ? decomposeGlyph(project, gName, project.activeMasterId) : [];
-      const item = { x: cursor, advance, contours };
-      cursor += advance;
-      prevName = gName;
-      return item;
-    });
-
-    const t = window.setTimeout(() => {
-      renderKerningOnArtboard({
-        unitsPerEm: project.metrics.unitsPerEm,
-        descender: project.metrics.descender,
-        selectedIndex,
-        activeKernValue: activePair.value,
-        items
-      }).catch(() => {});
-    }, 100);
-
-    return () => window.clearTimeout(t);
-  }, [activePair, project]);
+    if (!activePair || !onSelectPair) return;
+    onSelectPair(activePair.left, activePair.right);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activePair?.left, activePair?.right]);
 
   const updatePairValue = (left: string, right: string, nextVal: number) => {
     if (Number.isNaN(nextVal)) return;
