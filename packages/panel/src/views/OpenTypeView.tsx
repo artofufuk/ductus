@@ -33,6 +33,21 @@ function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function highlightText(text: string, query: string): React.ReactNode {
+  const q = query.trim();
+  if (!q) return text;
+  const parts = text.split(new RegExp(`(${escapeRegExp(q)})`, "gi"));
+  return parts.map((p, i) =>
+    i % 2 === 1 ? (
+      <mark key={i} className="ai-fea-match">
+        {p}
+      </mark>
+    ) : (
+      <React.Fragment key={i}>{p}</React.Fragment>
+    )
+  );
+}
+
 function FilterIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
@@ -225,22 +240,57 @@ export function OpenTypeView() {
           </div>
         </div>
       ) : (
-        <div className="ai-flat-list">
-          {visible.map((feat) => {
-            const active = isEnabled(feat.tag);
-            return (
-              <div
-                key={feat.tag}
-                className={`ai-flat-row ${active ? "is-active" : ""}`}
-                onClick={() => toggleFeature(feat.tag)}
-                title={active ? `Active (${feat.tag}) — click to disable` : `Inactive (${feat.tag}) — click to enable`}
-              >
-                <span className="ai-flat-tag ai-mono">{feat.tag}</span>
-                <span className="ai-flat-name">{feat.name}</span>
-                <span className="ai-flat-meta ai-mono">{feat.group}</span>
-              </div>
-            );
-          })}
+        <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
+          <div className="ai-term-box ai-mono">
+            {visible.map((feat, idx) => {
+              const active = isEnabled(feat.tag);
+              const q = showFilter ? filter.trim() : "";
+              return (
+                <div
+                  key={feat.tag}
+                  className={`ai-term-row ${active ? "is-selected" : ""}`}
+                  style={{ gridTemplateColumns: "25px 40px minmax(0, 1fr) 40px" }}
+                  onClick={() => toggleFeature(feat.tag)}
+                  title={
+                    active
+                      ? `Active (${feat.tag}) — click to disable`
+                      : `Inactive (${feat.tag}) — click to enable`
+                  }
+                >
+                  <span className="ai-term-ln">{idx + 1}</span>
+                  <span
+                    className="ai-term-label"
+                    style={{
+                      paddingLeft: 8,
+                      color: active ? "#ffffff" : "#9c9c9c",
+                      fontWeight: active ? 600 : 400
+                    }}
+                  >
+                    {highlightText(feat.tag, q)}
+                  </span>
+                  <span
+                    className="ai-term-label"
+                    style={{
+                      paddingLeft: 4,
+                      color: active ? "#ffffff" : "#bdbdbd"
+                    }}
+                  >
+                    {highlightText(feat.name, q)}
+                  </span>
+                  <span
+                    className="ai-term-hex"
+                    style={{
+                      fontSize: 9.5,
+                      color: active ? "#e4e4e4" : "#808080",
+                      cursor: "pointer"
+                    }}
+                  >
+                    {highlightText(feat.group, q)}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
