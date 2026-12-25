@@ -14,19 +14,11 @@ const OPENTYPE_FEATURES: OtFeatureDef[] = [
   { tag: "calt", name: "Contextual Alternates", group: "GSUB" },
   { tag: "locl", name: "Localized Forms (TRK)", group: "GSUB" },
   { tag: "smcp", name: "Small Capitals", group: "GSUB" },
-  { tag: "c2sc", name: "Caps to Small Caps", group: "GSUB" },
-  { tag: "onum", name: "Oldstyle Figures", group: "GSUB" },
-  { tag: "lnum", name: "Lining Figures", group: "GSUB" },
   { tag: "tnum", name: "Tabular Figures", group: "GSUB" },
-  { tag: "pnum", name: "Proportional Figures", group: "GSUB" },
-  { tag: "zero", name: "Slashed Zero", group: "GSUB" },
   { tag: "frac", name: "Fractions", group: "GSUB" },
-  { tag: "sups", name: "Superscript", group: "GSUB" },
-  { tag: "subs", name: "Subscript", group: "GSUB" },
   { tag: "ss01", name: "Stylistic Set 01", group: "GSUB" },
   { tag: "kern", name: "Kerning", group: "GPOS" },
-  { tag: "mark", name: "Mark Positioning", group: "GPOS" },
-  { tag: "mkmk", name: "Mark to Mark", group: "GPOS" }
+  { tag: "mark", name: "Mark Positioning", group: "GPOS" }
 ];
 
 function escapeRegExp(str: string): string {
@@ -241,10 +233,7 @@ export function OpenTypeView() {
         </div>
       ) : (
         <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
-          <div
-            className="ai-term-box ai-term-box--right-gutter ai-mono"
-            style={{ ["--rg-w" as string]: "44px" }}
-          >
+          <div className="ai-term-box ai-mono">
             {visible.map((feat, idx) => {
               const active = isEnabled(feat.tag);
               const q = showFilter ? filter.trim() : "";
@@ -252,21 +241,23 @@ export function OpenTypeView() {
                 <div
                   key={feat.tag}
                   className={`ai-term-row ${active ? "is-selected" : ""}`}
-                  style={{ gridTemplateColumns: "25px 40px minmax(0, 1fr) 45px", paddingRight: 0 }}
+                  style={{ gridTemplateColumns: "25px 46px minmax(0, 1fr)" }}
                   onClick={() => toggleFeature(feat.tag)}
                   title={
                     active
-                      ? `Active (${feat.tag}) — click to disable`
-                      : `Inactive (${feat.tag}) — click to enable`
+                      ? `Active (${feat.tag} · ${feat.group}) — click to disable`
+                      : `Inactive (${feat.tag} · ${feat.group}) — click to enable`
                   }
                 >
                   <span className="ai-term-ln">{idx + 1}</span>
                   <span
-                    className="ai-term-label"
                     style={{
                       paddingLeft: 8,
+                      paddingRight: 4,
+                      fontSize: 10.5,
                       color: active ? "#ffffff" : "#9c9c9c",
-                      fontWeight: active ? 600 : 400
+                      fontWeight: active ? 600 : 400,
+                      whiteSpace: "nowrap"
                     }}
                   >
                     {highlightText(feat.tag, q)}
@@ -280,12 +271,26 @@ export function OpenTypeView() {
                   >
                     {highlightText(feat.name, q)}
                   </span>
-                  <span className="ai-term-rg" style={{ fontSize: 9.5 }}>
-                    {highlightText(feat.group, q)}
-                  </span>
                 </div>
               );
             })}
+            {Array.from(
+              { length: Math.max(0, 26 - visible.length) },
+              (_, i) => (
+                <div
+                  key={`ot-empty-${i}`}
+                  className="ai-term-row"
+                  style={{
+                    gridTemplateColumns: "25px minmax(0, 1fr)",
+                    cursor: "default",
+                    pointerEvents: "none"
+                  }}
+                >
+                  <span className="ai-term-ln">{visible.length + i + 1}</span>
+                  <span className="ai-term-label" />
+                </div>
+              )
+            )}
           </div>
         </div>
       )}
