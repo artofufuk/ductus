@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { IllustratorThemeId } from "@ductus/shared";
 import {
   applyMetricsKeys,
+  auditProject,
   autoSpaceProject,
   codepointForGlyphName,
   glyphNameForCodepoint,
@@ -475,6 +476,7 @@ function StudioShell() {
 
   const [blockId, setBlockId] = useState<string>("entire");
   const [drawerTab, setDrawerTab] = useState<DrawerTab | null>(null);
+  const [warningsOpen, setWarningsOpen] = useState(false);
   const [showAddBar, setShowAddBar] = useState(false);
   const [anyCharInput, setAnyCharInput] = useState("");
   const [mcpConnected, setMcpConnected] = useState(false);
@@ -487,6 +489,7 @@ function StudioShell() {
   const [hoveredSlot, setHoveredSlot] = useState<GlyphSlot | null>(null);
 
   const lastSigRef = useRef<string>("");
+  const warningsRef = useRef<HTMLDivElement | null>(null);
   const syncingRef = useRef<boolean>(false);
   const projectRef = useRef(project);
   projectRef.current = project;
@@ -779,6 +782,22 @@ function StudioShell() {
     }, 900);
   };
 
+  const warnings = useMemo(
+    () => auditProject(project).filter((d) => d.code !== "EMPTY_GLYPH"),
+    [project]
+  );
+
+  useEffect(() => {
+    if (!warningsOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (warningsRef.current && !warningsRef.current.contains(e.target as Node)) {
+        setWarningsOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [warningsOpen]);
+
   const showOptions: MenuOption[] = useMemo(
     () =>
       UNICODE_BLOCKS.map((b, idx) => ({
@@ -800,7 +819,7 @@ function StudioShell() {
               value={blockId}
               options={showOptions}
               onChange={setBlockId}
-              width={162}
+              width={148}
             />
             <span className="ai-mono" style={{ fontSize: 11, color: "var(--ai-text-muted)" }}>
               {(() => {
@@ -812,6 +831,72 @@ function StudioShell() {
               })()}
             </span>
           </div>
+
+          {warnings.length > 0 && (
+            <div ref={warningsRef} className="ai-warning-wrap">
+              <button
+                type="button"
+                className="ai-warning-trigger"
+                onClick={() => setWarningsOpen((v) => !v)}
+                title="View font preflight warnings"
+              >
+                <svg width="13" height="12" viewBox="0 0 16 14" aria-hidden="true">
+                  <path
+                    d="M7.15 1.15a1 1 0 0 1 1.7 0l6.25 10.9A1 1 0 0 1 14.25 13.5H1.75a1 1 0 0 1-.85-1.45L7.15 1.15Z"
+                    fill="#f5a623"
+                  />
+                  <rect x="7.25" y="4.8" width="1.5" height="4.4" rx="0.6" fill="#232323" />
+                  <circle cx="8" cy="11.1" r="0.9" fill="#232323" />
+                </svg>
+                <span className="ai-warning-text">
+                  {warnings.length} {warnings.length === 1 ? "Warning" : "Warnings"}
+                </span>
+              </button>
+
+              {warningsOpen && (
+                <div className="ai-warning-popover">
+                  <div className="ai-warning-list">
+                    {warnings.slice(0, 12).map((w, idx) => (
+                      <button
+                        key={`${w.code}-${w.glyphName ?? idx}-${idx}`}
+                        type="button"
+                        className="ai-warning-item"
+                        onClick={() => {
+                          setWarningsOpen(false);
+                          if (w.glyphName && project.glyphs[w.glyphName]) {
+                            const g = project.glyphs[w.glyphName];
+                            handleActivateSlot({
+                              name: g.name,
+                              unicode: g.unicode,
+                              char: g.character ?? g.name,
+                              drawn: g.contours.length > 0
+                            });
+                          }
+                        }}
+                      >
+                        <span className="ai-warning-glyph ai-mono">
+                          {w.glyphName ?? "Font"}
+                        </span>
+                        <span className="ai-warning-msg">{w.message}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="ai-warning-foot">
+                    <button
+                      type="button"
+                      className="ai-warning-link"
+                      onClick={() => {
+                        setWarningsOpen(false);
+                        if (drawerTab !== "export") toggleDrawer("export");
+                      }}
+                    >
+                      Open Preflight &amp; Auto-Fix…
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </header>
 
         {showAddBar && (
