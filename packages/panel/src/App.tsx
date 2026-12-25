@@ -15,7 +15,6 @@ import {
   prepareDocumentInIllustrator,
   insertLiveTypeSampleInIllustrator,
   isRunningInIllustrator,
-  openKerningExtension,
   openOrCreateGlyphArtboardInIllustrator,
   openSpacingExtension,
   pullArtboardsFromIllustrator,
@@ -76,39 +75,6 @@ function useIllustratorTheme() {
   }, [theme]);
 
   useEffect(() => subscribeThemeChanges(setTheme), []);
-}
-
-function KerningPanelShell() {
-  const { state, dispatch } = useStudio();
-  useIllustratorTheme();
-
-  useEffect(() => {
-    if (!isRunningInIllustrator()) return;
-    let busy = false;
-    const id = window.setInterval(async () => {
-      if (busy) return;
-      busy = true;
-      try {
-        const { glyphName } = await getActiveGlyphFromIllustrator();
-        if (glyphName && glyphName !== state.selectedGlyphName) {
-          dispatch({ type: "SELECT_GLYPH", name: glyphName });
-        }
-      } catch {
-        // Ignore transient busy states during drag
-      } finally {
-        busy = false;
-      }
-    }, 450);
-    return () => window.clearInterval(id);
-  }, [dispatch, state.selectedGlyphName]);
-
-  return (
-    <div className="ai-shell">
-      <div className="ai-main" style={{ borderTop: "none", borderBottom: "none" }}>
-        <KerningView />
-      </div>
-    </div>
-  );
 }
 
 function SpacingPanelShell() {
@@ -913,10 +879,8 @@ function StudioShell() {
             <IconSpacing size={13} />
           </button>
           <button
-            className="ai-flat-icon-btn"
-            onClick={() => {
-              if (!openKerningExtension()) toggleDrawer("kerning");
-            }}
+            className={`ai-flat-icon-btn ${drawerTab === "kerning" ? "is-active" : ""}`}
+            onClick={() => toggleDrawer("kerning")}
             title="Kerning"
             aria-label="Kerning"
           >
@@ -1015,13 +979,7 @@ export function App() {
 
   return (
     <StudioProvider>
-      {view === "kerning" ? (
-        <KerningPanelShell />
-      ) : view === "spacing" ? (
-        <SpacingPanelShell />
-      ) : (
-        <StudioShell />
-      )}
+      {view === "spacing" ? <SpacingPanelShell /> : <StudioShell />}
     </StudioProvider>
   );
 }
