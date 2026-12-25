@@ -135,7 +135,7 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
               <div
                 key={row.name}
                 className={`ai-term-row ${isSelected ? "is-selected" : ""}`}
-                style={{ gridTemplateColumns: "25px minmax(0, 1fr) 54px 44px" }}
+                style={{ gridTemplateColumns: "25px minmax(0, 1fr) 64px" }}
                 onClick={() => onOpenGlyph(row.name, row.char, row.unicode)}
                 title={`${row.name} (${row.recipe}) — click to open artboard`}
               >
@@ -146,18 +146,15 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
                 >
                   {highlightText(`${row.char} ${row.name}`, activeQuery)}
                 </span>
-                <span style={{ fontSize: 10, color: "#9e9e9e", textAlign: "center" }}>
-                  {highlightText(row.recipe, activeQuery)}
-                </span>
                 <span
                   className="ai-term-hex"
                   style={{
-                    fontSize: 9.5,
-                    color: drawn ? "#dcdcdc" : "#787878",
+                    fontSize: 10,
+                    color: drawn || isSelected ? "#e4e4e4" : "#969696",
                     cursor: "pointer"
                   }}
                 >
-                  {drawn ? "ready" : "empty"}
+                  {highlightText(row.recipe, activeQuery)}
                 </span>
               </div>
             );
