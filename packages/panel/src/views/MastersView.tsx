@@ -72,77 +72,77 @@ const DESC_PRESETS: StepperPreset[] = [
 
 function IconWeight() {
   return (
-    <svg width="18" height="16" viewBox="0 0 18 16" fill="currentColor">
-      <text x="0.5" y="13.5" fontSize="10.5" fontWeight="600" fontFamily="Georgia, serif">T</text>
-      <text x="7.2" y="13.5" fontSize="15.5" fontWeight="700" fontFamily="Georgia, serif">T</text>
+    <svg width="21" height="19" viewBox="0 0 22 20" fill="currentColor">
+      <text x="0.5" y="16.5" fontSize="12" fontWeight="600" fontFamily="Georgia, serif">T</text>
+      <text x="8.5" y="16.5" fontSize="18.5" fontWeight="700" fontFamily="Georgia, serif">T</text>
     </svg>
   );
 }
 
 function IconUpm() {
   return (
-    <svg width="18" height="16" viewBox="0 0 18 16" fill="none" stroke="currentColor" strokeWidth="1.25">
-      <path d="M3 2v12M1.5 3.8L3 2l1.5 1.8M1.5 12.2L3 14l1.5-1.8" strokeLinecap="round" strokeLinejoin="round" />
-      <text x="7.8" y="7.2" fontSize="8" fontWeight="600" fontFamily="sans-serif" fill="currentColor" stroke="none">A</text>
-      <path d="M7.2 8.4h8.5" strokeWidth="1.1" />
-      <text x="7.8" y="14.6" fontSize="8" fontWeight="600" fontFamily="sans-serif" fill="currentColor" stroke="none">A</text>
+    <svg width="21" height="19" viewBox="0 0 22 20" fill="none" stroke="currentColor" strokeWidth="1.4">
+      <path d="M4 3v14M2 5.2L4 3l2 2.2M2 14.8L4 17l2-2.2" strokeLinecap="round" strokeLinejoin="round" />
+      <text x="9.5" y="9" fontSize="9.5" fontWeight="600" fontFamily="sans-serif" fill="currentColor" stroke="none">A</text>
+      <path d="M8.8 10.5h10" strokeWidth="1.25" />
+      <text x="9.5" y="18" fontSize="9.5" fontWeight="600" fontFamily="sans-serif" fill="currentColor" stroke="none">A</text>
     </svg>
   );
 }
 
 function IconCapHeight() {
   return (
-    <svg width="18" height="16" viewBox="0 0 18 16" fill="none" stroke="currentColor" strokeWidth="1.25">
-      <path d="M3 2v12M1.5 3.8L3 2l1.5 1.8M1.5 12.2L3 14l1.5-1.8" strokeLinecap="round" strokeLinejoin="round" />
-      <text x="7.2" y="13.5" fontSize="15" fontWeight="700" fontFamily="Georgia, serif" fill="currentColor" stroke="none">T</text>
+    <svg width="21" height="19" viewBox="0 0 22 20" fill="none" stroke="currentColor" strokeWidth="1.4">
+      <path d="M4 2.5v15M2 4.8L4 2.5l2 2.3M2 15.2L4 17.5l2-2.3" strokeLinecap="round" strokeLinejoin="round" />
+      <text x="8.8" y="16.8" fontSize="18" fontWeight="700" fontFamily="Georgia, serif" fill="currentColor" stroke="none">T</text>
     </svg>
   );
 }
 
 function IconWidth() {
   return (
-    <svg width="18" height="16" viewBox="0 0 18 16" fill="none" stroke="currentColor" strokeWidth="1.25">
-      <text x="5" y="10.8" fontSize="12" fontWeight="700" fontFamily="Georgia, serif" fill="currentColor" stroke="none">T</text>
-      <path d="M2 13.5h14M4 11.7l-2 1.8 2 1.8M14 11.7l2 1.8-2 1.8" strokeLinecap="round" strokeLinejoin="round" />
+    <svg width="21" height="19" viewBox="0 0 22 20" fill="none" stroke="currentColor" strokeWidth="1.4">
+      <text x="6" y="13.2" fontSize="15" fontWeight="700" fontFamily="Georgia, serif" fill="currentColor" stroke="none">T</text>
+      <path d="M2.5 16.8h17M4.8 14.7l-2.3 2.1 2.3 2.1M17.2 14.7l2.3 2.1-2.3 2.1" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
 
 function IconXHeight() {
   return (
-    <svg width="18" height="16" viewBox="0 0 18 16" fill="none" stroke="currentColor" strokeWidth="1.2">
-      <text x="1.5" y="12.6" fontSize="11.5" fontWeight="600" fontFamily="sans-serif" fill="currentColor" stroke="none">A</text>
-      <text x="10.5" y="8" fontSize="8" fontWeight="600" fontFamily="sans-serif" fill="currentColor" stroke="none">a</text>
-      <path d="M12.6 9.5v4.8M10.9 11.2l1.7-1.7 1.7 1.7" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M1.2 14.2h7.6" strokeWidth="1.15" />
+    <svg width="21" height="19" viewBox="0 0 22 20" fill="none" stroke="currentColor" strokeWidth="1.35">
+      <text x="1.5" y="15.5" fontSize="14" fontWeight="600" fontFamily="sans-serif" fill="currentColor" stroke="none">A</text>
+      <text x="12.8" y="10" fontSize="9.5" fontWeight="600" fontFamily="sans-serif" fill="currentColor" stroke="none">a</text>
+      <path d="M15.4 11.8v5.8M13.3 13.8l2.1-2 2.1 2" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M1.2 17.6h9.2" strokeWidth="1.3" />
     </svg>
   );
 }
 
 function IconSlant() {
   return (
-    <svg width="18" height="16" viewBox="0 0 18 16" fill="none" stroke="currentColor" strokeWidth="1.25">
-      <path d="M9 2a6 6 0 1 1-4.8 2.4" strokeLinecap="round" />
-      <path d="M9 0.7l2.1 1.6L9 3.9" strokeLinecap="round" strokeLinejoin="round" />
-      <text x="5.9" y="11.6" fontSize="10" fontWeight="700" fontFamily="Georgia, serif" fill="currentColor" stroke="none">T</text>
+    <svg width="21" height="19" viewBox="0 0 22 20" fill="none" stroke="currentColor" strokeWidth="1.4">
+      <path d="M11 2.5a7.3 7.3 0 1 1-5.8 2.9" strokeLinecap="round" />
+      <path d="M11 0.8l2.6 2-2.6 2" strokeLinecap="round" strokeLinejoin="round" />
+      <text x="7.2" y="14.2" fontSize="12" fontWeight="700" fontFamily="Georgia, serif" fill="currentColor" stroke="none">T</text>
     </svg>
   );
 }
 
 function IconAscender() {
   return (
-    <svg width="18" height="16" viewBox="0 0 18 16" fill="none" stroke="currentColor" strokeWidth="1.25">
-      <path d="M2 2.5h14" strokeDasharray="2 1.8" />
-      <path d="M9 13.8V4.6M6.5 7.1L9 4.6l2.5 2.5" strokeLinecap="round" strokeLinejoin="round" />
+    <svg width="21" height="19" viewBox="0 0 22 20" fill="none" stroke="currentColor" strokeWidth="1.4">
+      <path d="M2.5 3h17" strokeDasharray="2.4 2" />
+      <path d="M11 17V5.8M8 8.8L11 5.8l3 3" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
 
 function IconDescender() {
   return (
-    <svg width="18" height="16" viewBox="0 0 18 16" fill="none" stroke="currentColor" strokeWidth="1.25">
-      <path d="M2 13.5h14" strokeDasharray="2 1.8" />
-      <path d="M9 2.2v9.2M6.5 8.9L9 11.4l2.5-2.5" strokeLinecap="round" strokeLinejoin="round" />
+    <svg width="21" height="19" viewBox="0 0 22 20" fill="none" stroke="currentColor" strokeWidth="1.4">
+      <path d="M2.5 17h17" strokeDasharray="2.4 2" />
+      <path d="M11 3v11.2M8 11.2l3 3 3-3" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
