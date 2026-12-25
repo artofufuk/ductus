@@ -85,6 +85,37 @@ export function defaultAdvanceForGlyph(
   return s(560);
 }
 
+const ROUND_CHARS = new Set("OCGQocgeöçğüÖÇĞÜ0689");
+const DIAGONAL_CHARS = new Set("AVWXYvwxyAT7");
+
+/**
+ * Standard typographic LSB/RSB defaults (in UPM) before contours are drawn,
+ * following international font spacing conventions (flat > round > diagonal).
+ */
+export function defaultSidebearingsForGlyph(
+  char: string | undefined,
+  unicode: number | null | undefined,
+  unitsPerEm = 1000
+): { lsb: number; rsb: number } {
+  const scale = unitsPerEm / 1000;
+  const s = (v: number) => Math.round(v * scale);
+
+  if (char === " " || unicode === 0x0020) return { lsb: 0, rsb: 0 };
+  if (
+    unicode !== null &&
+    unicode !== undefined &&
+    ((unicode >= 0x3000 && unicode <= 0x9fff) || (unicode >= 0xac00 && unicode <= 0xd7af))
+  ) {
+    return { lsb: s(50), rsb: s(50) };
+  }
+  if (char) {
+    if (NARROW_CHARS.has(char)) return { lsb: s(40), rsb: s(40) };
+    if (DIAGONAL_CHARS.has(char)) return { lsb: s(25), rsb: s(25) };
+    if (ROUND_CHARS.has(char)) return { lsb: s(45), rsb: s(45) };
+  }
+  return { lsb: s(65), rsb: s(65) };
+}
+
 export function getContoursHorizontalBounds(
   contours: GlyphContour[]
 ): { minX: number; maxX: number } | null {
