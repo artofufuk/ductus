@@ -2,6 +2,15 @@ import React, { useMemo, useState } from "react";
 import { generateFeatures } from "@ductus/font-engine";
 import { useStudio } from "../state/project-store";
 
+const COMMON_FEATURES = [
+  { tag: "liga", label: "liga", title: "Standard Ligatures" },
+  { tag: "kern", label: "kern", title: "Kerning" },
+  { tag: "calt", label: "calt", title: "Contextual Alternates" },
+  { tag: "smcp", label: "smcp", title: "Small Capitals" },
+  { tag: "onum", label: "onum", title: "Oldstyle Figures" },
+  { tag: "tnum", label: "tnum", title: "Tabular Figures" }
+];
+
 export function FeaturesView() {
   const { state, dispatch } = useStudio();
   const { project } = state;
@@ -16,136 +25,164 @@ export function FeaturesView() {
     });
   };
 
-  const updateMetrics = (patch: Partial<typeof project.metrics>) => {
-    dispatch({
-      type: "COMMIT_PROJECT",
-      project: {
-        ...project,
-        metrics: { ...project.metrics, ...patch }
-      }
-    });
+  const hasFeatureTag = (tag: string) =>
+    (project.rawFeaHeader ?? "").includes(`feature ${tag}`) ||
+    generatedFea.includes(`feature ${tag}`);
+
+  const toggleFeatureStub = (tag: string) => {
+    const current = project.rawFeaHeader ?? "";
+    const blockRegex = new RegExp(`feature ${tag}\\s*\\{[\\s\\S]*?\\}\\s*${tag};\\n?`, "g");
+    if (blockRegex.test(current)) {
+      updateFontInfo({ rawFeaHeader: current.replace(blockRegex, "").trim() });
+    } else {
+      const stub = `feature ${tag} {\n  # ${tag} rules\n} ${tag};`;
+      updateFontInfo({ rawFeaHeader: current ? `${current.trim()}\n\n${stub}` : stub });
+    }
   };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      <div className="ai-prop-tabs">
+      {/* Native Illustrator Recessed Segmented Control (no bright blue web tabs) */}
+      <div className="ai-seg-bar" role="tablist">
         <button
-          className={`ai-prop-tab ${tab === "info" ? "is-active" : ""}`}
+          role="tab"
+          aria-selected={tab === "info"}
+          className={`ai-seg-btn ${tab === "info" ? "is-active" : ""}`}
           onClick={() => setTab("info")}
         >
-          Font Info
+          Info
         </button>
         <button
-          className={`ai-prop-tab ${tab === "fea" ? "is-active" : ""}`}
+          role="tab"
+          aria-selected={tab === "fea"}
+          className={`ai-seg-btn ${tab === "fea" ? "is-active" : ""}`}
           onClick={() => setTab("fea")}
         >
-          OpenType FEA
+          OpenType
         </button>
       </div>
 
       {tab === "info" ? (
-        <div style={{ flex: 1, overflowY: "auto" }}>
-          <div className="ai-prop-section">
-            <div className="ai-prop-title">Naming</div>
-            <div className="ai-prop-row">
-              <span className="ai-prop-label">Family</span>
-              <div className="spectrum-Textfield spectrum-Textfield--sizeS" style={{ width: "100%" }}>
-                <input
-                  className="spectrum-Textfield-input"
-                  value={project.familyName}
-                  onChange={(e) => updateFontInfo({ familyName: e.target.value })}
-                />
-              </div>
-            </div>
-            <div className="ai-prop-row">
-              <span className="ai-prop-label">Style</span>
-              <div className="spectrum-Textfield spectrum-Textfield--sizeS" style={{ width: "100%" }}>
-                <input
-                  className="spectrum-Textfield-input"
-                  value={project.styleName}
-                  onChange={(e) => updateFontInfo({ styleName: e.target.value })}
-                />
-              </div>
-            </div>
-            <div className="ai-prop-row">
-              <span className="ai-prop-label">PostScript</span>
-              <div className="spectrum-Textfield spectrum-Textfield--sizeS" style={{ width: "100%" }}>
-                <input
-                  className="spectrum-Textfield-input ai-mono"
-                  value={project.postscriptName}
-                  onChange={(e) => updateFontInfo({ postscriptName: e.target.value })}
-                />
-              </div>
-            </div>
-            <div className="ai-prop-row">
-              <span className="ai-prop-label">Designer</span>
-              <div className="spectrum-Textfield spectrum-Textfield--sizeS" style={{ width: "100%" }}>
-                <input
-                  className="spectrum-Textfield-input"
-                  value={project.designer ?? ""}
-                  onChange={(e) => updateFontInfo({ designer: e.target.value })}
-                />
-              </div>
-            </div>
+        <div className="ai-char-panel" style={{ flex: 1, overflowY: "auto" }}>
+          <div className="ai-form-row">
+            <span className="ai-form-label">Family</span>
+            <input
+              className="ai-form-input"
+              value={project.familyName}
+              onChange={(e) => updateFontInfo({ familyName: e.target.value })}
+            />
+          </div>
+          <div className="ai-form-row">
+            <span className="ai-form-label">Style</span>
+            <input
+              className="ai-form-input"
+              value={project.styleName}
+              onChange={(e) => updateFontInfo({ styleName: e.target.value })}
+            />
+          </div>
+          <div className="ai-form-row">
+            <span className="ai-form-label">PostScript</span>
+            <input
+              className="ai-form-input ai-mono"
+              value={project.postscriptName}
+              onChange={(e) => updateFontInfo({ postscriptName: e.target.value })}
+            />
+          </div>
+          <div className="ai-form-row">
+            <span className="ai-form-label">Version</span>
+            <input
+              className="ai-form-input ai-mono"
+              value={`${project.versionMajor}.${String(project.versionMinor).padStart(3, "0")}`}
+              onChange={(e) => {
+                const [maj, min] = e.target.value.split(".");
+                const vmaj = Number(maj);
+                const vmin = Number(min ?? 0);
+                if (!Number.isNaN(vmaj) && !Number.isNaN(vmin)) {
+                  updateFontInfo({ versionMajor: vmaj, versionMinor: vmin });
+                }
+              }}
+            />
+          </div>
+          <div className="ai-form-row">
+            <span className="ai-form-label">Designer</span>
+            <input
+              className="ai-form-input"
+              value={project.designer ?? ""}
+              onChange={(e) => updateFontInfo({ designer: e.target.value })}
+            />
+          </div>
+          <div className="ai-form-row">
+            <span className="ai-form-label">Copyright</span>
+            <input
+              className="ai-form-input"
+              placeholder="© 2026"
+              value={project.copyright ?? ""}
+              onChange={(e) => updateFontInfo({ copyright: e.target.value })}
+            />
           </div>
 
-          <div className="ai-prop-section" style={{ borderBottom: "none" }}>
-            <div className="ai-prop-title">Vertical Metrics (UPM)</div>
-            {(
-              [
-                ["UPM", "unitsPerEm"],
-                ["Ascender", "ascender"],
-                ["Cap Height", "capHeight"],
-                ["x-Height", "xHeight"],
-                ["Descender", "descender"]
-              ] as [string, keyof typeof project.metrics][]
-            ).map(([label, key]) => (
-              <div key={key} className="ai-prop-row">
-                <span className="ai-prop-label">{label}</span>
-                <div className="spectrum-Textfield spectrum-Textfield--sizeS" style={{ width: "100%" }}>
-                  <input
-                    type="number"
-                    className="spectrum-Textfield-input ai-mono"
-                    value={project.metrics[key]}
-                    onChange={(e) => updateMetrics({ [key]: Number(e.target.value) })}
-                  />
-                </div>
-              </div>
+          <div className="ai-char-divider" />
+
+          <div className="ai-char-subhead">
+            <span>OpenType Features</span>
+          </div>
+          <div className="ai-ot-grid">
+            {COMMON_FEATURES.map((f) => (
+              <button
+                key={f.tag}
+                type="button"
+                className={`ai-ot-tile ai-mono ${hasFeatureTag(f.tag) ? "is-active" : ""}`}
+                title={f.title}
+                onClick={() => toggleFeatureStub(f.tag)}
+              >
+                {f.label}
+              </button>
             ))}
           </div>
         </div>
       ) : (
-        <div style={{ flex: 1, display: "flex", flexDirection: "column", overflowY: "auto" }}>
-          <div className="ai-prop-section">
-            <div className="ai-prop-title">
-              <span>Custom FEA</span>
-              <span className="ai-mono" style={{ fontSize: 10, color: "#a8a8a8", fontWeight: 400 }}>
-                editable
-              </span>
-            </div>
-            <textarea
-              className="ai-textarea ai-mono"
-              style={{ minHeight: 110, borderRadius: 2 }}
-              placeholder={"feature liga {\n  sub f i by f_i;\n} liga;"}
-              value={project.rawFeaHeader ?? ""}
-              onChange={(e) => updateFontInfo({ rawFeaHeader: e.target.value })}
-            />
+        <div className="ai-char-panel" style={{ flex: 1, overflowY: "auto" }}>
+          <div className="ai-char-subhead">
+            <span>Custom FEA</span>
+            <span className="ai-mono" style={{ fontSize: 10, color: "#9c9c9c" }}>
+              editable
+            </span>
           </div>
+          <textarea
+            className="ai-textarea ai-mono"
+            style={{
+              minHeight: 110,
+              borderRadius: 3,
+              background: "#454545",
+              borderColor: "#636363",
+              color: "#f0f0f0"
+            }}
+            placeholder={"feature liga {\n  sub f i by f_i;\n} liga;"}
+            value={project.rawFeaHeader ?? ""}
+            onChange={(e) => updateFontInfo({ rawFeaHeader: e.target.value })}
+          />
 
-          <div className="ai-prop-section" style={{ flex: 1, borderBottom: "none" }}>
-            <div className="ai-prop-title">
-              <span>Compiled FEA</span>
-              <span className="ai-mono" style={{ fontSize: 10, color: "#a8a8a8", fontWeight: 400 }}>
-                {generatedFea.split("\n").length} lines
-              </span>
-            </div>
-            <textarea
-              className="ai-textarea ai-mono"
-              style={{ flex: 1, minHeight: 180, borderRadius: 2 }}
-              readOnly
-              value={generatedFea}
-            />
+          <div className="ai-char-divider" />
+
+          <div className="ai-char-subhead">
+            <span>Compiled FEA</span>
+            <span className="ai-mono" style={{ fontSize: 10, color: "#9c9c9c" }}>
+              {generatedFea.split("\n").length} lines
+            </span>
           </div>
+          <textarea
+            className="ai-textarea ai-mono"
+            style={{
+              flex: 1,
+              minHeight: 170,
+              borderRadius: 3,
+              background: "#3e3e3e",
+              borderColor: "#575757",
+              color: "#cccccc"
+            }}
+            readOnly
+            value={generatedFea}
+          />
         </div>
       )}
     </div>
