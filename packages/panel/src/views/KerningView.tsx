@@ -24,29 +24,19 @@ interface DisplayPair {
   isExplicit: boolean;
 }
 
-function TrashIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 18 18" fill="none" aria-hidden="true">
-      <path
-        d="M6.6 4.8V3.7c0-.9.7-1.5 1.6-1.5h1.6c.9 0 1.6.6 1.6 1.5v1.1"
-        stroke="currentColor"
-        strokeWidth="1.45"
-        strokeLinecap="round"
-      />
-      <path d="M3.2 4.9h11.6" stroke="currentColor" strokeWidth="1.45" strokeLinecap="square" />
-      <path
-        d="M4.6 5.2v9.2c0 .6.5 1.1 1.1 1.1h6.6c.6 0 1.1-.5 1.1-1.1V5.2"
-        stroke="currentColor"
-        strokeWidth="1.45"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M6.9 7.5v5.6M9 7.5v5.6M11.1 7.5v5.6"
-        stroke="currentColor"
-        strokeWidth="1.3"
-        strokeLinecap="square"
-      />
-    </svg>
+function highlightText(text: string, query: string): React.ReactNode {
+  const q = query.trim();
+  if (!q) return text;
+  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const parts = text.split(new RegExp(`(${escaped})`, "gi"));
+  return parts.map((p, i) =>
+    i % 2 === 1 ? (
+      <mark key={i} className="ai-fea-match">
+        {p}
+      </mark>
+    ) : (
+      <React.Fragment key={i}>{p}</React.Fragment>
+    )
   );
 }
 
@@ -58,10 +48,14 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
   const [pairFilter, setPairFilter] = useState("");
   const [showAddRow, setShowAddRow] = useState(false);
   const [activeKey, setActiveKey] = useState<string>("");
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const [draftVal, setDraftVal] = useState<string>("");
   const [hiddenKeys, setHiddenKeys] = useState<Record<string, boolean>>({});
   const [newPairLeft, setNewPairLeft] = useState("");
   const [newPairRight, setNewPairRight] = useState("");
   const [newPairVal, setNewPairVal] = useState("-20");
+
+  const activeQuery = showFilter ? pairFilter.trim() : "";
 
   const shortLabel = (s: string) => {
     if (s.startsWith("@MMK_L_") || s.startsWith("@MMK_R_")) {
@@ -148,7 +142,7 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
   }, [project, openGlyphs, selectedSequence]);
 
   const visiblePairs = useMemo(() => {
-    const q = showFilter ? pairFilter.trim().toLowerCase() : "";
+    const q = activeQuery.toLowerCase();
     return allPairs.filter((p) => {
       const key = `${p.left}|${p.right}`;
       if (hiddenKeys[key] && !p.isExplicit) return false;
@@ -158,10 +152,12 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
         p.rightChar.toLowerCase().includes(q) ||
         p.left.toLowerCase().includes(q) ||
         p.right.toLowerCase().includes(q) ||
-        `${p.leftChar}${p.rightChar}`.toLowerCase().includes(q)
+        `${p.leftChar}${p.rightChar}`.toLowerCase().includes(q) ||
+        `${p.leftChar}/${p.rightChar}`.toLowerCase().includes(q) ||
+        String(p.value).includes(q)
       );
     });
-  }, [allPairs, pairFilter, showFilter, hiddenKeys]);
+  }, [allPairs, activeQuery, hiddenKeys]);
 
   useEffect(() => {
     if (visiblePairs.length === 0) return;
@@ -188,9 +184,18 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
     if (Number.isNaN(nextVal)) return;
     dispatch({
       type: "COMMIT_PROJECT",
-      project: setKerningPair(project, left, right, nextVal),
-      message: `${shortLabel(left)}/${shortLabel(right)}: ${nextVal}`
+      project: setKerningPair(project, left, right, Math.round(nextVal)),
+      message: `${shortLabel(left)}/${shortLabel(right)}: ${Math.round(nextVal)}`
     });
+  };
+
+  const commitDraftValue = (pair: DisplayPair, raw: string) => {
+    setEditingKey(null);
+    const n = Number(raw.trim());
+    if (raw.trim() === "" || Number.isNaN(n)) return;
+    if (Math.round(n) !== pair.value) {
+      updatePairValue(pair.left, pair.right, n);
+    }
   };
 
   const handleDeleteGlyphArtboard = (glyphName: string) => {
@@ -209,28 +214,22 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
     }
   };
 
-  const removePair = (pair: DisplayPair) => {
-    const key = `${pair.left}|${pair.right}`;
-    if (pair.left === pair.right) {
-      handleDeleteGlyphArtboard(pair.left);
+  const removeActivePair = () => {
+    if (!activePair) return;
+    const key = `${activePair.left}|${activePair.right}`;
+    if (activePair.left === activePair.right && !activePair.isExplicit) {
+      handleDeleteGlyphArtboard(activePair.left);
       return;
     }
-    if (pair.isExplicit) {
+    if (activePair.isExplicit || activePair.value !== 0) {
       dispatch({
         type: "COMMIT_PROJECT",
-        project: setKerningPair(project, pair.left, pair.right, 0),
-        message: `Reset ${pair.leftChar}/${pair.rightChar}`
+        project: setKerningPair(project, activePair.left, activePair.right, 0),
+        message: `Reset ${activePair.leftChar}/${activePair.rightChar}`
       });
     } else {
       setHiddenKeys((prev) => ({ ...prev, [key]: true }));
     }
-  };
-
-  const nudgePair = (pair: DisplayPair) => {
-    const key = `${pair.left}|${pair.right}`;
-    setActiveKey(key);
-    const nextVal = pair.value === 0 ? -20 : pair.value - 10;
-    updatePairValue(pair.left, pair.right, nextVal);
   };
 
   const resolvePairToken = (raw: string) => {
@@ -252,18 +251,37 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
     setShowAddRow(false);
   };
 
+  const handleCopyKerningFea = () => {
+    const lines = project.kerning
+      .filter((p) => p.value !== 0)
+      .map((p) => `  pos ${p.left} ${p.right} ${p.value};`);
+    const text = `feature kern {\n${lines.join("\n")}\n} kern;`;
+    try {
+      navigator.clipboard?.writeText(text).catch(() => {});
+      dispatch({ type: "SET_STATUS", message: "Copied kerning FEA" });
+    } catch {
+      // Ignore clipboard errors
+    }
+  };
+
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", minWidth: 0 }}>
       {showFilter && (
         <div
           className="ai-kern-filter-wrap"
-          style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 10px 6px 10px" }}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            padding: "7px 8px",
+            borderBottom: "1px solid var(--ai-border)"
+          }}
         >
           <input
             className="ai-kern-filter-input"
             autoFocus
             style={{ flex: 1, minWidth: 0 }}
-            placeholder="Filter"
+            placeholder="Search pair (e.g. AV or -20)..."
             value={pairFilter}
             onChange={(e) => setPairFilter(e.target.value)}
             onKeyDown={(e) => {
@@ -276,14 +294,13 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
         </div>
       )}
 
-      {/* Collapsible inline add pair row */}
       {showAddRow && (
         <div
           style={{
             display: "grid",
             gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr) 56px",
             gap: 6,
-            padding: "8px 10px 8px 10px",
+            padding: "7px 8px",
             borderBottom: "1px solid var(--ai-border)",
             alignItems: "center"
           }}
@@ -322,80 +339,94 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
         </div>
       )}
 
-      {/* Dense Tactile Box-Grid Kerning List (+ | [v] | [a] | [-90] | 🗑) */}
-      <div className="ai-kern-list">
-        {visiblePairs.length === 0 ? (
-          <div className="ai-empty-note">Open glyphs on artboards or click + to add a pair.</div>
-        ) : (
-          visiblePairs.map((pair) => {
-            const key = `${pair.left}|${pair.right}`;
-            const isSelected = activePair && `${activePair.left}|${activePair.right}` === key;
-            return (
-              <div
-                key={key}
-                className={`ai-kern-row ${isSelected ? "is-selected" : ""}`}
-                onClick={() => setActiveKey(key)}
-              >
-                <button
-                  className="ai-kern-plus"
-                  title="Tighten pair (-10)"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    nudgePair(pair);
-                  }}
+      {/* Full-Bleed IDE / Terminal Kerning List (matches Unicode, Ligatures, Diacritics) */}
+      <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
+        <div className="ai-term-box ai-mono">
+          {visiblePairs.length === 0 ? (
+            <div className="ai-empty-note" style={{ fontFamily: "inherit", paddingLeft: 28 }}>
+              Open glyphs on artboards or click + to add a pair.
+            </div>
+          ) : (
+            visiblePairs.map((pair, idx) => {
+              const key = `${pair.left}|${pair.right}`;
+              const isSelected = activePair && `${activePair.left}|${activePair.right}` === key;
+              const isEditing = editingKey === key;
+              const valStr = pair.value > 0 ? `+${pair.value}` : String(pair.value);
+              return (
+                <div
+                  key={key}
+                  className={`ai-term-row ${isSelected ? "is-selected" : ""}`}
+                  style={{ gridTemplateColumns: "25px minmax(0, 1fr) 56px" }}
+                  onClick={() => setActiveKey(key)}
+                  title={`${pair.left} / ${pair.right} · ${valStr} UPM`}
                 >
-                  +
-                </button>
-                <div className="ai-kern-chip" title={pair.left}>
-                  {pair.leftChar}
+                  <span className="ai-term-ln">{idx + 1}</span>
+                  <span className="ai-term-label">
+                    {highlightText(`${pair.leftChar}  ${pair.rightChar}`, activeQuery)}
+                  </span>
+                  {isEditing ? (
+                    <input
+                      type="number"
+                      className="ai-term-edit ai-mono"
+                      autoFocus
+                      value={draftVal}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => setDraftVal(e.target.value)}
+                      onBlur={() => commitDraftValue(pair, draftVal)}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === "Enter") {
+                          commitDraftValue(pair, draftVal);
+                        } else if (e.key === "Escape") {
+                          setEditingKey(null);
+                        } else if (e.key === "ArrowUp") {
+                          e.preventDefault();
+                          const next = (Number(draftVal) || 0) + (e.shiftKey ? 10 : 1);
+                          setDraftVal(String(next));
+                          updatePairValue(pair.left, pair.right, next);
+                        } else if (e.key === "ArrowDown") {
+                          e.preventDefault();
+                          const next = (Number(draftVal) || 0) - (e.shiftKey ? 10 : 1);
+                          setDraftVal(String(next));
+                          updatePairValue(pair.left, pair.right, next);
+                        }
+                      }}
+                    />
+                  ) : (
+                    <span
+                      className="ai-term-hex"
+                      style={{
+                        color:
+                          pair.value !== 0
+                            ? "#ffffff"
+                            : isSelected
+                              ? "#d4d4d4"
+                              : "#888888"
+                      }}
+                      title="Click to edit kerning value (UPM)"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveKey(key);
+                        setEditingKey(key);
+                        setDraftVal(String(pair.value));
+                      }}
+                    >
+                      {highlightText(valStr, activeQuery)}
+                    </span>
+                  )}
                 </div>
-                <div className="ai-kern-chip" title={pair.right}>
-                  {pair.rightChar}
-                </div>
-                <input
-                  type="number"
-                  step={5}
-                  className="ai-kern-val"
-                  value={pair.value}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setActiveKey(key);
-                  }}
-                  onChange={(e) =>
-                    updatePairValue(pair.left, pair.right, Number(e.target.value))
-                  }
-                  onKeyDown={(e) => {
-                    if (e.key === "ArrowUp") {
-                      e.preventDefault();
-                      updatePairValue(pair.left, pair.right, pair.value + (e.shiftKey ? 10 : 1));
-                    } else if (e.key === "ArrowDown") {
-                      e.preventDefault();
-                      updatePairValue(pair.left, pair.right, pair.value - (e.shiftKey ? 10 : 1));
-                    }
-                  }}
-                />
-                <button
-                  className="ai-kern-trash"
-                  title={pair.isExplicit ? "Reset kerning to 0" : "Hide pair"}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    removePair(pair);
-                  }}
-                >
-                  <TrashIcon />
-                </button>
-              </div>
-            );
-          })
-        )}
+              );
+            })
+          )}
+        </div>
       </div>
 
-      {/* Uniform 26px Native Footer (Filter + Add + Auto-Kern) */}
+      {/* Uniform 26px Native Footer (Filter + Add + Auto-Kern + Copy FEA + Delete/Reset) */}
       <footer className="ai-native-footer">
         <button
           type="button"
           className={`ai-flat-icon-btn ${showFilter ? "is-active" : ""}`}
-          title="Filter Kerning Pairs"
+          title="Search Kerning Pairs"
           aria-label="Filter"
           onClick={() =>
             setShowFilter((v) => {
@@ -424,7 +455,7 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
         <button
           type="button"
           className="ai-flat-icon-btn"
-          title="Auto Kern open glyphs"
+          title="Auto-Kern Open Glyphs"
           aria-label="Auto Kern"
           onClick={() => {
             const res = autoKernProject(project);
@@ -435,6 +466,32 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
         >
           <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
             <path d="M2 7h10M4.5 4.5L2 7l2.5 2.5M9.5 4.5L12 7l-2.5 2.5" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="ai-flat-icon-btn"
+          title="Copy Kerning FEA Rules"
+          aria-label="Copy FEA"
+          onClick={handleCopyKerningFea}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="5.5" y="5.5" width="7.5" height="8" rx="1" />
+            <path d="M10.5 5.5V3.5a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v6.5a1 1 0 0 0 1 1h1.5" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="ai-flat-icon-btn"
+          title="Reset / Remove Selected Pair"
+          aria-label="Remove Pair"
+          disabled={!activePair}
+          onClick={removeActivePair}
+        >
+          <svg width="14" height="14" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M6.6 4.8V3.7c0-.9.7-1.5 1.6-1.5h1.6c.9 0 1.6.6 1.6 1.5v1.1" />
+            <path d="M3.2 4.9h11.6" />
+            <path d="M4.6 5.2v9.2c0 .6.5 1.1 1.1 1.1h6.6c.6 0 1.1-.5 1.1-1.1V5.2" />
           </svg>
         </button>
       </footer>
