@@ -437,57 +437,92 @@ export function MetricsView() {
 
         <div className="ai-char-divider" />
 
-        {/* Live Selected Glyph Telemetry + Parametric Metrics Keys (=H, =O*0.95, =|n) */}
-        <div className="ai-form-row">
-          <span className="ai-form-label">Glyph</span>
-          <div
-            className="ai-form-input ai-mono"
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              color: "#d4d4d4",
-              background: "#383838"
-            }}
-          >
-            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {activeGlyph ? activeGlyph.name : "None"}
+        {/* Matching 2x2 Native Illustrator Grid (Left Key / Right Key / Width Key / Advance W) */}
+        <div className="ai-char-grid">
+          <div className="ai-char-field" title="Left Sidebearing Metrics Key (=H, =O*0.95, =|n)">
+            <span className="ai-char-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="4" y1="3.5" x2="4" y2="14.5" />
+                <path d="M14 9 H7 M9.2 6.8 L7 9 L9.2 11.2" />
+              </svg>
             </span>
-            <span style={{ fontSize: 9.5, color: "#9c9c9c", flexShrink: 0, marginLeft: 6 }}>
-              {activeMetrics.hasContours
-                ? `${activeMetrics.lsb} · ${activeMetrics.width} · ${activeMetrics.rsb}`
-                : `W ${activeMetrics.width}`}
-            </span>
+            <div className="ai-char-combo">
+              <input
+                className="ai-char-input ai-mono"
+                disabled={!activeGlyph}
+                placeholder="=H"
+                value={activeGlyph?.leftMetricsKey ?? ""}
+                onChange={(e) => handleUpdateMetricKey("leftMetricsKey", e.target.value)}
+              />
+            </div>
           </div>
-        </div>
-        <div className="ai-form-row">
-          <span className="ai-form-label">Left Key</span>
-          <input
-            className="ai-form-input ai-mono"
-            disabled={!activeGlyph}
-            placeholder="=H or =O*0.95"
-            value={activeGlyph?.leftMetricsKey ?? ""}
-            onChange={(e) => handleUpdateMetricKey("leftMetricsKey", e.target.value)}
-          />
-        </div>
-        <div className="ai-form-row">
-          <span className="ai-form-label">Right Key</span>
-          <input
-            className="ai-form-input ai-mono"
-            disabled={!activeGlyph}
-            placeholder="=H or =|n"
-            value={activeGlyph?.rightMetricsKey ?? ""}
-            onChange={(e) => handleUpdateMetricKey("rightMetricsKey", e.target.value)}
-          />
-        </div>
-        <div className="ai-form-row">
-          <span className="ai-form-label">Width Key</span>
-          <input
-            className="ai-form-input ai-mono"
-            disabled={!activeGlyph}
-            placeholder="=H"
-            value={activeGlyph?.widthMetricsKey ?? ""}
-            onChange={(e) => handleUpdateMetricKey("widthMetricsKey", e.target.value)}
+
+          <div className="ai-char-field" title="Right Sidebearing Metrics Key (=H, =O, =|n)">
+            <span className="ai-char-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="14" y1="3.5" x2="14" y2="14.5" />
+                <path d="M4 9 H11 M8.8 6.8 L11 9 L8.8 11.2" />
+              </svg>
+            </span>
+            <div className="ai-char-combo">
+              <input
+                className="ai-char-input ai-mono"
+                disabled={!activeGlyph}
+                placeholder="=H"
+                value={activeGlyph?.rightMetricsKey ?? ""}
+                onChange={(e) => handleUpdateMetricKey("rightMetricsKey", e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="ai-char-field" title="Advance Width Metrics Key (=H, =O, =n)">
+            <span className="ai-char-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="3.2" y1="3.5" x2="3.2" y2="14.5" />
+                <line x1="14.8" y1="3.5" x2="14.8" y2="14.5" />
+                <line x1="6" y1="7.5" x2="12" y2="7.5" />
+                <line x1="6" y1="10.5" x2="12" y2="10.5" />
+              </svg>
+            </span>
+            <div className="ai-char-combo">
+              <input
+                className="ai-char-input ai-mono"
+                disabled={!activeGlyph}
+                placeholder="=H"
+                value={activeGlyph?.widthMetricsKey ?? ""}
+                onChange={(e) => handleUpdateMetricKey("widthMetricsKey", e.target.value)}
+              />
+            </div>
+          </div>
+
+          <StepperField
+            icon={
+              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3.2 4.5 L5.2 13.5 L9 6.5 L12.8 13.5 L14.8 4.5" />
+              </svg>
+            }
+            value={activeMetrics.width}
+            min={0}
+            max={2000}
+            step={10}
+            title={activeGlyph ? `${activeGlyph.name} — Advance Width (UPM)` : "Advance Width (UPM)"}
+            presets={[
+              { label: "400", value: 400 },
+              { label: "500", value: 500 },
+              { label: "600", value: 600 },
+              { label: "700", value: 700 },
+              { label: "850", value: 850 }
+            ]}
+            onChange={(v) => {
+              if (!activeGlyph) return;
+              const clamped = Math.max(0, Math.round(v));
+              const next = updateActiveGlyphLayer(project, activeGlyph.name, (l) => ({
+                ...l,
+                advanceWidth: clamped
+              }));
+              dispatch({ type: "COMMIT_PROJECT", project: next });
+              syncArtboards(next, [activeGlyph.name]);
+            }}
           />
         </div>
       </div>
