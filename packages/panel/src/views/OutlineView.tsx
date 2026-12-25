@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import type { GlyphContour } from "@ductus/shared";
 import {
   addExtremes,
@@ -9,6 +9,7 @@ import {
   signedContourArea,
   transformContours
 } from "@ductus/font-engine";
+import { contoursToSvgPath } from "../lib/svg-path";
 import {
   getActiveGlyphLayer,
   updateActiveGlyphLayer,
@@ -25,12 +26,12 @@ const SCOPE_OPTIONS: MenuOption[] = [
 ];
 
 const WEIGHT_PRESETS: StepperPreset[] = [
-  { label: "-20 Light", value: -20 },
-  { label: "-10 Thin", value: -10 },
+  { label: "-20", value: -20 },
+  { label: "-10", value: -10 },
   { label: "0", value: 0 },
-  { label: "+10 Medium", value: 10 },
-  { label: "+20 Bold", value: 20 },
-  { label: "+35 Heavy", value: 35 }
+  { label: "+10", value: 10 },
+  { label: "+20", value: 20 },
+  { label: "+35", value: 35 }
 ];
 
 const SCALE_PRESETS: StepperPreset[] = [
@@ -47,24 +48,24 @@ const SLANT_PRESETS: StepperPreset[] = [
   { label: "12°", value: 12 }
 ];
 
+const ROTATE_PRESETS: StepperPreset[] = [
+  { label: "-15°", value: -15 },
+  { label: "0°", value: 0 },
+  { label: "15°", value: 15 }
+];
+
 const SHIFT_PRESETS: StepperPreset[] = [
   { label: "-40", value: -40 },
   { label: "0", value: 0 },
   { label: "+40", value: 40 }
 ];
 
-/**
- * Optical stem weight offset (+/- UPM) along outward contour normals.
- * Outer contours (CCW, area > 0) expand outward; inner counters (CW, area < 0) shrink inward.
- */
 function offsetContourWeight(contours: GlyphContour[], delta: number): GlyphContour[] {
   if (delta === 0) return contours;
   return contours.map((c) => {
     const n = c.nodes.length;
     if (!c.closed || n < 3) return c;
     const area = signedContourArea(c);
-    // For CCW outer contours (area > 0), outward normal of tangent (tx, ty) is (ty, -tx).
-    // For CW counters (area < 0), inward normal of tangent (tx, ty) is also (ty, -tx) when area sign is respected.
     const sign = area >= 0 ? 1 : -1;
     const nextNodes = c.nodes.map((node, i) => {
       const prev = c.nodes[(i - 1 + n) % n];
@@ -75,12 +76,10 @@ function offsetContourWeight(contours: GlyphContour[], delta: number): GlyphCont
       const dx2 = next.x - node.x;
       const dy2 = next.y - node.y;
       const l2 = Math.hypot(dx2, dy2) || 1;
-
       const nx1 = (dy1 / l1) * sign;
       const ny1 = (-dx1 / l1) * sign;
       const nx2 = (dy2 / l2) * sign;
       const ny2 = (-dx2 / l2) * sign;
-
       let nx = nx1 + nx2;
       let ny = ny1 + ny2;
       const nl = Math.hypot(nx, ny);
@@ -109,7 +108,7 @@ function offsetContourWeight(contours: GlyphContour[], delta: number): GlyphCont
 
 function IconWeightOffset() {
   return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeLinecap="round">
       <line x1="5" y1="4" x2="5" y2="14" strokeWidth="1.2" />
       <line x1="12.5" y1="4" x2="12.5" y2="14" strokeWidth="2.8" />
     </svg>
@@ -124,10 +123,27 @@ function IconScaleX() {
   );
 }
 
+function IconScaleY() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M9 3 V15 M6.8 5.2 L9 3 L11.2 5.2 M6.8 12.8 L9 15 L11.2 12.8" />
+    </svg>
+  );
+}
+
 function IconSlant() {
   return (
     <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
       <path d="M7.5 4.5 H13.5 M4.5 13.5 H10.5 M10.5 4.5 L7.5 13.5" />
+    </svg>
+  );
+}
+
+function IconRotate() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M13.5 9 A4.5 4.5 0 1 1 11.5 5.2" />
+      <path d="M11.8 3 V5.6 H9.2" />
     </svg>
   );
 }
@@ -148,15 +164,23 @@ export function OutlineView() {
   const [scope, setScope] = useState<OutlineScope>("selected");
   const [weightDelta, setWeightDelta] = useState(0);
   const [scaleX, setScaleX] = useState(100);
+  const [scaleY, setScaleY] = useState(100);
   const [slantDeg, setSlantDeg] = useState(0);
+  const [rotateDeg, setRotateDeg] = useState(0);
   const [shiftY, setShiftY] = useState(0);
 
+  const baseSnapshotRef = useRef<Record<string, GlyphContour[]> | null>(null);
   const activeGlyph = selectedGlyphName ? project.glyphs[selectedGlyphName] : undefined;
   const activeLayer = activeGlyph ? getActiveGlyphLayer(project, activeGlyph) : null;
 
+  const asc = project.metrics.ascender || 800;
+  const desc = project.metrics.descender || -200;
+  const cap = project.metrics.capHeight || 720;
+  const xh = project.metrics.xHeight || 520;
+
   const stats = useMemo(() => {
     if (!activeLayer || activeLayer.contours.length === 0) {
-      return { contours: 0, nodes: 0, open: 0, width: 0, height: 0 };
+      return { contours: 0, nodes: 0, open: 0, width: 0, height: 0, pathD: "" };
     }
     const nodes = activeLayer.contours.reduce((acc, c) => acc + c.nodes.length, 0);
     const open = activeLayer.contours.filter((c) => !c.closed).length;
@@ -166,9 +190,10 @@ export function OutlineView() {
       nodes,
       open,
       width: b ? Math.round(b.xMax - b.xMin) : 0,
-      height: b ? Math.round(b.yMax - b.yMin) : 0
+      height: b ? Math.round(b.yMax - b.yMin) : 0,
+      pathD: contoursToSvgPath(activeLayer.contours, asc)
     };
-  }, [activeLayer]);
+  }, [activeLayer, asc]);
 
   const targetNames = useMemo(() => {
     if (scope === "selected") {
@@ -179,8 +204,64 @@ export function OutlineView() {
       .map((g) => g.name);
   }, [scope, project, activeGlyph, activeLayer]);
 
+  // Instant live parametric application (no Apply button required)
+  const applyLiveParams = (nextParams: {
+    w: number;
+    sx: number;
+    sy: number;
+    sl: number;
+    rot: number;
+    dy: number;
+  }) => {
+    if (targetNames.length === 0) return;
+    if (!baseSnapshotRef.current) {
+      const snap: Record<string, GlyphContour[]> = {};
+      for (const name of targetNames) {
+        const g = project.glyphs[name];
+        if (g) snap[name] = getActiveGlyphLayer(project, g).contours;
+      }
+      baseSnapshotRef.current = snap;
+    }
+
+    const sx = nextParams.sx / 100;
+    const sy = nextParams.sy / 100;
+    const skew = Math.tan((nextParams.sl * Math.PI) / 180);
+    const rad = (nextParams.rot * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+
+    let next = project;
+    for (const name of targetNames) {
+      const orig = baseSnapshotRef.current[name];
+      if (!orig) continue;
+      let out = correctDirection(orig);
+      if (nextParams.w !== 0) {
+        out = offsetContourWeight(out, nextParams.w);
+      }
+      if (sx !== 1 || sy !== 1 || skew !== 0 || rad !== 0 || nextParams.dy !== 0) {
+        const a = sx * cos - skew * sy * sin;
+        const b = sx * sin + skew * sy * cos;
+        const c = -sy * sin;
+        const d = sy * cos;
+        out = transformContours(out, [a, b, c, d, 0, nextParams.dy]);
+      }
+      next = updateActiveGlyphLayer(next, name, (layer) => ({
+        ...layer,
+        contours: roundContours(out)
+      }));
+    }
+    dispatch({ type: "COMMIT_PROJECT", project: next });
+  };
+
   const applyOp = (label: string, fn: (contours: GlyphContour[]) => GlyphContour[]) => {
     if (targetNames.length === 0) return;
+    baseSnapshotRef.current = null;
+    setWeightDelta(0);
+    setScaleX(100);
+    setScaleY(100);
+    setSlantDeg(0);
+    setRotateDeg(0);
+    setShiftY(0);
     let next = project;
     for (const name of targetNames) {
       next = updateActiveGlyphLayer(next, name, (layer) => ({
@@ -195,26 +276,8 @@ export function OutlineView() {
     });
   };
 
-  const handleApplyTransform = () => {
-    if (targetNames.length === 0) return;
-    if (weightDelta === 0 && scaleX === 100 && slantDeg === 0 && shiftY === 0) return;
-    const sx = scaleX / 100;
-    const skew = Math.tan((slantDeg * Math.PI) / 180);
-    applyOp("Applied Outline", (contours) => {
-      let out = correctDirection(contours);
-      if (weightDelta !== 0) {
-        out = offsetContourWeight(out, weightDelta);
-      }
-      if (scaleX !== 100 || slantDeg !== 0 || shiftY !== 0) {
-        out = transformContours(out, [sx, 0, skew, 1, 0, shiftY]);
-      }
-      return roundContours(out);
-    });
-    setWeightDelta(0);
-    setScaleX(100);
-    setSlantDeg(0);
-    setShiftY(0);
-  };
+  const upm = project.metrics.unitsPerEm || 1000;
+  const adv = activeLayer?.advanceWidth || 600;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", minWidth: 0 }}>
@@ -222,12 +285,61 @@ export function OutlineView() {
         <MenuSelect
           value={scope}
           options={SCOPE_OPTIONS}
-          onChange={(v) => setScope(v as OutlineScope)}
+          onChange={(v) => {
+            baseSnapshotRef.current = null;
+            setScope(v as OutlineScope);
+          }}
           className="ai-menu-select--char"
           width="100%"
         />
 
-        {/* Compact 2x2 Parametric Weight & Transform */}
+        {/* Live Vector Outline Preview with Baseline / x-Height / Cap-Height */}
+        <div className="ai-live-glyph-box">
+          {stats.pathD ? (
+            <svg
+              viewBox={`${-80} ${-80} ${adv + 160} ${upm + 160}`}
+              style={{ width: "100%", height: "100%", display: "block" }}
+              preserveAspectRatio="xMidYMid meet"
+            >
+              <line x1={-60} y1={asc} x2={adv + 60} y2={asc} stroke="#5a8bd0" strokeWidth={6} strokeOpacity={0.55} />
+              <line x1={-60} y1={asc - xh} x2={adv + 60} y2={asc - xh} stroke="#666666" strokeWidth={4} strokeDasharray="16 14" />
+              <line x1={-60} y1={asc - cap} x2={adv + 60} y2={asc - cap} stroke="#666666" strokeWidth={4} strokeDasharray="16 14" />
+              <line x1={0} y1={0} x2={0} y2={asc - desc} stroke="#555555" strokeWidth={4} />
+              <line x1={adv} y1={0} x2={adv} y2={asc - desc} stroke="#555555" strokeWidth={4} />
+              <path d={stats.pathD} fill="#ececec" fillRule="evenodd" />
+            </svg>
+          ) : (
+            <span className="ai-mono" style={{ fontSize: 10.5, color: "#808080" }}>
+              {activeGlyph ? `'${activeGlyph.name}' — no contours yet` : "Select a drawn glyph"}
+            </span>
+          )}
+          <span
+            className="ai-mono"
+            style={{
+              position: "absolute",
+              left: 6,
+              bottom: 4,
+              fontSize: 9.5,
+              color: "#9a9a9a"
+            }}
+          >
+            {activeGlyph ? activeGlyph.name : "—"}
+          </span>
+          <span
+            className="ai-mono"
+            style={{
+              position: "absolute",
+              right: 6,
+              bottom: 4,
+              fontSize: 9.5,
+              color: "#9a9a9a"
+            }}
+          >
+            {stats.contours}c · {stats.nodes}n · {stats.width}×{stats.height}
+          </span>
+        </div>
+
+        {/* 2x3 Live Parametric Weight & Transform Steppers (instant update, no Apply button) */}
         <div className="ai-char-grid">
           <StepperField
             icon={<IconWeightOffset />}
@@ -235,20 +347,12 @@ export function OutlineView() {
             min={-60}
             max={80}
             step={5}
-            title="Stem Weight Offset (+/- UPM thicken or thin)"
+            title="Stem Weight (+/- UPM thicken or thin live)"
             presets={WEIGHT_PRESETS}
-            onChange={setWeightDelta}
-          />
-          <StepperField
-            icon={<IconScaleX />}
-            value={scaleX}
-            min={40}
-            max={200}
-            step={5}
-            suffix="%"
-            title="Horizontal Width Scale (%)"
-            presets={SCALE_PRESETS}
-            onChange={setScaleX}
+            onChange={(v) => {
+              setWeightDelta(v);
+              applyLiveParams({ w: v, sx: scaleX, sy: scaleY, sl: slantDeg, rot: rotateDeg, dy: shiftY });
+            }}
           />
           <StepperField
             icon={<IconSlant />}
@@ -259,7 +363,52 @@ export function OutlineView() {
             suffix="°"
             title="Oblique Slant Angle (°)"
             presets={SLANT_PRESETS}
-            onChange={setSlantDeg}
+            onChange={(v) => {
+              setSlantDeg(v);
+              applyLiveParams({ w: weightDelta, sx: scaleX, sy: scaleY, sl: v, rot: rotateDeg, dy: shiftY });
+            }}
+          />
+          <StepperField
+            icon={<IconScaleX />}
+            value={scaleX}
+            min={40}
+            max={200}
+            step={5}
+            suffix="%"
+            title="Horizontal Scale (%)"
+            presets={SCALE_PRESETS}
+            onChange={(v) => {
+              setScaleX(v);
+              applyLiveParams({ w: weightDelta, sx: v, sy: scaleY, sl: slantDeg, rot: rotateDeg, dy: shiftY });
+            }}
+          />
+          <StepperField
+            icon={<IconScaleY />}
+            value={scaleY}
+            min={40}
+            max={200}
+            step={5}
+            suffix="%"
+            title="Vertical Scale (%)"
+            presets={SCALE_PRESETS}
+            onChange={(v) => {
+              setScaleY(v);
+              applyLiveParams({ w: weightDelta, sx: scaleX, sy: v, sl: slantDeg, rot: rotateDeg, dy: shiftY });
+            }}
+          />
+          <StepperField
+            icon={<IconRotate />}
+            value={rotateDeg}
+            min={-180}
+            max={180}
+            step={5}
+            suffix="°"
+            title="Rotate (°)"
+            presets={ROTATE_PRESETS}
+            onChange={(v) => {
+              setRotateDeg(v);
+              applyLiveParams({ w: weightDelta, sx: scaleX, sy: scaleY, sl: slantDeg, rot: v, dy: shiftY });
+            }}
           />
           <StepperField
             icon={<IconShiftY />}
@@ -269,40 +418,15 @@ export function OutlineView() {
             step={10}
             title="Baseline Shift (UPM)"
             presets={SHIFT_PRESETS}
-            onChange={setShiftY}
+            onChange={(v) => {
+              setShiftY(v);
+              applyLiveParams({ w: weightDelta, sx: scaleX, sy: scaleY, sl: slantDeg, rot: rotateDeg, dy: v });
+            }}
           />
-        </div>
-
-        <button
-          type="button"
-          className="ai-btn-accent"
-          disabled={targetNames.length === 0}
-          style={{ opacity: targetNames.length === 0 ? 0.45 : 1 }}
-          onClick={handleApplyTransform}
-        >
-          Apply ({targetNames.length})
-        </button>
-
-        {/* Minimal Readout Strip */}
-        <div
-          className="ai-mono"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            fontSize: 10,
-            color: "#a8a8a8",
-            padding: "4px 2px 0 2px"
-          }}
-        >
-          <span>{activeGlyph ? activeGlyph.name : "—"}</span>
-          <span>
-            {stats.contours}c · {stats.nodes}n · {stats.width}×{stats.height}
-          </span>
         </div>
       </div>
 
-      {/* Uniform 26px Native Footer (Winding, Extrema, Round Grid, Reverse) */}
+      {/* Uniform 26px Native Footer (Winding, Extrema, Round Grid, Reverse, Flip H, Flip V) */}
       <footer className="ai-native-footer">
         <button
           type="button"
@@ -359,6 +483,46 @@ export function OutlineView() {
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
             <path d="M3 6 H13 M10.5 3.5 L13 6 L10.5 8.5" />
             <path d="M13 10 H3 M5.5 7.5 L3 10 L5.5 12.5" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="ai-flat-icon-btn"
+          title="Flip Horizontal"
+          aria-label="Flip Horizontal"
+          disabled={targetNames.length === 0}
+          onClick={() =>
+            applyOp("Flipped Horizontal", (cs) => {
+              const b = contoursBounds(cs);
+              const cx = b ? (b.xMin + b.xMax) / 2 : adv / 2;
+              return roundContours(correctDirection(transformContours(cs, [-1, 0, 0, 1, cx * 2, 0])));
+            })
+          }
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+            <line x1="8" y1="2.5" x2="8" y2="13.5" strokeDasharray="2 2" />
+            <polygon points="6,5 2.5,8 6,11" />
+            <polygon points="10,5 13.5,8 10,11" fill="currentColor" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="ai-flat-icon-btn"
+          title="Flip Vertical"
+          aria-label="Flip Vertical"
+          disabled={targetNames.length === 0}
+          onClick={() =>
+            applyOp("Flipped Vertical", (cs) => {
+              const b = contoursBounds(cs);
+              const cy = b ? (b.yMin + b.yMax) / 2 : cap / 2;
+              return roundContours(correctDirection(transformContours(cs, [1, 0, 0, -1, 0, cy * 2])));
+            })
+          }
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+            <line x1="2.5" y1="8" x2="13.5" y2="8" strokeDasharray="2 2" />
+            <polygon points="5,6 8,2.5 11,6" />
+            <polygon points="5,10 8,13.5 11,10" fill="currentColor" />
           </svg>
         </button>
       </footer>

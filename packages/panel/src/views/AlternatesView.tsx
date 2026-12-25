@@ -31,12 +31,19 @@ const DEFAULT_LIGATURES: FeatureRow[] = [
   { tag: "calt", input: "period period period", target: "ellipsis", label: "…", unicode: 0x2026 }
 ];
 
-function FilterIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="7" cy="7" r="4.3" />
-      <line x1="10.3" y1="10.3" x2="13.5" y2="13.5" />
-    </svg>
+function highlightText(text: string, query: string): React.ReactNode {
+  const q = query.trim();
+  if (!q) return text;
+  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const parts = text.split(new RegExp(`(${escaped})`, "gi"));
+  return parts.map((p, i) =>
+    i % 2 === 1 ? (
+      <mark key={i} className="ai-fea-match">
+        {p}
+      </mark>
+    ) : (
+      <React.Fragment key={i}>{p}</React.Fragment>
+    )
   );
 }
 
@@ -49,6 +56,8 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
   const [showAddRow, setShowAddRow] = useState(false);
   const [newTag, setNewTag] = useState("liga");
   const [newInput, setNewInput] = useState("");
+
+  const activeQuery = showFilter ? filter.trim() : "";
 
   const isRuleActive = (row: FeatureRow) => {
     const rule = `sub ${row.input} by ${row.target};`;
@@ -104,7 +113,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
         }
       }
     }
-    const q = showFilter ? filter.trim().toLowerCase() : "";
+    const q = activeQuery.toLowerCase();
     return Array.from(map.values()).filter(
       (r) =>
         !q ||
@@ -113,7 +122,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
         r.target.toLowerCase().includes(q) ||
         r.label.toLowerCase().includes(q)
     );
-  }, [filter, showFilter, project.glyphs]);
+  }, [activeQuery, project.glyphs]);
 
   const handleOpenRow = (row: FeatureRow) => {
     if (!isRuleActive(row)) toggleRule(row);
@@ -144,11 +153,32 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
     setShowAddRow(false);
   };
 
-  const toggleFilterBar = () => {
-    setShowFilter((v) => {
-      if (v) setFilter("");
-      return !v;
+  const handleEnableStandardLiga = () => {
+    let current = project.rawFeaHeader ?? "";
+    for (const row of DEFAULT_LIGATURES.filter((r) => r.tag === "liga")) {
+      const rule = `sub ${row.input} by ${row.target};`;
+      if (!current.includes(rule)) {
+        const block = `feature ${row.tag} {\n  ${rule}\n} ${row.tag};`;
+        current = current ? `${current.trim()}\n\n${block}` : block;
+      }
+    }
+    dispatch({
+      type: "COMMIT_PROJECT",
+      project: { ...project, rawFeaHeader: current },
+      message: "Enabled standard ligatures"
     });
+  };
+
+  const handleCopyFea = () => {
+    const text = rows
+      .map((r) => `feature ${r.tag} { sub ${r.input} by ${r.target}; } ${r.tag};`)
+      .join("\n");
+    try {
+      navigator.clipboard?.writeText(text).catch(() => {});
+      dispatch({ type: "SET_STATUS", message: "Copied ligature rules" });
+    } catch {
+      // Ignore clipboard errors
+    }
   };
 
   return (
@@ -156,13 +186,13 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
       {showFilter && (
         <div
           className="ai-kern-filter-wrap"
-          style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 10px 6px 10px" }}
+          style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 8px 6px 8px" }}
         >
           <input
             className="ai-kern-filter-input"
             autoFocus
             style={{ flex: 1, minWidth: 0 }}
-            placeholder="Filter"
+            placeholder="Search ligature or tag..."
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             onKeyDown={(e) => {
@@ -181,8 +211,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
             display: "grid",
             gridTemplateColumns: "46px minmax(0, 1fr) minmax(0, 1fr)",
             gap: 6,
-            padding: "8px 10px 8px 10px",
-            borderBottom: "1px solid var(--ai-border)",
+            padding: "8px 8px 6px 8px",
             alignItems: "center"
           }}
         >
@@ -225,50 +254,107 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
         </div>
       )}
 
-      {/* Clean Flat Box-Grid List (no checkboxes — click row to activate & open artboard) */}
-      <div className="ai-kern-list">
-        {rows.map((row) => {
-          const active = isRuleActive(row);
-          const isSelected = selectedGlyphName === row.target;
-          return (
-            <div
-              key={row.target}
-              className={`ai-kern-row ${isSelected ? "is-selected" : ""} ${active ? "is-active" : "is-muted"}`}
-              style={{ gridTemplateColumns: "46px minmax(0, 1fr) minmax(0, 1fr)" }}
-              onClick={() => handleOpenRow(row)}
-              title={`Click to open '${row.target}' artboard (${row.tag})`}
-            >
-              <div className="ai-kern-chip ai-mono" style={{ fontSize: 10 }}>
-                {row.tag}
+      {/* Unified IDE / Terminal Ligatures Box (matches Unicode & OpenType FEA) */}
+      <div
+        style={{
+          flex: 1,
+          minHeight: 0,
+          padding: showFilter || showAddRow ? "0 8px 8px 8px" : "8px",
+          display: "flex"
+        }}
+      >
+        <div className="ai-term-box ai-mono">
+          {rows.map((row, idx) => {
+            const active = isRuleActive(row);
+            const isSelected = selectedGlyphName === row.target;
+            return (
+              <div
+                key={row.target}
+                className={`ai-term-row ${isSelected || active ? "is-selected" : ""}`}
+                style={{ gridTemplateColumns: "25px 40px minmax(0, 1fr) 44px" }}
+                onClick={() => handleOpenRow(row)}
+                title={`sub ${row.input} by ${row.target}; — click to open artboard`}
+              >
+                <span className="ai-term-ln">{idx + 1}</span>
+                <span
+                  style={{
+                    paddingLeft: 7,
+                    fontSize: 10,
+                    color: active ? "#ffffff" : "#969696"
+                  }}
+                >
+                  {highlightText(row.tag, activeQuery)}
+                </span>
+                <span
+                  className="ai-term-label"
+                  style={{ color: active ? "#ffffff" : "#c8c8c8" }}
+                >
+                  {highlightText(row.input, activeQuery)}
+                </span>
+                <span
+                  className="ai-term-hex"
+                  style={{ color: active ? "#ffffff" : "#a8a8a8", cursor: "pointer" }}
+                >
+                  {highlightText(row.label, activeQuery)}
+                </span>
               </div>
-              <div className="ai-kern-chip">{row.input}</div>
-              <div className="ai-kern-chip">{row.label}</div>
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
 
-      {/* Uniform 26px Native Footer (Filter + Add) */}
+      {/* Rich Uniform 26px Footer */}
       <footer className="ai-native-footer">
         <button
           type="button"
           className={`ai-flat-icon-btn ${showFilter ? "is-active" : ""}`}
-          title="Filter Ligatures & Alternates"
+          title="Search Ligatures & Alternates"
           aria-label="Filter"
-          onClick={toggleFilterBar}
+          onClick={() =>
+            setShowFilter((v) => {
+              if (v) setFilter("");
+              return !v;
+            })
+          }
         >
-          <FilterIcon />
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="7" cy="7" r="4.3" />
+            <line x1="10.3" y1="10.3" x2="13.5" y2="13.5" />
+          </svg>
         </button>
         <button
           type="button"
           className={`ai-flat-icon-btn ${showAddRow ? "is-active" : ""}`}
-          title="Add Ligature or Stylistic Alternate"
+          title="Add Custom Ligature or Alternate"
           aria-label="Add Rule"
           onClick={() => setShowAddRow((v) => !v)}
         >
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round">
             <line x1="8" y1="3" x2="8" y2="13" />
             <line x1="3" y1="8" x2="13" y2="8" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="ai-flat-icon-btn"
+          title="Enable Standard Ligatures (fi, fl, ff, ffi, ffl)"
+          aria-label="Enable Standard"
+          onClick={handleEnableStandardLiga}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M2.5 13.5L10 6M10 6l1.5-1.5M8 3.2V1.8M12.8 8h1.4M11.8 4.2l1-1M4.2 8.2l-1-1" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="ai-flat-icon-btn"
+          title="Copy Ligature FEA Rules"
+          aria-label="Copy FEA"
+          onClick={handleCopyFea}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="5.5" y="5.5" width="7.5" height="8" rx="1" />
+            <path d="M10.5 5.5V3.5a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v6.5a1 1 0 0 0 1 1h1.5" />
           </svg>
         </button>
       </footer>
