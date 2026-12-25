@@ -922,12 +922,13 @@ body,
 }
 
 .ai-inline-add-bar {
-  padding: 5px 8px;
+  height: 30px;
+  padding: 0 8px;
   background: var(--ai-bg-well);
   border-bottom: 1px solid var(--ai-border);
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
@@ -2138,19 +2139,38 @@ body,
   color: #ffffff;
 }
 
-/* Glyphs / FontLab-style Editable Glyph Info Strip under active glyph */
+/* Glyphs / FontLab-style Editable Glyph Info Strip: Centered LSB/W/RSB + Right-Aligned Pair Stepper */
 .ai-glyph-infobox {
-  height: 25px;
-  padding: 0 10px;
+  height: 26px;
+  padding: 0 8px;
   background: #474747;
   border-top: 1px solid #353535;
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: center;
   gap: 8px;
   flex-shrink: 0;
   font-size: 10.5px;
   color: #cfcfcf;
+}
+
+.ai-infobox-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.ai-infobox-side {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.ai-infobox-side--right {
+  justify-content: flex-end;
+  gap: 6px;
 }
 
 .ai-infobox-name {
