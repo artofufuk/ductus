@@ -131,6 +131,7 @@ var DuctusHost = (function () {
     return (
       n !== "Ductus_Metrics" &&
       n !== "Ductus_Ghost" &&
+      n !== "Ductus_Preview" &&
       n !== "Ductus_Kerning" &&
       n !== "Ductus_LiveType"
     );
@@ -352,6 +353,96 @@ var DuctusHost = (function () {
       return ok({ enabled: autoFitEnabled });
     },
 
+    previewVariableGlyph: function (opts) {
+      try {
+        var doc = null;
+        for (var d0 = 0; d0 < app.documents.length; d0++) {
+          if (String(app.documents[d0].name).indexOf("Ductus_Kerning") !== 0) {
+            doc = app.documents[d0];
+            break;
+          }
+        }
+        if (!doc) return ok({ rendered: 0 });
+
+        var previewLayer = findLayerByName(doc, "Ductus_Preview");
+        var contours = (opts && opts.contours) || [];
+        if (contours.length === 0) {
+          if (previewLayer) {
+            previewLayer.locked = false;
+            while (previewLayer.pageItems.length > 0) {
+              previewLayer.pageItems[0].remove();
+            }
+            previewLayer.locked = true;
+          }
+          return ok({ rendered: 0 });
+        }
+
+        var glyphName = String((opts && opts.glyphName) || "");
+        var targetAb = null;
+        for (var i = 0; i < doc.artboards.length; i++) {
+          if (doc.artboards[i].name === glyphName) {
+            targetAb = doc.artboards[i];
+            break;
+          }
+        }
+        if (!targetAb && doc.artboards.length > 0) {
+          targetAb = doc.artboards[doc.artboards.getActiveArtboardIndex()];
+        }
+        if (!targetAb) return ok({ rendered: 0 });
+
+        if (!previewLayer) {
+          previewLayer = getOrCreateLayer(doc, "Ductus_Preview");
+        }
+        previewLayer.locked = false;
+        while (previewLayer.pageItems.length > 0) {
+          previewLayer.pageItems[0].remove();
+        }
+
+        var abRect = targetAb.artboardRect;
+        var abH = Math.abs(abRect[1] - abRect[3]);
+        var upm = (opts && opts.unitsPerEm) || 1000;
+        var descender = (opts && opts.descender !== undefined) ? opts.descender : -200;
+        var scale = abH / upm;
+        var guides = findBaselineGuideY(doc, abRect);
+        var originX = abRect[0];
+        var baselineY =
+          guides.baseline !== undefined ? guides.baseline : abRect[3] - descender * scale;
+
+        var previewColor = new RGBColor();
+        previewColor.red = 75;
+        previewColor.green = 156;
+        previewColor.blue = 245;
+
+        var group = previewLayer.groupItems.add();
+        group.name = "VariablePreview_" + glyphName;
+        var rendered = 0;
+        for (var ci = 0; ci < contours.length; ci++) {
+          var contour = contours[ci];
+          var nodes = contour.nodes || [];
+          if (nodes.length < 2) continue;
+          var pathItem = group.pathItems.add();
+          pathItem.closed = Boolean(contour.closed);
+          pathItem.filled = false;
+          pathItem.stroked = true;
+          pathItem.strokeColor = previewColor;
+          pathItem.strokeWidth = 1.25;
+          for (var ni = 0; ni < nodes.length; ni++) {
+            var n = nodes[ni];
+            var pp = pathItem.pathPoints.add();
+            pp.anchor = [originX + n.x * scale, baselineY + n.y * scale];
+            pp.leftDirection = [originX + n.inX * scale, baselineY + n.inY * scale];
+            pp.rightDirection = [originX + n.outX * scale, baselineY + n.outY * scale];
+            pp.pointType = n.smooth ? PointType.SMOOTH : PointType.CORNER;
+          }
+          rendered++;
+        }
+        previewLayer.locked = true;
+        return ok({ rendered: rendered });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
     getActiveGlyph: function (opts) {
       try {
         if (app.documents.length === 0) return ok({ glyphName: null });
@@ -512,6 +603,7 @@ var DuctusHost = (function () {
           if (
             layer.name === "Ductus_Metrics" ||
             layer.name === "Ductus_Ghost" ||
+            layer.name === "Ductus_Preview" ||
             layer.name === "Ductus_Kerning" ||
             layer.name === "Ductus_LiveType"
           ) {
@@ -558,6 +650,7 @@ var DuctusHost = (function () {
           if (
             layer.name === "Ductus_Metrics" ||
             layer.name === "Ductus_Ghost" ||
+            layer.name === "Ductus_Preview" ||
             layer.name === "Ductus_Kerning" ||
             layer.name === "Ductus_LiveType"
           ) {

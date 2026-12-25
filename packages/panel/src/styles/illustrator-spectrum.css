@@ -980,6 +980,16 @@ body,
   z-index: 1000;
 }
 
+.ai-flyout-popover.dir-up {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+
+.ai-flyout-popover.align-left {
+  right: auto;
+  left: 0;
+}
+
 .ai-flyout-item {
   width: 100%;
   height: 22px;
@@ -1217,6 +1227,119 @@ body,
 
 .ai-btn-accent:active {
   background: #2f72bf;
+}
+
+/* Native Adobe Illustrator Character-Panel Stepper Combo Grid */
+.ai-char-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.ai-char-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ai-char-icon {
+  width: 16px;
+  height: 20px;
+  color: var(--ai-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ai-char-combo {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  display: flex;
+  align-items: stretch;
+  background: var(--ai-bg-control);
+  border: 1px solid var(--ai-border-control);
+  border-radius: 2px;
+}
+
+.ai-char-combo:focus-within {
+  border-color: var(--ai-accent);
+}
+
+.ai-char-spinners {
+  width: 14px;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--ai-border);
+  flex-shrink: 0;
+}
+
+.ai-char-spin-btn {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: var(--ai-text-muted);
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.ai-char-spin-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ai-text);
+}
+
+.ai-char-input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--ai-text);
+  font-family: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  padding: 0 4px;
+  outline: none;
+}
+
+.ai-char-drop-btn {
+  width: 15px;
+  border: none;
+  border-left: 1px solid var(--ai-border);
+  background: transparent;
+  color: var(--ai-text-muted);
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ai-char-drop-btn:hover,
+.ai-char-drop-btn.is-open {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ai-text);
+}
+
+.ai-char-popover {
+  position: absolute;
+  top: calc(100% + 2px);
+  right: 0;
+  min-width: 118px;
+  background: var(--ai-bg-control);
+  border: 1px solid #242424;
+  border-radius: 3px;
+  padding: 3px 0;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+  z-index: 1000;
 }
 
 /* Split Shell: Main Panel + Right-Expanding Kerning/Advanced Drawer */

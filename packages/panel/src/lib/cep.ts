@@ -313,6 +313,17 @@ export async function setAutoFitInIllustrator(enabled: boolean): Promise<{ enabl
   );
 }
 
+export async function previewVariableGlyphInIllustrator(opts: {
+  glyphName: string;
+  unitsPerEm: number;
+  descender: number;
+  contours: GlyphContour[];
+}): Promise<{ rendered: number }> {
+  return evalIllustratorScript<{ rendered: number }>(
+    `DuctusHost.previewVariableGlyph(${JSON.stringify(opts)})`
+  );
+}
+
 export async function pullArtboardsFromIllustrator(opts: {
   unitsPerEm: number;
   descender?: number;
