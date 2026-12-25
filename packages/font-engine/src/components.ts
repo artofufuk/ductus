@@ -20,7 +20,7 @@ function combine([a1, b1, c1, d1, e1, f1]: Matrix, [a2, b2, c2, d2, e2, f2]: Mat
 }
 
 function componentMatrix({ xScale = 1, yxScale = 0, xyScale = 0, yScale = 1, xOffset, yOffset }: GlyphComponent): Matrix {
-  return [xScale, yxScale, xyScale, yScale, xOffset, yOffset];
+  return [xScale, xyScale, yxScale, yScale, xOffset, yOffset];
 }
 
 /**

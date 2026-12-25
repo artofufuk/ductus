@@ -1,0 +1,252 @@
+/**
+ * Reads a finished font back into a project: OpenType with TrueType, CFF or
+ * CFF2 outlines, WOFF and WOFF2. Of a variable font every place that its
+ * outlines have deltas for becomes a master.
+ */
+import type { FontMaster, FontProject, FontVerticalMetrics, GlyphAnchor, GlyphData, GlyphLayer } from "@ductus/shared";
+import { OutOfBounds, View } from "../validate/context.js";
+import { cffOutlines } from "./cff.js";
+import { fontTables, type FontDecoders } from "./container.js";
+import { trueTypeOutlines, type OutlineReader } from "./glyf.js";
+import { list16, membersOf, readClasses, readCoverage, readLayout } from "./layout.js";
+import { nameFields, readCmap, readNames, readPostNames } from "./names.js";
+import { readAnchors, readKerning } from "./positioning.js";
+import { readSubstitutions } from "./substitution.js";
+import { advanceDeltas, readAxes, type FontAxes, type Place } from "./variations.js";
+
+export type { FontDecoders } from "./container.js";
+
+export interface ReadFontOptions extends FontDecoders {
+  /** A name for a glyph that the font gives none, by its character. */
+  glyphNameFor?: (codepoint: number) => string;
+}
+
+export interface ReadFontResult {
+  project: FontProject;
+  /** What the font has and the project cannot hold. */
+  warnings: string[];
+}
+
+/** More places than this are taken for rounding, not for masters. */
+const MAX_MASTERS = 64;
+/** Positioning that comes back from the kerning and the anchors. */
+const POSITIONING_READ = new Set(["kern", "mark", "mkmk", "size"]);
+/** Tables that a compiled font would lose. */
+const TABLES_LOST: Record<string, string> = {
+  "SVG ": "SVG color glyphs",
+  sbix: "bitmap glyphs",
+  CBDT: "bitmap glyphs",
+  EBDT: "bitmap glyphs",
+  MATH: "math layout",
+  VARC: "variable components",
+};
+
+const viewOf = (data: Uint8Array | undefined): View | undefined =>
+  data && new View(new DataView(data.buffer, data.byteOffset, data.byteLength), 0, data.length);
+
+export function readFont(bytes: Uint8Array, options: ReadFontOptions = {}): ReadFontResult {
+  try {
+    return read(bytes, options);
+  } catch (error) {
+    if (error instanceof OutOfBounds || error instanceof RangeError) throw new Error("The font file is damaged");
+    throw error;
+  }
+}
+
+function read(bytes: Uint8Array, options: ReadFontOptions): ReadFontResult {
+  const tables = fontTables(bytes, options);
+  const table = (tag: string) => viewOf(tables.get(tag));
+  const needed = (tag: string): View => {
+    const t = table(tag);
+    if (!t) throw new Error(`The font has no '${tag.trim()}' table`);
+    return t;
+  };
+  const warnings: string[] = [];
+  const head = needed("head");
+  const [cff, cff2, glyf] = [table("CFF "), table("CFF2"), table("glyf")];
+  if (!cff && !cff2 && !glyf) throw new Error("The font has no outlines, only bitmaps");
+  const lost = new Set(Object.keys(TABLES_LOST).flatMap((tag) => (tables.has(tag) ? [TABLES_LOST[tag]] : [])));
+  for (const what of lost) warnings.push(`The font's ${what} were not read`);
+
+  // Characters and names
+  const cmap = readCmap(table("cmap"));
+  const codepoints = new Map<number, number[]>();
+  for (const [cp, gid] of [...cmap].sort(([a], [b]) => a - b)) codepoints.set(gid, [...(codepoints.get(gid) ?? []), cp]);
+  const postNames = readPostNames(table("post"));
+  const outlines = cff || cff2 ? cffOutlines((cff2 ?? cff)!, cff2 !== undefined) : null;
+  const glyphCount = Math.min(needed("maxp").u16(4), outlines?.glyphCount ?? Infinity);
+  const glyphNames = nameGlyphs(glyphCount, outlines?.names ?? postNames, codepoints, options.glyphNameFor);
+  const nameOf = (gid: number) => glyphNames[gid] ?? ".notdef";
+
+  // The design space
+  const names = readNames(table("name"));
+  const fvar = table("fvar");
+  const space = fvar ? readAxes(fvar, table("avar"), (id) => names.get(id)) : null;
+  const gvar = table("gvar");
+  const trueType = outlines ? null : trueTypeOutlines(glyf!, needed("loca"), head.i16(50) === 1, gvar, nameOf);
+  const outlineOf: OutlineReader = outlines?.read ?? trueType!.read;
+  const peaks = outlines ? outlines.peaks : gvar ? Array.from({ length: glyphCount }, (_, gid) => trueType!.peaks(gid)).flat() : [];
+  const places = space ? masterPlaces(peaks, space.axes.length, warnings) : [[]];
+  if (space?.hasLinkedAxes) warnings.push("Axes of the font that move each other were read as separate ones");
+
+  // Metrics
+  const metrics = readMetrics(table, head);
+  const hmtx = needed("hmtx");
+  const longCount = Math.max(1, needed("hhea").u16(34));
+  const hvar = table("HVAR");
+  const advanceDelta = hvar && advanceDeltas(hvar);
+  const layerOf = (gid: number, place: Place, anchors: GlyphAnchor[]): GlyphLayer => {
+    const { contours, components, advanceDelta: own } = outlineOf(gid, place);
+    const delta = place.some((v) => v !== 0) ? (own ?? advanceDelta?.(gid, place) ?? 0) : 0;
+    return {
+      advanceWidth: Math.round(hmtx.u16(Math.min(gid, longCount - 1) * 4) + delta),
+      contours,
+      anchors: anchors.map((anchor) => ({ ...anchor })),
+      components,
+    };
+  };
+
+  // Layout
+  const gpos = readLayout(table("GPOS"), "GPOS");
+  const positioned = [...new Set(gpos.uses.map(({ tag }) => tag))].filter((tag) => !POSITIONING_READ.has(tag));
+  if (positioned.length > 0) warnings.push(`Positioning that was not read: ${positioned.join(", ")}`);
+  const anchors = readAnchors(gpos, (gid) => codepoints.get(gid)?.[0]);
+  const gdef = table("GDEF");
+  const markClasses = gdef ? membersOf(readClasses(gdef, gdef.u16(10))) : new Map<number, number[]>();
+  const setsAt = gdef && gdef.u32(0) >= 0x00010002 ? gdef.u16(12) : 0;
+  const substitutions = readSubstitutions(readLayout(table("GSUB"), "GSUB"), {
+    nameOf,
+    glyphCount,
+    markClass: (value) => markClasses.get(value) ?? [],
+    markSet: (index) => (setsAt === 0 ? [] : readCoverage(gdef!.part(setsAt, gdef!.length - setsAt), gdef!.u32(setsAt + 4 + index * 4))),
+  });
+  warnings.push(...substitutions.warnings);
+
+  const familyName = names.get(16) ?? names.get(1) ?? "Untitled";
+  const styleName = names.get(17) ?? names.get(2) ?? "Regular";
+  const masters = places.map((place, i) => masterAt(place, i, space, styleName, metrics));
+  const damaged: string[] = [];
+  const glyphs = Object.fromEntries(
+    glyphNames.map((name, gid): [string, GlyphData] => {
+      const [unicode = null, ...unicodes] = codepoints.get(gid) ?? [];
+      const layer = (place: Place): GlyphLayer => {
+        try {
+          return layerOf(gid, place, anchors.get(gid) ?? []);
+        } catch {
+          damaged.push(name);
+          return { advanceWidth: hmtx.u16(Math.min(gid, longCount - 1) * 4), contours: [], anchors: [], components: [] };
+        }
+      };
+      const own = layer(places[0]);
+      const others = places.slice(1).map((place, i) => [masters[i + 1].id, layer(place)] as const);
+      return [
+        name,
+        {
+          name,
+          unicode,
+          ...(unicodes.length > 0 && { unicodes }),
+          ...(unicode !== null && { character: String.fromCodePoint(unicode) }),
+          status: "draft",
+          ...own,
+          components: own.components ?? [],
+          ...(others.length > 0 && { layers: Object.fromEntries(others) }),
+        },
+      ];
+    })
+  );
+  if (damaged.length > 0) warnings.push(`Outlines that could not be read: ${[...new Set(damaged)].slice(0, 8).join(", ")}`);
+
+  const revision = head.u32(4);
+  const project: FontProject = {
+    schemaVersion: "1.0",
+    id: `${familyName}-${styleName}`.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+    familyName,
+    styleName,
+    postscriptName: names.get(6) ?? `${familyName}-${styleName}`.replace(/[^A-Za-z0-9-]/g, ""),
+    versionMajor: revision >>> 16,
+    versionMinor: Math.round(((revision & 0xffff) / 65536) * 1000),
+    ...nameFields(names),
+    ...vendorOf(table("OS/2")),
+    ...(space && space.instances.length > 0 && { instances: space.instances }),
+    glyphOrder: glyphNames,
+    metrics,
+    axes: space?.axes ?? [],
+    masters,
+    activeMasterId: masters[0].id,
+    glyphs,
+    ...readKerning(gpos, table("kern"), nameOf),
+    features: substitutions.features,
+    ...(substitutions.header && { rawFeaHeader: substitutions.header }),
+  };
+  if (project.metrics.capHeight === 0) project.metrics.capHeight = topOf(glyphs.H) ?? 700;
+  if (project.metrics.xHeight === 0) project.metrics.xHeight = topOf(glyphs.x) ?? 500;
+  return { project, warnings };
+}
+
+function topOf(glyph: GlyphData | undefined): number | undefined {
+  const ys = glyph?.contours.flatMap(({ nodes }) => nodes.map(({ y }) => y)) ?? [];
+  return ys.length > 0 ? Math.round(Math.max(...ys)) : undefined;
+}
+
+/** One name per glyph: that of the font, one by the character, or a number. */
+function nameGlyphs(count: number, own: (string | undefined)[], codepoints: Map<number, number[]>, nameFor: ReadFontOptions["glyphNameFor"]): string[] {
+  const used = new Set<string>();
+  return Array.from({ length: count }, (_, gid) => {
+    const cp = codepoints.get(gid)?.[0];
+    const base = (gid === 0 ? ".notdef" : own[gid]) || (cp !== undefined && nameFor?.(cp)) || `glyph${String(gid).padStart(5, "0")}`;
+    let name = base;
+    for (let n = 1; used.has(name); n++) name = `${base}.alt${n}`;
+    used.add(name);
+    return name;
+  });
+}
+
+/** The default first, then every other place with deltas. */
+function masterPlaces(peaks: number[][], axisCount: number, warnings: string[]): Place[] {
+  const places = new Map<string, number[]>();
+  for (const peak of peaks) places.set(peak.join(), peak);
+  const origin = new Array<number>(axisCount).fill(0);
+  places.delete(origin.join());
+  let own = [...places.values()].sort((a, b) => a.filter(Boolean).length - b.filter(Boolean).length);
+  if (own.length >= MAX_MASTERS) {
+    warnings.push(`The font has ${own.length + 1} masters; the first ${MAX_MASTERS} were read`);
+    own = own.slice(0, MAX_MASTERS - 1);
+  }
+  return [origin, ...own];
+}
+
+function masterAt(place: Place, index: number, space: FontAxes | null, styleName: string, metrics: FontVerticalMetrics): FontMaster {
+  if (!space) return { id: "master-1", name: styleName, location: {}, metrics };
+  const location = Object.fromEntries(space.axes.map(({ tag }, axis) => [tag, space.userValue(axis, place[axis] ?? 0)]));
+  const instance = space.instances.find((own) => space.axes.every(({ tag }) => Math.abs((own.location[tag] ?? 0) - location[tag]) < 0.5));
+  const moved = space.axes.filter((_, axis) => place[axis]).map(({ tag, name }) => `${name} ${location[tag]}`);
+  return { id: `master-${index + 1}`, name: instance?.name ?? (moved.join(" ") || styleName), location, metrics: { ...metrics } };
+}
+
+function readMetrics(table: (tag: string) => View | undefined, head: View): FontVerticalMetrics {
+  const [os2, hhea, post] = [table("OS/2"), table("hhea"), table("post")];
+  const hasTypo = os2?.has(68, 6) && (os2.i16(68) !== 0 || os2.i16(70) !== 0);
+  const [ascender, descender, lineGap] = hasTypo ? list16(os2!, 68, 3) : hhea ? list16(hhea, 4, 3) : [800, -200, 0];
+  const signed = (v: number) => (v << 16) >> 16;
+  const hasHeights = os2 && os2.u16(0) >= 2 && os2.has(86, 4);
+  return {
+    unitsPerEm: head.u16(18),
+    ascender: signed(ascender),
+    descender: signed(descender),
+    lineGap: signed(lineGap),
+    capHeight: hasHeights ? os2.i16(88) : 0,
+    xHeight: hasHeights ? os2.i16(86) : 0,
+    baseline: 0,
+    italicAngle: post ? Math.round((post.i32(4) / 65536) * 100) / 100 : 0,
+  };
+}
+
+function vendorOf(os2: View | undefined): Pick<FontProject, "vendorID"> {
+  if (!os2?.has(58, 4)) return {};
+  const vendorID = list16(os2, 58, 2)
+    .map((pair) => String.fromCharCode(pair >> 8, pair & 0xff))
+    .join("")
+    .replace(/[^ -~]/g, "")
+    .trim();
+  return vendorID ? { vendorID } : {};
+}

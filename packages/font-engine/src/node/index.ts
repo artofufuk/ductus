@@ -3,6 +3,7 @@ export { compileStaticFont, compileVariableFont, woff2Brotli } from "./compile.j
 export type { StaticFontOptions } from "./compile.js";
 export { compileAllFormats } from "./export.js";
 export type { CompileAllFormatsOptions, ExportFormat, MultiFormatExportResult } from "./export.js";
+export { openFontFile } from "./open.js";
 export { compileWithFontc } from "./external.js";
 export type { CompileResult } from "./external.js";
 export { exportProjectToUfo, readDesignspace, readUfoDirectory, writeUfoSources } from "./ufo.js";

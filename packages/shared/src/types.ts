@@ -131,6 +131,12 @@ export interface DesignAxis {
   min: number;
   default: number;
   max: number;
+  /**
+   * How the axis bends between its ends, as the avar table has it: pairs of
+   * normalized values (-1 to 1), from the even scale of the axis to where the
+   * design is. Master and instance locations are in axis values all the same.
+   */
+  map?: [from: number, to: number][] | undefined;
 }
 
 export interface FontMaster {
@@ -208,7 +214,7 @@ export interface FontProject {
   kerning: KerningPair[];
   kerningClasses: KerningClasses;
   features: OpenTypeFeatureSpec[];
-  rawFeaHeader?: string;
+  rawFeaHeader?: string | undefined;
 }
 
 export type QASeverity = "error" | "warning" | "info";
@@ -263,6 +269,7 @@ export interface BridgeRequest {
     | "illustrator.createGlyphArtboards"
     | "panel.getProject"
     | "panel.setProject"
+    | "panel.drawFont"
     | "panel.notifyProjectUpdated";
   params?: Record<string, unknown> | undefined;
 }

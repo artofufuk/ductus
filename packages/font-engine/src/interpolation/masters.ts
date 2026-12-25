@@ -1,4 +1,5 @@
 /** The masters of a project, and their layers. */
+import { mapValue, normalizeValue } from "@ductus/compiler";
 import type { DesignAxis, FontProject, GlyphData, GlyphLayer, QADiagnostic } from "@ductus/shared";
 
 /**
@@ -26,14 +27,13 @@ export function masterLayer(project: FontProject, glyphName: string, masterId: s
 }
 
 /**
- * Normalizes a user-space design location to [-1, 1] per OpenType fvar semantics.
+ * Normalizes a user-space design location to [-1, 1] per OpenType fvar and avar semantics.
  */
 export function normalizeLocation(location: Record<string, number>, axes: DesignAxis[]): Record<string, number> {
   return Object.fromEntries(
-    axes.map(({ tag, min, default: def, max }) => {
+    axes.map(({ tag, min, default: def, max, map }) => {
       const value = Math.max(min, Math.min(max, location[tag] ?? def));
-      const side = value < def ? def - min : max - def;
-      return [tag, value === def || side === 0 ? 0 : (value - def) / side];
+      return [tag, mapValue(map, normalizeValue(value, min, def, max))];
     })
   );
 }

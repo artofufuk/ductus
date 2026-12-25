@@ -29,6 +29,18 @@ export function normalizeValue(value: number, min: number, def: number, max: num
   return (v - def) / (max - def);
 }
 
+/** `value` where the map of an axis puts it; without a map it stays. */
+export function mapValue(map: readonly (readonly [from: number, to: number])[] | undefined, value: number): number {
+  if (!map || map.length === 0) return value;
+  if (value <= map[0][0]) return value + map[0][1] - map[0][0];
+  for (let i = 1; i < map.length; i++) {
+    const [[fromA, toA], [fromB, toB]] = [map[i - 1], map[i]];
+    if (value <= fromB) return fromB === fromA ? toB : toA + ((value - fromA) / (fromB - fromA)) * (toB - toA);
+  }
+  const [from, to] = map[map.length - 1];
+  return value + to - from;
+}
+
 /** Rounded to F2Dot14, halves up, as varLib quantizes master locations. */
 export function quantize(v: number): number {
   return Math.floor(v * 16384 + 0.5) / 16384;

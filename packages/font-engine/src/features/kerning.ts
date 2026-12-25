@@ -1,4 +1,5 @@
 /** Kerning classes and kern rules from the project's kerning. */
+import { kernsMarks } from "@ductus/compiler";
 import type { FontProject } from "@ductus/shared";
 import { isLeftClass, isRightClass } from "../kerning.js";
 import { feaIdentifier } from "./names.js";
@@ -9,7 +10,8 @@ interface KerningRules {
   kern: string[];
 }
 
-export function kerningRules({ kerning, kerningClasses }: FontProject, exported: ReadonlySet<string>): KerningRules {
+export function kerningRules(project: FontProject, exported: ReadonlySet<string>): KerningRules {
+  const { kerning, kerningClasses } = project;
   const classes: string[] = [];
   /** The names in feature code of the classes of one side that have glyphs. */
   const define = (groups: Record<string, string[]>) => {
@@ -37,5 +39,6 @@ export function kerningRules({ kerning, kerningClasses }: FontProject, exported:
     const enumerated = leftClass !== rightClass ? "enum " : "";
     rules[(leftClass ? 2 : 0) + (rightClass ? 1 : 0)].push(`${enumerated}pos ${first} ${second} ${amount};`);
   }
-  return { classes, kern: rules.flat() };
+  const kern = rules.flat();
+  return { classes, kern: kern.length > 0 && !kernsMarks(project) ? ["lookupflag IgnoreMarks;", ...kern] : kern };
 }
