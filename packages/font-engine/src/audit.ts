@@ -109,13 +109,10 @@ export function auditGlyph(glyph: GlyphData): QADiagnostic[] {
   return findings.map((finding) => ({ ...finding, glyphName: glyph.name }));
 }
 
-/**
- * Audits an entire FontProject: runs auditGlyph on every glyph, checks missing
- * component bases, and validates master interpolation compatibility.
- */
-export function auditProject(project: FontProject): QADiagnostic[] {
+/** Audits a project, with `audit` for the checks that need only the glyph itself. */
+function projectFindings(project: FontProject, audit: (glyph: GlyphData) => QADiagnostic[]): QADiagnostic[] {
   return Object.entries(project.glyphs).flatMap(([glyphName, glyph]) => [
-    ...auditGlyph(glyph),
+    ...audit(glyph),
     ...glyph.components
       .filter(({ baseGlyph }) => !project.glyphs[baseGlyph])
       .map(({ baseGlyph }): QADiagnostic => {
@@ -124,4 +121,36 @@ export function auditProject(project: FontProject): QADiagnostic[] {
       }),
     ...checkCompatibility(project, glyphName),
   ]);
+}
+
+/**
+ * Audits an entire FontProject: runs auditGlyph on every glyph, checks missing
+ * component bases, and validates master interpolation compatibility.
+ */
+export function auditProject(project: FontProject): QADiagnostic[] {
+  return projectFindings(project, auditGlyph);
+}
+
+/**
+ * Returns an `auditProject` that remembers its findings, so that after an edit
+ * only the glyphs that changed are measured again. Projects and glyphs must be
+ * replaced when they change, never modified in place.
+ */
+export function createProjectAuditor(): (project: FontProject) => readonly QADiagnostic[] {
+  const projects = new WeakMap<FontProject, QADiagnostic[]>();
+  const glyphs = new WeakMap<GlyphData, QADiagnostic[]>();
+  const audit = (glyph: GlyphData): QADiagnostic[] => {
+    const known = glyphs.get(glyph);
+    if (known) return known;
+    const findings = auditGlyph(glyph);
+    glyphs.set(glyph, findings);
+    return findings;
+  };
+  return (project) => {
+    const known = projects.get(project);
+    if (known) return known;
+    const findings = projectFindings(project, audit);
+    projects.set(project, findings);
+    return findings;
+  };
 }

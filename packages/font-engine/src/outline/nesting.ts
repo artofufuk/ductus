@@ -47,10 +47,46 @@ function nestingTS(contours: GlyphContour[]): Nesting {
   return { depths, areas: shapes.map(({ area }) => area) };
 }
 
+/** Whether (px, py) is within a unit of the outline of `polygon`. */
+function isOnOutline(px: number, py: number, polygon: [number, number][]): boolean {
+  return polygon.some(([x0, y0], i) => {
+    const [x1, y1] = polygon[(i + 1) % polygon.length];
+    const length = (x1 - x0) ** 2 + (y1 - y0) ** 2;
+    const t = length === 0 ? 0 : Math.max(0, Math.min(1, ((px - x0) * (x1 - x0) + (py - y0) * (y1 - y0)) / length));
+    return Math.hypot(px - x0 - t * (x1 - x0), py - y0 - t * (y1 - y0)) <= 1;
+  });
+}
+
+/**
+ * The kernels test one point of each contour. That also finds a bar that starts
+ * inside a stem and leaves it on the other side; such a part of a letter is no
+ * counter, so the enclosing contours are counted again with all points.
+ */
+function withoutOverlaps(contours: GlyphContour[], depths: number[], areas: ArrayLike<number>): number[] {
+  if (!depths.some((depth) => depth > 0)) return depths;
+  const polygons = contours.map((contour) =>
+    contour.closed && contour.nodes.length >= 2 ? flattenContour(contour, STEPS_PER_CURVE) : []
+  );
+  return depths.map((depth, i) => {
+    if (depth === 0) return 0;
+    return polygons.filter(
+      (outer, k) =>
+        k !== i &&
+        outer.length >= 3 &&
+        Math.abs(areas[k]) > Math.abs(areas[i]) + 1e-6 &&
+        polygons[i].every(([x, y]) => pointInPolygon(x, y, outer) || isOnOutline(x, y, outer))
+    ).length;
+  });
+}
+
+function refined(contours: GlyphContour[], { depths, areas }: Nesting): Nesting {
+  return { depths: withoutOverlaps(contours, Array.from(depths), areas), areas };
+}
+
 /** Nesting depths and signed areas, from the native core when it is loaded. */
 function nesting(contours: GlyphContour[]): Nesting {
   if (contours.length === 0) return { depths: [], areas: [] };
-  return nestingDepthsNative(contours, STEPS_PER_CURVE) ?? nestingTS(contours);
+  return refined(contours, nestingDepthsNative(contours, STEPS_PER_CURVE) ?? nestingTS(contours));
 }
 
 /**
@@ -63,7 +99,7 @@ export function contourNestingDepths(contours: GlyphContour[]): number[] {
 
 /** @internal TypeScript reference of contourNestingDepths(), for differential tests. */
 export function contourNestingDepthsTS(contours: GlyphContour[]): number[] {
-  return Array.from(nestingTS(contours).depths);
+  return Array.from(refined(contours, nestingTS(contours)).depths);
 }
 
 /**
