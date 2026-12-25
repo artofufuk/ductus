@@ -122,9 +122,12 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
         </div>
       )}
 
-      {/* Full-Bleed IDE / Terminal Diacritics List (no +, no box chips, no trash buttons) */}
+      {/* Full-Bleed IDE / Terminal Diacritics List */}
       <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
-        <div className="ai-term-box ai-mono">
+        <div
+          className="ai-term-box ai-term-box--right-gutter ai-mono"
+          style={{ ["--rg-w" as string]: "52px" }}
+        >
           {visibleRows.map((row, idx) => {
             const g = project.glyphs[row.name];
             const drawn = Boolean(
@@ -135,7 +138,7 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
               <div
                 key={row.name}
                 className={`ai-term-row ${isSelected ? "is-selected" : ""}`}
-                style={{ gridTemplateColumns: "25px minmax(0, 1fr) 64px" }}
+                style={{ gridTemplateColumns: "25px minmax(0, 1fr) 53px", paddingRight: 0 }}
                 onClick={() => onOpenGlyph(row.name, row.char, row.unicode)}
                 title={`${row.name} (${row.recipe}) — click to open artboard`}
               >
@@ -144,16 +147,9 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
                   className="ai-term-label"
                   style={{ color: drawn || isSelected ? "#ffffff" : "#d0d0d0" }}
                 >
-                  {highlightText(`${row.char} ${row.name}`, activeQuery)}
+                  {highlightText(row.name, activeQuery)}
                 </span>
-                <span
-                  className="ai-term-hex"
-                  style={{
-                    fontSize: 10,
-                    color: drawn || isSelected ? "#e4e4e4" : "#969696",
-                    cursor: "pointer"
-                  }}
-                >
+                <span className="ai-term-rg">
                   {highlightText(row.recipe, activeQuery)}
                 </span>
               </div>
