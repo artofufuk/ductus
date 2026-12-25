@@ -64,7 +64,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
                 key={lig.name}
                 type="button"
                 className={`ai-ot-tile ${exists ? "is-active" : ""}`}
-                style={{ fontFamily: "Georgia, serif", fontSize: 12.5 }}
+                style={{ fontFamily: "Georgia, serif", fontSize: 12 }}
                 title={`Ligature ${lig.label} (${lig.name})`}
                 onClick={() => handleOpenLigature(lig)}
               >
@@ -98,7 +98,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
           <button
             type="button"
             className="ai-ot-tile"
-            style={{ height: 22 }}
+            style={{ height: 24 }}
             title="Create Alternate Artboard & OpenType Rule"
             onClick={handleAddAlternate}
           >
@@ -113,7 +113,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
                 key={g.name}
                 type="button"
                 className="ai-ot-tile ai-mono"
-                style={{ padding: "0 7px", fontSize: 10.5 }}
+                style={{ padding: "0 7px", fontSize: 11 }}
                 onClick={() => onOpenGlyph(g.name, g.character ?? g.name, g.unicode)}
               >
                 {g.name}

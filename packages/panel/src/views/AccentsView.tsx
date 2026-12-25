@@ -64,7 +64,7 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
                 key={m.name}
                 type="button"
                 className={`ai-ot-tile ${drawn ? "is-active" : ""}`}
-                style={{ height: 28, fontSize: 14 }}
+                style={{ height: 26, fontSize: 12 }}
                 title={`${m.name} (${drawn ? "drawn" : "click to create artboard"})`}
                 onClick={() => onOpenGlyph(m.name, m.char, m.unicode)}
               >
@@ -91,7 +91,7 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
                 key={c.name}
                 type="button"
                 className={`ai-ot-tile ${drawn ? "is-active" : ""}`}
-                style={{ height: 28, fontSize: 13 }}
+                style={{ height: 26, fontSize: 12 }}
                 title={`${c.name} — click to open artboard`}
                 onClick={() => onOpenGlyph(c.name, c.char, c.unicode)}
               >
@@ -102,7 +102,7 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
         </div>
 
         {builtMsg && (
-          <div style={{ fontSize: 10.5, color: "#b8b8b8", paddingTop: 2 }}>{builtMsg}</div>
+          <div style={{ fontSize: 10, color: "#b8b8b8", paddingTop: 2 }}>{builtMsg}</div>
         )}
       </div>
 
@@ -111,7 +111,7 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
         <button
           type="button"
           className="ai-flat-icon-btn"
-          style={{ width: "auto", padding: "0 6px", fontSize: 10.5 }}
+          style={{ width: "auto", padding: "0 6px", fontSize: 11 }}
           title="Auto-Build All Accented Composites from Base Letters + Marks"
           onClick={handleBuildAll}
         >
