@@ -300,8 +300,27 @@ export async function getDocumentSignatureFromIllustrator(): Promise<{ sig: stri
   return evalIllustratorScript<{ sig: string }>("DuctusHost.getDocumentSignature()");
 }
 
-export async function getActiveGlyphFromIllustrator(): Promise<{ glyphName: string | null }> {
-  return evalIllustratorScript<{ glyphName: string | null }>("DuctusHost.getActiveGlyph()");
+export interface ActiveIllustratorGlyph {
+  glyphName: string | null;
+  advanceWidth?: number;
+  lsb?: number | null;
+  rsb?: number | null;
+  hasArtwork?: boolean;
+  autoFit?: boolean;
+}
+
+export async function getActiveGlyphFromIllustrator(
+  unitsPerEm = 1000
+): Promise<ActiveIllustratorGlyph> {
+  return evalIllustratorScript<ActiveIllustratorGlyph>(
+    `DuctusHost.getActiveGlyph(${JSON.stringify({ unitsPerEm })})`
+  );
+}
+
+export async function setAutoFitInIllustrator(enabled: boolean): Promise<{ enabled: boolean }> {
+  return evalIllustratorScript<{ enabled: boolean }>(
+    `DuctusHost.setAutoFit(${JSON.stringify({ enabled })})`
+  );
 }
 
 export async function pullArtboardsFromIllustrator(opts: {
