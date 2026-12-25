@@ -15,7 +15,10 @@ import {
   prepareDocumentInIllustrator,
   insertLiveTypeSampleInIllustrator,
   isRunningInIllustrator,
+  openKerningExtension,
+  openMastersExtension,
   openOrCreateGlyphArtboardInIllustrator,
+  openSpacingExtension,
   pullArtboardsFromIllustrator,
   readAutoFitSetting,
   resizeCepPanel,
@@ -57,21 +60,97 @@ import { MastersView } from "./views/MastersView";
 import { FeaturesView } from "./views/FeaturesView";
 import { ExportView } from "./views/ExportView";
 
-type OpenableTab = "kerning" | "masters";
-type TopTab = "glyphs" | OpenableTab;
-type DrawerTab = "opentype" | "export";
+type DrawerTab = "kerning" | "masters" | "opentype" | "export";
 
 const COMPACT_WIDTH = 360;
 const EXPANDED_WIDTH = 620;
 
-const TAB_LABELS: Record<OpenableTab, string> = {
-  kerning: "Kerning",
-  masters: "Masters"
-};
+function useIllustratorTheme() {
+  const [theme, setTheme] = useState<IllustratorThemeId>(() => detectIllustratorTheme());
 
-function SpacingStrip() {
+  useEffect(() => {
+    const root = document.documentElement;
+    root.setAttribute("data-ai-theme", theme);
+    root.classList.remove("spectrum--darkest", "spectrum--dark", "spectrum--light");
+    if (theme === "darkest") root.classList.add("spectrum--darkest");
+    else if (theme === "medium-dark") root.classList.add("spectrum--dark");
+    else root.classList.add("spectrum--light");
+  }, [theme]);
+
+  useEffect(() => subscribeThemeChanges(setTheme), []);
+}
+
+function KerningPanelShell() {
+  const { state, dispatch } = useStudio();
+  useIllustratorTheme();
+
+  useEffect(() => {
+    if (!isRunningInIllustrator()) return;
+    let busy = false;
+    const id = window.setInterval(async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const { glyphName } = await getActiveGlyphFromIllustrator();
+        if (glyphName && glyphName !== state.selectedGlyphName) {
+          dispatch({ type: "SELECT_GLYPH", name: glyphName });
+        }
+      } catch {
+        // Ignore transient busy states during drag
+      } finally {
+        busy = false;
+      }
+    }, 450);
+    return () => window.clearInterval(id);
+  }, [dispatch, state.selectedGlyphName]);
+
+  return (
+    <div className="ai-shell">
+      <div className="ai-main" style={{ borderTop: "none", borderBottom: "none" }}>
+        <KerningView />
+      </div>
+    </div>
+  );
+}
+
+function MastersPanelShell() {
+  const { state, dispatch } = useStudio();
+  useIllustratorTheme();
+
+  useEffect(() => {
+    if (!isRunningInIllustrator()) return;
+    let busy = false;
+    const id = window.setInterval(async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const { glyphName } = await getActiveGlyphFromIllustrator();
+        if (glyphName && glyphName !== state.selectedGlyphName) {
+          dispatch({ type: "SELECT_GLYPH", name: glyphName });
+        }
+      } catch {
+        // Ignore transient busy states during drag
+      } finally {
+        busy = false;
+      }
+    }, 450);
+    return () => window.clearInterval(id);
+  }, [dispatch, state.selectedGlyphName]);
+
+  return (
+    <div className="ai-shell">
+      <div className="ai-main" style={{ borderTop: "none", borderBottom: "none" }}>
+        <MastersView />
+      </div>
+    </div>
+  );
+}
+
+function SpacingPanelShell() {
   const { state, dispatch } = useStudio();
   const { project } = state;
+  useIllustratorTheme();
+
   const [autoFitArtboard, setAutoFitArtboard] = useState<boolean>(() => readAutoFitSetting());
   const [liveGlyph, setLiveGlyph] = useState<ActiveIllustratorGlyph | null>(null);
   const focusedFieldRef = useRef<string | null>(null);
@@ -266,163 +345,138 @@ function SpacingStrip() {
   };
 
   return (
-    <div className="ai-metrics-strip" aria-label="Glyph Spacing">
-      <label
-        className="ai-metric-cell"
-        title={`${activeGlyphName || "Glyph"} — Left Sidebearing (number or =H, =O*0.95, =|n)`}
-      >
-        <span>LSB</span>
-        <input
-          type="text"
-          className="ai-metric-input ai-mono"
-          disabled={currentLsb === null && !activeGlyph?.leftMetricsKey}
-          value={lsbDraft}
-          placeholder="–"
-          onFocus={() => {
-            focusedFieldRef.current = "lsb";
-          }}
-          onChange={(e) => setLsbDraft(e.target.value)}
-          onBlur={() => {
-            focusedFieldRef.current = null;
-            commitMetricsKeyOrNumber("leftMetricsKey", lsbDraft);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              commitMetricsKeyOrNumber("leftMetricsKey", lsbDraft);
-              return;
-            }
-            if (currentLsb === null || lsbDraft.trim().startsWith("=")) return;
-            if (e.key === "ArrowUp") {
-              e.preventDefault();
-              handleChangeLsb(currentLsb + (e.shiftKey ? 10 : 1));
-            } else if (e.key === "ArrowDown") {
-              e.preventDefault();
-              handleChangeLsb(currentLsb - (e.shiftKey ? 10 : 1));
-            }
-          }}
-        />
-      </label>
-
-      <label
-        className="ai-metric-cell"
-        title={`${activeGlyphName || "Glyph"} — Right Sidebearing (number or =H, =O, =|n)`}
-      >
-        <span>RSB</span>
-        <input
-          type="text"
-          className="ai-metric-input ai-mono"
-          disabled={currentRsb === null && !activeGlyph?.rightMetricsKey}
-          value={rsbDraft}
-          placeholder="–"
-          onFocus={() => {
-            focusedFieldRef.current = "rsb";
-          }}
-          onChange={(e) => setRsbDraft(e.target.value)}
-          onBlur={() => {
-            focusedFieldRef.current = null;
-            commitMetricsKeyOrNumber("rightMetricsKey", rsbDraft);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              commitMetricsKeyOrNumber("rightMetricsKey", rsbDraft);
-              return;
-            }
-            if (currentRsb === null || rsbDraft.trim().startsWith("=")) return;
-            if (e.key === "ArrowUp") {
-              e.preventDefault();
-              handleChangeRsb(currentRsb + (e.shiftKey ? 10 : 1));
-            } else if (e.key === "ArrowDown") {
-              e.preventDefault();
-              handleChangeRsb(currentRsb - (e.shiftKey ? 10 : 1));
-            }
-          }}
-        />
-      </label>
-
-      <label
-        className="ai-metric-cell"
-        title={`${activeGlyphName || "Glyph"} — Advance Width (number or =H)`}
-      >
-        <span>W</span>
-        <input
-          type="text"
-          className="ai-metric-input ai-mono"
-          disabled={!activeGlyphName}
-          value={widthDraft}
-          onFocus={() => {
-            focusedFieldRef.current = "width";
-          }}
-          onChange={(e) => setWidthDraft(e.target.value)}
-          onBlur={() => {
-            focusedFieldRef.current = null;
-            commitMetricsKeyOrNumber("widthMetricsKey", widthDraft);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              commitMetricsKeyOrNumber("widthMetricsKey", widthDraft);
-              return;
-            }
-            if (widthDraft.trim().startsWith("=")) return;
-            if (e.key === "ArrowUp") {
-              e.preventDefault();
-              handleChangeWidth(currentWidth + (e.shiftKey ? 10 : 1));
-            } else if (e.key === "ArrowDown") {
-              e.preventDefault();
-              handleChangeWidth(currentWidth - (e.shiftKey ? 10 : 1));
-            }
-          }}
-        />
-      </label>
-
-      <button
-        className="ai-flat-icon-btn"
-        style={{ width: 22, height: 20, flexShrink: 0 }}
-        onClick={() => {
-          const res = autoSpaceProject(project);
-          if (res.spaced.length === 0) return;
-          dispatch({ type: "COMMIT_PROJECT", project: res.project });
-          if (isRunningInIllustrator()) {
-            for (const name of res.spaced) {
-              const g = res.project.glyphs[name];
-              if (!g) continue;
-              updateGlyphArtboardMetricsInIllustrator({
-                glyphName: name,
-                advanceWidth: getActiveGlyphLayer(res.project, g).advanceWidth,
-                deltaLsb: 0,
-                unitsPerEm: res.project.metrics.unitsPerEm
-              }).catch(() => {});
-            }
-          }
-        }}
-        title="Smart Optical Auto-Space all drawn glyphs"
-        aria-label="Auto-Space"
-      >
-        <svg
-          width="12"
-          height="12"
-          viewBox="0 0 14 14"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.35"
-          strokeLinecap="round"
-          strokeLinejoin="round"
+    <div className="ai-shell" style={{ justifyContent: "center" }}>
+      <div className="ai-metrics-strip" style={{ borderTop: "none", height: "100%" }} aria-label="Glyph Spacing">
+        <label
+          className="ai-metric-cell"
+          title={`${activeGlyphName || "Glyph"} — Left Sidebearing (number or =H, =O*0.95, =|n)`}
         >
-          <path d="M2 7h10M4.5 4.5L2 7l2.5 2.5M9.5 4.5L12 7l-2.5 2.5" />
-        </svg>
-      </button>
+          <span>LSB</span>
+          <input
+            type="text"
+            className="ai-metric-input ai-mono"
+            disabled={currentLsb === null && !activeGlyph?.leftMetricsKey}
+            value={lsbDraft}
+            placeholder="–"
+            onFocus={() => {
+              focusedFieldRef.current = "lsb";
+            }}
+            onChange={(e) => setLsbDraft(e.target.value)}
+            onBlur={() => {
+              focusedFieldRef.current = null;
+              commitMetricsKeyOrNumber("leftMetricsKey", lsbDraft);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                commitMetricsKeyOrNumber("leftMetricsKey", lsbDraft);
+                return;
+              }
+              if (currentLsb === null || lsbDraft.trim().startsWith("=")) return;
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                handleChangeLsb(currentLsb + (e.shiftKey ? 10 : 1));
+              } else if (e.key === "ArrowDown") {
+                e.preventDefault();
+                handleChangeLsb(currentLsb - (e.shiftKey ? 10 : 1));
+              }
+            }}
+          />
+        </label>
 
-      <button
-        className={`ai-flat-icon-btn ${autoFitArtboard ? "is-active" : ""}`}
-        style={{ width: 22, height: 20, flexShrink: 0 }}
-        onClick={toggleAutoFit}
-        title={
-          autoFitArtboard
-            ? "Auto-fit artboard ON (expands with glyph, click to lock)"
-            : "Artboard width LOCKED (click to enable auto-fit)"
-        }
-        aria-label={autoFitArtboard ? "Lock Artboard Width" : "Enable Auto-Fit Artboard"}
-      >
-        {autoFitArtboard ? (
+        <label
+          className="ai-metric-cell"
+          title={`${activeGlyphName || "Glyph"} — Right Sidebearing (number or =H, =O, =|n)`}
+        >
+          <span>RSB</span>
+          <input
+            type="text"
+            className="ai-metric-input ai-mono"
+            disabled={currentRsb === null && !activeGlyph?.rightMetricsKey}
+            value={rsbDraft}
+            placeholder="–"
+            onFocus={() => {
+              focusedFieldRef.current = "rsb";
+            }}
+            onChange={(e) => setRsbDraft(e.target.value)}
+            onBlur={() => {
+              focusedFieldRef.current = null;
+              commitMetricsKeyOrNumber("rightMetricsKey", rsbDraft);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                commitMetricsKeyOrNumber("rightMetricsKey", rsbDraft);
+                return;
+              }
+              if (currentRsb === null || rsbDraft.trim().startsWith("=")) return;
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                handleChangeRsb(currentRsb + (e.shiftKey ? 10 : 1));
+              } else if (e.key === "ArrowDown") {
+                e.preventDefault();
+                handleChangeRsb(currentRsb - (e.shiftKey ? 10 : 1));
+              }
+            }}
+          />
+        </label>
+
+        <label
+          className="ai-metric-cell"
+          title={`${activeGlyphName || "Glyph"} — Advance Width (number or =H)`}
+        >
+          <span>W</span>
+          <input
+            type="text"
+            className="ai-metric-input ai-mono"
+            disabled={!activeGlyphName}
+            value={widthDraft}
+            onFocus={() => {
+              focusedFieldRef.current = "width";
+            }}
+            onChange={(e) => setWidthDraft(e.target.value)}
+            onBlur={() => {
+              focusedFieldRef.current = null;
+              commitMetricsKeyOrNumber("widthMetricsKey", widthDraft);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                commitMetricsKeyOrNumber("widthMetricsKey", widthDraft);
+                return;
+              }
+              if (widthDraft.trim().startsWith("=")) return;
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                handleChangeWidth(currentWidth + (e.shiftKey ? 10 : 1));
+              } else if (e.key === "ArrowDown") {
+                e.preventDefault();
+                handleChangeWidth(currentWidth - (e.shiftKey ? 10 : 1));
+              }
+            }}
+          />
+        </label>
+
+        <button
+          className="ai-flat-icon-btn"
+          style={{ width: 22, height: 20, flexShrink: 0 }}
+          onClick={() => {
+            const res = autoSpaceProject(project);
+            if (res.spaced.length === 0) return;
+            dispatch({ type: "COMMIT_PROJECT", project: res.project });
+            if (isRunningInIllustrator()) {
+              for (const name of res.spaced) {
+                const g = res.project.glyphs[name];
+                if (!g) continue;
+                updateGlyphArtboardMetricsInIllustrator({
+                  glyphName: name,
+                  advanceWidth: getActiveGlyphLayer(res.project, g).advanceWidth,
+                  deltaLsb: 0,
+                  unitsPerEm: res.project.metrics.unitsPerEm
+                }).catch(() => {});
+              }
+            }
+          }}
+          title="Smart Optical Auto-Space all drawn glyphs"
+          aria-label="Auto-Space"
+        >
           <svg
             width="12"
             height="12"
@@ -433,25 +487,52 @@ function SpacingStrip() {
             strokeLinecap="round"
             strokeLinejoin="round"
           >
-            <rect x="3" y="6.5" width="8" height="5.5" rx="1" />
-            <path d="M5 6.5V4.5a2 2 0 0 1 3.8-.8" />
+            <path d="M2 7h10M4.5 4.5L2 7l2.5 2.5M9.5 4.5L12 7l-2.5 2.5" />
           </svg>
-        ) : (
-          <svg
-            width="12"
-            height="12"
-            viewBox="0 0 14 14"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.35"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <rect x="3" y="6.5" width="8" height="5.5" rx="1" />
-            <path d="M5 6.5V4.5a2 2 0 0 1 4 0v2" />
-          </svg>
-        )}
-      </button>
+        </button>
+
+        <button
+          className={`ai-flat-icon-btn ${autoFitArtboard ? "is-active" : ""}`}
+          style={{ width: 22, height: 20, flexShrink: 0 }}
+          onClick={toggleAutoFit}
+          title={
+            autoFitArtboard
+              ? "Auto-fit artboard ON (expands with glyph, click to lock)"
+              : "Artboard width LOCKED (click to enable auto-fit)"
+          }
+          aria-label={autoFitArtboard ? "Lock Artboard Width" : "Enable Auto-Fit Artboard"}
+        >
+          {autoFitArtboard ? (
+            <svg
+              width="12"
+              height="12"
+              viewBox="0 0 14 14"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.35"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <rect x="3" y="6.5" width="8" height="5.5" rx="1" />
+              <path d="M5 6.5V4.5a2 2 0 0 1 3.8-.8" />
+            </svg>
+          ) : (
+            <svg
+              width="12"
+              height="12"
+              viewBox="0 0 14 14"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.35"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <rect x="3" y="6.5" width="8" height="5.5" rx="1" />
+              <path d="M5 6.5V4.5a2 2 0 0 1 4 0v2" />
+            </svg>
+          )}
+        </button>
+      </div>
     </div>
   );
 }
@@ -459,12 +540,9 @@ function SpacingStrip() {
 function StudioShell() {
   const { state, dispatch } = useStudio();
   const { project } = state;
+  useIllustratorTheme();
 
-  const [theme, setTheme] = useState<IllustratorThemeId>(() => detectIllustratorTheme());
   const [blockId, setBlockId] = useState<string>("entire");
-  const [openTabs, setOpenTabs] = useState<OpenableTab[]>([]);
-  const [activeTab, setActiveTab] = useState<TopTab>("glyphs");
-  const [showSpacing, setShowSpacing] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab | null>(null);
   const [showAddBar, setShowAddBar] = useState(false);
   const [anyCharInput, setAnyCharInput] = useState("");
@@ -483,17 +561,7 @@ function StudioShell() {
   projectRef.current = project;
 
   useEffect(() => {
-    const root = document.documentElement;
-    root.setAttribute("data-ai-theme", theme);
-    root.classList.remove("spectrum--darkest", "spectrum--dark", "spectrum--light");
-    if (theme === "darkest") root.classList.add("spectrum--darkest");
-    else if (theme === "medium-dark") root.classList.add("spectrum--dark");
-    else root.classList.add("spectrum--light");
-  }, [theme]);
-
-  useEffect(() => {
-    const unsub = subscribeThemeChanges(setTheme);
-    if (!isRunningInIllustrator()) return unsub;
+    if (!isRunningInIllustrator()) return;
 
     const activeMaster = projectRef.current.masters.find(
       (m) => m.id === projectRef.current.activeMasterId
@@ -520,31 +588,9 @@ function StudioShell() {
 
     return () => {
       window.clearInterval(interval);
-      unsub();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // Track active glyph artboard when Kerning or Masters tab is active
-  useEffect(() => {
-    if (!isRunningInIllustrator() || activeTab === "glyphs" || showSpacing) return;
-    let busy = false;
-    const id = window.setInterval(async () => {
-      if (busy) return;
-      busy = true;
-      try {
-        const { glyphName } = await getActiveGlyphFromIllustrator();
-        if (glyphName && glyphName !== state.selectedGlyphName) {
-          dispatch({ type: "SELECT_GLYPH", name: glyphName });
-        }
-      } catch {
-        // Ignore transient busy states during drag
-      } finally {
-        busy = false;
-      }
-    }, 450);
-    return () => window.clearInterval(id);
-  }, [activeTab, dispatch, showSpacing, state.selectedGlyphName]);
 
   useEffect(() => {
     return connectMcpBridge({
@@ -554,25 +600,6 @@ function StudioShell() {
       onStatusChange: setMcpConnected
     });
   }, [dispatch]);
-
-  const openOrToggleTab = (tab: OpenableTab) => {
-    if (activeTab === tab) {
-      closeTab(tab);
-      return;
-    }
-    setOpenTabs((prev) => (prev.includes(tab) ? prev : [...prev, tab]));
-    setActiveTab(tab);
-  };
-
-  const closeTab = (tab: OpenableTab) => {
-    setOpenTabs((prev) => {
-      const next = prev.filter((t) => t !== tab);
-      if (activeTab === tab) {
-        setActiveTab(next.length > 0 ? next[next.length - 1] : "glyphs");
-      }
-      return next;
-    });
-  };
 
   const toggleDrawer = (tab: DrawerTab) => {
     setDrawerTab((prev) => {
@@ -635,6 +662,8 @@ function StudioShell() {
         advanceWidth,
         contours
       });
+      // Automatically open the floating Spacing bar for the newly created/active glyph
+      openSpacingExtension();
       dispatch({
         type: "SET_STATUS",
         message:
@@ -810,130 +839,66 @@ function StudioShell() {
 
   return (
     <div className="ai-split-shell">
-      {/* MAIN PANEL: Clean Native Illustrator Anatomy */}
-      <div className="ai-main-col" style={{ minWidth: 320 }}>
-        {/* Dynamic Top Tab Bar — appears ONLY when the user opens Kerning or Masters */}
-        {openTabs.length > 0 && (
-          <nav className="ai-panel-tabbar" role="tablist" aria-label="Ductus Views">
-            <button
-              role="tab"
-              aria-selected={activeTab === "glyphs"}
-              className={`ai-panel-tab ${activeTab === "glyphs" ? "is-active" : ""}`}
-              onClick={() => setActiveTab("glyphs")}
-            >
-              Glyphs
-            </button>
-            {openTabs.map((tab) => (
-              <button
-                key={tab}
-                role="tab"
-                aria-selected={activeTab === tab}
-                className={`ai-panel-tab ${activeTab === tab ? "is-active" : ""}`}
-                onClick={() => setActiveTab(tab)}
-              >
-                <span>{TAB_LABELS[tab]}</span>
-                <span
-                  className="ai-panel-tab-close"
-                  role="button"
-                  aria-label={`Close ${TAB_LABELS[tab]}`}
-                  title={`Close ${TAB_LABELS[tab]}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    closeTab(tab);
-                  }}
-                >
-                  ×
-                </span>
-              </button>
-            ))}
-          </nav>
-        )}
-
-        {/* ACTIVE VIEW BODY */}
-        {activeTab === "glyphs" && (
-          <>
-            <header className="ai-native-topbar">
-              <div className="ai-row" style={{ flex: 1, minWidth: 0 }}>
-                <span style={{ color: "var(--ai-text-muted)", fontSize: 11 }}>Show:</span>
-                <MenuSelect
-                  value={blockId}
-                  options={showOptions}
-                  onChange={setBlockId}
-                  width={162}
-                />
-                <span className="ai-mono" style={{ fontSize: 11, color: "var(--ai-text-muted)" }}>
-                  {(() => {
-                    const active = hoveredSlot ?? selectedSlot;
-                    if (active?.unicode !== null && active?.unicode !== undefined) {
-                      return `U+${active.unicode.toString(16).toUpperCase().padStart(4, "0")}`;
-                    }
-                    return active?.name ?? "";
-                  })()}
-                </span>
-              </div>
-            </header>
-
-            {showAddBar && (
-              <div className="ai-inline-add-bar">
-                <div className="spectrum-Textfield spectrum-Textfield--sizeS" style={{ flex: 1 }}>
-                  <input
-                    className="spectrum-Textfield-input"
-                    autoFocus
-                    placeholder="Type any char in the world or U+XXXX (Enter)..."
-                    value={anyCharInput}
-                    onChange={(e) => setAnyCharInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") handleAddAnyCharacter();
-                      if (e.key === "Escape") setShowAddBar(false);
-                    }}
-                  />
-                </div>
-                <button
-                  className="spectrum-ActionButton spectrum-ActionButton--sizeS"
-                  onClick={handleAddAnyCharacter}
-                >
-                  <span className="spectrum-ActionButton-label">Add</span>
-                </button>
-              </div>
-            )}
-
-            <GlyphsView
-              blockId={blockId}
-              search={anyCharInput}
-              selectedSlot={selectedSlot}
-              onActivateSlot={handleActivateSlot}
-              onHoverSlot={setHoveredSlot}
+      {/* MAIN PANEL: Pure Native Illustrator Glyphs Panel (No inner tab bar) */}
+      <div className="ai-main-col" style={{ minWidth: 300 }}>
+        <header className="ai-native-topbar">
+          <div className="ai-row" style={{ flex: 1, minWidth: 0 }}>
+            <span style={{ color: "var(--ai-text-muted)", fontSize: 11 }}>Show:</span>
+            <MenuSelect
+              value={blockId}
+              options={showOptions}
+              onChange={setBlockId}
+              width={162}
             />
-          </>
-        )}
+            <span className="ai-mono" style={{ fontSize: 11, color: "var(--ai-text-muted)" }}>
+              {(() => {
+                const active = hoveredSlot ?? selectedSlot;
+                if (active?.unicode !== null && active?.unicode !== undefined) {
+                  return `U+${active.unicode.toString(16).toUpperCase().padStart(4, "0")}`;
+                }
+                return active?.name ?? "";
+              })()}
+            </span>
+          </div>
+        </header>
 
-        {activeTab === "kerning" && (
-          <div className="ai-main" style={{ borderTop: "none", borderBottom: "none" }}>
-            <KerningView />
+        {showAddBar && (
+          <div className="ai-inline-add-bar">
+            <div className="spectrum-Textfield spectrum-Textfield--sizeS" style={{ flex: 1 }}>
+              <input
+                className="spectrum-Textfield-input"
+                autoFocus
+                placeholder="Type any char in the world or U+XXXX (Enter)..."
+                value={anyCharInput}
+                onChange={(e) => setAnyCharInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleAddAnyCharacter();
+                  if (e.key === "Escape") setShowAddBar(false);
+                }}
+              />
+            </div>
+            <button
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS"
+              onClick={handleAddAnyCharacter}
+            >
+              <span className="spectrum-ActionButton-label">Add</span>
+            </button>
           </div>
         )}
 
-        {activeTab === "masters" && (
-          <div className="ai-main" style={{ borderTop: "none", borderBottom: "none" }}>
-            <MastersView />
-          </div>
-        )}
+        <GlyphsView
+          blockId={blockId}
+          search={anyCharInput}
+          selectedSlot={selectedSlot}
+          onActivateSlot={handleActivateSlot}
+          onHoverSlot={setHoveredSlot}
+        />
 
-        {/* Toggleable Native Spacing Strip (hidden by default until opened from footer) */}
-        {showSpacing && <SpacingStrip />}
-
-        {/* ZONE 3: Clean Native Illustrator Borderless Footer (Uniform Icons side-by-side) */}
+        {/* Clean Native Illustrator Borderless Footer (Uniform Icons side-by-side) */}
         <footer className="ai-native-footer">
           <button
-            className={`ai-flat-icon-btn ${showAddBar && activeTab === "glyphs" ? "is-active" : ""}`}
-            onClick={() => {
-              if (activeTab !== "glyphs") {
-                setActiveTab("glyphs");
-                setShowAddBar(true);
-              } else {
-                setShowAddBar((v) => !v);
-              }
-            }}
+            className={`ai-flat-icon-btn ${showAddBar ? "is-active" : ""}`}
+            onClick={() => setShowAddBar((v) => !v)}
             title="Add Character (U+XXXX)"
             aria-label="Add Character"
           >
@@ -956,25 +921,29 @@ function StudioShell() {
             <IconTypeTool size={13} />
           </button>
           <button
-            className={`ai-flat-icon-btn ${showSpacing ? "is-active" : ""}`}
-            onClick={() => setShowSpacing((v) => !v)}
+            className="ai-flat-icon-btn"
+            onClick={() => openSpacingExtension()}
             title="Spacing (LSB / RSB / Width)"
             aria-label="Spacing"
           >
             <IconSpacing size={13} />
           </button>
           <button
-            className={`ai-flat-icon-btn ${activeTab === "kerning" ? "is-active" : ""}`}
-            onClick={() => openOrToggleTab("kerning")}
-            title="Kerning Tab"
+            className="ai-flat-icon-btn"
+            onClick={() => {
+              if (!openKerningExtension()) toggleDrawer("kerning");
+            }}
+            title="Kerning"
             aria-label="Kerning"
           >
             <IconKerning size={13} />
           </button>
           <button
-            className={`ai-flat-icon-btn ${activeTab === "masters" ? "is-active" : ""}`}
-            onClick={() => openOrToggleTab("masters")}
-            title="Masters & Variable Tab"
+            className="ai-flat-icon-btn"
+            onClick={() => {
+              if (!openMastersExtension()) toggleDrawer("masters");
+            }}
+            title="Masters & Variable"
             aria-label="Masters"
           >
             <IconMasters size={13} />
@@ -998,11 +967,13 @@ function StudioShell() {
         </footer>
       </div>
 
-      {/* RIGHT-EXPANDING NATIVE DRAWER (Font Info & Export) */}
+      {/* RIGHT-EXPANDING NATIVE DRAWER (Font Info & Export, or Kerning/Masters in browser preview) */}
       {drawerTab && (
         <aside className="ai-side-drawer">
           <div className="ai-native-topbar">
             <span style={{ fontSize: 11, fontWeight: 600, color: "#e6e6e6" }}>
+              {drawerTab === "kerning" && "Kerning"}
+              {drawerTab === "masters" && "Masters & Variable"}
               {drawerTab === "opentype" && "Font Info & OpenType"}
               {drawerTab === "export" && "Export & Preflight"}
             </span>
@@ -1028,6 +999,8 @@ function StudioShell() {
           </div>
 
           <div className="ai-main" style={{ borderTop: "none", borderBottom: "none" }}>
+            {drawerTab === "kerning" && <KerningView />}
+            {drawerTab === "masters" && <MastersView />}
             {drawerTab === "opentype" && <FeaturesView />}
             {drawerTab === "export" && (
               <ExportView
@@ -1053,9 +1026,22 @@ function StudioShell() {
 }
 
 export function App() {
+  const view =
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("view")
+      : null;
+
   return (
     <StudioProvider>
-      <StudioShell />
+      {view === "kerning" ? (
+        <KerningPanelShell />
+      ) : view === "masters" ? (
+        <MastersPanelShell />
+      ) : view === "spacing" ? (
+        <SpacingPanelShell />
+      ) : (
+        <StudioShell />
+      )}
     </StudioProvider>
   );
 }
