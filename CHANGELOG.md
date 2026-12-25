@@ -9,27 +9,78 @@
 - Variable fonts have IUP-optimized `gvar` deltas, `HVAR`, `MVAR` and `STAT`, and marks that move with their bases.
 - Feature code: single, multiple, alternate, ligature, contextual and reverse chaining substitution, `aalt`, named lookups; single, pair, contextual, cursive and mark positioning; mark filtering sets, attachment types and `GlyphClassDef`; glyph ranges and CIDs. Lookups past 64 KB are split.
 - `subset: { codepoints, glyphs, keepFeatures }` compiles only what a text needs, with the components and every glyph that GSUB can reach.
+- `readFont(bytes)` reads a finished font back into a project: TrueType, CFF and CFF2 outlines, WOFF and WOFF2, components, kerning, anchors, substitutions as feature code, and every master of a variable font.
+- Axes may have a map (`avar`), and kerning passes over marks, as ufo2ft and Glyphs write it.
 - `validateFont(bytes)` checks the structure of a font without throwing on hostile input. Every compile runs it and reports in `report.validation`; `validate: false` leaves it out.
 
 ### panel
 
+- `Open Font…` opens OTF, TTF, WOFF, WOFF2, Glyphs, UFO and designspace files into a new document, with a list of what could not be read.
+- The export dialog writes `.glyphs` files and variable web fonts, too.
+- Messages that need an answer, or that say why something did not work, are windows of Illustrator. A panel that cannot be drawn says so instead of staying empty.
+- The menu in the corner of the panel has the commands. The footer is always a single row.
+- A copy of the font is kept beside the document and offered after a crash.
+- `Aa` and the other letters in icons are solid, as in Illustrator's Character panel.
 - All icons are drawn anew on one pixel grid, with Illustrator's symbols for what Illustrator does too; the rules are in the [UI kit](docs/ui-kit.md). Collapsed panels have an icon of their own.
 - The panel is grey throughout, the kerning stage included.
 - Kerning, features, names, metrics keys, anchors and composites are saved in the `.ai` file. They were gone when Illustrator was closed. Each document has a font of its own.
 - Changes in the Outline panel, automatic repairs, undo and redo are written to the artboards. The next sync used to discard them.
 - `Remove Overlap`, `Outline Stroke` and `Simplify` run Illustrator's own commands on the glyph.
+- The export dialog looks and works like Illustrator's own, with the save dialog of the system.
+- The buttons of the footer stand in the order of the work, in groups.
 - The Outline panel shows the stem widths of the glyph and those usual in the font.
 - The proof sets letters that are not drawn yet in light grey, and has a text for spacing.
 - An edit redraws and audits only the glyphs that it changed. The pointer moving over the glyph sheet, and the timer of the Spacing panel, no longer redraw the whole panel.
 - A sync with Illustrator that finds nothing new neither replaces the project nor compiles the live font again, and reads each path and guide once instead of once for every artboard.
 - The font compiler loads when it is first needed, and the unused Spectrum style sheets are gone.
 
+### MCP server
+
+- A client can design a font from nothing: `studio_new_font`, `studio_set_glyphs` with SVG path data, `studio_set_design_space`, `studio_set_feature`, `studio_auto_space`, `studio_auto_kern`, and `studio_preview`, which returns a picture.
+- `illustrator_send_font` draws the font on artboards of the open document, and `illustrator_read_font` reads it back.
+- The server ends with its client. It stayed, and kept its port from the next one.
+- [Mühür](examples/muhur/muhur.mjs), an example typeface.
+
 ### fixes
+
+Features:
+
+- Fonts from the panel had no OpenType substitutions at all, neither in the export dialog nor in live type and the proof.
+- Turning a feature on in the OpenType list added an empty one, and generated features could not be turned off.
+- `features.fea` was not read when a UFO was opened.
+
+Between documents:
+
+- With two fonts open, artboards got the widths of the letters of the same name in the other document, which moved their artwork.
+- Marks without a width stand before their artboard and were read into the letter beside it.
+
+Variable fonts:
+
+- Masters in which a curve point falls halfway between its neighbors in only some of them could not be compiled.
+- The `<map>` of a designspace axis was ignored, so that its masters stood in the wrong places.
+- Turned and slanted components were drawn turned the other way in the panel.
 
 Sync with Illustrator:
 
 - Metrics keys, further code points, notes and the layers of other masters were lost at every sync, and so were composites without an artboard.
 - Moving a point or handle inside the bounds of a shape, resizing an artboard and renaming one went unnoticed until another edit.
+
+Export:
+
+- The export dialog and the Spacing panel never got the font from the main panel in Illustrator, so that the dialog wrote an empty one. Events between panels lacked the sender's id and were refused.
+- Accented letters in a family name were underscores in the names of variable fonts and UFO files.
+
+Large fonts:
+
+- 600 glyphs are drawn in about seven seconds; a quarter of that took two minutes. Outlines are read back in short parts, so that Illustrator does not stand still.
+- After an edit only the artboard that changed is read. With 65 glyphs Illustrator and the panel stood still for 1.4 seconds after every edit.
+- Saving the font in the document took seven seconds for a font with two masters, and takes less than a tenth of one.
+
+Artboards:
+
+- Letters that stand out of their artboard on purpose, such as a Q with a long tail, got a wider artboard and with it another advance width whenever a document was opened.
+- Parts of marks above the artboard were lost, and contours came back in reverse order, so that masters did not match any more.
+- The font of a document that was closed without saving showed up in the next new one.
 
 Outlines:
 
