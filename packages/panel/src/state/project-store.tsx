@@ -85,7 +85,7 @@ function loadInitialProject(): { project: FontProject; selectedGlyphName?: strin
     typeof window !== "undefined"
       ? new URLSearchParams(window.location.search).get("view")
       : null;
-  const isSecondaryPanel = view === "kerning" || view === "spacing" || view === "masters";
+  const isSecondaryPanel = view === "kerning" || view === "spacing";
 
   if (isRunningInIllustrator()) {
     if (isSecondaryPanel) {
