@@ -71,12 +71,40 @@ export function IconSync({ size = 14 }: IconProps) {
   );
 }
 
-export function IconKerning({ size = 14 }: IconProps) {
+export function IconKerning({ size = 13 }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">
       <path d="M2 10.5 L4.3 3.5 L6.6 10.5 M2.8 8.2 H5.8" />
       <path d="M9.4 3.5 L11.7 10.5 L14 3.5" />
       <path d="M6 13 H10 M6.8 12.1 L5.8 13 L6.8 13.9 M9.2 12.1 L10.2 13 L9.2 13.9" />
+    </svg>
+  );
+}
+
+export function IconPlus({ size = 13 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+      <line x1="8" y1="3" x2="8" y2="13" />
+      <line x1="3" y1="8" x2="13" y2="8" />
+    </svg>
+  );
+}
+
+export function IconSpacing({ size = 13 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="2.5" y1="2.5" x2="2.5" y2="13.5" />
+      <line x1="13.5" y1="2.5" x2="13.5" y2="13.5" />
+      <path d="M5 8 H11 M6.8 6.2 L5 8 L6.8 9.8 M9.2 6.2 L11 8 L9.2 9.8" />
+    </svg>
+  );
+}
+
+export function IconMasters({ size = 13 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">
+      <polygon points="8,2.5 14,5.8 8,9.1 2,5.8" />
+      <polyline points="2.2,9.2 8,12.4 13.8,9.2" />
     </svg>
   );
 }
