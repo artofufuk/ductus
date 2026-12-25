@@ -779,10 +779,10 @@ body,
   flex-shrink: 0;
 }
 
-/* Native Illustrator-style Horizontal Sidebearing Strip (Glyph | LSB | RSB | W) */
+/* Native Illustrator-style Horizontal Sidebearing Strip (LSB | RSB | W | Auto | Lock) */
 .ai-metrics-strip {
   height: 28px;
-  padding: 0 8px;
+  padding: 0 18px 0 8px;
   background: var(--ai-bg-well);
   border-top: 1px solid var(--ai-border);
   display: flex;

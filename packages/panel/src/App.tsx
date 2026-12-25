@@ -14,6 +14,7 @@ import {
 import {
   autoFitArtboardsInIllustrator,
   detectIllustratorTheme,
+  getActiveGlyphFromIllustrator,
   getDocumentSignatureFromIllustrator,
   prepareDocumentInIllustrator,
   insertLiveTypeSampleInIllustrator,
@@ -62,6 +63,7 @@ const COMPACT_WIDTH = 360;
 const EXPANDED_WIDTH = 620;
 
 function MastersPanelShell() {
+  const { state, dispatch } = useStudio();
   const [theme, setTheme] = useState<IllustratorThemeId>(() => detectIllustratorTheme());
 
   useEffect(() => {
@@ -74,6 +76,27 @@ function MastersPanelShell() {
   }, [theme]);
 
   useEffect(() => subscribeThemeChanges(setTheme), []);
+
+  // Live-track whichever glyph artboard or shape the user clicks/edits in Illustrator
+  useEffect(() => {
+    if (!isRunningInIllustrator()) return;
+    let busy = false;
+    const id = window.setInterval(async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const { glyphName } = await getActiveGlyphFromIllustrator();
+        if (glyphName && glyphName !== state.selectedGlyphName) {
+          dispatch({ type: "SELECT_GLYPH", name: glyphName });
+        }
+      } catch {
+        // Ignore transient busy states during drag
+      } finally {
+        busy = false;
+      }
+    }, 450);
+    return () => window.clearInterval(id);
+  }, [dispatch, state.selectedGlyphName]);
 
   return (
     <div className="ai-shell">
@@ -85,6 +108,7 @@ function MastersPanelShell() {
 }
 
 function KerningPanelShell() {
+  const { state, dispatch } = useStudio();
   const [theme, setTheme] = useState<IllustratorThemeId>(() => detectIllustratorTheme());
 
   useEffect(() => {
@@ -97,6 +121,27 @@ function KerningPanelShell() {
   }, [theme]);
 
   useEffect(() => subscribeThemeChanges(setTheme), []);
+
+  // Live-track whichever glyph artboard or shape the user clicks/edits in Illustrator
+  useEffect(() => {
+    if (!isRunningInIllustrator()) return;
+    let busy = false;
+    const id = window.setInterval(async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const { glyphName } = await getActiveGlyphFromIllustrator();
+        if (glyphName && glyphName !== state.selectedGlyphName) {
+          dispatch({ type: "SELECT_GLYPH", name: glyphName });
+        }
+      } catch {
+        // Ignore transient busy states during drag
+      } finally {
+        busy = false;
+      }
+    }, 450);
+    return () => window.clearInterval(id);
+  }, [dispatch, state.selectedGlyphName]);
 
   return (
     <div className="ai-shell">
@@ -123,6 +168,27 @@ function SpacingPanelShell() {
   }, [theme]);
 
   useEffect(() => subscribeThemeChanges(setTheme), []);
+
+  // Live-track whichever glyph artboard or shape the user clicks/edits in Illustrator
+  useEffect(() => {
+    if (!isRunningInIllustrator()) return;
+    let busy = false;
+    const id = window.setInterval(async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const { glyphName } = await getActiveGlyphFromIllustrator();
+        if (glyphName && glyphName !== state.selectedGlyphName) {
+          dispatch({ type: "SELECT_GLYPH", name: glyphName });
+        }
+      } catch {
+        // Ignore transient busy states during drag
+      } finally {
+        busy = false;
+      }
+    }, 450);
+    return () => window.clearInterval(id);
+  }, [dispatch, state.selectedGlyphName]);
 
   const activeGlyphName = state.selectedGlyphName;
   const activeGlyph = activeGlyphName ? project.glyphs[activeGlyphName] : undefined;

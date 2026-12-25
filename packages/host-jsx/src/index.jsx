@@ -341,6 +341,67 @@ var DuctusHost = (function () {
       }
     },
 
+    getActiveGlyph: function () {
+      try {
+        if (app.documents.length === 0) return ok({ glyphName: null });
+        var doc = app.activeDocument;
+        if (String(doc.name).indexOf("Ductus_Kerning") === 0) {
+          return ok({ glyphName: null });
+        }
+        var count = doc.artboards.length;
+        if (count === 0) return ok({ glyphName: null });
+
+        // 1. If the user selected an object on the canvas, pick the artboard that owns it
+        if (doc.selection && doc.selection.length > 0) {
+          var sel = doc.selection[0];
+          if (sel && sel.geometricBounds) {
+            var gb = sel.geometricBounds;
+            var bestIdx = -1;
+            var bestArea = 0;
+            for (var i = 0; i < count; i++) {
+              var r = doc.artboards[i].artboardRect;
+              var area = overlapArea(gb, r);
+              if (area > bestArea) {
+                bestArea = area;
+                bestIdx = i;
+              }
+            }
+            if (bestIdx < 0) {
+              var cx = (gb[0] + gb[2]) / 2;
+              var cy = (gb[1] + gb[3]) / 2;
+              var bestDist = 160;
+              for (var j = 0; j < count; j++) {
+                var r2 = doc.artboards[j].artboardRect;
+                var dx = cx < r2[0] ? r2[0] - cx : cx > r2[2] ? cx - r2[2] : 0;
+                var dy = cy > r2[1] ? cy - r2[1] : cy < r2[3] ? r2[3] - cy : 0;
+                var d = Math.sqrt(dx * dx + dy * dy);
+                if (d < bestDist) {
+                  bestDist = d;
+                  bestIdx = j;
+                }
+              }
+            }
+            if (bestIdx >= 0) {
+              var selName = String(doc.artboards[bestIdx].name || "").replace(/^\s+|\s+$/g, "");
+              if (selName && selName.indexOf("Artboard ") !== 0 && selName.charAt(0) !== "_") {
+                return ok({ glyphName: selName });
+              }
+            }
+          }
+        }
+
+        // 2. Otherwise fall back to the active artboard
+        var activeIdx = doc.artboards.getActiveArtboardIndex();
+        var abName = String(doc.artboards[activeIdx].name || "").replace(/^\s+|\s+$/g, "");
+        if (!abName || abName.indexOf("Artboard ") === 0 || abName.charAt(0) === "_") {
+          return ok({ glyphName: null });
+        }
+        return ok({ glyphName: abName });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
     pullSelection: function (opts) {
       try {
         if (app.documents.length === 0) return fail("No active Illustrator document.");
