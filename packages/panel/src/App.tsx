@@ -39,12 +39,14 @@ import {
   IconInfo,
   IconKerning,
   IconMasters,
+  IconMetrics,
   IconOpenType,
   IconPlus,
   IconProof,
   IconSpacing,
   IconSync,
-  IconTypeTool
+  IconTypeTool,
+  IconUnicode
 } from "./components/Icons";
 import { GlyphsView, type GlyphSlot } from "./views/GlyphsView";
 
@@ -57,8 +59,11 @@ const ProofView = lazy(() => import("./views/ProofView").then((m) => ({ default:
 const AccentsView = lazy(() => import("./views/AccentsView").then((m) => ({ default: m.AccentsView })));
 const AlternatesView = lazy(() => import("./views/AlternatesView").then((m) => ({ default: m.AlternatesView })));
 const SpacingView = lazy(() => import("./views/SpacingView").then((m) => ({ default: m.SpacingView })));
+const UnicodeView = lazy(() => import("./views/UnicodeView").then((m) => ({ default: m.UnicodeView })));
+const MetricsView = lazy(() => import("./views/MetricsView").then((m) => ({ default: m.MetricsView })));
 
 type DrawerTab =
+  | "metrics"
   | "kerning"
   | "masters"
   | "proof"
@@ -69,6 +74,7 @@ type DrawerTab =
   | "export";
 
 const DRAWER_WIDTH = 274;
+const LEFT_DRAWER_WIDTH = 248;
 
 function StudioShell() {
   const { state, dispatch } = useStudio();
@@ -76,6 +82,8 @@ function StudioShell() {
   useIllustratorTheme();
 
   const [blockId, setBlockId] = useState<string>("entire");
+  const [leftOpen, setLeftOpen] = useState<boolean>(false);
+  const [leftWidth, setLeftWidth] = useState<number>(LEFT_DRAWER_WIDTH);
   const [drawerTab, setDrawerTab] = useState<DrawerTab | null>(null);
   const [drawerWidth, setDrawerWidth] = useState<number>(DRAWER_WIDTH);
   const [draggingSplit, setDraggingSplit] = useState<boolean>(false);
@@ -93,6 +101,7 @@ function StudioShell() {
 
   const lastSigRef = useRef<string>("");
   const warningsRef = useRef<HTMLDivElement | null>(null);
+  const leftDrawerRef = useRef<HTMLElement | null>(null);
   const drawerRef = useRef<HTMLElement | null>(null);
   const splitRafRef = useRef<number | null>(null);
   const syncingRef = useRef<boolean>(false);
@@ -190,6 +199,59 @@ function StudioShell() {
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, []);
+
+  const toggleLeftDrawer = () => {
+    const currentW = Math.max(320, Math.round(window.innerWidth || 380));
+    if (leftOpen) {
+      const targetW = Math.max(320, currentW - leftWidth);
+      resizeCepPanel(targetW, window.innerHeight);
+      window.requestAnimationFrame(() => setLeftOpen(false));
+    } else {
+      resizeCepPanel(currentW + leftWidth, window.innerHeight);
+      window.requestAnimationFrame(() => setLeftOpen(true));
+    }
+  };
+
+  const closeLeftDrawer = () => {
+    if (!leftOpen) return;
+    const currentW = Math.max(320, Math.round(window.innerWidth || 628));
+    resizeCepPanel(Math.max(320, currentW - leftWidth), window.innerHeight);
+    window.requestAnimationFrame(() => setLeftOpen(false));
+  };
+
+  const handleStartLeftSplitDrag = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = leftWidth;
+    setDraggingSplit(true);
+    const onMove = (ev: MouseEvent) => {
+      const dx = ev.clientX - startX;
+      const rightReserve = drawerTab ? drawerWidth : 0;
+      const maxW = Math.max(200, Math.min(420, window.innerWidth - 220 - rightReserve));
+      const nextW = Math.max(200, Math.min(maxW, Math.round(startW + dx)));
+      if (splitRafRef.current !== null) {
+        window.cancelAnimationFrame(splitRafRef.current);
+      }
+      splitRafRef.current = window.requestAnimationFrame(() => {
+        splitRafRef.current = null;
+        setLeftWidth(nextW);
+        if (leftDrawerRef.current) {
+          void leftDrawerRef.current.offsetWidth;
+        }
+      });
+    };
+    const onUp = () => {
+      if (splitRafRef.current !== null) {
+        window.cancelAnimationFrame(splitRafRef.current);
+        splitRafRef.current = null;
+      }
+      setDraggingSplit(false);
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
 
   const toggleDrawer = (tab: DrawerTab) => {
     if (drawerTab === tab) {
@@ -531,6 +593,57 @@ function StudioShell() {
 
   return (
     <div className={`ai-split-shell ${draggingSplit ? "is-dragging" : ""}`}>
+      {/* LEFT-EXPANDING UNICODE DRAWER (Added Glyphs & Codepoints) */}
+      {leftOpen && (
+        <>
+          <aside ref={leftDrawerRef} className="ai-side-drawer" style={{ width: leftWidth }}>
+            <div className="ai-native-topbar ai-drawer-topbar">
+              <span style={{ fontSize: 11, fontWeight: 600, color: "#e6e6e6" }}>
+                Unicode
+              </span>
+              <button
+                className="ai-flat-icon-btn ai-drawer-close-btn"
+                onClick={closeLeftDrawer}
+                title="Close"
+                aria-label="Close"
+              >
+                <svg
+                  width="10"
+                  height="10"
+                  viewBox="0 0 12 12"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                >
+                  <line x1="2.5" y1="2.5" x2="9.5" y2="9.5" />
+                  <line x1="9.5" y1="2.5" x2="2.5" y2="9.5" />
+                </svg>
+              </button>
+            </div>
+            <div className="ai-main" style={{ borderTop: "none", borderBottom: "none" }}>
+              <Suspense fallback={null}>
+                <UnicodeView
+                  onOpenGlyph={(name, char, unicode) =>
+                    handleActivateSlot({
+                      name,
+                      unicode,
+                      char,
+                      drawn: Boolean(project.glyphs[name]?.contours.length)
+                    })
+                  }
+                />
+              </Suspense>
+            </div>
+          </aside>
+          <div
+            className={`ai-drawer-resizer ${draggingSplit ? "is-dragging" : ""}`}
+            onMouseDown={handleStartLeftSplitDrag}
+            title="Drag to resize Unicode panel"
+          />
+        </>
+      )}
+
       {/* MAIN PANEL: Pure Native Illustrator Glyphs Panel (No inner tab bar) */}
       <div className="ai-main-col">
         <header className="ai-native-topbar">
@@ -662,6 +775,15 @@ function StudioShell() {
         {/* Clean Native Illustrator Borderless Footer (Uniform 14px Vector Icons) */}
         <footer className="ai-native-footer">
           <button
+            className={`ai-flat-icon-btn ${leftOpen ? "is-active" : ""}`}
+            style={{ marginRight: "auto" }}
+            onClick={toggleLeftDrawer}
+            title="Unicode List (Added Glyphs)"
+            aria-label="Unicode List"
+          >
+            <IconUnicode size={14} />
+          </button>
+          <button
             className={`ai-flat-icon-btn ${showAddBar ? "is-active" : ""}`}
             onClick={() => setShowAddBar((v) => !v)}
             title="Add Character (U+XXXX)"
@@ -688,10 +810,18 @@ function StudioShell() {
           <button
             className="ai-flat-icon-btn"
             onClick={() => openSpacingExtension()}
-            title="Spacing (LSB / RSB / Width)"
+            title="Spacing Bar (LSB / RSB / Width)"
             aria-label="Spacing"
           >
             <IconSpacing size={14} />
+          </button>
+          <button
+            className={`ai-flat-icon-btn ${drawerTab === "metrics" ? "is-active" : ""}`}
+            onClick={() => toggleDrawer("metrics")}
+            title="Optical Auto-Spacing & Metrics Keys"
+            aria-label="Metrics"
+          >
+            <IconMetrics size={14} />
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "kerning" ? "is-active" : ""}`}
@@ -772,6 +902,7 @@ function StudioShell() {
           <aside ref={drawerRef} className="ai-side-drawer" style={{ width: drawerWidth }}>
           <div className="ai-native-topbar ai-drawer-topbar">
             <span style={{ fontSize: 11, fontWeight: 600, color: "#e6e6e6" }}>
+              {drawerTab === "metrics" && "Metrics"}
               {drawerTab === "kerning" && "Kerning"}
               {drawerTab === "proof" && "Proof"}
               {drawerTab === "accents" && "Diacritics"}
@@ -804,6 +935,7 @@ function StudioShell() {
 
           <div className="ai-main" style={{ borderTop: "none", borderBottom: "none" }}>
             <Suspense fallback={null}>
+              {drawerTab === "metrics" && <MetricsView />}
               {drawerTab === "kerning" && <KerningView />}
               {drawerTab === "proof" && <ProofView />}
               {drawerTab === "accents" && (

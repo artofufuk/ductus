@@ -1,0 +1,448 @@
+import React, { useMemo, useState } from "react";
+import { applyMetricsKeys, autoSpaceProject } from "@ductus/font-engine";
+import {
+  isRunningInIllustrator,
+  updateGlyphArtboardMetricsInIllustrator
+} from "../lib/cep";
+import { getContoursHorizontalBounds, shiftContoursX } from "../lib/glyph-metrics";
+import {
+  getActiveGlyphLayer,
+  updateActiveGlyphLayer,
+  useStudio
+} from "../state/project-store";
+import { MenuSelect, type MenuOption } from "../components/MenuSelect";
+import { StepperField, type StepperPreset } from "../components/StepperField";
+
+type SpacingScope = "all" | "upper" | "lower" | "figures" | "selected";
+
+const SCOPE_OPTIONS: MenuOption[] = [
+  { value: "all", label: "All Drawn Glyphs" },
+  { value: "upper", label: "Uppercase (A–Z)" },
+  { value: "lower", label: "Lowercase (a–z)" },
+  { value: "figures", label: "Figures (0–9)" },
+  { value: "selected", label: "Selected Glyph" }
+];
+
+const BASE_PRESETS: StepperPreset[] = [
+  { label: "30 Tight", value: 30 },
+  { label: "45 Compact", value: 45 },
+  { label: "60 Standard", value: 60 },
+  { label: "75 Open", value: 75 },
+  { label: "95 Loose", value: 95 },
+  { label: "120 Display", value: 120 }
+];
+
+const ROUND_PRESETS: StepperPreset[] = [
+  { label: "55%", value: 55 },
+  { label: "65%", value: 65 },
+  { label: "70%", value: 70 },
+  { label: "80%", value: 80 },
+  { label: "100%", value: 100 }
+];
+
+const DIAG_PRESETS: StepperPreset[] = [
+  { label: "20%", value: 20 },
+  { label: "30%", value: 30 },
+  { label: "40%", value: 40 },
+  { label: "55%", value: 55 },
+  { label: "75%", value: 75 }
+];
+
+const DELTA_PRESETS: StepperPreset[] = [
+  { label: "-20", value: -20 },
+  { label: "-10", value: -10 },
+  { label: "0", value: 0 },
+  { label: "+10", value: 10 },
+  { label: "+20", value: 20 },
+  { label: "+30", value: 30 }
+];
+
+const MIN_SB_PRESETS: StepperPreset[] = [
+  { label: "0", value: 0 },
+  { label: "10", value: 10 },
+  { label: "20", value: 20 },
+  { label: "30", value: 30 }
+];
+
+const BIAS_PRESETS: StepperPreset[] = [
+  { label: "-15%", value: -15 },
+  { label: "-5%", value: -5 },
+  { label: "0%", value: 0 },
+  { label: "+5%", value: 5 },
+  { label: "+15%", value: 15 }
+];
+
+const ROUND_LEFT = new Set(["O", "C", "G", "Q", "S", "o", "c", "e", "d", "q", "g", "a", "s", "0", "6", "8", "9"]);
+const ROUND_RIGHT = new Set(["O", "D", "P", "B", "R", "Q", "S", "o", "b", "p", "e", "s", "0", "3", "6", "8", "9"]);
+const DIAG_LEFT = new Set(["A", "V", "W", "Y", "X", "T", "Z", "v", "w", "y", "x", "z", "4", "7"]);
+const DIAG_RIGHT = new Set(["A", "V", "W", "Y", "X", "K", "T", "L", "Z", "v", "w", "y", "x", "k", "z", "7"]);
+
+function IconBaseSb() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="2.5" y1="3.5" x2="2.5" y2="14.5" />
+      <line x1="15.5" y1="3.5" x2="15.5" y2="14.5" />
+      <path d="M5 9 H13 M6.8 7.2 L5 9 L6.8 10.8 M11.2 7.2 L13 9 L11.2 10.8" />
+    </svg>
+  );
+}
+
+function IconRoundFactor() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3">
+      <circle cx="9" cy="9" r="5.2" />
+    </svg>
+  );
+}
+
+function IconDiagFactor() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 14 L9 4 L14 14 M5.8 10.6 H12.2" />
+    </svg>
+  );
+}
+
+function IconDelta() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M9 4 L14.2 13.5 H3.8 Z" />
+    </svg>
+  );
+}
+
+function IconMinFloor() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
+      <line x1="3.5" y1="13.5" x2="14.5" y2="13.5" />
+      <path d="M9 4 V11 M6.5 8.5 L9 11 L11.5 8.5" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function IconBias() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
+      <line x1="9" y1="3.5" x2="9" y2="14.5" />
+      <path d="M4 9 H7 M11 9 H14" />
+    </svg>
+  );
+}
+
+export function MetricsView() {
+  const { state, dispatch } = useStudio();
+  const { project, selectedGlyphName } = state;
+
+  const [scope, setScope] = useState<SpacingScope>("all");
+  const [baseSb, setBaseSb] = useState<number>(60);
+  const [roundPct, setRoundPct] = useState<number>(68);
+  const [diagPct, setDiagPct] = useState<number>(38);
+  const [delta, setDelta] = useState<number>(0);
+  const [minSb, setMinSb] = useState<number>(10);
+  const [biasPct, setBiasPct] = useState<number>(0);
+
+  const activeGlyph = selectedGlyphName ? project.glyphs[selectedGlyphName] : undefined;
+
+  const targetNames = useMemo(() => {
+    const names: string[] = [];
+    for (const g of Object.values(project.glyphs)) {
+      if (g.name === ".notdef" || g.name === "space") continue;
+      const layer = getActiveGlyphLayer(project, g);
+      if (layer.contours.length === 0) continue;
+      if (scope === "selected") {
+        if (g.name === selectedGlyphName) names.push(g.name);
+        continue;
+      }
+      const ch = g.character ?? "";
+      if (scope === "upper" && !/^[A-ZÇĞİÖŞÜ]$/.test(ch)) continue;
+      if (scope === "lower" && !/^[a-zçğıöşü]$/.test(ch)) continue;
+      if (scope === "figures" && !/^[0-9]$/.test(ch)) continue;
+      names.push(g.name);
+    }
+    return names;
+  }, [project, scope, selectedGlyphName]);
+
+  const syncArtboards = (nextProj: typeof project, glyphNames: string[]) => {
+    if (!isRunningInIllustrator()) return;
+    for (const name of glyphNames) {
+      const g = nextProj.glyphs[name];
+      if (!g) continue;
+      const layer = getActiveGlyphLayer(nextProj, g);
+      updateGlyphArtboardMetricsInIllustrator({
+        glyphName: name,
+        advanceWidth: layer.advanceWidth,
+        deltaLsb: 0,
+        unitsPerEm: nextProj.metrics.unitsPerEm
+      }).catch(() => {});
+    }
+  };
+
+  const handleApplyParametricSpacing = () => {
+    if (targetNames.length === 0) return;
+    let next = project;
+    const touched: string[] = [];
+
+    for (const name of targetNames) {
+      const g = next.glyphs[name];
+      if (!g) continue;
+      const layer = getActiveGlyphLayer(next, g);
+      const bounds = getContoursHorizontalBounds(layer.contours);
+      if (!bounds) continue;
+
+      const ch = g.character ?? name;
+      const lFactor = ROUND_LEFT.has(ch)
+        ? roundPct / 100
+        : DIAG_LEFT.has(ch)
+          ? diagPct / 100
+          : 1;
+      const rFactor = ROUND_RIGHT.has(ch)
+        ? roundPct / 100
+        : DIAG_RIGHT.has(ch)
+          ? diagPct / 100
+          : 1;
+
+      const biasRatio = biasPct / 100;
+      const targetLsb = Math.max(minSb, Math.round(baseSb * lFactor * (1 + biasRatio) + delta));
+      const targetRsb = Math.max(minSb, Math.round(baseSb * rFactor * (1 - biasRatio) + delta));
+      const glyphW = Math.round(bounds.maxX - bounds.minX);
+      const nextWidth = Math.max(20, glyphW + targetLsb + targetRsb);
+      const dx = Math.round(targetLsb - bounds.minX);
+
+      next = updateActiveGlyphLayer(next, name, (l) => ({
+        ...l,
+        advanceWidth: nextWidth,
+        contours: dx !== 0 ? shiftContoursX(l.contours, dx) : l.contours
+      }));
+      touched.push(name);
+    }
+
+    const cascaded = applyMetricsKeys(next);
+    const allChanged = Array.from(new Set([...touched, ...cascaded.changed]));
+    dispatch({
+      type: "COMMIT_PROJECT",
+      project: cascaded.project,
+      message: `Spaced ${allChanged.length} glyph(s)`
+    });
+    syncArtboards(cascaded.project, allChanged);
+  };
+
+  const handleUpdateMetricKey = (
+    field: "leftMetricsKey" | "rightMetricsKey" | "widthMetricsKey",
+    val: string
+  ) => {
+    if (!activeGlyph) return;
+    const cleaned = val.trim();
+    const withKey = {
+      ...project,
+      glyphs: {
+        ...project.glyphs,
+        [activeGlyph.name]: {
+          ...activeGlyph,
+          [field]: cleaned || undefined
+        }
+      }
+    };
+    const cascaded = applyMetricsKeys(withKey);
+    dispatch({ type: "COMMIT_PROJECT", project: cascaded.project });
+    syncArtboards(cascaded.project, cascaded.changed);
+  };
+
+  const handleResetDefaults = () => {
+    setBaseSb(60);
+    setRoundPct(68);
+    setDiagPct(38);
+    setDelta(0);
+    setMinSb(10);
+    setBiasPct(0);
+  };
+
+  const handleApplyKeysOnly = () => {
+    const res = applyMetricsKeys(project);
+    if (res.changed.length > 0) {
+      dispatch({ type: "COMMIT_PROJECT", project: res.project });
+      syncArtboards(res.project, res.changed);
+    }
+  };
+
+  const handleAutoSpaceAll = () => {
+    const res = autoSpaceProject(project);
+    if (res.spaced.length > 0) {
+      dispatch({ type: "COMMIT_PROJECT", project: res.project });
+      syncArtboards(res.project, res.spaced);
+    }
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", minWidth: 0 }}>
+      <div className="ai-char-panel" style={{ flex: 1, overflowY: "auto" }}>
+        <MenuSelect
+          value={scope}
+          options={SCOPE_OPTIONS}
+          onChange={(v) => setScope(v as SpacingScope)}
+          className="ai-menu-select--char"
+          width="100%"
+        />
+
+        {/* 2x2 Parametric Optical Rhythm ("Bolluk") Grid */}
+        <div className="ai-char-grid">
+          <StepperField
+            icon={<IconBaseSb />}
+            value={baseSb}
+            min={0}
+            max={300}
+            step={5}
+            title="Base Sidebearing (overall looseness / bolluk in UPM)"
+            presets={BASE_PRESETS}
+            onChange={setBaseSb}
+          />
+          <StepperField
+            icon={<IconRoundFactor />}
+            value={roundPct}
+            min={20}
+            max={120}
+            step={5}
+            suffix="%"
+            title="Round Optical Factor (O, C, G, o, e, c)"
+            presets={ROUND_PRESETS}
+            onChange={setRoundPct}
+          />
+          <StepperField
+            icon={<IconDiagFactor />}
+            value={diagPct}
+            min={0}
+            max={120}
+            step={5}
+            suffix="%"
+            title="Diagonal Optical Factor (A, V, W, Y, K, v, w)"
+            presets={DIAG_PRESETS}
+            onChange={setDiagPct}
+          />
+          <StepperField
+            icon={<IconDelta />}
+            value={delta}
+            min={-150}
+            max={250}
+            step={5}
+            title="Tracking Delta (uniform +/- loosen or tighten)"
+            presets={DELTA_PRESETS}
+            onChange={setDelta}
+          />
+        </div>
+
+        {/* 2x1 Safety Floor & Left/Right Optical Bias */}
+        <div className="ai-char-grid">
+          <StepperField
+            icon={<IconMinFloor />}
+            value={minSb}
+            min={-50}
+            max={150}
+            step={5}
+            title="Minimum Sidebearing Floor (UPM)"
+            presets={MIN_SB_PRESETS}
+            onChange={setMinSb}
+          />
+          <StepperField
+            icon={<IconBias />}
+            value={biasPct}
+            min={-40}
+            max={40}
+            step={5}
+            suffix="%"
+            title="Left / Right Sidebearing Optical Bias"
+            presets={BIAS_PRESETS}
+            onChange={setBiasPct}
+          />
+        </div>
+
+        <button
+          type="button"
+          className="ai-btn-accent"
+          disabled={targetNames.length === 0}
+          style={{ opacity: targetNames.length === 0 ? 0.45 : 1 }}
+          onClick={handleApplyParametricSpacing}
+        >
+          Apply Spacing ({targetNames.length})
+        </button>
+
+        <div className="ai-char-divider" />
+
+        {/* Parametric Metrics Keys for Selected Glyph (=H, =O*0.95, =|n) */}
+        <div className="ai-form-row">
+          <span className="ai-form-label">Glyph</span>
+          <div className="ai-form-input ai-mono" style={{ display: "flex", alignItems: "center", color: "#cccccc", background: "#383838" }}>
+            {activeGlyph ? `${activeGlyph.character ?? activeGlyph.name} (${activeGlyph.name})` : "None"}
+          </div>
+        </div>
+        <div className="ai-form-row">
+          <span className="ai-form-label">Left Key</span>
+          <input
+            className="ai-form-input ai-mono"
+            disabled={!activeGlyph}
+            placeholder="=H or =O*0.95"
+            value={activeGlyph?.leftMetricsKey ?? ""}
+            onChange={(e) => handleUpdateMetricKey("leftMetricsKey", e.target.value)}
+          />
+        </div>
+        <div className="ai-form-row">
+          <span className="ai-form-label">Right Key</span>
+          <input
+            className="ai-form-input ai-mono"
+            disabled={!activeGlyph}
+            placeholder="=H or =|n"
+            value={activeGlyph?.rightMetricsKey ?? ""}
+            onChange={(e) => handleUpdateMetricKey("rightMetricsKey", e.target.value)}
+          />
+        </div>
+        <div className="ai-form-row">
+          <span className="ai-form-label">Width Key</span>
+          <input
+            className="ai-form-input ai-mono"
+            disabled={!activeGlyph}
+            placeholder="=H"
+            value={activeGlyph?.widthMetricsKey ?? ""}
+            onChange={(e) => handleUpdateMetricKey("widthMetricsKey", e.target.value)}
+          />
+        </div>
+      </div>
+
+      {/* Uniform 26px Native Footer */}
+      <footer className="ai-native-footer">
+        <button
+          type="button"
+          className="ai-flat-icon-btn"
+          title="Reset Optical Parameters to Defaults"
+          aria-label="Reset Defaults"
+          onClick={handleResetDefaults}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M3.2 8 A4.8 4.8 0 1 0 4.6 4.6" />
+            <path d="M3 2.5 V5.2 H5.7" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="ai-flat-icon-btn"
+          title="Recalculate All Parametric Metrics Keys (=)"
+          aria-label="Apply Metrics Keys"
+          onClick={handleApplyKeysOnly}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round">
+            <line x1="3.5" y1="6.2" x2="12.5" y2="6.2" />
+            <line x1="3.5" y1="9.8" x2="12.5" y2="9.8" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="ai-flat-icon-btn"
+          title="Smart Optical Auto-Space All Drawn Glyphs"
+          aria-label="Auto-Space All"
+          onClick={handleAutoSpaceAll}
+        >
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M2 7h10M4.5 4.5L2 7l2.5 2.5M9.5 4.5L12 7l-2.5 2.5" />
+          </svg>
+        </button>
+      </footer>
+    </div>
+  );
+}
