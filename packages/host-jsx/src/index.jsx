@@ -8,6 +8,8 @@
  */
 
 var DuctusHost = (function () {
+  var initialArtboardWidths = {};
+
   function stringify(val) {
     if (typeof JSON !== "undefined" && JSON.stringify) {
       return JSON.stringify(val);
@@ -191,11 +193,11 @@ var DuctusHost = (function () {
       var prevRight = rects[idxs[0]][2];
       for (var k = 1; k < idxs.length; k++) {
         var idx = idxs[k];
-        var minLeft = prevRight + gapX;
+        var targetLeft = prevRight + gapX;
         var curLeft = rects[idx][0];
         var curRight = rects[idx][2];
-        if (curLeft < minLeft) {
-          var dx = Math.ceil(minLeft - curLeft);
+        if (Math.abs(curLeft - targetLeft) > 1) {
+          var dx = Math.round(targetLeft - curLeft);
           shifts[idx] = dx;
           anyShift = true;
           prevRight = curRight + dx;
@@ -696,6 +698,7 @@ var DuctusHost = (function () {
 
         var abIndex = doc.artboards.length - 1;
         if (reused) abIndex = 0;
+        initialArtboardWidths[glyphName] = Math.round(Math.abs(abRect[2] - abRect[0]));
         doc.artboards.setActiveArtboardIndex(abIndex);
 
         // Metric guides, on a locked layer
@@ -954,34 +957,52 @@ var DuctusHost = (function () {
         if (guideLayer) guideLayer.locked = false;
 
         var resized = 0;
+        var minWidthPt = 48;
         for (var a = 0; a < count; a++) {
           var ab = doc.artboards[a];
           var name = String(ab.name || "").replace(/^\s+|\s+$/g, "");
           if (!name || name.indexOf("Artboard ") === 0 || name.charAt(0) === "_") continue;
 
-          var items = itemsByAb[a];
-          if (items.length === 0) continue;
-
-          var minX = 1e9;
-          var maxX = -1e9;
-          for (var j = 0; j < items.length; j++) {
-            var b = items[j].geometricBounds;
-            if (b[0] < minX) minX = b[0];
-            if (b[2] > maxX) maxX = b[2];
+          var oldRect = rects[a];
+          var oldWidth = Math.abs(oldRect[2] - oldRect[0]);
+          if (initialArtboardWidths[name] === undefined) {
+            initialArtboardWidths[name] = Math.round(oldWidth);
           }
 
-          var oldRect = rects[a];
+          var items = itemsByAb[a];
           var newLeft = oldRect[0];
           var newRight = oldRect[2];
           var changed = false;
 
-          if (minX < oldRect[0] + padPt - 0.5) {
-            newLeft = Math.floor(minX - padPt);
-            changed = true;
-          }
-          if (maxX > oldRect[2] - padPt + 0.5) {
-            newRight = Math.ceil(maxX + padPt);
-            changed = true;
+          if (items.length === 0) {
+            // Artwork was deleted: restore original natural width
+            var origW = initialArtboardWidths[name];
+            if (Math.abs(oldWidth - origW) > 1) {
+              newRight = oldRect[0] + origW;
+              changed = true;
+            }
+          } else {
+            var minX = 1e9;
+            var maxX = -1e9;
+            for (var j = 0; j < items.length; j++) {
+              var b = items[j].geometricBounds;
+              if (b[0] < minX) minX = b[0];
+              if (b[2] > maxX) maxX = b[2];
+            }
+
+            var fitLeft = Math.floor(minX - padPt);
+            var fitRight = Math.ceil(maxX + padPt);
+            if (fitRight - fitLeft < minWidthPt) {
+              var midX = (minX + maxX) / 2;
+              fitLeft = Math.floor(midX - minWidthPt / 2);
+              fitRight = fitLeft + minWidthPt;
+            }
+
+            if (Math.abs(fitLeft - oldRect[0]) > 1 || Math.abs(fitRight - oldRect[2]) > 1) {
+              newLeft = fitLeft;
+              newRight = fitRight;
+              changed = true;
+            }
           }
 
           if (changed) {
