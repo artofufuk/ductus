@@ -2041,23 +2041,63 @@ body,
 }
 
 .ai-glyph-tile-foot {
-  height: 17px;
-  padding: 2px 3px 0 3px;
-  display: flex;
+  height: 19px;
+  padding: 2px 1px 0 1px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: space-between;
+  gap: 2px;
   font-size: 10px;
   color: #666666;
 }
 
 .ai-glyph-tile-char {
   font-weight: 500;
-  color: #444444;
+  color: #333333;
+  text-align: center;
+  line-height: 1;
 }
 
-.ai-glyph-tile-tag {
-  font-size: 9px;
-  color: #888888;
+.ai-glyph-sb-input {
+  width: 100%;
+  min-width: 0;
+  height: 14px;
+  padding: 0 2px;
+  border: 1px solid #d4d4d4;
+  border-radius: 2px;
+  background: #fafafa;
+  color: #444444;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 8.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  outline: none;
+  box-sizing: border-box;
+  -moz-appearance: textfield;
+}
+
+.ai-glyph-sb-input.is-default {
+  color: #969696;
+  background: #f4f4f4;
+  border-color: #dfdfdf;
+}
+
+.ai-glyph-sb-input:hover {
+  border-color: #a8a8a8;
+  background: #ffffff;
+  color: #222222;
+}
+
+.ai-glyph-sb-input:focus {
+  border-color: #2680eb;
+  background: #ffffff;
+  color: #111111;
+}
+
+.ai-glyph-sb-input::-webkit-outer-spin-button,
+.ai-glyph-sb-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 .ai-statusbar {
