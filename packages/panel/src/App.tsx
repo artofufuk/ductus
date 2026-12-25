@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { IllustratorThemeId } from "@ductus/shared";
 import {
+  addExtremes,
   applyMetricsKeys,
   auditProject,
   autoSpaceProject,
   codepointForGlyphName,
+  correctDirection,
   glyphNameForCodepoint,
-  illustratorDrawingToContours
+  illustratorDrawingToContours,
+  roundContours
 } from "@ductus/font-engine";
 import {
   autoFitArtboardsInIllustrator,
@@ -510,9 +513,6 @@ function StudioShell() {
   useEffect(() => {
     if (!isRunningInIllustrator()) return;
 
-    // Enforce balanced default startup size (380x520) while remaining user-resizable
-    resizeCepPanel(380, 520);
-
     const activeMaster = projectRef.current.masters.find(
       (m) => m.id === projectRef.current.activeMasterId
     );
@@ -795,10 +795,48 @@ function StudioShell() {
     }, 900);
   };
 
-  const warnings = useMemo(
-    () => auditProject(project).filter((d) => d.code !== "EMPTY_GLYPH"),
-    [project]
-  );
+  const warnings = useMemo(() => {
+    const raw = auditProject(project).filter(
+      (d) => d.severity === "error" || d.severity === "warning"
+    );
+    // Deduplicate repetitive node-level diagnostics per glyph+code so counts stay crisp and actionable
+    const seen = new Set<string>();
+    return raw.filter((d) => {
+      const k = `${d.glyphName ?? ""}|${d.code}|${d.contourIndex ?? ""}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  }, [project]);
+
+  const handleAutoFixWarnings = () => {
+    let next = project;
+    const fixableGlyphs = new Set(
+      warnings
+        .filter((w) =>
+          w.glyphName &&
+          (w.code === "WRONG_WINDING" ||
+            w.code === "MISSING_EXTREMA" ||
+            w.code === "NEGATIVE_ADVANCE")
+        )
+        .map((w) => w.glyphName!)
+    );
+    for (const gName of fixableGlyphs) {
+      next = updateActiveGlyphLayer(next, gName, (layer) => ({
+        ...layer,
+        advanceWidth: Math.max(0, layer.advanceWidth),
+        contours: roundContours(correctDirection(addExtremes(layer.contours)))
+      }));
+    }
+    if (fixableGlyphs.size > 0) {
+      dispatch({
+        type: "COMMIT_PROJECT",
+        project: next,
+        message: `Auto-fixed ${fixableGlyphs.size} glyph(s)`
+      });
+    }
+    setWarningsOpen(false);
+  };
 
   useEffect(() => {
     if (!warningsOpen) return;
@@ -894,7 +932,14 @@ function StudioShell() {
                       </button>
                     ))}
                   </div>
-                  <div className="ai-warning-foot">
+                  <div className="ai-warning-foot" style={{ justifyContent: "space-between" }}>
+                    <button
+                      type="button"
+                      className="ai-warning-link"
+                      onClick={handleAutoFixWarnings}
+                    >
+                      Fix All
+                    </button>
                     <button
                       type="button"
                       className="ai-warning-link"
@@ -903,7 +948,7 @@ function StudioShell() {
                         if (drawerTab !== "export") toggleDrawer("export");
                       }}
                     >
-                      Open Preflight &amp; Auto-Fix…
+                      Preflight…
                     </button>
                   </div>
                 </div>
@@ -944,7 +989,7 @@ function StudioShell() {
           onHoverSlot={setHoveredSlot}
         />
 
-        {/* Clean Native Illustrator Borderless Footer (Uniform Icons side-by-side) */}
+        {/* Clean Native Illustrator Borderless Footer (Uniform 14px Vector Icons) */}
         <footer className="ai-native-footer">
           <button
             className={`ai-flat-icon-btn ${showAddBar ? "is-active" : ""}`}
@@ -952,7 +997,7 @@ function StudioShell() {
             title="Add Character (U+XXXX)"
             aria-label="Add Character"
           >
-            <IconPlus size={13} />
+            <IconPlus size={14} />
           </button>
           <button
             className="ai-flat-icon-btn"
@@ -960,7 +1005,7 @@ function StudioShell() {
             title="Sync Artboards from Illustrator"
             aria-label="Sync"
           >
-            <IconSync size={13} />
+            <IconSync size={14} />
           </button>
           <button
             className="ai-flat-icon-btn"
@@ -968,7 +1013,7 @@ function StudioShell() {
             title="Live Type (T)"
             aria-label="Live Type"
           >
-            <IconTypeTool size={13} />
+            <IconTypeTool size={14} />
           </button>
           <button
             className="ai-flat-icon-btn"
@@ -976,7 +1021,7 @@ function StudioShell() {
             title="Spacing (LSB / RSB / Width)"
             aria-label="Spacing"
           >
-            <IconSpacing size={13} />
+            <IconSpacing size={14} />
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "kerning" ? "is-active" : ""}`}
@@ -984,7 +1029,7 @@ function StudioShell() {
             title="Kerning"
             aria-label="Kerning"
           >
-            <IconKerning size={13} />
+            <IconKerning size={14} />
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "proof" ? "is-active" : ""}`}
@@ -992,7 +1037,7 @@ function StudioShell() {
             title="Live Type Tester & Waterfall"
             aria-label="Type Tester"
           >
-            <IconProof size={13} />
+            <IconProof size={14} />
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "accents" ? "is-active" : ""}`}
@@ -1000,7 +1045,7 @@ function StudioShell() {
             title="Accents & Composites"
             aria-label="Accents"
           >
-            <IconAccents size={13} />
+            <IconAccents size={14} />
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "alternates" ? "is-active" : ""}`}
@@ -1008,7 +1053,7 @@ function StudioShell() {
             title="Ligatures & Alternates"
             aria-label="Ligatures & Alternates"
           >
-            <IconAlternates size={13} />
+            <IconAlternates size={14} />
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "masters" ? "is-active" : ""}`}
@@ -1016,7 +1061,7 @@ function StudioShell() {
             title="Masters & Variable"
             aria-label="Masters"
           >
-            <IconMasters size={13} />
+            <IconMasters size={14} />
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "opentype" ? "is-active" : ""}`}
@@ -1024,7 +1069,7 @@ function StudioShell() {
             title="Font Info & OpenType"
             aria-label="Font Info"
           >
-            <IconInfo size={13} />
+            <IconInfo size={14} />
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "export" ? "is-active" : ""}`}
@@ -1032,7 +1077,7 @@ function StudioShell() {
             title="Export & Preflight"
             aria-label="Export"
           >
-            <IconExport size={13} />
+            <IconExport size={14} />
           </button>
         </footer>
       </div>
