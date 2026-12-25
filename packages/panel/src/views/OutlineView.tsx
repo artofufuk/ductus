@@ -65,6 +65,28 @@ const SHIFT_PRESETS: StepperPreset[] = [
   { label: "+40", value: 40 }
 ];
 
+const WIDTH_PRESETS: StepperPreset[] = [
+  { label: "400", value: 400 },
+  { label: "520", value: 520 },
+  { label: "600", value: 600 },
+  { label: "720", value: 720 },
+  { label: "850", value: 850 }
+];
+
+const HEIGHT_PRESETS: StepperPreset[] = [
+  { label: "520 x-H", value: 520 },
+  { label: "720 Cap", value: 720 },
+  { label: "800 Asc", value: 800 }
+];
+
+const MARK_PRESETS: StepperPreset[] = [
+  { label: "-30", value: -30 },
+  { label: "-10", value: -10 },
+  { label: "0", value: 0 },
+  { label: "+10", value: 10 },
+  { label: "+30", value: 30 }
+];
+
 /**
  * Independent Horizontal & Vertical stem offset (Glyphs/FontLab Offset Curve).
  * Expands outer contours (CCW) and tightens counters (CW) along contour normals.
@@ -188,6 +210,46 @@ function IconShiftY() {
   );
 }
 
+function IconBoxW() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="3.2" y1="3.5" x2="3.2" y2="14.5" />
+      <line x1="14.8" y1="3.5" x2="14.8" y2="14.5" />
+      <path d="M5.5 9 H12.5 M7.3 7.2 L5.5 9 L7.3 10.8 M10.7 7.2 L12.5 9 L10.7 10.8" />
+    </svg>
+  );
+}
+
+function IconBoxH() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="3.5" y1="3.2" x2="14.5" y2="3.2" />
+      <line x1="3.5" y1="14.8" x2="14.5" y2="14.8" />
+      <path d="M9 5.5 V12.5 M7.2 7.3 L9 5.5 L10.8 7.3 M7.2 10.7 L9 12.5 L10.8 10.7" />
+    </svg>
+  );
+}
+
+function IconMarkX() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M5.2 10.2 C5.2 6.8 6.8 4.8 9 4.8 C11.2 4.8 12.8 6.8 12.8 10.2" />
+      <circle cx="9" cy="13.2" r="1.4" />
+      <path d="M12 13.2 H15.2 M13.8 11.8 L15.2 13.2 L13.8 14.6" />
+    </svg>
+  );
+}
+
+function IconMarkY() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M5 10.5 C5 7.2 6.8 5.2 9 5.2 C11.2 5.2 13 7.2 13 10.5" />
+      <path d="M9 11.8 V15.2 M7.4 13.8 L9 15.2 L10.6 13.8" />
+      <circle cx="9" cy="2.6" r="1.1" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 export function OutlineView() {
   const { state, dispatch } = useStudio();
   const { project, selectedGlyphName } = state;
@@ -201,6 +263,8 @@ export function OutlineView() {
   const [rotateDeg, setRotateDeg] = useState(0);
   const [shiftX, setShiftX] = useState(0);
   const [shiftY, setShiftY] = useState(0);
+  const [markX, setMarkX] = useState(0);
+  const [markY, setMarkY] = useState(0);
 
   const baseSnapshotRef = useRef<Record<string, GlyphContour[]> | null>(null);
   const activeGlyph = selectedGlyphName ? project.glyphs[selectedGlyphName] : undefined;
@@ -456,51 +520,120 @@ export function OutlineView() {
 
         <div className="ai-char-divider" />
 
-        {/* Matching 2x2 Native Illustrator Geometry Readout (Contours / Nodes / W / H) */}
+        {/* Matching 2x2 Native Illustrator Steppers (Target W / Target H / Diacritic Mark X & Y) */}
         <div className="ai-char-grid">
-          <div className="ai-char-field" title="Contour Count">
-            <span className="ai-char-icon" aria-hidden="true">
-              <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3">
-                <circle cx="9" cy="9" r="5" />
-                <circle cx="9" cy="9" r="2" />
-              </svg>
-            </span>
-            <div className="ai-char-combo">
-              <div className="ai-char-input ai-mono" style={{ display: "flex", alignItems: "center", color: "#bdbdbd" }}>
-                {stats.contours}
-              </div>
-            </div>
-          </div>
-          <div className="ai-char-field" title="Anchor Node Count">
-            <span className="ai-char-icon" aria-hidden="true">
-              <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3">
-                <rect x="3.5" y="3.5" width="3" height="3" />
-                <rect x="11.5" y="11.5" width="3" height="3" />
-                <line x1="6.5" y1="6.5" x2="11.5" y2="11.5" />
-              </svg>
-            </span>
-            <div className="ai-char-combo">
-              <div className="ai-char-input ai-mono" style={{ display: "flex", alignItems: "center", color: "#bdbdbd" }}>
-                {stats.nodes}
-              </div>
-            </div>
-          </div>
-          <div className="ai-char-field" title="Outline Bounding Width (UPM)">
-            <span className="ai-char-icon ai-mono" style={{ fontSize: 10.5 }} aria-hidden="true">W</span>
-            <div className="ai-char-combo">
-              <div className="ai-char-input ai-mono" style={{ display: "flex", alignItems: "center", color: "#bdbdbd" }}>
-                {stats.width}
-              </div>
-            </div>
-          </div>
-          <div className="ai-char-field" title="Outline Bounding Height (UPM)">
-            <span className="ai-char-icon ai-mono" style={{ fontSize: 10.5 }} aria-hidden="true">H</span>
-            <div className="ai-char-combo">
-              <div className="ai-char-input ai-mono" style={{ display: "flex", alignItems: "center", color: "#bdbdbd" }}>
-                {stats.height}
-              </div>
-            </div>
-          </div>
+          <StepperField
+            icon={<IconBoxW />}
+            value={stats.width}
+            min={0}
+            max={2000}
+            step={10}
+            title="Target Bounding Width (UPM — scales outline horizontally)"
+            presets={WIDTH_PRESETS}
+            onChange={(targetW) => {
+              if (targetW <= 0 || stats.width <= 0) return;
+              const factor = targetW / stats.width;
+              applyOp(`Scaled Width to ${targetW}`, (cs) => {
+                const b = contoursBounds(cs);
+                if (!b) return cs;
+                const ox = b.xMin;
+                return roundContours(
+                  transformContours(cs, [factor, 0, 0, 1, ox * (1 - factor), 0])
+                );
+              });
+            }}
+          />
+          <StepperField
+            icon={<IconBoxH />}
+            value={stats.height}
+            min={0}
+            max={2000}
+            step={10}
+            title="Target Bounding Height (UPM — scales outline vertically from baseline)"
+            presets={HEIGHT_PRESETS}
+            onChange={(targetH) => {
+              if (targetH <= 0 || stats.height <= 0) return;
+              const factor = targetH / stats.height;
+              applyOp(`Scaled Height to ${targetH}`, (cs) => {
+                const b = contoursBounds(cs);
+                if (!b) return cs;
+                const oy = b.yMin;
+                return roundContours(
+                  transformContours(cs, [1, 0, 0, factor, 0, oy * (1 - factor)])
+                );
+              });
+            }}
+          />
+          <StepperField
+            icon={<IconMarkX />}
+            value={markX}
+            min={-200}
+            max={200}
+            step={5}
+            title="Diacritic / Cedilla Mark Offset X (UPM — shifts cedilla/accent on ş, ç, ğ, ö, ü)"
+            presets={MARK_PRESETS}
+            onChange={(v) => {
+              const delta = v - markX;
+              setMarkX(v);
+              if (!activeGlyph || delta === 0) return;
+              const next = updateActiveGlyphLayer(project, activeGlyph.name, (layer) => {
+                if (layer.components && layer.components.length > 1) {
+                  return {
+                    ...layer,
+                    components: layer.components.map((comp, idx) =>
+                      idx > 0 ? { ...comp, xOffset: comp.xOffset + delta } : comp
+                    )
+                  };
+                }
+                if (layer.contours.length > 1) {
+                  const lastIdx = layer.contours.length - 1;
+                  return {
+                    ...layer,
+                    contours: layer.contours.map((c, idx) =>
+                      idx === lastIdx ? transformContours([c], [1, 0, 0, 1, delta, 0])[0] : c
+                    )
+                  };
+                }
+                return layer;
+              });
+              dispatch({ type: "COMMIT_PROJECT", project: next });
+            }}
+          />
+          <StepperField
+            icon={<IconMarkY />}
+            value={markY}
+            min={-200}
+            max={200}
+            step={5}
+            title="Diacritic / Cedilla Mark Offset Y (UPM — adjusts vertical gap of cedilla/accent)"
+            presets={MARK_PRESETS}
+            onChange={(v) => {
+              const delta = v - markY;
+              setMarkY(v);
+              if (!activeGlyph || delta === 0) return;
+              const next = updateActiveGlyphLayer(project, activeGlyph.name, (layer) => {
+                if (layer.components && layer.components.length > 1) {
+                  return {
+                    ...layer,
+                    components: layer.components.map((comp, idx) =>
+                      idx > 0 ? { ...comp, yOffset: comp.yOffset + delta } : comp
+                    )
+                  };
+                }
+                if (layer.contours.length > 1) {
+                  const lastIdx = layer.contours.length - 1;
+                  return {
+                    ...layer,
+                    contours: layer.contours.map((c, idx) =>
+                      idx === lastIdx ? transformContours([c], [1, 0, 0, 1, 0, delta])[0] : c
+                    )
+                  };
+                }
+                return layer;
+              });
+              dispatch({ type: "COMMIT_PROJECT", project: next });
+            }}
+          />
         </div>
       </div>
 

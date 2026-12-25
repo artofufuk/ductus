@@ -263,7 +263,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
 
       {/* Full-Bleed IDE / Terminal Ligatures View */}
       <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
-        <div className="ai-term-box ai-term-box--right-gutter ai-mono">
+        <div className="ai-term-box ai-mono">
           {rows.map((row, idx) => {
             const active = isRuleActive(row);
             const isSelected = selectedGlyphName === row.target;
@@ -271,7 +271,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
               <div
                 key={row.target}
                 className={`ai-term-row ${isSelected || active ? "is-selected" : ""}`}
-                style={{ gridTemplateColumns: "25px 40px minmax(0, 1fr) 37px", paddingRight: 0 }}
+                style={{ gridTemplateColumns: "25px 40px minmax(0, 1fr)" }}
                 onClick={() => handleOpenRow(row)}
                 title={`sub ${row.input} by ${row.target}; — click to open artboard`}
               >
@@ -291,12 +291,26 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
                 >
                   {highlightText(row.input, activeQuery)}
                 </span>
-                <span className="ai-term-rg">
-                  {highlightText(row.label, activeQuery)}
-                </span>
               </div>
             );
           })}
+          {Array.from(
+            { length: Math.max(0, 26 - rows.length) },
+            (_, i) => (
+              <div
+                key={`alt-empty-${i}`}
+                className="ai-term-row"
+                style={{
+                  gridTemplateColumns: "25px minmax(0, 1fr)",
+                  cursor: "default",
+                  pointerEvents: "none"
+                }}
+              >
+                <span className="ai-term-ln">{rows.length + i + 1}</span>
+                <span className="ai-term-label" />
+              </div>
+            )
+          )}
         </div>
       </div>
 
