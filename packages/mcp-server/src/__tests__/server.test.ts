@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { IllustratorDrawing, IllustratorPathPoint } from "@ductus/shared";
@@ -32,7 +35,7 @@ const drawing: IllustratorDrawing = {
 
 describe("MCP server", () => {
   const client = new Client({ name: "test", version: "1" });
-  const bridge = new IllustratorBridge(PORT);
+  const bridge = new IllustratorBridge(PORT, 0);
   let directory = "";
   let panel: WebSocket | undefined;
 
@@ -63,7 +66,7 @@ describe("MCP server", () => {
   it("gives its version and a description of every tool", async () => {
     assert.equal(client.getServerVersion()?.version, "1.2.3");
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 16);
+    assert.equal(tools.length, 29);
     for (const { name, description } of tools) assert.ok(description, name);
   });
 
@@ -108,6 +111,59 @@ describe("MCP server", () => {
     }
   });
 
+  it("designs a font from nothing, and shows it", async () => {
+    const { postscriptName } = await callJson("studio_new_font", { familyName: "Mühür Taşı", metrics: { capHeight: 700 } });
+    assert.equal(postscriptName, "MuhurTasi-Regular");
+    const [H, O, top] = await callJson("studio_set_glyphs", {
+      glyphs: [
+        { character: "H", advanceWidth: 600, path: "M50 0H140V300H460V0H550V700H460V390H140V700H50Z", anchors: [{ name: "top", x: 300, y: 720 }], unicodes: [0x68] },
+        { character: "O", advanceWidth: 700, path: "M50 350A300 350 0 1 1 650 350A300 350 0 1 1 50 350ZM150 350A200 260 0 1 0 550 350A200 260 0 1 0 150 350Z" },
+        { name: "dotaccentcomb", advanceWidth: 0, path: "M-50 740h100v100h-100z", anchors: [{ name: "_top", x: 0, y: 720 }] },
+      ],
+    });
+    assert.deepEqual([H.unicode, H.lsb, H.rsb, H.stems.vertical, H.problems], [0x48, 50, 50, 90, []]);
+    assert.deepEqual([O.contours, O.yMax, O.problems], [2, 700, []]);
+    assert.equal(top.unicode, 0x307);
+
+    // What is left out stays, and a wrong path changes nothing
+    const [wider] = await callJson("studio_set_glyphs", { glyphs: [{ name: "H", advanceWidth: 640 }] });
+    assert.deepEqual([wider.rsb, wider.contours], [90, 1]);
+    assert.match((await call("studio_set_glyphs", { glyphs: [{ name: "H", path: "M0 0L5" }] })).text, /H: 'L' in path data takes 2 numbers/);
+    const [read] = await callJson("studio_get_glyphs", { names: ["H"] });
+    assert.match(read.path, /^M50 0L140 0L140 300/);
+    assert.deepEqual(read.anchors, [{ name: "top", x: 300, y: 720 }]);
+
+    const { content } = await client.callTool({ name: "studio_preview", arguments: { text: "HOhé", size: 40 } });
+    const [image, about] = content as [{ type: string; data: string; mimeType: string }, { text: string }];
+    assert.equal(image.mimeType, "image/png");
+    const png = Buffer.from(image.data, "base64");
+    const { width, height, missing } = JSON.parse(about.text);
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [width, height]);
+    assert.deepEqual(missing, ["é"]);
+    assert.equal((await callJson("studio_delete_glyphs", { names: ["dotaccentcomb"] })).glyphCount, 3);
+  });
+
+  it("draws the masters of a variable font", async () => {
+    const axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }];
+    const masters = [{ id: "regular", name: "Regular", location: { wght: 400 } }, { id: "bold", name: "Bold", location: { wght: 700 } }];
+    await callJson("studio_set_design_space", { axes, masters });
+    await callJson("studio_delete_glyphs", { names: ["O"] });
+    const bold = "M40 0H190V280H450V0H600V700H450V410H190V700H40Z";
+    await callJson("studio_set_glyphs", { masterId: "bold", glyphs: [{ name: "H", advanceWidth: 640, path: bold }] });
+    assert.equal((await callJson("studio_audit_project")).diagnostics.filter(({ severity }: { severity: string }) => severity === "error").length, 0);
+    const [font] = await callJson("studio_compile_all", { outputDir: directory, formats: ["variable-ttf"] });
+    assert.equal(font.ok, true);
+    assert.equal(path.basename(font.outputPath), "Muhur_Tasi-VF.ttf");
+    assert.match((await call("studio_set_glyphs", { masterId: "light", glyphs: [{ name: "H" }] })).text, /Master 'light' not found/);
+  });
+
+  it("ends when its client does, and leaves the port to the next", async () => {
+    const entry = fileURLToPath(new URL("../index.js", import.meta.url));
+    const server = spawn(process.execPath, [entry], { env: { ...process.env, DUCTUS_WS_PORT: "47898" }, stdio: ["pipe", "ignore", "inherit"] });
+    server.stdin.end();
+    assert.deepEqual(await once(server, "exit", { signal: AbortSignal.timeout(5000) }), [0, null]);
+  });
+
   it("writes fonts and sources, and reads the sources back", async () => {
     const outputPath = path.join(directory, "fonts/H.ttf");
     const { byteLength } = await callJson("studio_compile_ttf", { outputPath });
@@ -120,6 +176,6 @@ describe("MCP server", () => {
       [true, "ufo"],
     ]);
     const { ufoDirs } = await callJson("studio_export_ufo", { outputDir: directory });
-    assert.equal((await callJson("studio_open_ufo", { ufoDir: ufoDirs[0] })).glyphCount, 1);
+    assert.equal((await callJson("studio_open_ufo", { ufoDir: ufoDirs[0] })).glyphCount, 2);
   });
 });

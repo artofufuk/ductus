@@ -10,6 +10,8 @@ async function main(): Promise<void> {
   const bridge = new IllustratorBridge(Number(process.env.DUCTUS_WS_PORT || 47831));
   await bridge.listen();
   await createServer(bridge, version).connect(new StdioServerTransport());
+  // The bridge would keep the process alive, and its port from the next client's server
+  process.stdin.once("end", () => void bridge.close().finally(() => process.exit(0)));
 }
 
 main().catch((error) => {
