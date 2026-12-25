@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  autoKernProject,
   decomposeGlyph,
   getKerningValue,
   setKerningPair
 } from "@ductus/font-engine";
 import { contoursToSvgPath } from "../lib/svg-path";
-import { defaultAdvanceForGlyph } from "../lib/glyph-metrics";
+import { defaultAdvanceForGlyph, getContoursHorizontalBounds } from "../lib/glyph-metrics";
 import { getActiveGlyphLayer, useStudio } from "../state/project-store";
 
 interface KerningStageProps {
@@ -16,7 +17,8 @@ interface KerningStageProps {
   onClose: () => void;
 }
 
-type ContextMode = "none" | "H" | "O";
+type ContextMode = "none" | "H" | "O" | "n" | "o";
+type StageAlign = "center" | "left" | "right";
 
 export function KerningStage({
   sequence,
@@ -30,6 +32,11 @@ export function KerningStage({
 
   const [darkStage, setDarkStage] = useState(false);
   const [showGuides, setShowGuides] = useState(true);
+  const [showSidebearings, setShowSidebearings] = useState(false);
+  const [bypassKerning, setBypassKerning] = useState(false);
+  const [upsideDown, setUpsideDown] = useState(false);
+  const [opticalBlur, setOpticalBlur] = useState(false);
+  const [align, setAlign] = useState<StageAlign>("center");
   const [contextMode, setContextMode] = useState<ContextMode>("none");
   const [stepSize, setStepSize] = useState<number>(10);
   const [zoomScale, setZoomScale] = useState<number>(1);
@@ -81,6 +88,8 @@ export function KerningStage({
       char: string;
       x: number;
       advance: number;
+      lsb: number | null;
+      rsb: number | null;
       pathD: string;
       hasOutline: boolean;
       kernBefore: number;
@@ -89,7 +98,8 @@ export function KerningStage({
 
     for (let i = 0; i < displaySeq.length; i++) {
       const name = displaySeq[i];
-      const kernBefore = i > 0 ? getKerningValue(project, displaySeq[i - 1], name).value : 0;
+      const rawKern = i > 0 ? getKerningValue(project, displaySeq[i - 1], name).value : 0;
+      const kernBefore = bypassKerning ? 0 : rawKern;
       cursor += kernBefore;
 
       const g = project.glyphs[name];
@@ -100,6 +110,9 @@ export function KerningStage({
       const advance = Math.round(
         layer?.advanceWidth ?? defaultAdvanceForGlyph(char, g?.unicode ?? null, upm)
       );
+      const bounds = hasOutline ? getContoursHorizontalBounds(contours) : null;
+      const lsb = bounds ? Math.round(bounds.minX) : null;
+      const rsb = bounds ? Math.round(advance - bounds.maxX) : null;
       const pathD = hasOutline ? contoursToSvgPath(contours, asc) : "";
       const isContext =
         contextMode !== "none" &&
@@ -111,6 +124,8 @@ export function KerningStage({
         char,
         x: cursor,
         advance,
+        lsb,
+        rsb,
         pathD,
         hasOutline,
         kernBefore,
@@ -120,7 +135,7 @@ export function KerningStage({
     }
 
     return { items, totalWidth: Math.max(cursor, 600) };
-  }, [displaySeq, project, upm, asc, contextMode, contextOffset, baseSeq.length]);
+  }, [displaySeq, project, upm, asc, contextMode, contextOffset, baseSeq.length, bypassKerning]);
 
   const updateKern = (left: string, right: string, nextVal: number) => {
     const rounded = Math.round(nextVal);
@@ -135,7 +150,7 @@ export function KerningStage({
     const onMove = (e: MouseEvent) => {
       if (!dragRef.current) return;
       const { startX, startVal, left, right, scale } = dragRef.current;
-      const dxPx = e.clientX - startX;
+      const dxPx = upsideDown ? startX - e.clientX : e.clientX - startX;
       const deltaUpm = Math.round(dxPx * scale);
       updateKern(left, right, startVal + deltaUpm);
     };
@@ -149,7 +164,7 @@ export function KerningStage({
       window.removeEventListener("mouseup", onUp);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project]);
+  }, [project, upsideDown]);
 
   const startDragPair = (displayPairIdx: number, e: React.MouseEvent) => {
     e.preventDefault();
@@ -186,8 +201,22 @@ export function KerningStage({
     }
   };
 
+  const handleAutoKernActive = () => {
+    const res = autoKernProject(project);
+    if (res.pairsAdded > 0) {
+      const computed = getKerningValue(res.project, activeLeft, activeRight).value;
+      updateKern(activeLeft, activeRight, computed);
+    }
+  };
+
   const cycleContext = () => {
-    setContextMode((m) => (m === "none" ? "H" : m === "H" ? "O" : "none"));
+    const order: ContextMode[] = ["none", "H", "O", "n", "o"];
+    setContextMode((m) => order[(order.indexOf(m) + 1) % order.length]);
+  };
+
+  const cycleAlign = () => {
+    const order: StageAlign[] = ["center", "left", "right"];
+    setAlign((a) => order[(order.indexOf(a) + 1) % order.length]);
   };
 
   const cycleStep = () => {
@@ -205,6 +234,9 @@ export function KerningStage({
   const cy = (asc - desc) / 2;
   const vbX = cx - vbW / 2;
   const vbY = cy - vbH / 2;
+
+  const preserveAspect =
+    align === "left" ? "xMinYMid meet" : align === "right" ? "xMaxYMid meet" : "xMidYMid meet";
 
   const leftChar = project.glyphs[activeLeft]?.character ?? activeLeft;
   const rightChar = project.glyphs[activeRight]?.character ?? activeRight;
@@ -314,7 +346,12 @@ export function KerningStage({
           viewBox={`${vbX} ${vbY} ${vbW} ${vbH}`}
           width="100%"
           height="100%"
-          preserveAspectRatio="xMidYMid meet"
+          preserveAspectRatio={preserveAspect}
+          style={{
+            transform: upsideDown ? "rotate(180deg)" : undefined,
+            filter: opticalBlur ? "blur(1.7px)" : undefined,
+            transition: "filter 120ms ease"
+          }}
         >
           {showGuides && (
             <>
@@ -396,7 +433,7 @@ export function KerningStage({
             );
           })}
 
-          {/* Glyphs */}
+          {/* Glyphs + Optional Sidebearing Metrics Overlay */}
           {layout.items.map((item, idx) => {
             const dPairIdx = idx > 0 ? idx - 1 : 0;
             const ink = item.isContext
@@ -417,6 +454,38 @@ export function KerningStage({
                   else onSelectPairIndex(0);
                 }}
               >
+                {showSidebearings && (
+                  <>
+                    <line
+                      x1={0}
+                      y1={-20}
+                      x2={0}
+                      y2={asc - desc + 20}
+                      stroke={darkStage ? "#555555" : "#d0d0d0"}
+                      strokeWidth={4}
+                    />
+                    <line
+                      x1={item.advance}
+                      y1={-20}
+                      x2={item.advance}
+                      y2={asc - desc + 20}
+                      stroke={darkStage ? "#555555" : "#d0d0d0"}
+                      strokeWidth={4}
+                    />
+                    <text
+                      x={item.advance / 2}
+                      y={asc - desc + 95}
+                      textAnchor="middle"
+                      fontSize={92}
+                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                      fill={darkStage ? "#888888" : "#808080"}
+                    >
+                      {item.lsb !== null && item.rsb !== null
+                        ? `${item.lsb}·${item.advance}·${item.rsb}`
+                        : `W ${item.advance}`}
+                    </text>
+                  </>
+                )}
                 {item.hasOutline ? (
                   <path d={item.pathD} fill={ink} fillRule="nonzero" />
                 ) : (
@@ -437,117 +506,237 @@ export function KerningStage({
         </svg>
       </div>
 
-      {/* Uniform 26px Native Illustrator Footer (14px monochrome vector icons) */}
-      <footer className="ai-native-footer">
-        {onClearSequence && sequence.length > 2 && (
+      {/* Uniform 26px Pro Type-Editor Footer (Glyphs / MetricsMachine / FontLab controls) */}
+      <footer className="ai-native-footer" style={{ justifyContent: "space-between", padding: "0 6px" }}>
+        {/* Left: Pair Navigation & Visual Proofing Modes */}
+        <div className="ai-row" style={{ gap: 1 }}>
           <button
             type="button"
             className="ai-flat-icon-btn"
-            style={{ marginRight: "auto" }}
-            onClick={onClearSequence}
-            title="Clear Multi-Selected Sequence"
-            aria-label="Clear Sequence"
+            disabled={pairCount <= 1}
+            onClick={() => onSelectPairIndex((clampedIdx - 1 + pairCount) % pairCount)}
+            title="Previous Pair (Shift+Tab)"
+            aria-label="Previous Pair"
           >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-              <line x1="4" y1="4" x2="12" y2="12" />
-              <line x1="12" y1="4" x2="4" y2="12" />
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="10,4 6,8 10,12" />
             </svg>
           </button>
-        )}
-        <button
-          type="button"
-          className={`ai-flat-icon-btn ${contextMode !== "none" ? "is-active" : ""}`}
-          onClick={cycleContext}
-          title={`Context Proofing: ${contextMode === "none" ? "Off (click for HH...HH / OO...OO)" : `${contextMode}${contextMode}...${contextMode}${contextMode}`}`}
-          aria-label="Context Proofing"
-        >
-          <span className="ai-mono" style={{ fontSize: 10, fontWeight: 600 }}>
-            {contextMode === "none" ? "HH" : `${contextMode}${contextMode}`}
-          </span>
-        </button>
-        <button
-          type="button"
-          className={`ai-flat-icon-btn ${swapped ? "is-active" : ""}`}
-          onClick={() => setSwapped((v) => !v)}
-          title="Swap Pair Order (A/V ↔ V/A)"
-          aria-label="Swap Pair"
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M3 5.5 H13 M10.5 3.2 L13 5.5 L10.5 7.8" />
-            <path d="M13 10.5 H3 M5.5 8.2 L3 10.5 L5.5 12.8" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          className="ai-flat-icon-btn"
-          onClick={() => updateKern(activeLeft, activeRight, 0)}
-          title="Reset Active Pair Kerning to 0"
-          aria-label="Reset Pair"
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M3.2 8 A4.8 4.8 0 1 0 4.6 4.6" />
-            <path d="M3 2.5 V5.2 H5.7" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          className="ai-flat-icon-btn"
-          onClick={cycleStep}
-          title={`Kerning Step Increment: ±${stepSize} UPM (click to cycle 1 / 5 / 10 / 20)`}
-          aria-label="Step Increment"
-        >
-          <span className="ai-mono" style={{ fontSize: 9.5, fontWeight: 600 }}>
-            {stepSize}
-          </span>
-        </button>
-        <button
-          type="button"
-          className={`ai-flat-icon-btn ${showGuides ? "is-active" : ""}`}
-          onClick={() => setShowGuides((v) => !v)}
-          title="Toggle Baseline, Metrics & Overlap Guides"
-          aria-label="Toggle Guides"
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-            <line x1="2.5" y1="5" x2="13.5" y2="5" strokeDasharray="2 2" />
-            <line x1="2.5" y1="11" x2="13.5" y2="11" />
-            <line x1="8" y1="2.5" x2="8" y2="13.5" strokeDasharray="2 2" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          className="ai-flat-icon-btn"
-          onClick={() => setZoomScale((z) => Math.max(0.6, +(z - 0.2).toFixed(2)))}
-          title="Zoom Out Stage"
-          aria-label="Zoom Out"
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-            <line x1="3.5" y1="8" x2="12.5" y2="8" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          className="ai-flat-icon-btn"
-          onClick={() => setZoomScale((z) => Math.min(2.2, +(z + 0.2).toFixed(2)))}
-          title="Zoom In Stage"
-          aria-label="Zoom In"
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-            <line x1="8" y1="3.5" x2="8" y2="12.5" />
-            <line x1="3.5" y1="8" x2="12.5" y2="8" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          className={`ai-flat-icon-btn ${darkStage ? "is-active" : ""}`}
-          onClick={() => setDarkStage((v) => !v)}
-          title="Invert Stage (Light / Dark)"
-          aria-label="Invert Stage"
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
-            <circle cx="8" cy="8" r="5.3" />
-            <path d="M8 2.7 A5.3 5.3 0 0 1 8 13.3 Z" fill="currentColor" stroke="none" />
-          </svg>
-        </button>
+          <button
+            type="button"
+            className="ai-flat-icon-btn"
+            disabled={pairCount <= 1}
+            onClick={() => onSelectPairIndex((clampedIdx + 1) % pairCount)}
+            title="Next Pair (Tab)"
+            aria-label="Next Pair"
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="6,4 10,8 6,12" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className={`ai-flat-icon-btn ${contextMode !== "none" ? "is-active" : ""}`}
+            onClick={cycleContext}
+            title={`Context String: ${contextMode === "none" ? "Off (click: HH / OO / nn / oo)" : `${contextMode}${contextMode}…${contextMode}${contextMode}`}`}
+            aria-label="Context String"
+          >
+            <span className="ai-mono" style={{ fontSize: 10, fontWeight: 600 }}>
+              {contextMode === "none" ? "HH" : `${contextMode}${contextMode}`}
+            </span>
+          </button>
+          <button
+            type="button"
+            className={`ai-flat-icon-btn ${bypassKerning ? "is-active" : ""}`}
+            onClick={() => setBypassKerning((v) => !v)}
+            title={bypassKerning ? "Kerning Bypassed (comparing raw spacing)" : "Bypass Kerning (A/B compare with 0 kerning)"}
+            aria-label="Bypass Kerning"
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M2 8 C4 4.5 12 4.5 14 8 C12 11.5 4 11.5 2 8 Z" />
+              <circle cx="8" cy="8" r="1.8" />
+              {bypassKerning && <line x1="3" y1="13" x2="13" y2="3" />}
+            </svg>
+          </button>
+          <button
+            type="button"
+            className={`ai-flat-icon-btn ${upsideDown ? "is-active" : ""}`}
+            onClick={() => setUpsideDown((v) => !v)}
+            title="Flip 180° Upside-Down (judge spacing objectively)"
+            aria-label="Flip Upside-Down"
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M4.2 12.2 L8 3.8 L11.8 12.2 M5.4 9.6 H10.6" transform="rotate(180 8 8)" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className={`ai-flat-icon-btn ${opticalBlur ? "is-active" : ""}`}
+            onClick={() => setOpticalBlur((v) => !v)}
+            title="Optical Squint Blur (judge typographic color & density)"
+            aria-label="Optical Blur"
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2">
+              <circle cx="8" cy="8" r="2.2" fill="currentColor" stroke="none" />
+              <circle cx="8" cy="8" r="4.5" strokeDasharray="2 2" />
+              <circle cx="8" cy="8" r="6.3" strokeOpacity="0.55" strokeDasharray="1.5 2.5" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className={`ai-flat-icon-btn ${showSidebearings ? "is-active" : ""}`}
+            onClick={() => setShowSidebearings((v) => !v)}
+            title="Show Sidebearing Bounds & LSB·W·RSB Metrics"
+            aria-label="Sidebearing Overlay"
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
+              <line x1="2.8" y1="3" x2="2.8" y2="13" />
+              <line x1="13.2" y1="3" x2="13.2" y2="13" />
+              <rect x="5.4" y="5.2" width="5.2" height="5.6" rx="0.5" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="ai-flat-icon-btn"
+            onClick={cycleAlign}
+            title={`Stage Alignment: ${align} (click to cycle center / left / right)`}
+            aria-label="Stage Alignment"
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
+              {align === "left" ? (
+                <>
+                  <line x1="3" y1="4.5" x2="13" y2="4.5" />
+                  <line x1="3" y1="8" x2="10" y2="8" />
+                  <line x1="3" y1="11.5" x2="12" y2="11.5" />
+                </>
+              ) : align === "right" ? (
+                <>
+                  <line x1="3" y1="4.5" x2="13" y2="4.5" />
+                  <line x1="6" y1="8" x2="13" y2="8" />
+                  <line x1="4" y1="11.5" x2="13" y2="11.5" />
+                </>
+              ) : (
+                <>
+                  <line x1="3" y1="4.5" x2="13" y2="4.5" />
+                  <line x1="4.5" y1="8" x2="11.5" y2="8" />
+                  <line x1="3.5" y1="11.5" x2="12.5" y2="11.5" />
+                </>
+              )}
+            </svg>
+          </button>
+          {onClearSequence && sequence.length > 2 && (
+            <button
+              type="button"
+              className="ai-flat-icon-btn"
+              onClick={onClearSequence}
+              title="Clear Multi-Selected Sequence"
+              aria-label="Clear Sequence"
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
+                <line x1="4.5" y1="4.5" x2="11.5" y2="11.5" />
+                <line x1="11.5" y1="4.5" x2="4.5" y2="11.5" />
+              </svg>
+            </button>
+          )}
+        </div>
+
+        {/* Right: Pair Actions, Step Size, Guides, Zoom & Invert */}
+        <div className="ai-row" style={{ gap: 1 }}>
+          <button
+            type="button"
+            className="ai-flat-icon-btn"
+            onClick={handleAutoKernActive}
+            title="Auto-Kern Active Pair (Optical)"
+            aria-label="Auto-Kern Pair"
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M2.5 13.5L10 6M10 6l1.5-1.5M8 3.2V1.8M12.8 8h1.4M11.8 4.2l1-1M4.2 8.2l-1-1" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className={`ai-flat-icon-btn ${swapped ? "is-active" : ""}`}
+            onClick={() => setSwapped((v) => !v)}
+            title="Swap Pair Order (A/V ↔ V/A)"
+            aria-label="Swap Pair"
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 5.5 H13 M10.5 3.2 L13 5.5 L10.5 7.8" />
+              <path d="M13 10.5 H3 M5.5 8.2 L3 10.5 L5.5 12.8" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="ai-flat-icon-btn"
+            onClick={() => updateKern(activeLeft, activeRight, 0)}
+            title="Reset Active Pair Kerning to 0"
+            aria-label="Reset Pair"
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3.2 8 A4.8 4.8 0 1 0 4.6 4.6" />
+              <path d="M3 2.5 V5.2 H5.7" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="ai-flat-icon-btn"
+            onClick={cycleStep}
+            title={`Kerning Step Increment: ±${stepSize} UPM (click to cycle 1 / 5 / 10 / 20)`}
+            aria-label="Step Increment"
+          >
+            <span className="ai-mono" style={{ fontSize: 9.5, fontWeight: 600 }}>
+              {stepSize}
+            </span>
+          </button>
+          <button
+            type="button"
+            className={`ai-flat-icon-btn ${showGuides ? "is-active" : ""}`}
+            onClick={() => setShowGuides((v) => !v)}
+            title="Toggle Baseline, Metrics & Overlap Guides"
+            aria-label="Toggle Guides"
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
+              <line x1="2.5" y1="5" x2="13.5" y2="5" strokeDasharray="2 2" />
+              <line x1="2.5" y1="11" x2="13.5" y2="11" />
+              <line x1="8" y1="2.5" x2="8" y2="13.5" strokeDasharray="2 2" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="ai-flat-icon-btn"
+            onClick={() => setZoomScale((z) => Math.max(0.6, +(z - 0.2).toFixed(2)))}
+            title="Zoom Out Stage"
+            aria-label="Zoom Out"
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
+              <line x1="3.5" y1="8" x2="12.5" y2="8" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="ai-flat-icon-btn"
+            onClick={() => setZoomScale((z) => Math.min(2.2, +(z + 0.2).toFixed(2)))}
+            title="Zoom In Stage"
+            aria-label="Zoom In"
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
+              <line x1="8" y1="3.5" x2="8" y2="12.5" />
+              <line x1="3.5" y1="8" x2="12.5" y2="8" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className={`ai-flat-icon-btn ${darkStage ? "is-active" : ""}`}
+            onClick={() => setDarkStage((v) => !v)}
+            title="Invert Stage (Light / Dark)"
+            aria-label="Invert Stage"
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+              <circle cx="8" cy="8" r="5.3" />
+              <path d="M8 2.7 A5.3 5.3 0 0 1 8 13.3 Z" fill="currentColor" stroke="none" />
+            </svg>
+          </button>
+        </div>
       </footer>
     </section>
   );
