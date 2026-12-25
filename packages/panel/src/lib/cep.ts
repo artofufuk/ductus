@@ -40,16 +40,6 @@ export function isRunningInIllustrator(): boolean {
   return typeof window !== "undefined" && Boolean(window.__adobe_cep__);
 }
 
-export function openKerningExtension(): boolean {
-  if (!isRunningInIllustrator()) return false;
-  try {
-    window.__adobe_cep__?.requestOpenExtension?.("com.artofufuk.ductus.kerning", "");
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export function openSpacingExtension(): boolean {
   if (!isRunningInIllustrator()) return false;
   try {
