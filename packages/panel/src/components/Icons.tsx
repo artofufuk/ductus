@@ -142,6 +142,27 @@ export function IconOpenType({ size = 14 }: IconProps) {
   );
 }
 
+export function IconUnicode({ size = 14 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M2.6 3.5 V9.2 C2.6 11.1 3.9 12.4 5.7 12.4 C7.5 12.4 8.8 11.1 8.8 9.2 V3.5" />
+      <line x1="12.2" y1="5.6" x2="12.2" y2="10.4" />
+      <line x1="9.8" y1="8" x2="14.6" y2="8" />
+    </svg>
+  );
+}
+
+export function IconMetrics({ size = 14 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="2.4" y1="3" x2="2.4" y2="13" />
+      <line x1="8" y1="4.8" x2="8" y2="11.2" />
+      <line x1="13.6" y1="3" x2="13.6" y2="13" />
+      <path d="M4.2 8 H6.2 M9.8 8 H11.8" />
+    </svg>
+  );
+}
+
 export function IconExport({ size = 14 }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
