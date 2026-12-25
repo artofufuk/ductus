@@ -14,3 +14,5 @@ export * from "./glyph-names.js";
 
 // Start loading the C++ kernels (wasm) early; geometry checks use them once ready.
 preloadNativeCore();
+export * from "./sync.js";
+export * from "./stems.js";
