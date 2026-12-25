@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from "react";
-import { deleteGlyphArtboardInIllustrator, isRunningInIllustrator } from "../lib/cep";
 import { useStudio } from "../state/project-store";
 
 interface AlternatesViewProps {
@@ -23,13 +22,11 @@ const DEFAULT_FEATURES: FeatureRow[] = [
   { tag: "dlig", input: "c t", target: "c_t", label: "ct", unicode: null }
 ];
 
-function TrashIcon() {
+function PenDrawIcon() {
   return (
-    <svg width="13" height="13" viewBox="0 0 18 18" fill="none" aria-hidden="true">
-      <path d="M6.6 4.8V3.7c0-.9.7-1.5 1.6-1.5h1.6c.9 0 1.6.6 1.6 1.5v1.1" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" />
-      <path d="M3.2 4.9h11.6" stroke="currentColor" strokeWidth="1.45" strokeLinecap="square" />
-      <path d="M4.6 5.2v9.2c0 .6.5 1.1 1.1 1.1h6.6c.6 0 1.1-.5 1.1-1.1V5.2" stroke="currentColor" strokeWidth="1.45" strokeLinejoin="round" />
-      <path d="M6.9 7.5v5.6M9 7.5v5.6M11.1 7.5v5.6" stroke="currentColor" strokeWidth="1.3" strokeLinecap="square" />
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M11.2 2.4l2.4 2.4-7.6 7.6-3.2.8.8-3.2 7.6-7.6z" />
+      <path d="M9.6 4l2.4 2.4" />
     </svg>
   );
 }
@@ -43,17 +40,33 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
   const [newTag, setNewTag] = useState("ss01");
   const [newInput, setNewInput] = useState("A");
 
-  const ensureFeaRule = (feature: string, rule: string) => {
+  const isRuleActive = (row: FeatureRow) => {
+    const rule = `sub ${row.input} by ${row.target};`;
+    return (project.rawFeaHeader ?? "").includes(rule);
+  };
+
+  const toggleRule = (row: FeatureRow) => {
     const current = project.rawFeaHeader ?? "";
-    if (current.includes(rule)) return;
-    const block = `feature ${feature} {\n  ${rule}\n} ${feature};`;
-    dispatch({
-      type: "COMMIT_PROJECT",
-      project: {
-        ...project,
-        rawFeaHeader: current ? `${current.trim()}\n\n${block}` : block
-      }
-    });
+    const rule = `sub ${row.input} by ${row.target};`;
+    if (current.includes(rule)) {
+      const escaped = rule.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const nextFea = current
+        .replace(new RegExp(`feature ${row.tag}\\s*\\{\\s*${escaped}\\s*\\}\\s*${row.tag};\\n?`, "g"), "")
+        .trim();
+      dispatch({
+        type: "COMMIT_PROJECT",
+        project: { ...project, rawFeaHeader: nextFea }
+      });
+    } else {
+      const block = `feature ${row.tag} {\n  ${rule}\n} ${row.tag};`;
+      dispatch({
+        type: "COMMIT_PROJECT",
+        project: {
+          ...project,
+          rawFeaHeader: current ? `${current.trim()}\n\n${block}` : block
+        }
+      });
+    }
   };
 
   const rows = useMemo<FeatureRow[]>(() => {
@@ -83,7 +96,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
   }, [filter, project.glyphs]);
 
   const handleOpenRow = (row: FeatureRow) => {
-    ensureFeaRule(row.tag, `sub ${row.input} by ${row.target};`);
+    if (!isRuleActive(row)) toggleRule(row);
     onOpenGlyph(row.target, row.label, row.unicode);
   };
 
@@ -91,34 +104,23 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
     const base = newInput.trim();
     const tag = newTag.trim() || "ss01";
     if (!base) return;
-    const target = `${base}.${tag}`;
-    ensureFeaRule(tag, `sub ${base} by ${target};`);
-    onOpenGlyph(target, target, null);
+    const row: FeatureRow = {
+      tag,
+      input: base,
+      target: `${base}.${tag}`,
+      label: `${base}.${tag}`,
+      unicode: null
+    };
+    handleOpenRow(row);
     setShowAddRow(false);
-  };
-
-  const handleDeleteRow = (row: FeatureRow) => {
-    const nextGlyphs = { ...project.glyphs };
-    delete nextGlyphs[row.target];
-    const rule = `sub ${row.input} by ${row.target};`;
-    const nextFea = (project.rawFeaHeader ?? "")
-      .replace(new RegExp(`feature ${row.tag}\\s*\\{\\s*${rule.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\}\\s*${row.tag};\\n?`, "g"), "")
-      .trim();
-    dispatch({
-      type: "COMMIT_PROJECT",
-      project: { ...project, glyphs: nextGlyphs, rawFeaHeader: nextFea }
-    });
-    if (isRunningInIllustrator()) {
-      deleteGlyphArtboardInIllustrator({ glyphName: row.target }).catch(() => {});
-    }
   };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      {/* Clean Filter + Add Row (matching Kerning) */}
+      {/* Clean Filter + Add Row */}
       <div
         className="ai-kern-filter-wrap"
-        style={{ display: "flex", alignItems: "center", gap: 4, padding: "8px 10px 6px 10px" }}
+        style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 10px 6px 10px" }}
       >
         <input
           className="ai-kern-filter-input"
@@ -144,7 +146,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
       {showAddRow && (
         <div
           className="ai-kern-row"
-          style={{ paddingBottom: 6, borderBottom: "1px solid var(--ai-border)" }}
+          style={{ paddingBottom: 6, borderBottom: "1px solid var(--ai-border)", marginBottom: 6 }}
         >
           <span />
           <input
@@ -173,9 +175,10 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
         </div>
       )}
 
-      {/* Dense Flat Box-Grid List (matching Kerning) */}
+      {/* Dense Flat Box-Grid List: [Toggle] | [liga] | [f i] | [fi] | [Draw Artboard] */}
       <div className="ai-kern-list">
         {rows.map((row) => {
+          const active = isRuleActive(row);
           const isSelected = selectedGlyphName === row.target;
           return (
             <div
@@ -184,14 +187,35 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
               onClick={() => handleOpenRow(row)}
             >
               <button
+                type="button"
                 className="ai-kern-plus"
-                title={`Open '${row.target}' artboard`}
+                title={active ? `Disable ${row.tag} rule for ${row.label}` : `Enable ${row.tag} rule for ${row.label}`}
                 onClick={(e) => {
                   e.stopPropagation();
-                  handleOpenRow(row);
+                  toggleRule(row);
                 }}
               >
-                +
+                <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
+                  <rect
+                    x="1.2"
+                    y="1.2"
+                    width="9.6"
+                    height="9.6"
+                    rx="1.5"
+                    stroke={active ? "#dcdcdc" : "#787878"}
+                    strokeWidth="1.15"
+                    fill={active ? "#555555" : "transparent"}
+                  />
+                  {active && (
+                    <path
+                      d="M3.2 6.2L5.1 8.1L8.8 3.9"
+                      stroke="#ffffff"
+                      strokeWidth="1.4"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  )}
+                </svg>
               </button>
               <div className="ai-kern-chip ai-mono" style={{ fontSize: 10, color: "#b5b5b5" }}>
                 {row.tag}
@@ -199,14 +223,15 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
               <div className="ai-kern-chip">{row.input}</div>
               <div className="ai-kern-chip">{row.label}</div>
               <button
+                type="button"
                 className="ai-kern-trash"
-                title={`Delete '${row.target}'`}
+                title={`Draw '${row.target}' on Illustrator artboard`}
                 onClick={(e) => {
                   e.stopPropagation();
-                  handleDeleteRow(row);
+                  handleOpenRow(row);
                 }}
               >
-                <TrashIcon />
+                <PenDrawIcon />
               </button>
             </div>
           );
