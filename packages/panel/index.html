@@ -4,8 +4,23 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Ductus</title>
+    <script>
+      (function () {
+        try {
+          if (window.__adobe_cep__) {
+            var env = JSON.parse(window.__adobe_cep__.getHostEnvironment());
+            var c = env && env.appSkinInfo && env.appSkinInfo.panelBackgroundColor && env.appSkinInfo.panelBackgroundColor.color;
+            if (c) {
+              var bg = "rgb(" + Math.round(c.red) + "," + Math.round(c.green) + "," + Math.round(c.blue) + ")";
+              document.documentElement.style.backgroundColor = bg;
+              document.documentElement.style.setProperty("--ai-bg-panel", bg);
+            }
+          }
+        } catch (_e) {}
+      })();
+    </script>
   </head>
-  <body style="background:#535353;margin:0;overflow:hidden;">
+  <body style="background:var(--ai-bg-panel, #535353);margin:0;overflow:hidden;">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
