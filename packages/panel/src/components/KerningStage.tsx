@@ -418,6 +418,46 @@ export function KerningStage({
 
   return (
     <section className="ai-bottom-kern" aria-label="Interactive Kerning Stage">
+      {/* Borderless full-bleed gray live typing bar (no rectangular box, no placeholder) */}
+      {typeMode && onChangeTypedText && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            height: 24,
+            background: "#353535",
+            borderBottom: "1px solid #2b2b2b",
+            flexShrink: 0
+          }}
+        >
+          <input
+            type="text"
+            autoFocus
+            spellCheck={false}
+            autoComplete="off"
+            value={typedText}
+            onChange={(e) => onChangeTypedText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                onToggleTypeMode?.();
+              }
+            }}
+            style={{
+              width: "100%",
+              height: "100%",
+              padding: "0 10px",
+              border: "none",
+              outline: "none",
+              background: "transparent",
+              color: "#f0f0f0",
+              fontSize: 11,
+              fontFamily: "inherit",
+              boxSizing: "border-box"
+            }}
+          />
+        </div>
+      )}
+
       {/* Live Draggable SVG Kerning Canvas (Direct on-canvas typing when typeMode is active) */}
       <div
         ref={stageRef}
