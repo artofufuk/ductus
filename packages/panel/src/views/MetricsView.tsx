@@ -155,21 +155,6 @@ export function MetricsView() {
     return { lsb, rsb, width, hasContours: true };
   }, [activeLayer]);
 
-  const classPreview = useMemo(() => {
-    const calc = (factor: number) => {
-      const biasRatio = biasPct / 100;
-      const snap = (v: number) => (gridStep > 1 ? Math.round(v / gridStep) * gridStep : Math.round(v));
-      const l = Math.max(minSb, snap(baseSb * factor * (1 + biasRatio) + delta));
-      const r = Math.max(minSb, snap(baseSb * factor * (1 - biasRatio) + delta));
-      return { l, r };
-    };
-    return {
-      straight: calc(1),
-      round: calc(roundPct / 100),
-      diag: calc(diagPct / 100)
-    };
-  }, [baseSb, roundPct, diagPct, delta, minSb, biasPct, gridStep]);
-
   const targetNames = useMemo(() => {
     const names: string[] = [];
     for (const g of Object.values(project.glyphs)) {
@@ -448,37 +433,6 @@ export function MetricsView() {
               applyLiveOpticalSpacing({ base: baseSb, round: roundPct, diag: diagPct, del: delta, floor: minSb, bias: v });
             }}
           />
-        </div>
-
-        {/* Live Computed Optical Class Rhythm (LSB / RSB in UPM) */}
-        <div className="ai-eng-grid ai-mono" title="Live resulting sidebearings per optical shape class (LSB / RSB in UPM)">
-          <div className="ai-eng-cell">
-            <span className="ai-eng-head">
-              <span>Straight</span>
-              <span>H</span>
-            </span>
-            <span className="ai-eng-val">
-              {classPreview.straight.l} / {classPreview.straight.r}
-            </span>
-          </div>
-          <div className="ai-eng-cell">
-            <span className="ai-eng-head">
-              <span>Round</span>
-              <span>O</span>
-            </span>
-            <span className="ai-eng-val">
-              {classPreview.round.l} / {classPreview.round.r}
-            </span>
-          </div>
-          <div className="ai-eng-cell">
-            <span className="ai-eng-head">
-              <span>Diag</span>
-              <span>A</span>
-            </span>
-            <span className="ai-eng-val">
-              {classPreview.diag.l} / {classPreview.diag.r}
-            </span>
-          </div>
         </div>
 
         <div className="ai-char-divider" />

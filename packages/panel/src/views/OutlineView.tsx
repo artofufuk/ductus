@@ -454,19 +454,52 @@ export function OutlineView() {
           />
         </div>
 
-        {/* Compact Engineering Telemetry Strip (Contours / Nodes / Bounds) */}
-        <div className="ai-eng-grid ai-mono" title={activeGlyph ? `${activeGlyph.name} outline geometry` : "Outline geometry"}>
-          <div className="ai-eng-cell">
-            <span className="ai-eng-head">Contours</span>
-            <span className="ai-eng-val">{stats.contours}</span>
+        <div className="ai-char-divider" />
+
+        {/* Matching 2x2 Native Illustrator Geometry Readout (Contours / Nodes / W / H) */}
+        <div className="ai-char-grid">
+          <div className="ai-char-field" title="Contour Count">
+            <span className="ai-char-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3">
+                <circle cx="9" cy="9" r="5" />
+                <circle cx="9" cy="9" r="2" />
+              </svg>
+            </span>
+            <div className="ai-char-combo">
+              <div className="ai-char-input ai-mono" style={{ display: "flex", alignItems: "center", color: "#bdbdbd" }}>
+                {stats.contours}
+              </div>
+            </div>
           </div>
-          <div className="ai-eng-cell">
-            <span className="ai-eng-head">Nodes</span>
-            <span className="ai-eng-val">{stats.nodes}</span>
+          <div className="ai-char-field" title="Anchor Node Count">
+            <span className="ai-char-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3">
+                <rect x="3.5" y="3.5" width="3" height="3" />
+                <rect x="11.5" y="11.5" width="3" height="3" />
+                <line x1="6.5" y1="6.5" x2="11.5" y2="11.5" />
+              </svg>
+            </span>
+            <div className="ai-char-combo">
+              <div className="ai-char-input ai-mono" style={{ display: "flex", alignItems: "center", color: "#bdbdbd" }}>
+                {stats.nodes}
+              </div>
+            </div>
           </div>
-          <div className="ai-eng-cell">
-            <span className="ai-eng-head">Bounds</span>
-            <span className="ai-eng-val">{stats.width}×{stats.height}</span>
+          <div className="ai-char-field" title="Outline Bounding Width (UPM)">
+            <span className="ai-char-icon ai-mono" style={{ fontSize: 10.5 }} aria-hidden="true">W</span>
+            <div className="ai-char-combo">
+              <div className="ai-char-input ai-mono" style={{ display: "flex", alignItems: "center", color: "#bdbdbd" }}>
+                {stats.width}
+              </div>
+            </div>
+          </div>
+          <div className="ai-char-field" title="Outline Bounding Height (UPM)">
+            <span className="ai-char-icon ai-mono" style={{ fontSize: 10.5 }} aria-hidden="true">H</span>
+            <div className="ai-char-combo">
+              <div className="ai-char-input ai-mono" style={{ display: "flex", alignItems: "center", color: "#bdbdbd" }}>
+                {stats.height}
+              </div>
+            </div>
           </div>
         </div>
       </div>
