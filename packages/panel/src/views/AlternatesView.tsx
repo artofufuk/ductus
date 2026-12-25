@@ -186,7 +186,13 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
       {showFilter && (
         <div
           className="ai-kern-filter-wrap"
-          style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 8px 6px 8px" }}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            padding: "7px 8px",
+            borderBottom: "1px solid var(--ai-border)"
+          }}
         >
           <input
             className="ai-kern-filter-input"
@@ -211,7 +217,8 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
             display: "grid",
             gridTemplateColumns: "46px minmax(0, 1fr) minmax(0, 1fr)",
             gap: 6,
-            padding: "8px 8px 6px 8px",
+            padding: "7px 8px",
+            borderBottom: "1px solid var(--ai-border)",
             alignItems: "center"
           }}
         >
@@ -254,15 +261,8 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
         </div>
       )}
 
-      {/* Unified IDE / Terminal Ligatures Box (matches Unicode & OpenType FEA) */}
-      <div
-        style={{
-          flex: 1,
-          minHeight: 0,
-          padding: showFilter || showAddRow ? "0 8px 8px 8px" : "8px",
-          display: "flex"
-        }}
-      >
+      {/* Full-Bleed IDE / Terminal Ligatures View */}
+      <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
         <div className="ai-term-box ai-mono">
           {rows.map((row, idx) => {
             const active = isRuleActive(row);

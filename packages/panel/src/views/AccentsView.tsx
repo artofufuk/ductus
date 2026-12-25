@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from "react";
 import { buildAllComposites } from "@ductus/font-engine";
-import { deleteGlyphArtboardInIllustrator, isRunningInIllustrator } from "../lib/cep";
 import { useStudio } from "../state/project-store";
 
 interface AccentsViewProps {
@@ -37,14 +36,19 @@ const DIACRITIC_ROWS: DiacriticRow[] = [
   { name: "tilde", char: "˜", recipe: "mark", unicode: 0x02dc }
 ];
 
-function TrashIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 18 18" fill="none" aria-hidden="true">
-      <path d="M6.6 4.8V3.7c0-.9.7-1.5 1.6-1.5h1.6c.9 0 1.6.6 1.6 1.5v1.1" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" />
-      <path d="M3.2 4.9h11.6" stroke="currentColor" strokeWidth="1.45" strokeLinecap="square" />
-      <path d="M4.6 5.2v9.2c0 .6.5 1.1 1.1 1.1h6.6c.6 0 1.1-.5 1.1-1.1V5.2" stroke="currentColor" strokeWidth="1.45" strokeLinejoin="round" />
-      <path d="M6.9 7.5v5.6M9 7.5v5.6M11.1 7.5v5.6" stroke="currentColor" strokeWidth="1.3" strokeLinecap="square" />
-    </svg>
+function highlightText(text: string, query: string): React.ReactNode {
+  const q = query.trim();
+  if (!q) return text;
+  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const parts = text.split(new RegExp(`(${escaped})`, "gi"));
+  return parts.map((p, i) =>
+    i % 2 === 1 ? (
+      <mark key={i} className="ai-fea-match">
+        {p}
+      </mark>
+    ) : (
+      <React.Fragment key={i}>{p}</React.Fragment>
+    )
   );
 }
 
@@ -54,8 +58,10 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
   const [showFilter, setShowFilter] = useState(false);
   const [filter, setFilter] = useState("");
 
+  const activeQuery = showFilter ? filter.trim() : "";
+
   const visibleRows = useMemo(() => {
-    const q = showFilter ? filter.trim().toLowerCase() : "";
+    const q = activeQuery.toLowerCase();
     if (!q) return DIACRITIC_ROWS;
     return DIACRITIC_ROWS.filter(
       (r) =>
@@ -63,25 +69,26 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
         r.name.toLowerCase().includes(q) ||
         r.recipe.toLowerCase().includes(q)
     );
-  }, [filter, showFilter]);
+  }, [activeQuery]);
 
   const handleBuildAll = () => {
     const res = buildAllComposites(project);
     if (res.built.length > 0) {
-      dispatch({ type: "COMMIT_PROJECT", project: res.project });
+      dispatch({
+        type: "COMMIT_PROJECT",
+        project: res.project,
+        message: `Built ${res.built.length} composite(s)`
+      });
     }
   };
 
-  const handleDelete = (name: string) => {
-    if (!project.glyphs[name]) return;
-    const nextGlyphs = { ...project.glyphs };
-    delete nextGlyphs[name];
-    dispatch({
-      type: "COMMIT_PROJECT",
-      project: { ...project, glyphs: nextGlyphs }
-    });
-    if (isRunningInIllustrator()) {
-      deleteGlyphArtboardInIllustrator({ glyphName: name }).catch(() => {});
+  const handleCopyRecipes = () => {
+    const text = DIACRITIC_ROWS.map((r) => `${r.name}\t${r.recipe}`).join("\n");
+    try {
+      navigator.clipboard?.writeText(text).catch(() => {});
+      dispatch({ type: "SET_STATUS", message: "Copied diacritic recipes" });
+    } catch {
+      // Ignore clipboard errors
     }
   };
 
@@ -90,13 +97,19 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
       {showFilter && (
         <div
           className="ai-kern-filter-wrap"
-          style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 10px 6px 10px" }}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            padding: "7px 8px",
+            borderBottom: "1px solid var(--ai-border)"
+          }}
         >
           <input
             className="ai-kern-filter-input"
             autoFocus
             style={{ flex: 1, minWidth: 0 }}
-            placeholder="Filter"
+            placeholder="Search diacritic or recipe..."
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             onKeyDown={(e) => {
@@ -109,66 +122,55 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
         </div>
       )}
 
-      {/* Dense Flat Box-Grid List (matching Kerning) */}
-      <div className="ai-kern-list">
-        {visibleRows.map((row) => {
-          const g = project.glyphs[row.name];
-          const drawn = Boolean(
-            g && (g.contours.length > 0 || (g.components?.length ?? 0) > 0)
-          );
-          const isSelected = selectedGlyphName === row.name;
-          return (
-            <div
-              key={row.name}
-              className={`ai-kern-row ${isSelected ? "is-selected" : ""}`}
-              onClick={() => onOpenGlyph(row.name, row.char, row.unicode)}
-            >
-              <button
-                className="ai-kern-plus"
-                title={`Open '${row.name}' artboard`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenGlyph(row.name, row.char, row.unicode);
-                }}
-              >
-                +
-              </button>
-              <div className="ai-kern-chip" title={row.name}>
-                {row.char}
-              </div>
-              <div className="ai-kern-chip" style={{ color: "#b5b5b5", fontSize: 10 }}>
-                {row.recipe}
-              </div>
+      {/* Full-Bleed IDE / Terminal Diacritics List (no +, no box chips, no trash buttons) */}
+      <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
+        <div className="ai-term-box ai-mono">
+          {visibleRows.map((row, idx) => {
+            const g = project.glyphs[row.name];
+            const drawn = Boolean(
+              g && (g.contours.length > 0 || (g.components?.length ?? 0) > 0)
+            );
+            const isSelected = selectedGlyphName === row.name;
+            return (
               <div
-                className="ai-kern-chip"
-                style={{
-                  color: drawn ? "#ececec" : "#8e8e8e",
-                  fontSize: 10
-                }}
+                key={row.name}
+                className={`ai-term-row ${isSelected ? "is-selected" : ""}`}
+                style={{ gridTemplateColumns: "25px minmax(0, 1fr) 54px 44px" }}
+                onClick={() => onOpenGlyph(row.name, row.char, row.unicode)}
+                title={`${row.name} (${row.recipe}) — click to open artboard`}
               >
-                {drawn ? "ready" : "empty"}
+                <span className="ai-term-ln">{idx + 1}</span>
+                <span
+                  className="ai-term-label"
+                  style={{ color: drawn || isSelected ? "#ffffff" : "#d0d0d0" }}
+                >
+                  {highlightText(`${row.char} ${row.name}`, activeQuery)}
+                </span>
+                <span style={{ fontSize: 10, color: "#9e9e9e", textAlign: "center" }}>
+                  {highlightText(row.recipe, activeQuery)}
+                </span>
+                <span
+                  className="ai-term-hex"
+                  style={{
+                    fontSize: 9.5,
+                    color: drawn ? "#dcdcdc" : "#787878",
+                    cursor: "pointer"
+                  }}
+                >
+                  {drawn ? "ready" : "empty"}
+                </span>
               </div>
-              <button
-                className="ai-kern-trash"
-                title={`Delete '${row.name}' artboard`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleDelete(row.name);
-                }}
-              >
-                <TrashIcon />
-              </button>
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
 
-      {/* Uniform 26px Native Footer (Filter + Build All) */}
+      {/* Uniform 26px Native Footer (Filter + Copy + Build All) */}
       <footer className="ai-native-footer">
         <button
           type="button"
           className={`ai-flat-icon-btn ${showFilter ? "is-active" : ""}`}
-          title="Filter Diacritics"
+          title="Search Diacritics"
           aria-label="Filter"
           onClick={() =>
             setShowFilter((v) => {
@@ -180,6 +182,18 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
             <circle cx="7" cy="7" r="4.3" />
             <line x1="10.3" y1="10.3" x2="13.5" y2="13.5" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="ai-flat-icon-btn"
+          title="Copy Diacritic Recipes"
+          aria-label="Copy Recipes"
+          onClick={handleCopyRecipes}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="5.5" y="5.5" width="7.5" height="8" rx="1" />
+            <path d="M10.5 5.5V3.5a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v6.5a1 1 0 0 0 1 1h1.5" />
           </svg>
         </button>
         <button
