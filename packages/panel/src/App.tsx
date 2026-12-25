@@ -65,6 +65,7 @@ const UnicodeView = lazy(() => import("./views/UnicodeView").then((m) => ({ defa
 const MetricsView = lazy(() => import("./views/MetricsView").then((m) => ({ default: m.MetricsView })));
 const OutlineView = lazy(() => import("./views/OutlineView").then((m) => ({ default: m.OutlineView })));
 const AnchorsView = lazy(() => import("./views/AnchorsView").then((m) => ({ default: m.AnchorsView })));
+const KerningStage = lazy(() => import("./components/KerningStage").then((m) => ({ default: m.KerningStage })));
 
 type DrawerTab =
   | "outline"
@@ -81,6 +82,7 @@ type DrawerTab =
 
 const DRAWER_WIDTH = 274;
 const LEFT_DRAWER_WIDTH = 248;
+const BOTTOM_KERN_HEIGHT = 152;
 
 function StudioShell() {
   const { state, dispatch } = useStudio();
@@ -92,6 +94,10 @@ function StudioShell() {
   const [leftWidth, setLeftWidth] = useState<number>(LEFT_DRAWER_WIDTH);
   const [drawerTab, setDrawerTab] = useState<DrawerTab | null>(null);
   const [drawerWidth, setDrawerWidth] = useState<number>(DRAWER_WIDTH);
+  const [bottomKernOpen, setBottomKernOpen] = useState<boolean>(false);
+  const [multiSelectedNames, setMultiSelectedNames] = useState<string[]>([]);
+  const [kernPair, setKernPair] = useState<[string, string] | null>(null);
+  const [activePairIndex, setActivePairIndex] = useState<number>(0);
   const [draggingSplit, setDraggingSplit] = useState<boolean>(false);
   const [warningsOpen, setWarningsOpen] = useState(false);
   const [showAddBar, setShowAddBar] = useState(false);
@@ -205,22 +211,49 @@ function StudioShell() {
   }, [leftOpen, leftWidth, drawerTab, drawerWidth]);
 
   const baseWidthRef = useRef<number | null>(null);
+  const baseHeightRef = useRef<number | null>(null);
 
   // Guard against Illustrator restoring an old expanded drawer width on startup,
-  // and always collapse back to compact width on unload so Illustrator never caches the expanded drawer width.
+  // and always collapse back to compact size on unload so Illustrator never caches expanded drawers.
   useEffect(() => {
     if (!isRunningInIllustrator()) return;
     if (window.innerWidth > 460) {
       resizeCepPanel(380, Math.min(window.innerHeight || 480, 520));
     }
     const onBeforeUnload = () => {
-      if (baseWidthRef.current !== null) {
-        resizeCepPanel(baseWidthRef.current, window.innerHeight);
+      const targetW = baseWidthRef.current ?? window.innerWidth;
+      const targetH = baseHeightRef.current ?? window.innerHeight;
+      if (baseWidthRef.current !== null || baseHeightRef.current !== null) {
+        resizeCepPanel(targetW, targetH);
       }
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, []);
+
+  const openBottomKern = () => {
+    if (bottomKernOpen) return;
+    const currentH = Math.max(340, Math.round(window.innerHeight || 480));
+    baseHeightRef.current = currentH;
+    resizeCepPanel(window.innerWidth, currentH + BOTTOM_KERN_HEIGHT);
+    window.requestAnimationFrame(() => setBottomKernOpen(true));
+  };
+
+  const closeBottomKern = () => {
+    if (!bottomKernOpen) return;
+    const currentH = Math.round(window.innerHeight || 632);
+    const derivedH = Math.max(340, currentH - BOTTOM_KERN_HEIGHT);
+    const targetH =
+      baseHeightRef.current !== null && Math.abs(derivedH - baseHeightRef.current) < 24
+        ? baseHeightRef.current
+        : derivedH;
+    baseHeightRef.current = null;
+    resizeCepPanel(window.innerWidth, targetH);
+    window.requestAnimationFrame(() => {
+      setBottomKernOpen(false);
+      setMultiSelectedNames([]);
+    });
+  };
 
   const toggleLeftDrawer = () => {
     const currentW = Math.max(320, Math.round(window.innerWidth || 380));
@@ -279,28 +312,58 @@ function StudioShell() {
   const toggleDrawer = (tab: DrawerTab) => {
     if (drawerTab === tab) {
       closeDrawer();
+      if (tab === "kerning" && bottomKernOpen) closeBottomKern();
       return;
     }
+    const wantBottom = tab === "kerning" && !bottomKernOpen;
     if (drawerTab === null) {
       const currentW = Math.max(320, Math.round(window.innerWidth || 380));
+      const currentH = Math.max(340, Math.round(window.innerHeight || 480));
       baseWidthRef.current = currentW;
-      resizeCepPanel(currentW + drawerWidth, window.innerHeight);
-      window.requestAnimationFrame(() => setDrawerTab(tab));
+      if (wantBottom) baseHeightRef.current = currentH;
+      resizeCepPanel(
+        currentW + drawerWidth,
+        wantBottom ? currentH + BOTTOM_KERN_HEIGHT : currentH
+      );
+      window.requestAnimationFrame(() => {
+        setDrawerTab(tab);
+        if (wantBottom) setBottomKernOpen(true);
+      });
     } else {
+      if (wantBottom) openBottomKern();
       setDrawerTab(tab);
     }
   };
 
   const closeDrawer = () => {
     if (drawerTab === null) return;
+    const closingKerning = drawerTab === "kerning" && bottomKernOpen;
     const currentW = Math.round(window.innerWidth || 654);
     const derivedBase = Math.max(320, currentW - drawerWidth);
     const targetW = baseWidthRef.current !== null && Math.abs(derivedBase - baseWidthRef.current) < 24
       ? baseWidthRef.current
       : derivedBase;
     baseWidthRef.current = null;
-    resizeCepPanel(targetW, window.innerHeight);
-    window.requestAnimationFrame(() => setDrawerTab(null));
+
+    let targetH = window.innerHeight;
+    if (closingKerning) {
+      const currentH = Math.round(window.innerHeight || 632);
+      const derivedH = Math.max(340, currentH - BOTTOM_KERN_HEIGHT);
+      targetH =
+        baseHeightRef.current !== null && Math.abs(derivedH - baseHeightRef.current) < 24
+          ? baseHeightRef.current
+          : derivedH;
+      baseHeightRef.current = null;
+    }
+
+    resizeCepPanel(targetW, targetH);
+    window.requestAnimationFrame(() => {
+      setDrawerTab(null);
+      if (closingKerning) {
+        setBottomKernOpen(false);
+        setMultiSelectedNames([]);
+      }
+    });
   };
 
   const handleStartSplitDrag = (e: React.MouseEvent) => {
@@ -339,7 +402,54 @@ function StudioShell() {
     window.addEventListener("mouseup", onUp);
   };
 
+  const handleMultiSelectSlot = (slot: GlyphSlot, mode: "toggle" | "range") => {
+    setSelectedSlot(slot);
+    setMultiSelectedNames((prev) => {
+      let next: string[];
+      if (prev.length === 0) {
+        if (mode === "range" && selectedSlot && selectedSlot.name !== slot.name) {
+          next = [selectedSlot.name, slot.name];
+        } else {
+          next = [slot.name];
+        }
+      } else if (mode === "toggle") {
+        next = prev.includes(slot.name)
+          ? prev.filter((n) => n !== slot.name)
+          : [...prev, slot.name];
+      } else {
+        next = [...prev, slot.name];
+      }
+
+      if (next.length >= 2) {
+        setActivePairIndex(next.length - 2);
+        if (!bottomKernOpen) {
+          openBottomKern();
+        }
+        if (drawerTab !== "kerning") {
+          if (drawerTab === null) {
+            const currentW = Math.max(320, Math.round(window.innerWidth || 380));
+            const currentH = Math.max(340, Math.round(window.innerHeight || 480));
+            baseWidthRef.current = currentW;
+            if (!bottomKernOpen) baseHeightRef.current = currentH;
+            resizeCepPanel(
+              currentW + drawerWidth,
+              !bottomKernOpen ? currentH + BOTTOM_KERN_HEIGHT : currentH
+            );
+            window.requestAnimationFrame(() => {
+              setDrawerTab("kerning");
+              setBottomKernOpen(true);
+            });
+          } else {
+            setDrawerTab("kerning");
+          }
+        }
+      }
+      return next;
+    });
+  };
+
   const handleActivateSlot = async (slot: GlyphSlot) => {
+    if (multiSelectedNames.length > 0) setMultiSelectedNames([]);
     setSelectedSlot(slot);
     const existing = project.glyphs[slot.name];
     const activeMaster = project.masters.find((m) => m.id === project.activeMasterId);
@@ -615,7 +725,17 @@ function StudioShell() {
     []
   );
 
+  const activeKernSequence = useMemo(() => {
+    if (multiSelectedNames.length >= 2) return multiSelectedNames;
+    if (kernPair) return [kernPair[0], kernPair[1]];
+    const open = Object.keys(project.glyphs).filter((k) => k !== ".notdef" && k !== "space");
+    if (open.length >= 2) return [open[0], open[1]];
+    if (open.length === 1) return [open[0], open[0]];
+    return ["A", "V"];
+  }, [multiSelectedNames, kernPair, project.glyphs]);
+
   return (
+    <div className="ai-root-col">
     <div className={`ai-split-shell ${draggingSplit ? "is-dragging" : ""}`}>
       {/* LEFT-EXPANDING UNICODE DRAWER (Added Glyphs & Codepoints) */}
       {leftOpen && (
@@ -792,7 +912,9 @@ function StudioShell() {
           blockId={blockId}
           search={anyCharInput}
           selectedSlot={selectedSlot}
+          multiSelectedNames={multiSelectedNames}
           onActivateSlot={handleActivateSlot}
+          onMultiSelectSlot={handleMultiSelectSlot}
           onHoverSlot={setHoveredSlot}
         />
 
@@ -988,7 +1110,22 @@ function StudioShell() {
               {drawerTab === "outline" && <OutlineView />}
               {drawerTab === "anchors" && <AnchorsView />}
               {drawerTab === "metrics" && <MetricsView />}
-              {drawerTab === "kerning" && <KerningView />}
+              {drawerTab === "kerning" && (
+                <KerningView
+                  selectedSequence={multiSelectedNames}
+                  onSelectPair={(left, right) => {
+                    if (multiSelectedNames.length >= 2) {
+                      const idx = multiSelectedNames.findIndex(
+                        (n, i) => n === left && multiSelectedNames[i + 1] === right
+                      );
+                      if (idx >= 0) setActivePairIndex(idx);
+                    } else {
+                      setKernPair([left, right]);
+                      setActivePairIndex(0);
+                    }
+                  }}
+                />
+              )}
               {drawerTab === "proof" && <ProofView />}
               {drawerTab === "accents" && (
                 <AccentsView
@@ -1038,6 +1175,20 @@ function StudioShell() {
           </aside>
         </>
       )}
+    </div>
+
+    {/* BOTTOM-EXPANDING INTERACTIVE KERNING STAGE (Never opens a separate Illustrator artboard) */}
+    {bottomKernOpen && (
+      <Suspense fallback={null}>
+        <KerningStage
+          sequence={activeKernSequence}
+          activePairIndex={activePairIndex}
+          onSelectPairIndex={setActivePairIndex}
+          onClearSequence={() => setMultiSelectedNames([])}
+          onClose={closeBottomKern}
+        />
+      </Suspense>
+    )}
     </div>
   );
 }

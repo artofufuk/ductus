@@ -29,7 +29,9 @@ interface GlyphsViewProps {
   blockId: string;
   search: string;
   selectedSlot: GlyphSlot | null;
+  multiSelectedNames?: string[];
   onActivateSlot: (slot: GlyphSlot) => void;
+  onMultiSelectSlot?: (slot: GlyphSlot, mode: "toggle" | "range") => void;
   onHoverSlot?: (slot: GlyphSlot | null) => void;
 }
 
@@ -100,7 +102,9 @@ export function GlyphsView({
   blockId,
   search,
   selectedSlot,
+  multiSelectedNames = [],
   onActivateSlot,
+  onMultiSelectSlot,
   onHoverSlot
 }: GlyphsViewProps) {
   const { state, dispatch } = useStudio();
@@ -211,6 +215,8 @@ export function GlyphsView({
       >
         {slots.map((slot) => {
           const isSelected = selectedSlot?.name === slot.name;
+          const multiIdx = multiSelectedNames.indexOf(slot.name);
+          const isMultiSelected = multiIdx >= 0;
           const existing = project.glyphs[slot.name];
           const layer = existing ? getActiveGlyphLayer(project, existing) : null;
           const resolved = existing
@@ -238,16 +244,31 @@ export function GlyphsView({
           return (
             <div
               key={slot.name}
-              className={`ai-glyph-tile ${isSelected ? "selected" : ""}`}
-              onClick={() => onActivateSlot(slot)}
+              className={`ai-glyph-tile ${isSelected ? "selected" : ""} ${isMultiSelected ? "multi-selected" : ""}`}
+              onClick={(e) => {
+                if ((e.metaKey || e.ctrlKey) && onMultiSelectSlot) {
+                  e.preventDefault();
+                  onMultiSelectSlot(slot, "toggle");
+                  return;
+                }
+                if (e.shiftKey && onMultiSelectSlot) {
+                  e.preventDefault();
+                  onMultiSelectSlot(slot, "range");
+                  return;
+                }
+                onActivateSlot(slot);
+              }}
               onMouseEnter={() => onHoverSlot?.(slot)}
               title={`${slot.name}${
                 slot.unicode !== null
                   ? ` (U+${slot.unicode.toString(16).toUpperCase().padStart(4, "0")})`
                   : ""
-              } — LSB: ${lsb}, RSB: ${rsb}, W: ${adv}`}
+              } — LSB: ${lsb}, RSB: ${rsb}, W: ${adv} · ⌘/⇧+Click to kern`}
             >
               <div className="ai-glyph-tile-stage">
+                {isMultiSelected && (
+                  <span className="ai-glyph-multi-badge ai-mono">{multiIdx + 1}</span>
+                )}
                 <svg
                   viewBox={`${-padX} ${-padTop} ${vbW} ${vbH}`}
                   width="100%"
