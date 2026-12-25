@@ -51,6 +51,16 @@ export function openSpacingExtension(): boolean {
   }
 }
 
+export function openExportExtension(): boolean {
+  if (!isRunningInIllustrator()) return false;
+  try {
+    window.__adobe_cep__?.requestOpenExtension?.("com.artofufuk.ductus.export", "");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const SYNC_EVENT_TYPE = "com.artofufuk.ductus.project_sync";
 const LIVE_STORAGE_KEY = "ductus.live.v1";
 const AUTOFIT_STORAGE_KEY = "ductus.autofit.v1";

@@ -14,6 +14,7 @@ import {
   getDocumentSignatureFromIllustrator,
   insertLiveTypeSampleInIllustrator,
   isRunningInIllustrator,
+  openExportExtension,
   openOrCreateGlyphArtboardInIllustrator,
   openSpacingExtension,
   prepareDocumentInIllustrator,
@@ -1128,8 +1129,12 @@ function StudioShell() {
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "export" ? "is-active" : ""}`}
-            onClick={() => toggleDrawer("export")}
-            title="Export & Preflight"
+            onClick={() => {
+              if (!openExportExtension()) {
+                toggleDrawer("export");
+              }
+            }}
+            title="Export Font…"
             aria-label="Export"
           >
             <IconExport size={14} />
@@ -1303,6 +1308,10 @@ export function App() {
       {view === "spacing" ? (
         <Suspense fallback={null}>
           <SpacingView />
+        </Suspense>
+      ) : view === "export" ? (
+        <Suspense fallback={null}>
+          <ExportView standalone />
         </Suspense>
       ) : (
         <StudioShell />
