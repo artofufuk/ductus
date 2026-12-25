@@ -1,7 +1,21 @@
-import React, { useMemo } from "react";
-import { decomposeGlyph, glyphNameForCodepoint } from "@ductus/font-engine";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { applyMetricsKeys, decomposeGlyph, glyphNameForCodepoint } from "@ductus/font-engine";
 import { expandBlockCodepoints } from "../data/unicode-blocks";
-import { getActiveGlyphLayer, useStudio } from "../state/project-store";
+import {
+  getActiveGlyphLayer,
+  updateActiveGlyphLayer,
+  useStudio
+} from "../state/project-store";
+import {
+  isRunningInIllustrator,
+  updateGlyphArtboardMetricsInIllustrator
+} from "../lib/cep";
+import {
+  defaultAdvanceForGlyph,
+  defaultSidebearingsForGlyph,
+  getContoursHorizontalBounds,
+  shiftContoursX
+} from "../lib/glyph-metrics";
 import { contoursToSvgPath } from "../lib/svg-path";
 
 export interface GlyphSlot {
@@ -19,6 +33,69 @@ interface GlyphsViewProps {
   onHoverSlot?: (slot: GlyphSlot | null) => void;
 }
 
+interface MiniBearingInputProps {
+  value: number;
+  isDefault: boolean;
+  title: string;
+  onCommit: (next: number) => void;
+}
+
+function MiniBearingInput({ value, isDefault, title, onCommit }: MiniBearingInputProps) {
+  const [draft, setDraft] = useState(() => String(value));
+  const focusedRef = useRef(false);
+
+  useEffect(() => {
+    if (!focusedRef.current) {
+      setDraft(String(value));
+    }
+  }, [value]);
+
+  const commit = (raw: string) => {
+    const n = Number(raw.trim());
+    if (raw.trim() === "" || Number.isNaN(n)) {
+      setDraft(String(value));
+      return;
+    }
+    const rounded = Math.round(n);
+    setDraft(String(rounded));
+    if (rounded !== value) {
+      onCommit(rounded);
+    }
+  };
+
+  return (
+    <input
+      type="text"
+      className={`ai-glyph-sb-input ${isDefault ? "is-default" : ""}`}
+      title={title}
+      value={draft}
+      onClick={(e) => e.stopPropagation()}
+      onFocus={(e) => {
+        focusedRef.current = true;
+        e.target.select();
+      }}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        focusedRef.current = false;
+        commit(draft);
+      }}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") {
+          commit(draft);
+          (e.target as HTMLInputElement).blur();
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          onCommit(value + (e.shiftKey ? 10 : 1));
+        } else if (e.key === "ArrowDown") {
+          e.preventDefault();
+          onCommit(value - (e.shiftKey ? 10 : 1));
+        }
+      }}
+    />
+  );
+}
+
 export function GlyphsView({
   blockId,
   search,
@@ -26,7 +103,7 @@ export function GlyphsView({
   onActivateSlot,
   onHoverSlot
 }: GlyphsViewProps) {
-  const { state } = useStudio();
+  const { state, dispatch } = useStudio();
   const { project } = state;
 
   const slots = useMemo<GlyphSlot[]>(() => {
@@ -74,6 +151,58 @@ export function GlyphsView({
   const upm = project.metrics.unitsPerEm;
   const asc = project.metrics.ascender;
 
+  const handleUpdateBearing = (
+    slot: GlyphSlot,
+    side: "lsb" | "rsb",
+    currentValue: number,
+    nextValue: number,
+    currentWidth: number
+  ) => {
+    const delta = Math.round(nextValue) - Math.round(currentValue);
+    if (delta === 0) return;
+
+    const nextWidth = Math.max(0, Math.round(currentWidth + delta));
+    const deltaLsb = side === "lsb" ? delta : 0;
+
+    let baseProject = project;
+    if (!baseProject.glyphs[slot.name]) {
+      baseProject = {
+        ...baseProject,
+        glyphs: {
+          ...baseProject.glyphs,
+          [slot.name]: {
+            name: slot.name,
+            unicode: slot.unicode,
+            character: slot.char,
+            status: "draft",
+            advanceWidth: nextWidth,
+            contours: [],
+            anchors: [],
+            components: []
+          }
+        }
+      };
+    } else {
+      baseProject = updateActiveGlyphLayer(baseProject, slot.name, (layer) => ({
+        ...layer,
+        advanceWidth: nextWidth,
+        contours: deltaLsb !== 0 ? shiftContoursX(layer.contours, deltaLsb) : layer.contours
+      }));
+    }
+
+    const cascaded = applyMetricsKeys(baseProject);
+    dispatch({ type: "COMMIT_PROJECT", project: cascaded.project });
+
+    if (isRunningInIllustrator()) {
+      updateGlyphArtboardMetricsInIllustrator({
+        glyphName: slot.name,
+        advanceWidth: nextWidth,
+        deltaLsb,
+        unitsPerEm: upm
+      }).catch(() => {});
+    }
+  };
+
   return (
     <div className="ai-glyph-sheet">
       <div
@@ -89,20 +218,22 @@ export function GlyphsView({
             : [];
           const hasOutline = resolved.length > 0;
           const d = hasOutline ? contoursToSvgPath(resolved, asc) : "";
-          const adv = Math.max(layer?.advanceWidth ?? 600, 240);
-          const padX = Math.max(260, Math.round((1380 - adv) / 2));
+          const adv = Math.round(
+            layer?.advanceWidth ?? defaultAdvanceForGlyph(slot.char, slot.unicode, upm)
+          );
+          const stageAdv = Math.max(adv, 240);
+          const padX = Math.max(260, Math.round((1380 - stageAdv) / 2));
           const padTop = 300;
           const padBottom = 260;
-          const vbW = adv + padX * 2;
+          const vbW = stageAdv + padX * 2;
           const vbH = upm + padTop + padBottom;
 
-          const label = slot.char === " " ? "space" : slot.char;
-          const tag =
-            slot.name.includes("_") || (slot.unicode !== null && slot.unicode >= 0xfb00 && slot.unicode <= 0xfb06)
-              ? "liga"
-              : existing && existing.components.length > 0
-                ? "comp"
-                : "";
+          const bounds = hasOutline ? getContoursHorizontalBounds(resolved) : null;
+          const defSb = defaultSidebearingsForGlyph(slot.char, slot.unicode, upm);
+          const lsb = bounds ? Math.round(bounds.minX) : defSb.lsb;
+          const rsb = bounds ? Math.round(adv - bounds.maxX) : defSb.rsb;
+
+          const label = slot.char === " " ? "sp" : slot.char;
 
           return (
             <div
@@ -114,7 +245,7 @@ export function GlyphsView({
                 slot.unicode !== null
                   ? ` (U+${slot.unicode.toString(16).toUpperCase().padStart(4, "0")})`
                   : ""
-              } - Click to open artboard with ghost guide in Illustrator`}
+              } — LSB: ${lsb}, RSB: ${rsb}, W: ${adv}`}
             >
               <div className="ai-glyph-tile-stage">
                 <svg
@@ -133,9 +264,9 @@ export function GlyphsView({
                     strokeDasharray="24 22"
                   />
                   <line
-                    x1={adv}
+                    x1={stageAdv}
                     y1={-padTop}
-                    x2={adv}
+                    x2={stageAdv}
                     y2={upm + padBottom}
                     stroke="#dcdcdc"
                     strokeWidth="12"
@@ -144,7 +275,7 @@ export function GlyphsView({
                   <line
                     x1={0}
                     y1={asc}
-                    x2={adv}
+                    x2={stageAdv}
                     y2={asc}
                     stroke="#dcdcdc"
                     strokeWidth="12"
@@ -156,11 +287,19 @@ export function GlyphsView({
                 </svg>
               </div>
               <div className="ai-glyph-tile-foot">
-                <span style={{ width: 20 }} />
+                <MiniBearingInput
+                  value={lsb}
+                  isDefault={!bounds}
+                  title={`${slot.name} LSB (Left Sidebearing)`}
+                  onCommit={(next) => handleUpdateBearing(slot, "lsb", lsb, next, adv)}
+                />
                 <span className="ai-glyph-tile-char">{label}</span>
-                <span className="ai-glyph-tile-tag" style={{ width: 20, textAlign: "right" }}>
-                  {tag}
-                </span>
+                <MiniBearingInput
+                  value={rsb}
+                  isDefault={!bounds}
+                  title={`${slot.name} RSB (Right Sidebearing)`}
+                  onCommit={(next) => handleUpdateBearing(slot, "rsb", rsb, next, adv)}
+                />
               </div>
             </div>
           );
