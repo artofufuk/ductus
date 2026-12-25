@@ -98,7 +98,11 @@ export class LookupBuilder {
       const own = registered.get(key) ?? [];
       registered.set(
         key,
-        language === "dflt" || includeDefault ? [...own, ...defaults.filter((i) => !own.includes(i))] : own.filter((i) => !defaults.includes(i))
+        (language === "dflt" || includeDefault) && defaults.length > 0
+          ? [...defaults]
+          : language === "dflt" || includeDefault
+            ? own
+            : own.filter((i) => !defaults.includes(i))
       );
     }
     scope.langsys = [key];

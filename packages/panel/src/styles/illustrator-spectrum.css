@@ -779,6 +779,75 @@ body,
   flex-shrink: 0;
 }
 
+/* Native Illustrator-style Horizontal Sidebearing Strip (Glyph | LSB | RSB | W) */
+.ai-metrics-strip {
+  height: 28px;
+  padding: 0 8px;
+  background: var(--ai-bg-well);
+  border-top: 1px solid var(--ai-border);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ai-metrics-glyph {
+  min-width: 20px;
+  height: 19px;
+  padding: 0 4px;
+  border-radius: 2px;
+  background: var(--ai-bg-control);
+  border: 1px solid var(--ai-border-control);
+  color: var(--ai-text);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ai-metric-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--ai-text-muted);
+}
+
+.ai-metric-input {
+  width: 100%;
+  min-width: 38px;
+  height: 19px;
+  padding: 0 4px;
+  background: var(--ai-bg-control);
+  border: 1px solid var(--ai-border-control);
+  border-radius: 2px;
+  color: var(--ai-text);
+  font-size: 10.5px;
+  text-align: right;
+  outline: none;
+  -moz-appearance: textfield;
+}
+
+.ai-metric-input::-webkit-outer-spin-button,
+.ai-metric-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.ai-metric-input:focus {
+  border-color: var(--ai-accent);
+}
+
+.ai-metric-input:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 /* Native Illustrator borderless footer icon buttons (like Layers / Swatches / Symbols) */
 .ai-flat-icon-btn {
   width: 24px;
@@ -819,22 +888,94 @@ body,
   flex-shrink: 0;
 }
 
+/* Native Adobe Illustrator Top Panel Tab Strip (matches Properties | Libraries chrome) */
+.ai-panel-tabbar {
+  height: 26px;
+  background: var(--ai-bg-well);
+  border-bottom: 1px solid var(--ai-border);
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+
+.ai-panel-tabs {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.ai-panel-tab {
+  position: relative;
+  height: 26px;
+  padding: 0 12px;
+  border: none;
+  border-right: 1px solid var(--ai-border);
+  background: transparent;
+  color: var(--ai-text-muted);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  transition: color 60ms linear, background-color 60ms linear;
+}
+
+.ai-panel-tab:hover {
+  color: var(--ai-text);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.ai-panel-tab.is-active {
+  background: var(--ai-bg-panel);
+  color: #ffffff;
+  font-weight: 600;
+  margin-bottom: -1px;
+  padding-bottom: 1px;
+}
+
+[data-ai-theme="medium-light"] .ai-panel-tab.is-active,
+[data-ai-theme="lightest"] .ai-panel-tab.is-active {
+  color: #111111;
+}
+
+.ai-panel-menu-btn {
+  width: 26px;
+  height: 25px;
+  border: none;
+  background: transparent;
+  color: var(--ai-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.ai-panel-menu-btn:hover,
+.ai-panel-menu-btn.is-active {
+  color: var(--ai-text);
+  background: rgba(255, 255, 255, 0.08);
+}
+
 /* Flyout Menu (Upper-right native Illustrator hamburger menu) */
 .ai-flyout-wrap {
   position: relative;
   display: inline-flex;
+  align-items: center;
 }
 
 .ai-flyout-popover {
   position: absolute;
-  top: calc(100% + 2px);
-  right: 0;
-  min-width: 190px;
-  background: #484848;
-  border: 1px solid #262626;
-  border-radius: 2px;
-  padding: 3px 0;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48);
+  top: 100%;
+  right: 2px;
+  min-width: 156px;
+  background: var(--ai-bg-control);
+  border: 1px solid #242424;
+  border-radius: 3px;
+  padding: 4px 0;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
   z-index: 1000;
 }
 
@@ -844,8 +985,9 @@ body,
   padding: 0 12px;
   border: none;
   background: transparent;
-  color: #efefef;
+  color: var(--ai-text);
   font-size: 11px;
+  font-weight: 400;
   font-family: inherit;
   display: flex;
   align-items: center;
@@ -857,7 +999,8 @@ body,
 }
 
 .ai-flyout-item:hover {
-  background: #585858;
+  background: var(--ai-accent);
+  color: #ffffff;
 }
 
 .ai-flyout-shortcut {

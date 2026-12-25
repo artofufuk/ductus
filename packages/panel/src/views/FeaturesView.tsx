@@ -115,19 +115,37 @@ export function FeaturesView() {
           </div>
         </div>
       ) : (
-        <div className="ai-prop-section" style={{ flex: 1, borderBottom: "none" }}>
-          <div className="ai-prop-title">
-            <span>Compiled FEA</span>
-            <span className="ai-mono" style={{ fontSize: 10, color: "#a8a8a8", fontWeight: 400 }}>
-              {generatedFea.split("\n").length} lines
-            </span>
+        <div style={{ flex: 1, display: "flex", flexDirection: "column", overflowY: "auto" }}>
+          <div className="ai-prop-section">
+            <div className="ai-prop-title">
+              <span>Custom FEA</span>
+              <span className="ai-mono" style={{ fontSize: 10, color: "#a8a8a8", fontWeight: 400 }}>
+                editable
+              </span>
+            </div>
+            <textarea
+              className="ai-textarea ai-mono"
+              style={{ minHeight: 110, borderRadius: 2 }}
+              placeholder={"feature liga {\n  sub f i by f_i;\n} liga;"}
+              value={project.rawFeaHeader ?? ""}
+              onChange={(e) => updateFontInfo({ rawFeaHeader: e.target.value })}
+            />
           </div>
-          <textarea
-            className="ai-textarea ai-mono"
-            style={{ flex: 1, minHeight: 260, borderRadius: 2 }}
-            readOnly
-            value={generatedFea}
-          />
+
+          <div className="ai-prop-section" style={{ flex: 1, borderBottom: "none" }}>
+            <div className="ai-prop-title">
+              <span>Compiled FEA</span>
+              <span className="ai-mono" style={{ fontSize: 10, color: "#a8a8a8", fontWeight: 400 }}>
+                {generatedFea.split("\n").length} lines
+              </span>
+            </div>
+            <textarea
+              className="ai-textarea ai-mono"
+              style={{ flex: 1, minHeight: 180, borderRadius: 2 }}
+              readOnly
+              value={generatedFea}
+            />
+          </div>
         </div>
       )}
     </div>
