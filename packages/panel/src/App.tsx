@@ -1104,12 +1104,12 @@ function StudioShell() {
           <div className="ai-native-topbar">
             <span style={{ fontSize: 11, fontWeight: 600, color: "#e6e6e6" }}>
               {drawerTab === "kerning" && "Kerning"}
-              {drawerTab === "proof" && "Type Tester"}
-              {drawerTab === "accents" && "Accents & Composites"}
-              {drawerTab === "alternates" && "Ligatures & Alternates"}
-              {drawerTab === "masters" && "Masters & Variable"}
-              {drawerTab === "opentype" && "Font Info & OpenType"}
-              {drawerTab === "export" && "Export & Preflight"}
+              {drawerTab === "proof" && "Proof"}
+              {drawerTab === "accents" && "Diacritics"}
+              {drawerTab === "alternates" && "Features"}
+              {drawerTab === "masters" && "Masters"}
+              {drawerTab === "opentype" && "Metadata"}
+              {drawerTab === "export" && "Export"}
             </span>
             <button
               className="ai-flat-icon-btn"

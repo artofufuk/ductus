@@ -227,6 +227,10 @@ export function KerningView() {
 
   const removePair = (pair: DisplayPair) => {
     const key = `${pair.left}|${pair.right}`;
+    if (pair.left === pair.right) {
+      handleDeleteGlyphArtboard(pair.left);
+      return;
+    }
     if (pair.isExplicit) {
       dispatch({
         type: "COMMIT_PROJECT",
@@ -266,67 +270,6 @@ export function KerningView() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      {/* Open Artboards Strip — every open glyph automatically appears here; × deletes its Illustrator artboard too */}
-      {openGlyphs.length > 0 && (
-        <div
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            gap: 4,
-            padding: "6px 8px",
-            borderBottom: "1px solid var(--ai-border)",
-            maxHeight: 68,
-            overflowY: "auto"
-          }}
-        >
-          {openGlyphs.map((g) => (
-            <span
-              key={g.name}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 4,
-                height: 20,
-                padding: "0 5px",
-                borderRadius: 3,
-                background: g.name === selectedGlyphName ? "#555555" : "#404040",
-                border: "1px solid #5f5f5f",
-                fontSize: 11,
-                color: "#ececec"
-              }}
-            >
-              <span
-                style={{ cursor: "pointer" }}
-                title={`Filter pairs with ${g.character ?? g.name}`}
-                onClick={() =>
-                  setPairFilter((prev) =>
-                    prev === (g.character ?? g.name) ? "" : (g.character ?? g.name)
-                  )
-                }
-              >
-                {g.character ?? g.name}
-              </span>
-              <button
-                type="button"
-                title={`Delete '${g.name}' & remove its Illustrator artboard`}
-                onClick={() => handleDeleteGlyphArtboard(g.name)}
-                style={{
-                  border: "none",
-                  background: "transparent",
-                  color: "#a8a8a8",
-                  cursor: "pointer",
-                  padding: 0,
-                  fontSize: 11,
-                  lineHeight: 1
-                }}
-              >
-                ×
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-
       {/* Single Clean Filter Row */}
       <div
         className="ai-kern-filter-wrap"
