@@ -77,7 +77,7 @@
           </CEFCommandLine>
         </Resources>
         <Lifecycle>
-          <AutoVisible>true</AutoVisible>
+          <AutoVisible>false</AutoVisible>
           <Persistence>Persistent</Persistence>
         </Lifecycle>
         <UI>
@@ -115,7 +115,7 @@
           </CEFCommandLine>
         </Resources>
         <Lifecycle>
-          <AutoVisible>true</AutoVisible>
+          <AutoVisible>false</AutoVisible>
           <Persistence>Persistent</Persistence>
         </Lifecycle>
         <UI>
