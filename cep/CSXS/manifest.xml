@@ -7,6 +7,9 @@
 
   <ExtensionList>
     <Extension Id="com.artofufuk.ductus.panel" Version="0.2.0"/>
+    <Extension Id="com.artofufuk.ductus.kerning" Version="0.2.0"/>
+    <Extension Id="com.artofufuk.ductus.masters" Version="0.2.0"/>
+    <Extension Id="com.artofufuk.ductus.spacing" Version="0.2.0"/>
   </ExtensionList>
 
   <ExecutionEnvironment>
@@ -46,15 +49,129 @@
           <Geometry>
             <Size>
               <Height>700</Height>
-              <Width>430</Width>
+              <Width>360</Width>
             </Size>
             <MinSize>
-              <Height>440</Height>
-              <Width>360</Width>
+              <Height>420</Height>
+              <Width>300</Width>
             </MinSize>
             <MaxSize>
               <Height>2000</Height>
               <Width>1400</Width>
+            </MaxSize>
+          </Geometry>
+          <Icons/>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+
+    <Extension Id="com.artofufuk.ductus.kerning">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/index.html?view=kerning</MainPath>
+          <ScriptPath>./host/index.jsx</ScriptPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+            <Parameter>--allow-file-access-from-files</Parameter>
+            <Parameter>--disable-site-isolation-trials</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>false</AutoVisible>
+          <Persistence>Persistent</Persistence>
+        </Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Kerning</Menu>
+          <Geometry>
+            <Size>
+              <Height>680</Height>
+              <Width>320</Width>
+            </Size>
+            <MinSize>
+              <Height>360</Height>
+              <Width>240</Width>
+            </MinSize>
+            <MaxSize>
+              <Height>2000</Height>
+              <Width>900</Width>
+            </MaxSize>
+          </Geometry>
+          <Icons/>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+
+    <Extension Id="com.artofufuk.ductus.masters">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/index.html?view=masters</MainPath>
+          <ScriptPath>./host/index.jsx</ScriptPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+            <Parameter>--allow-file-access-from-files</Parameter>
+            <Parameter>--disable-site-isolation-trials</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>false</AutoVisible>
+          <Persistence>Persistent</Persistence>
+        </Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Masters</Menu>
+          <Geometry>
+            <Size>
+              <Height>640</Height>
+              <Width>320</Width>
+            </Size>
+            <MinSize>
+              <Height>360</Height>
+              <Width>240</Width>
+            </MinSize>
+            <MaxSize>
+              <Height>2000</Height>
+              <Width>900</Width>
+            </MaxSize>
+          </Geometry>
+          <Icons/>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+
+    <Extension Id="com.artofufuk.ductus.spacing">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/index.html?view=spacing</MainPath>
+          <ScriptPath>./host/index.jsx</ScriptPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+            <Parameter>--allow-file-access-from-files</Parameter>
+            <Parameter>--disable-site-isolation-trials</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>false</AutoVisible>
+          <Persistence>Persistent</Persistence>
+        </Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Spacing</Menu>
+          <Geometry>
+            <Size>
+              <Height>56</Height>
+              <Width>320</Width>
+            </Size>
+            <MinSize>
+              <Height>40</Height>
+              <Width>220</Width>
+            </MinSize>
+            <MaxSize>
+              <Height>120</Height>
+              <Width>900</Width>
             </MaxSize>
           </Geometry>
           <Icons/>
