@@ -693,6 +693,44 @@ function StudioShell() {
     return ["A", "V"];
   }, [multiSelectedNames, kernPair, project.glyphs]);
 
+  const allGlobalPairs = useMemo<Array<[string, string]>>(() => {
+    const pairs: Array<[string, string]> = [];
+    const seen = new Set<string>();
+    for (const p of project.kerning) {
+      const k = `${p.left}|${p.right}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        pairs.push([p.left, p.right]);
+      }
+    }
+    const open = Object.keys(project.glyphs)
+      .filter((k) => k !== ".notdef" && k !== "space")
+      .sort((a, b) => a.localeCompare(b));
+    for (let i = 0; i < open.length && pairs.length < 300; i++) {
+      for (let j = 0; j < open.length && pairs.length < 300; j++) {
+        const k = `${open[i]}|${open[j]}`;
+        if (!seen.has(k)) {
+          seen.add(k);
+          pairs.push([open[i], open[j]]);
+        }
+      }
+    }
+    return pairs;
+  }, [project.glyphs, project.kerning]);
+
+  const handleStepGlobalPair = (dir: -1 | 1) => {
+    if (allGlobalPairs.length === 0) return;
+    const curL = activeKernSequence[0];
+    const curR = activeKernSequence[1];
+    const idx = allGlobalPairs.findIndex(([l, r]) => l === curL && r === curR);
+    const nextIdx =
+      idx < 0
+        ? 0
+        : (idx + dir + allGlobalPairs.length) % allGlobalPairs.length;
+    setKernPair(allGlobalPairs[nextIdx]);
+    setActivePairIndex(0);
+  };
+
   return (
     <div className="ai-root-col">
     <div className={`ai-split-shell ${draggingSplit ? "is-dragging" : ""}`}>
@@ -1153,6 +1191,7 @@ function StudioShell() {
           sequence={activeKernSequence}
           activePairIndex={activePairIndex}
           onSelectPairIndex={setActivePairIndex}
+          onStepGlobalPair={handleStepGlobalPair}
           onClearSequence={() => setMultiSelectedNames([])}
           onClose={closeBottomKern}
         />
