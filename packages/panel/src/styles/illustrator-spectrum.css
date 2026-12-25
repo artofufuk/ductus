@@ -770,13 +770,13 @@ body,
 
 .ai-native-footer {
   height: 26px;
-  padding: 0 6px;
+  padding: 0 16px 0 6px;
   background: var(--ai-bg-panel);
   border-top: 1px solid var(--ai-border);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 4px;
+  justify-content: flex-end;
+  gap: 2px;
   flex-shrink: 0;
 }
 
@@ -896,7 +896,7 @@ body,
   border-bottom: 1px solid var(--ai-border);
   display: flex;
   align-items: stretch;
-  justify-content: space-between;
+  justify-content: flex-start;
   flex-shrink: 0;
 }
 

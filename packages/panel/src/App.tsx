@@ -3,12 +3,9 @@ import type { IllustratorThemeId } from "@ductus/shared";
 import {
   applyMetricsKeys,
   autoSpaceProject,
-  buildAllComposites,
   codepointForGlyphName,
   glyphNameForCodepoint,
-  illustratorDrawingToContours,
-  parseUfo,
-  serializeUfoSources
+  illustratorDrawingToContours
 } from "@ductus/font-engine";
 import {
   autoFitArtboardsInIllustrator,
@@ -37,7 +34,6 @@ import {
 import { hotInstallLiveFont } from "./lib/live-font";
 import { connectMcpBridge } from "./lib/bridge";
 import { UNICODE_BLOCKS } from "./data/unicode-blocks";
-import { DEMO_PROJECT } from "./data/demo-project";
 import {
   getActiveGlyphLayer,
   StudioProvider,
@@ -470,7 +466,6 @@ function StudioShell() {
   const [activeTab, setActiveTab] = useState<TopTab>("glyphs");
   const [showSpacing, setShowSpacing] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab | null>(null);
-  const [flyoutOpen, setFlyoutOpen] = useState(false);
   const [showAddBar, setShowAddBar] = useState(false);
   const [anyCharInput, setAnyCharInput] = useState("");
   const [mcpConnected, setMcpConnected] = useState(false);
@@ -482,8 +477,6 @@ function StudioShell() {
   });
   const [hoveredSlot, setHoveredSlot] = useState<GlyphSlot | null>(null);
 
-  const ufoOpenRef = useRef<HTMLInputElement | null>(null);
-  const flyoutRef = useRef<HTMLDivElement | null>(null);
   const lastSigRef = useRef<string>("");
   const syncingRef = useRef<boolean>(false);
   const projectRef = useRef(project);
@@ -561,17 +554,6 @@ function StudioShell() {
       onStatusChange: setMcpConnected
     });
   }, [dispatch]);
-
-  useEffect(() => {
-    if (!flyoutOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (flyoutRef.current && !flyoutRef.current.contains(e.target as Node)) {
-        setFlyoutOpen(false);
-      }
-    };
-    window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
-  }, [flyoutOpen]);
 
   const openOrToggleTab = (tab: OpenableTab) => {
     if (activeTab === tab) {
@@ -816,68 +798,6 @@ function StudioShell() {
     }, 900);
   };
 
-  const handleNewProject = () => {
-    dispatch({
-      type: "COMMIT_PROJECT",
-      project: {
-        ...DEMO_PROJECT,
-        id: `font-${Date.now()}`,
-        familyName: "Untitled Sans",
-        postscriptName: "UntitledSans-Regular",
-        glyphs: {
-          space: {
-            name: "space",
-            unicode: 0x0020,
-            character: " ",
-            status: "approved",
-            advanceWidth: 260,
-            contours: [],
-            anchors: [],
-            components: []
-          }
-        },
-        kerning: []
-      },
-      message: "New font project"
-    });
-  };
-
-  const handleOpenUfo = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const fileList = e.target.files;
-    if (!fileList || fileList.length === 0) return;
-    const map = new Map<string, string>();
-    for (const file of Array.from(fileList)) {
-      const rel = file.webkitRelativePath;
-      const idx = rel.indexOf("/");
-      map.set(idx >= 0 ? rel.slice(idx + 1) : rel, await file.text());
-    }
-    try {
-      const imported = parseUfo(map);
-      dispatch({
-        type: "COMMIT_PROJECT",
-        project: imported,
-        message: `Opened ${imported.familyName}`
-      });
-    } catch (err) {
-      dispatch({ type: "SET_STATUS", message: err instanceof Error ? err.message : String(err) });
-    }
-  };
-
-  const handleSaveUfo = () => {
-    const files = serializeUfoSources(project);
-    const ds = Array.from(files.entries()).find(([k]) => k.endsWith(".designspace"));
-    if (ds) {
-      const blob = new Blob([ds[1]], { type: "application/xml" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = ds[0];
-      a.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }
-    dispatch({ type: "SET_STATUS", message: `Saved UFO (${files.size} files)` });
-  };
-
   const showOptions: MenuOption[] = useMemo(
     () =>
       UNICODE_BLOCKS.map((b, idx) => ({
@@ -928,15 +848,6 @@ function StudioShell() {
             ))}
           </nav>
         )}
-
-        <input
-          ref={ufoOpenRef}
-          type="file"
-          style={{ display: "none" }}
-          webkitdirectory=""
-          multiple
-          onChange={handleOpenUfo}
-        />
 
         {/* ACTIVE VIEW BODY */}
         {activeTab === "glyphs" && (
@@ -1011,147 +922,79 @@ function StudioShell() {
         {/* Toggleable Native Spacing Strip (hidden by default until opened from footer) */}
         {showSpacing && <SpacingStrip />}
 
-        {/* ZONE 3: Clean Native Illustrator Borderless Footer (≡ Project Menu on left + Uniform Icons on right) */}
+        {/* ZONE 3: Clean Native Illustrator Borderless Footer (Uniform Icons side-by-side) */}
         <footer className="ai-native-footer">
-          <div ref={flyoutRef} className="ai-flyout-wrap">
-            <button
-              className={`ai-flat-icon-btn ${flyoutOpen ? "is-active" : ""}`}
-              onClick={() => setFlyoutOpen((v) => !v)}
-              title="Project Menu"
-              aria-label="Project Menu"
-            >
-              <svg width="13" height="11" viewBox="0 0 14 12" fill="currentColor">
-                <rect x="1" y="1" width="12" height="1.25" rx="0.4" />
-                <rect x="1" y="5.35" width="12" height="1.25" rx="0.4" />
-                <rect x="1" y="9.7" width="12" height="1.25" rx="0.4" />
-              </svg>
-            </button>
-
-            {flyoutOpen && (
-              <div className="ai-flyout-popover dir-up align-left">
-                <button
-                  className="ai-flyout-item"
-                  onClick={() => {
-                    setFlyoutOpen(false);
-                    handleNewProject();
-                  }}
-                >
-                  <span>New Project</span>
-                </button>
-                <button
-                  className="ai-flyout-item"
-                  onClick={() => {
-                    setFlyoutOpen(false);
-                    ufoOpenRef.current?.click();
-                  }}
-                >
-                  <span>Open UFO…</span>
-                </button>
-                <button
-                  className="ai-flyout-item"
-                  onClick={() => {
-                    setFlyoutOpen(false);
-                    handleSaveUfo();
-                  }}
-                >
-                  <span>Save UFO…</span>
-                </button>
-                <div className="ai-menu-divider" />
-                <button
-                  className="ai-flyout-item"
-                  onClick={() => {
-                    setFlyoutOpen(false);
-                    const res = buildAllComposites(project);
-                    if (res.built.length > 0) {
-                      dispatch({ type: "COMMIT_PROJECT", project: res.project });
-                    }
-                  }}
-                >
-                  <span>Build Accents</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="ai-row" style={{ gap: 2, flexShrink: 0, paddingRight: 16 }}>
-            <button
-              className={`ai-flat-icon-btn ${showAddBar && activeTab === "glyphs" ? "is-active" : ""}`}
-              onClick={() => {
-                if (activeTab !== "glyphs") {
-                  setActiveTab("glyphs");
-                  setShowAddBar(true);
-                } else {
-                  setShowAddBar((v) => !v);
-                }
-              }}
-              title="Add Character (U+XXXX)"
-              aria-label="Add Character"
-            >
-              <IconPlus size={13} />
-            </button>
-            <button
-              className="ai-flat-icon-btn"
-              onClick={handleSyncFromIllustrator}
-              title="Sync Artboards from Illustrator"
-              aria-label="Sync"
-            >
-              <IconSync size={13} />
-            </button>
-            <button
-              className="ai-flat-icon-btn"
-              onClick={handleLiveTypeOnArtboard}
-              title="Live Type (T)"
-              aria-label="Live Type"
-            >
-              <IconTypeTool size={13} />
-            </button>
-
-            <span className="ai-footer-sep" />
-
-            <button
-              className={`ai-flat-icon-btn ${showSpacing ? "is-active" : ""}`}
-              onClick={() => setShowSpacing((v) => !v)}
-              title="Spacing (LSB / RSB / Width)"
-              aria-label="Spacing"
-            >
-              <IconSpacing size={13} />
-            </button>
-            <button
-              className={`ai-flat-icon-btn ${activeTab === "kerning" ? "is-active" : ""}`}
-              onClick={() => openOrToggleTab("kerning")}
-              title="Kerning Tab"
-              aria-label="Kerning"
-            >
-              <IconKerning size={13} />
-            </button>
-            <button
-              className={`ai-flat-icon-btn ${activeTab === "masters" ? "is-active" : ""}`}
-              onClick={() => openOrToggleTab("masters")}
-              title="Masters & Variable Tab"
-              aria-label="Masters"
-            >
-              <IconMasters size={13} />
-            </button>
-
-            <span className="ai-footer-sep" />
-
-            <button
-              className={`ai-flat-icon-btn ${drawerTab === "opentype" ? "is-active" : ""}`}
-              onClick={() => toggleDrawer("opentype")}
-              title="Font Info & OpenType"
-              aria-label="Font Info"
-            >
-              <IconInfo size={13} />
-            </button>
-            <button
-              className={`ai-flat-icon-btn ${drawerTab === "export" ? "is-active" : ""}`}
-              onClick={() => toggleDrawer("export")}
-              title="Export & Preflight"
-              aria-label="Export"
-            >
-              <IconExport size={13} />
-            </button>
-          </div>
+          <button
+            className={`ai-flat-icon-btn ${showAddBar && activeTab === "glyphs" ? "is-active" : ""}`}
+            onClick={() => {
+              if (activeTab !== "glyphs") {
+                setActiveTab("glyphs");
+                setShowAddBar(true);
+              } else {
+                setShowAddBar((v) => !v);
+              }
+            }}
+            title="Add Character (U+XXXX)"
+            aria-label="Add Character"
+          >
+            <IconPlus size={13} />
+          </button>
+          <button
+            className="ai-flat-icon-btn"
+            onClick={handleSyncFromIllustrator}
+            title="Sync Artboards from Illustrator"
+            aria-label="Sync"
+          >
+            <IconSync size={13} />
+          </button>
+          <button
+            className="ai-flat-icon-btn"
+            onClick={handleLiveTypeOnArtboard}
+            title="Live Type (T)"
+            aria-label="Live Type"
+          >
+            <IconTypeTool size={13} />
+          </button>
+          <button
+            className={`ai-flat-icon-btn ${showSpacing ? "is-active" : ""}`}
+            onClick={() => setShowSpacing((v) => !v)}
+            title="Spacing (LSB / RSB / Width)"
+            aria-label="Spacing"
+          >
+            <IconSpacing size={13} />
+          </button>
+          <button
+            className={`ai-flat-icon-btn ${activeTab === "kerning" ? "is-active" : ""}`}
+            onClick={() => openOrToggleTab("kerning")}
+            title="Kerning Tab"
+            aria-label="Kerning"
+          >
+            <IconKerning size={13} />
+          </button>
+          <button
+            className={`ai-flat-icon-btn ${activeTab === "masters" ? "is-active" : ""}`}
+            onClick={() => openOrToggleTab("masters")}
+            title="Masters & Variable Tab"
+            aria-label="Masters"
+          >
+            <IconMasters size={13} />
+          </button>
+          <button
+            className={`ai-flat-icon-btn ${drawerTab === "opentype" ? "is-active" : ""}`}
+            onClick={() => toggleDrawer("opentype")}
+            title="Font Info & OpenType"
+            aria-label="Font Info"
+          >
+            <IconInfo size={13} />
+          </button>
+          <button
+            className={`ai-flat-icon-btn ${drawerTab === "export" ? "is-active" : ""}`}
+            onClick={() => toggleDrawer("export")}
+            title="Export & Preflight"
+            aria-label="Export"
+          >
+            <IconExport size={13} />
+          </button>
         </footer>
       </div>
 
