@@ -50,6 +50,7 @@ import {
   IconPlus,
   IconProof,
   IconSpacing,
+  IconStageType,
   IconSync,
   IconTypeTool,
   IconUnicode
@@ -101,6 +102,8 @@ function StudioShell() {
   const [drawerTab, setDrawerTab] = useState<DrawerTab | null>(null);
   const [drawerWidth, setDrawerWidth] = useState<number>(DRAWER_WIDTH);
   const [bottomKernOpen, setBottomKernOpen] = useState<boolean>(false);
+  const [stageTypeMode, setStageTypeMode] = useState<boolean>(false);
+  const [stageTypedText, setStageTypedText] = useState<string>("");
   const [multiSelectedNames, setMultiSelectedNames] = useState<string[]>([]);
   const [kernPair, setKernPair] = useState<[string, string] | null>(null);
   const [activePairIndex, setActivePairIndex] = useState<number>(0);
@@ -690,13 +693,33 @@ function StudioShell() {
   );
 
   const activeKernSequence = useMemo(() => {
+    if (stageTypeMode && stageTypedText.trim().length > 0) {
+      const chars = Array.from(stageTypedText);
+      const resolved: string[] = [];
+      for (const ch of chars) {
+        if (ch === " ") {
+          resolved.push("space");
+          continue;
+        }
+        const byChar = Object.values(project.glyphs).find((g) => g.character === ch);
+        if (byChar) {
+          resolved.push(byChar.name);
+          continue;
+        }
+        const cp = ch.codePointAt(0);
+        const name = cp !== undefined ? glyphNameForCodepoint(cp) : ch;
+        resolved.push(name);
+      }
+      if (resolved.length >= 2) return resolved;
+      if (resolved.length === 1) return [resolved[0], resolved[0]];
+    }
     if (multiSelectedNames.length >= 2) return multiSelectedNames;
     if (kernPair) return [kernPair[0], kernPair[1]];
     const open = Object.keys(project.glyphs).filter((k) => k !== ".notdef" && k !== "space");
     if (open.length >= 2) return [open[0], open[1]];
     if (open.length === 1) return [open[0], open[0]];
     return ["A", "V"];
-  }, [multiSelectedNames, kernPair, project.glyphs]);
+  }, [stageTypeMode, stageTypedText, multiSelectedNames, kernPair, project.glyphs]);
 
   const allGlobalPairs = useMemo<Array<[string, string]>>(() => {
     const pairs: Array<[string, string]> = [];
@@ -964,10 +987,26 @@ function StudioShell() {
             className="ai-flat-icon-btn"
             disabled={!hasOpenGlyphs}
             onClick={handleLiveTypeOnArtboard}
-            title="Live Type (T)"
+            title="Live Type on Illustrator Artboard (T)"
             aria-label="Live Type"
           >
             <IconTypeTool size={14} />
+          </button>
+          <button
+            className={`ai-flat-icon-btn ${bottomKernOpen && stageTypeMode ? "is-active" : ""}`}
+            disabled={!hasOpenGlyphs}
+            onClick={() => {
+              if (bottomKernOpen && stageTypeMode) {
+                setStageTypeMode(false);
+              } else {
+                setStageTypeMode(true);
+                if (!bottomKernOpen) openBottomKern();
+              }
+            }}
+            title="Live Type Directly in Bottom Kerning Stage"
+            aria-label="Live Type in Stage"
+          >
+            <IconStageType size={14} />
           </button>
           <button
             className="ai-flat-icon-btn"
@@ -1229,10 +1268,23 @@ function StudioShell() {
         <KerningStage
           sequence={activeKernSequence}
           activePairIndex={activePairIndex}
+          typeMode={stageTypeMode}
+          typedText={stageTypedText}
+          onChangeTypedText={(t) => {
+            setStageTypedText(t);
+            setActivePairIndex(0);
+          }}
+          onToggleTypeMode={() => setStageTypeMode((v) => !v)}
           onSelectPairIndex={setActivePairIndex}
           onStepGlobalPair={handleStepGlobalPair}
-          onClearSequence={() => setMultiSelectedNames([])}
-          onClose={closeBottomKern}
+          onClearSequence={() => {
+            setMultiSelectedNames([]);
+            setStageTypedText("");
+          }}
+          onClose={() => {
+            setStageTypeMode(false);
+            closeBottomKern();
+          }}
         />
       </Suspense>
     )}

@@ -26,6 +26,10 @@ import {
 interface KerningStageProps {
   sequence: string[];
   activePairIndex: number;
+  typeMode?: boolean;
+  typedText?: string;
+  onChangeTypedText?: (text: string) => void;
+  onToggleTypeMode?: () => void;
   onSelectPairIndex: (idx: number) => void;
   onStepGlobalPair?: (dir: -1 | 1) => void;
   onClearSequence?: () => void;
@@ -43,6 +47,10 @@ function formatUnicodeHex(cp: number | null | undefined): string {
 export function KerningStage({
   sequence,
   activePairIndex,
+  typeMode = false,
+  typedText = "",
+  onChangeTypedText,
+  onToggleTypeMode,
   onSelectPairIndex,
   onStepGlobalPair,
   onClearSequence,
@@ -384,6 +392,42 @@ export function KerningStage({
 
   return (
     <section className="ai-bottom-kern" aria-label="Interactive Kerning Stage">
+      {typeMode && onChangeTypedText && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            height: 26,
+            padding: "0 8px",
+            background: "#383838",
+            borderBottom: "1px solid #2b2b2b",
+            flexShrink: 0
+          }}
+        >
+          <input
+            className="ai-form-input"
+            autoFocus
+            style={{
+              flex: 1,
+              minWidth: 0,
+              height: 20,
+              fontSize: 11,
+              background: "#323232",
+              borderColor: "#575757"
+            }}
+            placeholder="Type live text to test & kern (e.g. AVATAR, şeker, Çiçek)..."
+            value={typedText}
+            onChange={(e) => onChangeTypedText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                onToggleTypeMode?.();
+              }
+            }}
+          />
+        </div>
+      )}
+
       {/* Live Draggable SVG Kerning Canvas (Close X cleanly aligned top-right) */}
       <div
         ref={stageRef}
@@ -733,8 +777,24 @@ export function KerningStage({
 
       {/* Uniform 26px Pro Icon Footer */}
       <footer className="ai-native-footer" style={{ justifyContent: "space-between", padding: "0 4px" }}>
-        {/* Left: Pair Navigation & Visual Proofing Modes */}
+        {/* Left: Live Type, Pair Navigation & Visual Proofing Modes */}
         <div className="ai-row" style={{ gap: 1 }}>
+          {onToggleTypeMode && (
+            <button
+              type="button"
+              className={`ai-flat-icon-btn ${typeMode ? "is-active" : ""}`}
+              onClick={onToggleTypeMode}
+              title="Live Type Directly in Kerning Stage"
+              aria-label="Live Type in Stage"
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 4.2 V3 H10 V4.2" />
+                <line x1="6.5" y1="3" x2="6.5" y2="11.5" />
+                <line x1="4.8" y1="11.5" x2="8.2" y2="11.5" />
+                <line x1="12.2" y1="3.5" x2="12.2" y2="12.5" />
+              </svg>
+            </button>
+          )}
           <button
             type="button"
             className="ai-flat-icon-btn"
