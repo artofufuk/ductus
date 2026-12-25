@@ -830,13 +830,13 @@ body,
   flex: 1 1 0;
   width: 0;
   min-width: 32px;
-  height: 19px;
+  height: 20px;
   padding: 0 4px;
   background: var(--ai-bg-control);
   border: 1px solid var(--ai-border-control);
-  border-radius: 2px;
+  border-radius: 3px;
   color: var(--ai-text);
-  font-size: 10.5px;
+  font-size: 11px;
   text-align: right;
   outline: none;
   box-sizing: border-box;
@@ -1386,7 +1386,7 @@ body,
   position: relative;
   display: flex;
   align-items: stretch;
-  height: 26px;
+  height: 24px;
   background: #404040;
   border: 1px solid #666666;
   border-radius: 4px;
@@ -1398,21 +1398,21 @@ body,
 }
 
 .ai-menu-select--char .ai-menu-trigger {
-  height: 26px;
+  height: 24px;
   padding: 0 0 0 8px;
   background: #404040;
   border: 1px solid #666666;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 500;
   color: #f2f2f2;
   overflow: hidden;
 }
 
 .ai-menu-select--char .ai-menu-chevron {
-  width: 20px;
-  height: 24px;
-  padding: 7px 5px;
+  width: 19px;
+  height: 22px;
+  padding: 6px 5px;
   box-sizing: border-box;
   background: #505050;
   border-left: 1px solid #5f5f5f;
@@ -1431,7 +1431,7 @@ body,
   background: transparent;
   color: #f2f2f2;
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 500;
   padding: 0 8px;
   outline: none;
@@ -1473,7 +1473,7 @@ body,
 }
 
 .ai-char-icon {
-  width: 22px;
+  width: 20px;
   height: 24px;
   color: #c4c4c4;
   display: inline-flex;
@@ -1486,7 +1486,7 @@ body,
   position: relative;
   flex: 1;
   min-width: 0;
-  height: 26px;
+  height: 24px;
   display: flex;
   align-items: stretch;
   background: #404040;
@@ -1500,7 +1500,7 @@ body,
 }
 
 .ai-char-spinners {
-  width: 18px;
+  width: 17px;
   display: flex;
   flex-direction: column;
   background: #505050;
@@ -1534,7 +1534,7 @@ body,
   background: #404040;
   color: #f2f2f2;
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   padding: 0 5px;
@@ -1542,7 +1542,7 @@ body,
 }
 
 .ai-char-drop-btn {
-  width: 18px;
+  width: 17px;
   border: none;
   border-left: 1px solid #5f5f5f;
   background: #505050;
@@ -1694,21 +1694,21 @@ body,
 
 .ai-form-input {
   width: 100%;
-  height: 22px;
+  height: 24px;
   padding: 0 7px;
-  background: #454545;
-  border: 1px solid #636363;
-  border-radius: 3px;
-  color: #f0f0f0;
+  background: #404040;
+  border: 1px solid #666666;
+  border-radius: 4px;
+  color: #f2f2f2;
   font-family: inherit;
-  font-size: 11.5px;
-  font-weight: 400;
+  font-size: 11px;
+  font-weight: 500;
   outline: none;
   box-sizing: border-box;
 }
 
 .ai-form-input:focus {
-  border-color: var(--ai-accent);
+  border-color: #828282;
 }
 
 .ai-ot-grid {
