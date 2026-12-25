@@ -50,16 +50,6 @@ export function openKerningExtension(): boolean {
   }
 }
 
-export function openMastersExtension(): boolean {
-  if (!isRunningInIllustrator()) return false;
-  try {
-    window.__adobe_cep__?.requestOpenExtension?.("com.artofufuk.ductus.masters", "");
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export function openSpacingExtension(): boolean {
   if (!isRunningInIllustrator()) return false;
   try {
