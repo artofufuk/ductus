@@ -788,8 +788,9 @@ body,
   border-top: 1px solid var(--ai-border);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-shrink: 0;
+  overflow: hidden;
 }
 
 .ai-metrics-glyph {
@@ -812,16 +813,23 @@ body,
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  flex: 1;
+  flex: 1 1 0;
   min-width: 0;
+  overflow: hidden;
   font-size: 10px;
   font-weight: 500;
   color: var(--ai-text-muted);
 }
 
+.ai-metric-cell > span {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .ai-metric-input {
-  width: 100%;
-  min-width: 38px;
+  flex: 1 1 0;
+  width: 0;
+  min-width: 32px;
   height: 19px;
   padding: 0 4px;
   background: var(--ai-bg-control);
@@ -831,6 +839,7 @@ body,
   font-size: 10.5px;
   text-align: right;
   outline: none;
+  box-sizing: border-box;
   -moz-appearance: textfield;
 }
 

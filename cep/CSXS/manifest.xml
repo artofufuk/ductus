@@ -162,12 +162,12 @@
           <Menu>Spacing</Menu>
           <Geometry>
             <Size>
-              <Height>56</Height>
-              <Width>320</Width>
+              <Height>52</Height>
+              <Width>340</Width>
             </Size>
             <MinSize>
               <Height>40</Height>
-              <Width>220</Width>
+              <Width>280</Width>
             </MinSize>
             <MaxSize>
               <Height>120</Height>
