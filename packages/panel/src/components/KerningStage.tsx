@@ -243,12 +243,9 @@ export function KerningStage({
 
   return (
     <section className="ai-bottom-kern" aria-label="Interactive Kerning Stage">
-      {/* Uniform 30px Native Illustrator Drawer Topbar (X aligned pixel-for-pixel with right drawers) */}
-      <div className="ai-native-topbar ai-drawer-topbar">
+      {/* Ultra-clean 28px Topbar: sequence tokens only + aligned close button */}
+      <div className="ai-native-topbar ai-drawer-topbar" style={{ height: 28 }}>
         <div className="ai-row" style={{ gap: 6, minWidth: 0, overflow: "hidden" }}>
-          <span style={{ fontSize: 11, fontWeight: 600, color: "#e6e6e6", flexShrink: 0 }}>
-            Kerning
-          </span>
           <div className="ai-bottom-kern-seq">
             {baseSeq.map((gName, idx) => {
               const ch = project.glyphs[gName]?.character ?? gName;
@@ -280,58 +277,26 @@ export function KerningStage({
           </div>
         </div>
 
-        <div className="ai-row" style={{ gap: 5, flexShrink: 0 }}>
-          <span className="ai-mono" style={{ fontSize: 11, color: "#a8a8a8" }}>
-            {leftChar}/{rightChar}
-          </span>
-          <div className="ai-bottom-kern-stepper">
-            <button
-              type="button"
-              className="ai-bottom-kern-step-btn"
-              onClick={() => updateKern(activeLeft, activeRight, activeKernVal - stepSize)}
-              title={`Tighten (-${stepSize})`}
-            >
-              −
-            </button>
-            <input
-              type="number"
-              className="ai-bottom-kern-input ai-mono"
-              value={activeKernVal}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                if (!Number.isNaN(v)) updateKern(activeLeft, activeRight, v);
-              }}
-            />
-            <button
-              type="button"
-              className="ai-bottom-kern-step-btn"
-              onClick={() => updateKern(activeLeft, activeRight, activeKernVal + stepSize)}
-              title={`Loosen (+${stepSize})`}
-            >
-              +
-            </button>
-          </div>
-          <button
-            type="button"
-            className="ai-flat-icon-btn ai-drawer-close-btn"
-            onClick={onClose}
-            title="Close"
-            aria-label="Close"
+        <button
+          type="button"
+          className="ai-flat-icon-btn ai-drawer-close-btn"
+          onClick={onClose}
+          title="Close"
+          aria-label="Close"
+        >
+          <svg
+            width="10"
+            height="10"
+            viewBox="0 0 12 12"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
           >
-            <svg
-              width="10"
-              height="10"
-              viewBox="0 0 12 12"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-            >
-              <line x1="2.5" y1="2.5" x2="9.5" y2="9.5" />
-              <line x1="9.5" y1="2.5" x2="2.5" y2="9.5" />
-            </svg>
-          </button>
-        </div>
+            <line x1="2.5" y1="2.5" x2="9.5" y2="9.5" />
+            <line x1="9.5" y1="2.5" x2="2.5" y2="9.5" />
+          </svg>
+        </button>
       </div>
 
       {/* Live Draggable SVG Kerning Canvas */}
@@ -640,8 +605,39 @@ export function KerningStage({
           )}
         </div>
 
-        {/* Right: Pair Actions, Step Size, Guides, Zoom & Invert */}
-        <div className="ai-row" style={{ gap: 1 }}>
+        {/* Right: Active Pair Stepper + Pair Actions, Step Size, Guides, Zoom & Invert */}
+        <div className="ai-row" style={{ gap: 2 }}>
+          <span className="ai-mono" style={{ fontSize: 10.5, color: "#a8a8a8", marginRight: 2 }}>
+            {leftChar}/{rightChar}
+          </span>
+          <div className="ai-bottom-kern-stepper" style={{ height: 20, marginRight: 3 }}>
+            <button
+              type="button"
+              className="ai-bottom-kern-step-btn"
+              onClick={() => updateKern(activeLeft, activeRight, activeKernVal - stepSize)}
+              title={`Tighten (-${stepSize})`}
+            >
+              −
+            </button>
+            <input
+              type="number"
+              className="ai-bottom-kern-input ai-mono"
+              style={{ width: 40 }}
+              value={activeKernVal}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (!Number.isNaN(v)) updateKern(activeLeft, activeRight, v);
+              }}
+            />
+            <button
+              type="button"
+              className="ai-bottom-kern-step-btn"
+              onClick={() => updateKern(activeLeft, activeRight, activeKernVal + stepSize)}
+              title={`Loosen (+${stepSize})`}
+            >
+              +
+            </button>
+          </div>
           <button
             type="button"
             className="ai-flat-icon-btn"

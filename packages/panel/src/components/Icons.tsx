@@ -81,6 +81,16 @@ export function IconKerning({ size = 14 }: IconProps) {
   );
 }
 
+export function IconKernStage({ size = 14 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="2" y="2.8" width="12" height="10.4" rx="1" />
+      <line x1="2" y1="9.2" x2="14" y2="9.2" />
+      <line x1="8" y1="9.2" x2="8" y2="13.2" strokeDasharray="1.5 1.5" />
+    </svg>
+  );
+}
+
 export function IconProof({ size = 14 }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">

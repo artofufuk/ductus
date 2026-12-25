@@ -39,6 +39,7 @@ import {
   IconExport,
   IconInfo,
   IconKerning,
+  IconKernStage,
   IconMasters,
   IconMetrics,
   IconOpenType,
@@ -309,61 +310,37 @@ function StudioShell() {
     window.addEventListener("mouseup", onUp);
   };
 
+  const toggleBottomKern = () => {
+    if (bottomKernOpen) closeBottomKern();
+    else openBottomKern();
+  };
+
   const toggleDrawer = (tab: DrawerTab) => {
     if (drawerTab === tab) {
       closeDrawer();
-      if (tab === "kerning" && bottomKernOpen) closeBottomKern();
       return;
     }
-    const wantBottom = tab === "kerning" && !bottomKernOpen;
     if (drawerTab === null) {
       const currentW = Math.max(320, Math.round(window.innerWidth || 380));
-      const currentH = Math.max(340, Math.round(window.innerHeight || 480));
       baseWidthRef.current = currentW;
-      if (wantBottom) baseHeightRef.current = currentH;
-      resizeCepPanel(
-        currentW + drawerWidth,
-        wantBottom ? currentH + BOTTOM_KERN_HEIGHT : currentH
-      );
-      window.requestAnimationFrame(() => {
-        setDrawerTab(tab);
-        if (wantBottom) setBottomKernOpen(true);
-      });
+      resizeCepPanel(currentW + drawerWidth, window.innerHeight);
+      window.requestAnimationFrame(() => setDrawerTab(tab));
     } else {
-      if (wantBottom) openBottomKern();
       setDrawerTab(tab);
     }
   };
 
   const closeDrawer = () => {
     if (drawerTab === null) return;
-    const closingKerning = drawerTab === "kerning" && bottomKernOpen;
     const currentW = Math.round(window.innerWidth || 654);
     const derivedBase = Math.max(320, currentW - drawerWidth);
-    const targetW = baseWidthRef.current !== null && Math.abs(derivedBase - baseWidthRef.current) < 24
-      ? baseWidthRef.current
-      : derivedBase;
+    const targetW =
+      baseWidthRef.current !== null && Math.abs(derivedBase - baseWidthRef.current) < 24
+        ? baseWidthRef.current
+        : derivedBase;
     baseWidthRef.current = null;
-
-    let targetH = window.innerHeight;
-    if (closingKerning) {
-      const currentH = Math.round(window.innerHeight || 632);
-      const derivedH = Math.max(340, currentH - BOTTOM_KERN_HEIGHT);
-      targetH =
-        baseHeightRef.current !== null && Math.abs(derivedH - baseHeightRef.current) < 24
-          ? baseHeightRef.current
-          : derivedH;
-      baseHeightRef.current = null;
-    }
-
-    resizeCepPanel(targetW, targetH);
-    window.requestAnimationFrame(() => {
-      setDrawerTab(null);
-      if (closingKerning) {
-        setBottomKernOpen(false);
-        setMultiSelectedNames([]);
-      }
-    });
+    resizeCepPanel(targetW, window.innerHeight);
+    window.requestAnimationFrame(() => setDrawerTab(null));
   };
 
   const handleStartSplitDrag = (e: React.MouseEvent) => {
@@ -424,24 +401,6 @@ function StudioShell() {
         setActivePairIndex(next.length - 2);
         if (!bottomKernOpen) {
           openBottomKern();
-        }
-        if (drawerTab !== "kerning") {
-          if (drawerTab === null) {
-            const currentW = Math.max(320, Math.round(window.innerWidth || 380));
-            const currentH = Math.max(340, Math.round(window.innerHeight || 480));
-            baseWidthRef.current = currentW;
-            if (!bottomKernOpen) baseHeightRef.current = currentH;
-            resizeCepPanel(
-              currentW + drawerWidth,
-              !bottomKernOpen ? currentH + BOTTOM_KERN_HEIGHT : currentH
-            );
-            window.requestAnimationFrame(() => {
-              setDrawerTab("kerning");
-              setBottomKernOpen(true);
-            });
-          } else {
-            setDrawerTab("kerning");
-          }
         }
       }
       return next;
@@ -996,10 +955,19 @@ function StudioShell() {
             className={`ai-flat-icon-btn ${drawerTab === "kerning" ? "is-active" : ""}`}
             disabled={!hasOpenGlyphs}
             onClick={() => toggleDrawer("kerning")}
-            title={hasOpenGlyphs ? "Kerning" : "Kerning (open a glyph first)"}
+            title={hasOpenGlyphs ? "Kerning Pairs List" : "Kerning (open a glyph first)"}
             aria-label="Kerning"
           >
             <IconKerning size={14} />
+          </button>
+          <button
+            className={`ai-flat-icon-btn ${bottomKernOpen ? "is-active" : ""}`}
+            disabled={!hasOpenGlyphs}
+            onClick={toggleBottomKern}
+            title={hasOpenGlyphs ? "Bottom Kerning Stage" : "Kerning Stage (open a glyph first)"}
+            aria-label="Kerning Stage"
+          >
+            <IconKernStage size={14} />
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "proof" ? "is-active" : ""}`}
