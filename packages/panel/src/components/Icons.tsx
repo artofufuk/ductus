@@ -61,6 +61,19 @@ export function IconTypeTool({ size = 14 }: IconProps) {
   );
 }
 
+export function IconStageType({ size = 14 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M2.6 4.2 V3 H9.6 V4.2" />
+      <line x1="6.1" y1="3" x2="6.1" y2="11.2" />
+      <line x1="4.4" y1="11.2" x2="7.8" y2="11.2" />
+      <line x1="12.2" y1="3.5" x2="12.2" y2="12.5" />
+      <line x1="10.8" y1="3.5" x2="13.6" y2="3.5" />
+      <line x1="10.8" y1="12.5" x2="13.6" y2="12.5" />
+    </svg>
+  );
+}
+
 export function IconSpacing({ size = 14 }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">

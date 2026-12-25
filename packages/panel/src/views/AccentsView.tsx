@@ -124,10 +124,7 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
 
       {/* Full-Bleed IDE / Terminal Diacritics List */}
       <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
-        <div
-          className="ai-term-box ai-term-box--right-gutter ai-mono"
-          style={{ ["--rg-w" as string]: "52px" }}
-        >
+        <div className="ai-term-box ai-mono">
           {visibleRows.map((row, idx) => {
             const g = project.glyphs[row.name];
             const drawn = Boolean(
@@ -138,7 +135,7 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
               <div
                 key={row.name}
                 className={`ai-term-row ${isSelected ? "is-selected" : ""}`}
-                style={{ gridTemplateColumns: "25px minmax(0, 1fr) 53px", paddingRight: 0 }}
+                style={{ gridTemplateColumns: "25px minmax(0, 1fr)" }}
                 onClick={() => onOpenGlyph(row.name, row.char, row.unicode)}
                 title={`${row.name} (${row.recipe}) — click to open artboard`}
               >
@@ -149,12 +146,26 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
                 >
                   {highlightText(row.name, activeQuery)}
                 </span>
-                <span className="ai-term-rg">
-                  {highlightText(row.recipe, activeQuery)}
-                </span>
               </div>
             );
           })}
+          {Array.from(
+            { length: Math.max(0, 26 - visibleRows.length) },
+            (_, i) => (
+              <div
+                key={`acc-empty-${i}`}
+                className="ai-term-row"
+                style={{
+                  gridTemplateColumns: "25px minmax(0, 1fr)",
+                  cursor: "default",
+                  pointerEvents: "none"
+                }}
+              >
+                <span className="ai-term-ln">{visibleRows.length + i + 1}</span>
+                <span className="ai-term-label" />
+              </div>
+            )
+          )}
         </div>
       </div>
 
