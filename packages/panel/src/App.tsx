@@ -614,32 +614,27 @@ function StudioShell() {
   }, []);
 
   const toggleDrawer = (tab: DrawerTab) => {
-    setDrawerTab((prev) => {
-      const next = prev === tab ? null : tab;
-      if (prev === null && next !== null) {
-        const currentW = Math.max(320, Math.round(window.innerWidth || 380));
-        baseWidthRef.current = currentW;
-        resizeCepPanel(currentW + drawerWidth, window.innerHeight);
-      } else if (prev !== null && next === null) {
-        const targetW =
-          baseWidthRef.current ?? Math.max(320, Math.round((window.innerWidth || 654) - drawerWidth));
-        baseWidthRef.current = null;
-        resizeCepPanel(targetW, window.innerHeight);
-      }
-      return next;
-    });
+    if (drawerTab === tab) {
+      closeDrawer();
+      return;
+    }
+    if (drawerTab === null) {
+      const currentW = Math.max(320, Math.round(window.innerWidth || 380));
+      baseWidthRef.current = currentW;
+      resizeCepPanel(currentW + drawerWidth, window.innerHeight);
+      window.requestAnimationFrame(() => setDrawerTab(tab));
+    } else {
+      setDrawerTab(tab);
+    }
   };
 
   const closeDrawer = () => {
-    setDrawerTab((prev) => {
-      if (prev !== null) {
-        const targetW =
-          baseWidthRef.current ?? Math.max(320, Math.round((window.innerWidth || 654) - drawerWidth));
-        baseWidthRef.current = null;
-        resizeCepPanel(targetW, window.innerHeight);
-      }
-      return null;
-    });
+    if (drawerTab === null) return;
+    const targetW =
+      baseWidthRef.current ?? Math.max(320, Math.round((window.innerWidth || 654) - drawerWidth));
+    baseWidthRef.current = null;
+    resizeCepPanel(targetW, window.innerHeight);
+    window.requestAnimationFrame(() => setDrawerTab(null));
   };
 
   const handleStartSplitDrag = (e: React.MouseEvent) => {

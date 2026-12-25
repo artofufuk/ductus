@@ -14,7 +14,7 @@ import {
   serializeUfoSources
 } from "@ductus/font-engine";
 import { MenuSelect, type MenuOption } from "../components/MenuSelect";
-import { getActiveGlyphLayer, updateActiveGlyphLayer, useStudio } from "../state/project-store";
+import { updateActiveGlyphLayer, useStudio } from "../state/project-store";
 
 type ExportFormat = "ttf" | "otf" | "woff2" | "variable";
 
@@ -49,17 +49,34 @@ export function ExportView({ onSelectGlyph }: ExportViewProps) {
   const { project } = state;
 
   const [format, setFormat] = useState<ExportFormat>("ttf");
-  const [loadedFontFamily, setLoadedFontFamily] = useState<string | null>(null);
   const [compileSummary, setCompileSummary] = useState<string | null>(null);
-  const [proofText, setProofText] = useState("AVO HOT");
   const ufoInputRef = useRef<HTMLInputElement | null>(null);
 
-  const diagnostics = useMemo(
-    () => auditProject(project).filter((d) => d.code !== "EMPTY_GLYPH"),
-    [project]
+  const diagnostics = useMemo(() => {
+    const raw = auditProject(project).filter(
+      (d) => d.severity === "error" || d.severity === "warning"
+    );
+    const seen = new Set<string>();
+    return raw.filter((d) => {
+      const k = `${d.glyphName ?? ""}|${d.code}|${d.contourIndex ?? ""}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  }, [project]);
+
+  const fixableGlyphs = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          diagnostics
+            .filter((d) => d.glyphName && FIXABLE_CODES.has(d.code))
+            .map((d) => d.glyphName!)
+        )
+      ),
+    [diagnostics]
   );
-  const issueCount = diagnostics.length;
-  const fixableCount = diagnostics.filter((d) => FIXABLE_CODES.has(d.code)).length;
+
   const hasMultipleMasters = project.masters.length > 1 && project.axes.length > 0;
 
   const formatOptions: MenuOption[] = useMemo(
@@ -71,6 +88,11 @@ export function ExportView({ onSelectGlyph }: ExportViewProps) {
     ],
     []
   );
+
+  const outputFilename =
+    format === "variable"
+      ? `${project.familyName.replace(/\s+/g, "")}-VF.ttf`
+      : `${project.postscriptName}.${format}`;
 
   const triggerDownload = (blob: Blob, filename: string) => {
     const url = URL.createObjectURL(blob);
@@ -92,8 +114,8 @@ export function ExportView({ onSelectGlyph }: ExportViewProps) {
         });
         const copy = new Uint8Array(bytes.byteLength);
         copy.set(bytes);
-        triggerDownload(new Blob([copy], { type: "font/ttf" }), `${project.postscriptName}.ttf`);
-        setCompileSummary(`Exported TTF · ${report.glyphCount} glyphs`);
+        triggerDownload(new Blob([copy], { type: "font/ttf" }), outputFilename);
+        setCompileSummary(`Exported ${outputFilename} (${report.glyphCount})`);
       } else if (format === "otf") {
         const { bytes, report } = compileOTF(project, {
           includeKerning: true,
@@ -101,8 +123,8 @@ export function ExportView({ onSelectGlyph }: ExportViewProps) {
         });
         const copy = new Uint8Array(bytes.byteLength);
         copy.set(bytes);
-        triggerDownload(new Blob([copy], { type: "font/otf" }), `${project.postscriptName}.otf`);
-        setCompileSummary(`Exported OTF · ${report.glyphCount} glyphs`);
+        triggerDownload(new Blob([copy], { type: "font/otf" }), outputFilename);
+        setCompileSummary(`Exported ${outputFilename} (${report.glyphCount})`);
       } else if (format === "woff2") {
         const brotli = getNodeBrotliCompress();
         if (!brotli) {
@@ -118,8 +140,8 @@ export function ExportView({ onSelectGlyph }: ExportViewProps) {
         const woff2 = encodeWoff2(bytes, brotli);
         const copy = new Uint8Array(woff2.byteLength);
         copy.set(woff2);
-        triggerDownload(new Blob([copy], { type: "font/woff2" }), `${project.postscriptName}.woff2`);
-        setCompileSummary(`Exported WOFF2 · ${report.glyphCount} glyphs`);
+        triggerDownload(new Blob([copy], { type: "font/woff2" }), outputFilename);
+        setCompileSummary(`Exported ${outputFilename} (${report.glyphCount})`);
       } else {
         if (!hasMultipleMasters) {
           setCompileSummary("Add at least 2 masters & 1 axis first.");
@@ -132,33 +154,9 @@ export function ExportView({ onSelectGlyph }: ExportViewProps) {
         });
         const copy = new Uint8Array(bytes.byteLength);
         copy.set(bytes);
-        triggerDownload(
-          new Blob([copy], { type: "font/ttf" }),
-          `${project.familyName.replace(/\s+/g, "")}-VF.ttf`
-        );
-        setCompileSummary(`Exported Variable · ${report.glyphCount} glyphs`);
+        triggerDownload(new Blob([copy], { type: "font/ttf" }), outputFilename);
+        setCompileSummary(`Exported ${outputFilename} (${report.glyphCount})`);
       }
-    } catch (err) {
-      setCompileSummary(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const handleLiveFontFaceTest = async () => {
-    try {
-      const { bytes, report } = compileTTF(project, {
-        format: "ttf",
-        quadraticTolerance: 1,
-        includeKerning: true,
-        includeMarks: true
-      });
-      const family = `DuctusProof_${Date.now()}`;
-      const copy = new Uint8Array(bytes.byteLength);
-      copy.set(bytes);
-      const face = new FontFace(family, copy.buffer);
-      await face.load();
-      document.fonts.add(face);
-      setLoadedFontFamily(family);
-      setCompileSummary(`Proof loaded · ${report.glyphCount} glyphs`);
     } catch (err) {
       setCompileSummary(err instanceof Error ? err.message : String(err));
     }
@@ -215,180 +213,135 @@ export function ExportView({ onSelectGlyph }: ExportViewProps) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      {/* Export Section (Adobe Illustrator Asset Export style) */}
-      <div className="ai-prop-section">
-        <div className="ai-prop-title">
-          <span>Export</span>
-        </div>
+      <input
+        ref={ufoInputRef}
+        type="file"
+        style={{ display: "none" }}
+        webkitdirectory=""
+        multiple
+        onChange={handleOpenUfoDirectory}
+      />
 
-        <div className="ai-prop-row" style={{ gridTemplateColumns: "48px 1fr" }}>
-          <span className="ai-prop-label">Format</span>
+      <div className="ai-char-panel" style={{ flex: 1, overflowY: "auto" }}>
+        <div className="ai-form-row">
+          <span className="ai-form-label">Format</span>
           <MenuSelect
+            className="ai-menu-select--char"
+            width="100%"
             value={format}
             options={formatOptions}
             onChange={(v) => setFormat(v as ExportFormat)}
           />
         </div>
 
+        <div className="ai-form-row">
+          <span className="ai-form-label">File</span>
+          <div
+            className="ai-form-input ai-mono"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              color: "#bdbdbd",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap"
+            }}
+            title={outputFilename}
+          >
+            {outputFilename}
+          </div>
+        </div>
+
         <button
+          type="button"
           className="ai-btn-accent"
+          style={{ height: 24, borderRadius: 2, marginTop: 2 }}
           onClick={handleExportSelected}
         >
-          Export Font
+          Export
         </button>
 
         {compileSummary && (
-          <div style={{ fontSize: 10, color: "var(--ai-text-muted)", lineHeight: 1.35 }}>
+          <div style={{ fontSize: 10, color: "#b8b8b8", lineHeight: 1.35 }}>
             {compileSummary}
           </div>
         )}
-      </div>
 
-      {/* Source & Live Proof Section */}
-      <div className="ai-prop-section">
-        <div className="ai-prop-title">
-          <span>Source &amp; Proof</span>
-        </div>
-
-        <div className="ai-grid-2">
-          <button
-            className="spectrum-ActionButton spectrum-ActionButton--sizeS"
-            style={{ width: "100%", justifyContent: "center" }}
-            onClick={() => ufoInputRef.current?.click()}
-          >
-            <span className="spectrum-ActionButton-label">Open UFO</span>
-          </button>
-          <button
-            className="spectrum-ActionButton spectrum-ActionButton--sizeS"
-            style={{ width: "100%", justifyContent: "center" }}
-            onClick={handleExportUfoDesignspace}
-          >
-            <span className="spectrum-ActionButton-label">Save UFO</span>
-          </button>
-        </div>
-
-        <button
-          className="spectrum-ActionButton spectrum-ActionButton--sizeS"
-          style={{ width: "100%", justifyContent: "center" }}
-          onClick={handleLiveFontFaceTest}
-        >
-          <span className="spectrum-ActionButton-label">Live Proof</span>
-        </button>
-
-        <input
-          ref={ufoInputRef}
-          type="file"
-          style={{ display: "none" }}
-          webkitdirectory=""
-          multiple
-          onChange={handleOpenUfoDirectory}
-        />
-
-        {loadedFontFamily && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 5, marginTop: 2 }}>
-            <div className="spectrum-Textfield spectrum-Textfield--sizeS" style={{ width: "100%" }}>
-              <input
-                className="spectrum-Textfield-input"
-                value={proofText}
-                onChange={(e) => setProofText(e.target.value)}
-              />
-            </div>
-            <div
-              style={{
-                background: "#ffffff",
-                color: "#111111",
-                borderRadius: 2,
-                padding: "8px 10px"
-              }}
-            >
-              {[16, 28, 42].map((sz) => (
-                <div
-                  key={sz}
+        {diagnostics.length > 0 && (
+          <>
+            <div className="ai-char-divider" />
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              {diagnostics.slice(0, 16).map((d, i) => (
+                <button
+                  key={`${d.code}-${d.glyphName ?? i}-${i}`}
+                  type="button"
+                  onClick={() => d.glyphName && onSelectGlyph(d.glyphName)}
                   style={{
-                    fontFamily: `"${loadedFontFamily}", sans-serif`,
-                    fontSize: sz,
-                    lineHeight: 1.2,
-                    whiteSpace: "nowrap",
-                    overflow: "hidden"
+                    border: "1px solid #575757",
+                    borderRadius: 2,
+                    background: "#404040",
+                    padding: "4px 6px",
+                    textAlign: "left",
+                    cursor: "pointer",
+                    display: "flex",
+                    alignItems: "baseline",
+                    gap: 6,
+                    fontFamily: "inherit"
                   }}
                 >
-                  {proofText}
-                </div>
+                  <span className="ai-mono" style={{ fontSize: 10, fontWeight: 600, color: "#f0d28a", flexShrink: 0 }}>
+                    {d.glyphName ?? "Font"}
+                  </span>
+                  <span style={{ fontSize: 10, color: "#cccccc", lineHeight: 1.3 }}>
+                    {d.message}
+                  </span>
+                </button>
               ))}
             </div>
-          </div>
+          </>
         )}
       </div>
 
-      {/* Preflight Section */}
-      <div className="ai-prop-section" style={{ flex: 1, borderBottom: "none", overflowY: "auto" }}>
-        <div className="ai-prop-title">
-          <span>Preflight</span>
-          <div className="ai-row" style={{ gap: 6 }}>
-            <span
-              style={{
-                fontSize: 10.5,
-                fontWeight: 400,
-                color: issueCount === 0 ? "var(--ai-text-muted)" : "var(--ai-warning)"
-              }}
-            >
-              {issueCount === 0 ? "0 issues" : `${issueCount} issue(s)`}
-            </span>
-            {fixableCount > 0 && (
-              <button
-                className="spectrum-ActionButton spectrum-ActionButton--sizeS"
-                onClick={() =>
-                  fixGlyphIssues(
-                    diagnostics.filter((d) => FIXABLE_CODES.has(d.code)).map((d) => d.glyphName)
-                  )
-                }
-                title="Fix winding, extrema, grid rounding and negative widths"
-              >
-                <span className="spectrum-ActionButton-label">Fix All</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {diagnostics.length === 0 ? (
-          <div style={{ fontSize: 10.5, color: "var(--ai-text-subtle)", padding: "4px 0" }}>
-            Ready to export.
-          </div>
-        ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-            {diagnostics.slice(0, 30).map((d, idx) => (
-              <div
-                key={`${d.glyphName}-${d.code}-${idx}`}
-                className="ai-row"
-                style={{ cursor: "pointer", alignItems: "flex-start", justifyContent: "space-between" }}
-                onClick={() => onSelectGlyph(d.glyphName)}
-              >
-                <div className="ai-row" style={{ alignItems: "flex-start", minWidth: 0, flex: 1 }}>
-                  <span
-                    className={`ai-dot ${d.severity === "error" ? "err" : "warn"}`}
-                    style={{ marginTop: 4, flexShrink: 0 }}
-                  />
-                  <span style={{ fontSize: 10.5, color: "var(--ai-text)", lineHeight: 1.35 }}>
-                    <strong>{d.glyphName}</strong> {d.message}
-                  </span>
-                </div>
-                {FIXABLE_CODES.has(d.code) && (
-                  <button
-                    className="ai-btn sm"
-                    style={{ flexShrink: 0 }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      fixGlyphIssues([d.glyphName]);
-                    }}
-                  >
-                    Fix
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
+      {/* Uniform 26px Native Footer (Open UFO, Save UFO, Fix All) */}
+      <footer className="ai-native-footer">
+        {fixableGlyphs.length > 0 && (
+          <button
+            type="button"
+            className="ai-flat-icon-btn"
+            title={`Auto-Fix ${fixableGlyphs.length} glyph(s)`}
+            aria-label="Fix All"
+            onClick={() => fixGlyphIssues(fixableGlyphs)}
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M2.5 13.5L10 6M10 6l1.5-1.5M8 3.2V1.8M12.8 8h1.4M11.8 4.2l1-1" />
+            </svg>
+          </button>
         )}
-      </div>
+        <button
+          type="button"
+          className="ai-flat-icon-btn"
+          title="Open UFO / Designspace…"
+          aria-label="Open UFO"
+          onClick={() => ufoInputRef.current?.click()}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M2 4 H6.2 L7.6 5.5 H14 V13 H2 Z" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="ai-flat-icon-btn"
+          title="Save UFO / Designspace"
+          aria-label="Save UFO"
+          onClick={handleExportUfoDesignspace}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M2.5 2.5 H11.5 L13.5 4.5 V13.5 H2.5 Z" />
+            <rect x="5" y="2.5" width="5" height="3.5" />
+            <rect x="4.5" y="9" width="7" height="4.5" />
+          </svg>
+        </button>
+      </footer>
     </div>
   );
 }
