@@ -32,6 +32,7 @@ import {
 } from "./lib/cep";
 import {
   defaultAdvanceForGlyph,
+  defaultSidebearingsForGlyph,
   getContoursHorizontalBounds,
   shiftContoursX
 } from "./lib/glyph-metrics";
@@ -201,6 +202,11 @@ function SpacingPanelShell() {
     activeLayer?.advanceWidth ??
       defaultAdvanceForGlyph(activeGlyph?.character, activeGlyph?.unicode, project.metrics.unitsPerEm)
   );
+  const defaultSb = defaultSidebearingsForGlyph(
+    activeGlyph?.character,
+    activeGlyph?.unicode,
+    project.metrics.unitsPerEm
+  );
   const currentLsb = activeBounds ? Math.round(activeBounds.minX) : null;
   const currentRsb = activeBounds ? Math.round(currentWidth - activeBounds.maxX) : null;
 
@@ -209,12 +215,16 @@ function SpacingPanelShell() {
   const [widthDraft, setWidthDraft] = useState("");
 
   useEffect(() => {
-    setLsbDraft(activeGlyph?.leftMetricsKey || (currentLsb === null ? "" : String(currentLsb)));
-  }, [activeGlyphName, activeGlyph?.leftMetricsKey, currentLsb]);
+    setLsbDraft(
+      activeGlyph?.leftMetricsKey || String(currentLsb !== null ? currentLsb : defaultSb.lsb)
+    );
+  }, [activeGlyphName, activeGlyph?.leftMetricsKey, currentLsb, defaultSb.lsb]);
 
   useEffect(() => {
-    setRsbDraft(activeGlyph?.rightMetricsKey || (currentRsb === null ? "" : String(currentRsb)));
-  }, [activeGlyphName, activeGlyph?.rightMetricsKey, currentRsb]);
+    setRsbDraft(
+      activeGlyph?.rightMetricsKey || String(currentRsb !== null ? currentRsb : defaultSb.rsb)
+    );
+  }, [activeGlyphName, activeGlyph?.rightMetricsKey, currentRsb, defaultSb.rsb]);
 
   useEffect(() => {
     setWidthDraft(activeGlyph?.widthMetricsKey || String(currentWidth));
