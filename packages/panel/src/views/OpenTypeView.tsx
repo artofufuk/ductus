@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { generateFeatures } from "@ductus/font-engine";
 import { useStudio } from "../state/project-store";
 
@@ -29,13 +29,62 @@ const OPENTYPE_FEATURES: OtFeatureDef[] = [
   { tag: "mkmk", name: "Mark to Mark", group: "GPOS" }
 ];
 
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 export function OpenTypeView() {
   const { state, dispatch } = useStudio();
   const { project } = state;
 
   const [filter, setFilter] = useState("");
   const [showCode, setShowCode] = useState(false);
+
+  const gutterRef = useRef<HTMLDivElement | null>(null);
+  const backdropRef = useRef<HTMLPreElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
   const generatedFea = useMemo(() => generateFeatures(project), [project]);
+
+  // Unified FEA text: shows user's edited FEA if present, otherwise live compiled FEA
+  const unifiedFea = project.rawFeaHeader && project.rawFeaHeader.trim().length > 0
+    ? project.rawFeaHeader
+    : generatedFea;
+
+  const lineCount = useMemo(() => Math.max(1, unifiedFea.split("\n").length), [unifiedFea]);
+
+  const { highlightedNodes, matchCount } = useMemo(() => {
+    const q = filter.trim();
+    if (!q) {
+      return { highlightedNodes: unifiedFea + "\n", matchCount: 0 };
+    }
+    const re = new RegExp(`(${escapeRegExp(q)})`, "gi");
+    const parts = unifiedFea.split(re);
+    let count = 0;
+    const nodes = parts.map((part, idx) => {
+      if (idx % 2 === 1) {
+        count++;
+        return (
+          <mark key={idx} className="ai-fea-match">
+            {part}
+          </mark>
+        );
+      }
+      return <React.Fragment key={idx}>{part}</React.Fragment>;
+    });
+    nodes.push(<React.Fragment key="trail">{"\n"}</React.Fragment>);
+    return { highlightedNodes: nodes, matchCount: count };
+  }, [unifiedFea, filter]);
+
+  const handleCodeScroll = (e: React.UIEvent<HTMLTextAreaElement>) => {
+    const top = e.currentTarget.scrollTop;
+    const left = e.currentTarget.scrollLeft;
+    if (gutterRef.current) gutterRef.current.scrollTop = top;
+    if (backdropRef.current) {
+      backdropRef.current.scrollTop = top;
+      backdropRef.current.scrollLeft = left;
+    }
+  };
 
   const isEnabled = (tag: string) =>
     (project.rawFeaHeader ?? "").includes(`feature ${tag}`) ||
@@ -71,71 +120,77 @@ export function OpenTypeView() {
 
   const handleCopyFea = () => {
     try {
-      navigator.clipboard?.writeText(generatedFea).catch(() => {});
-      dispatch({ type: "SET_STATUS", message: "Copied compiled FEA" });
+      navigator.clipboard?.writeText(unifiedFea).catch(() => {});
+      dispatch({ type: "SET_STATUS", message: "Copied OpenType FEA" });
     } catch {
       // Ignore clipboard errors
     }
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", minWidth: 0 }}>
       <div
         className="ai-kern-filter-wrap"
         style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 10px 6px 10px" }}
       >
-        <input
-          className="ai-kern-filter-input"
-          style={{ flex: 1, minWidth: 0 }}
-          placeholder="Filter"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-        />
+        <div style={{ position: "relative", flex: 1, minWidth: 0, display: "flex", alignItems: "center" }}>
+          <input
+            className="ai-kern-filter-input"
+            style={{ width: "100%", paddingRight: showCode && filter.trim() ? 34 : 7 }}
+            placeholder="Filter"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          {showCode && filter.trim() && (
+            <span
+              className="ai-mono"
+              style={{
+                position: "absolute",
+                right: 6,
+                fontSize: 9.5,
+                color: matchCount > 0 ? "#ffffff" : "#8e8e8e",
+                pointerEvents: "none"
+              }}
+            >
+              {matchCount}
+            </span>
+          )}
+        </div>
       </div>
 
       {showCode ? (
-        <div className="ai-char-panel" style={{ flex: 1, overflowY: "auto", paddingTop: 0 }}>
-          <div className="ai-char-subhead">
-            <span>Custom FEA</span>
-            <span className="ai-mono" style={{ fontSize: 10, color: "#9c9c9c" }}>editable</span>
+        <div style={{ flex: 1, minHeight: 0, padding: "0 10px 10px 10px", display: "flex" }}>
+          <div className="ai-fea-ide">
+            <div ref={gutterRef} className="ai-fea-gutter ai-mono" aria-hidden="true">
+              {Array.from({ length: lineCount }, (_, i) => (
+                <div key={i + 1} className="ai-fea-ln">
+                  {i + 1}
+                </div>
+              ))}
+            </div>
+            <div className="ai-fea-editor-wrap">
+              <pre ref={backdropRef} className="ai-fea-backdrop ai-mono" aria-hidden="true">
+                {highlightedNodes}
+              </pre>
+              <textarea
+                ref={textareaRef}
+                className="ai-fea-input ai-mono"
+                spellCheck={false}
+                autoCapitalize="off"
+                autoComplete="off"
+                autoCorrect="off"
+                wrap="off"
+                value={unifiedFea}
+                onScroll={handleCodeScroll}
+                onChange={(e) =>
+                  dispatch({
+                    type: "COMMIT_PROJECT",
+                    project: { ...project, rawFeaHeader: e.target.value }
+                  })
+                }
+              />
+            </div>
           </div>
-          <textarea
-            className="ai-textarea ai-mono"
-            style={{
-              minHeight: 110,
-              borderRadius: 2,
-              background: "#404040",
-              borderColor: "#636363",
-              color: "#f0f0f0"
-            }}
-            placeholder={"feature liga {\n  sub f i by f_i;\n} liga;"}
-            value={project.rawFeaHeader ?? ""}
-            onChange={(e) =>
-              dispatch({
-                type: "COMMIT_PROJECT",
-                project: { ...project, rawFeaHeader: e.target.value }
-              })
-            }
-          />
-          <div className="ai-char-subhead">
-            <span>Compiled FEA</span>
-            <span className="ai-mono" style={{ fontSize: 10, color: "#9c9c9c" }}>
-              {generatedFea.split("\n").length} lines
-            </span>
-          </div>
-          <textarea
-            className="ai-textarea ai-mono"
-            style={{
-              flex: 1,
-              minHeight: 140,
-              borderRadius: 2,
-              background: "#3b3b3b",
-              borderColor: "#575757",
-              color: "#c8c8c8"
-            }}
-            readOnly
-            value={generatedFea}
-          />
         </div>
       ) : (
         <div className="ai-kern-list">
@@ -145,7 +200,7 @@ export function OpenTypeView() {
               <div
                 key={feat.tag}
                 className="ai-kern-row"
-                style={{ gridTemplateColumns: "16px 46px 1fr 42px" }}
+                style={{ gridTemplateColumns: "16px 46px minmax(0, 1fr) 42px" }}
                 onClick={() => toggleFeature(feat.tag)}
               >
                 <button
@@ -206,7 +261,7 @@ export function OpenTypeView() {
         <button
           type="button"
           className="ai-flat-icon-btn"
-          title="Copy Compiled OpenType FEA"
+          title="Copy OpenType FEA"
           aria-label="Copy FEA"
           onClick={handleCopyFea}
         >

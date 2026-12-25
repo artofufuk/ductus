@@ -190,6 +190,9 @@ export interface FontProject {
   license?: string;
   licenseURL?: string;
   vendorID?: string;
+  description?: string;
+  sampleText?: string;
+  note?: string;
   /** Immutable provenance stamp set automatically whenever an AI/MCP agent edits this font */
   aiAssisted?: boolean;
   aiTool?: string;

@@ -159,12 +159,12 @@ function StudioShell() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasOpenGlyphs, drawerTab]);
 
-  // Keep drawer width safely clamped to window width on resize so nothing ever clips off-screen
+  // Keep drawer width safely clamped to window width on resize so nothing ever overflows right
   useEffect(() => {
     const onResize = () => {
       setDrawerWidth((w) => {
-        const maxW = Math.max(210, window.innerWidth - 150);
-        return Math.min(w, maxW);
+        const maxW = Math.max(210, window.innerWidth - 180);
+        return Math.max(210, Math.min(w, maxW));
       });
     };
     window.addEventListener("resize", onResize);
@@ -206,8 +206,11 @@ function StudioShell() {
 
   const closeDrawer = () => {
     if (drawerTab === null) return;
-    const targetW =
-      baseWidthRef.current ?? Math.max(320, Math.round((window.innerWidth || 654) - drawerWidth));
+    const currentW = Math.round(window.innerWidth || 654);
+    const derivedBase = Math.max(320, currentW - drawerWidth);
+    const targetW = baseWidthRef.current !== null && Math.abs(derivedBase - baseWidthRef.current) < 24
+      ? baseWidthRef.current
+      : derivedBase;
     baseWidthRef.current = null;
     resizeCepPanel(targetW, window.innerHeight);
     window.requestAnimationFrame(() => setDrawerTab(null));
@@ -220,7 +223,7 @@ function StudioShell() {
     setDraggingSplit(true);
     const onMove = (ev: MouseEvent) => {
       const dx = startX - ev.clientX;
-      const maxW = Math.max(210, Math.min(520, window.innerWidth - 150));
+      const maxW = Math.max(210, Math.min(540, window.innerWidth - 180));
       const nextW = Math.max(210, Math.min(maxW, Math.round(startW + dx)));
       setDrawerWidth(nextW);
     };
