@@ -1892,6 +1892,7 @@ body,
 }
 
 .ai-term-box--right-gutter {
+  --rg-w: 36px;
   background: linear-gradient(
     to right,
     #353535 0,
@@ -1899,20 +1900,20 @@ body,
     #4a4a4a 24px,
     #4a4a4a 25px,
     #3c3c3c 25px,
-    #3c3c3c calc(100% - 37px),
-    #4a4a4a calc(100% - 37px),
-    #4a4a4a calc(100% - 36px),
-    #353535 calc(100% - 36px),
+    #3c3c3c calc(100% - var(--rg-w) - 1px),
+    #4a4a4a calc(100% - var(--rg-w) - 1px),
+    #4a4a4a calc(100% - var(--rg-w)),
+    #353535 calc(100% - var(--rg-w)),
     #353535 100%
   );
 }
 
 .ai-term-rg {
-  width: 36px;
+  width: var(--rg-w, 36px);
   margin-left: 1px;
   text-align: center;
   padding: 0 2px;
-  font-size: 10.5px;
+  font-size: 10px;
   color: #a8a8a8;
   line-height: 22px;
   overflow: hidden;

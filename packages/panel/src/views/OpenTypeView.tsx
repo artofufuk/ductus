@@ -241,7 +241,10 @@ export function OpenTypeView() {
         </div>
       ) : (
         <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
-          <div className="ai-term-box ai-mono">
+          <div
+            className="ai-term-box ai-term-box--right-gutter ai-mono"
+            style={{ ["--rg-w" as string]: "44px" }}
+          >
             {visible.map((feat, idx) => {
               const active = isEnabled(feat.tag);
               const q = showFilter ? filter.trim() : "";
@@ -249,7 +252,7 @@ export function OpenTypeView() {
                 <div
                   key={feat.tag}
                   className={`ai-term-row ${active ? "is-selected" : ""}`}
-                  style={{ gridTemplateColumns: "25px 40px minmax(0, 1fr) 40px" }}
+                  style={{ gridTemplateColumns: "25px 40px minmax(0, 1fr) 45px", paddingRight: 0 }}
                   onClick={() => toggleFeature(feat.tag)}
                   title={
                     active
@@ -277,14 +280,7 @@ export function OpenTypeView() {
                   >
                     {highlightText(feat.name, q)}
                   </span>
-                  <span
-                    className="ai-term-hex"
-                    style={{
-                      fontSize: 9.5,
-                      color: active ? "#e4e4e4" : "#808080",
-                      cursor: "pointer"
-                    }}
-                  >
+                  <span className="ai-term-rg" style={{ fontSize: 9.5 }}>
                     {highlightText(feat.group, q)}
                   </span>
                 </div>
