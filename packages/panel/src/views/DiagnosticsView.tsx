@@ -5,6 +5,7 @@ import {
   correctDirection,
   roundContours
 } from "@ductus/font-engine";
+import { diagnosticErrorCode } from "../lib/diagnostic-codes";
 import { updateActiveGlyphLayer, useStudio } from "../state/project-store";
 
 interface DiagnosticsViewProps {
@@ -32,33 +33,22 @@ function highlightText(text: string, query: string): React.ReactNode {
   );
 }
 
-function SeverityIcon({ severity }: { severity: "error" | "warning" | "info" }) {
-  if (severity === "error") {
-    return (
-      <svg width="12" height="12" viewBox="0 0 16 16" aria-label="Error">
-        <circle cx="8" cy="8" r="6.5" fill="#e5534b" />
-        <rect x="7.2" y="4.2" width="1.6" height="4.8" rx="0.6" fill="#ffffff" />
-        <circle cx="8" cy="11.2" r="0.95" fill="#ffffff" />
-      </svg>
-    );
-  }
-  if (severity === "warning") {
-    return (
-      <svg width="12" height="11" viewBox="0 0 16 14" aria-label="Warning">
-        <path
-          d="M7.15 1.15a1 1 0 0 1 1.7 0l6.25 10.9A1 1 0 0 1 14.25 13.5H1.75a1 1 0 0 1-.85-1.45L7.15 1.15Z"
-          fill="#f5a623"
-        />
-        <rect x="7.25" y="4.8" width="1.5" height="4.4" rx="0.6" fill="#232323" />
-        <circle cx="8" cy="11.1" r="0.9" fill="#232323" />
-      </svg>
-    );
-  }
+function SeverityTriangle({ severity }: { severity: "error" | "warning" | "info" }) {
+  const fill =
+    severity === "error"
+      ? "#e5534b"
+      : severity === "warning"
+        ? "#f5a623"
+        : "#8a8a8a";
+  const fg = severity === "error" ? "#ffffff" : "#232323";
   return (
-    <svg width="12" height="12" viewBox="0 0 16 16" aria-label="Info">
-      <circle cx="8" cy="8" r="6.2" fill="none" stroke="#8a8a8a" strokeWidth="1.3" />
-      <rect x="7.3" y="6.8" width="1.4" height="4.4" rx="0.5" fill="#9a9a9a" />
-      <circle cx="8" cy="4.7" r="0.85" fill="#9a9a9a" />
+    <svg width="12" height="11" viewBox="0 0 16 14" aria-label={severity}>
+      <path
+        d="M7.15 1.15a1 1 0 0 1 1.7 0l6.25 10.9A1 1 0 0 1 14.25 13.5H1.75a1 1 0 0 1-.85-1.45L7.15 1.15Z"
+        fill={fill}
+      />
+      <rect x="7.25" y="4.8" width="1.5" height="4.4" rx="0.6" fill={fg} />
+      <circle cx="8" cy="11.1" r="0.9" fill={fg} />
     </svg>
   );
 }
@@ -85,13 +75,16 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
   const items = useMemo(() => {
     const q = activeQuery.toLowerCase();
     if (!q) return issues;
-    return issues.filter(
-      (i) =>
-        (i.glyphName ?? "font").toLowerCase().includes(q) ||
+    return issues.filter((i) => {
+      const errCode = diagnosticErrorCode(i.code, i.severity).toLowerCase();
+      return (
+        errCode.includes(q) ||
+        (i.glyphName ?? "").toLowerCase().includes(q) ||
         i.code.toLowerCase().includes(q) ||
         i.message.toLowerCase().includes(q) ||
         i.severity.toLowerCase().includes(q)
-    );
+      );
+    });
   }, [issues, activeQuery]);
 
   const handleFixSelected = () => {
@@ -138,7 +131,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
         ? ["[OK] 0 problems detected"]
         : items.map(
             (i, idx) =>
-              `${idx + 1}\t[${i.severity.toUpperCase()}]\t${i.glyphName ?? "Font"}\t${i.code}\t${i.message}`
+              `${idx + 1}\t${diagnosticErrorCode(i.code, i.severity)}\t${i.message}`
           );
     try {
       navigator.clipboard?.writeText(lines.join("\n")).catch(() => {});
@@ -168,7 +161,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
             className="ai-kern-filter-input"
             autoFocus
             style={{ flex: 1, minWidth: 0 }}
-            placeholder="Filter diagnostics..."
+            placeholder="Filter by code (E101, W101) or message..."
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             onKeyDown={(e) => {
@@ -181,7 +174,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
         </div>
       )}
 
-      {/* Full-Bleed IDE / Terminal Problems Log (left icon, no right gutter, continuous line numbers) */}
+      {/* Full-Bleed IDE / Terminal Problems Log (left triangle icon + error code + message) */}
       <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
         <div className="ai-term-box ai-mono">
           {items.length === 0 ? (
@@ -199,14 +192,20 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
             </div>
           ) : (
             items.map((issue, idx) => {
-              const glyphLabel = issue.glyphName ?? "Font";
+              const errCode = diagnosticErrorCode(issue.code, issue.severity);
               const isSelected = selectedIdx === idx;
+              const codeColor =
+                issue.severity === "error"
+                  ? "#ff7b72"
+                  : issue.severity === "warning"
+                    ? "#f5a623"
+                    : "#9a9a9a";
               return (
                 <div
-                  key={`${issue.code}-${glyphLabel}-${idx}`}
+                  key={`${issue.code}-${issue.glyphName ?? idx}-${idx}`}
                   className={`ai-term-row ${isSelected ? "is-selected" : ""}`}
                   style={{
-                    gridTemplateColumns: "25px 20px 44px minmax(0, 1fr)",
+                    gridTemplateColumns: "25px 20px 38px minmax(0, 1fr)",
                     paddingRight: 8
                   }}
                   onClick={() => {
@@ -215,7 +214,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
                       onSelectGlyph(issue.glyphName);
                     }
                   }}
-                  title={`${glyphLabel} — ${issue.message}`}
+                  title={`[${errCode}] ${issue.message}`}
                 >
                   <span className="ai-term-ln">{idx + 1}</span>
                   <span
@@ -226,24 +225,25 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
                       paddingLeft: 4
                     }}
                   >
-                    <SeverityIcon severity={issue.severity} />
+                    <SeverityTriangle severity={issue.severity} />
                   </span>
                   <span
                     className="ai-term-label"
                     style={{
-                      paddingLeft: 4,
-                      paddingRight: 4,
-                      color: isSelected ? "#ffffff" : "#e6e6e6",
-                      fontWeight: 600
+                      paddingLeft: 3,
+                      paddingRight: 3,
+                      color: isSelected ? "#ffffff" : codeColor,
+                      fontWeight: 600,
+                      fontSize: 10
                     }}
                   >
-                    {highlightText(glyphLabel, activeQuery)}
+                    {highlightText(errCode, activeQuery)}
                   </span>
                   <span
                     className="ai-term-label"
                     style={{
                       paddingLeft: 2,
-                      color: isSelected ? "#ffffff" : "#c8c8c8"
+                      color: isSelected ? "#ffffff" : "#d0d0d0"
                     }}
                   >
                     {highlightText(issue.message, activeQuery)}

@@ -22,6 +22,7 @@ import {
   resizeCepPanel
 } from "./lib/cep";
 import { defaultAdvanceForGlyph } from "./lib/glyph-metrics";
+import { diagnosticErrorCode } from "./lib/diagnostic-codes";
 import { useIllustratorTheme } from "./lib/use-illustrator-theme";
 import { hotInstallLiveFont } from "./lib/live-font";
 import { connectMcpBridge } from "./lib/bridge";
@@ -813,6 +814,8 @@ function StudioShell() {
 
           {warnings.length > 0 && (() => {
             const hasErrors = warnings.some((w) => w.severity === "error");
+            const triFill = hasErrors ? "#e5534b" : "#f5a623";
+            const triFg = hasErrors ? "#ffffff" : "#232323";
             return (
             <div ref={warningsRef} className="ai-warning-wrap">
               <button
@@ -821,22 +824,14 @@ function StudioShell() {
                 onClick={() => setWarningsOpen((v) => !v)}
                 title={hasErrors ? "View font errors & warnings" : "View font preflight warnings"}
               >
-                {hasErrors ? (
-                  <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
-                    <circle cx="8" cy="8" r="6.5" fill="#e5534b" />
-                    <rect x="7.2" y="4.2" width="1.6" height="4.8" rx="0.6" fill="#ffffff" />
-                    <circle cx="8" cy="11.2" r="0.95" fill="#ffffff" />
-                  </svg>
-                ) : (
-                  <svg width="13" height="12" viewBox="0 0 16 14" aria-hidden="true">
-                    <path
-                      d="M7.15 1.15a1 1 0 0 1 1.7 0l6.25 10.9A1 1 0 0 1 14.25 13.5H1.75a1 1 0 0 1-.85-1.45L7.15 1.15Z"
-                      fill="#f5a623"
-                    />
-                    <rect x="7.25" y="4.8" width="1.5" height="4.4" rx="0.6" fill="#232323" />
-                    <circle cx="8" cy="11.1" r="0.9" fill="#232323" />
-                  </svg>
-                )}
+                <svg width="13" height="12" viewBox="0 0 16 14" aria-hidden="true">
+                  <path
+                    d="M7.15 1.15a1 1 0 0 1 1.7 0l6.25 10.9A1 1 0 0 1 14.25 13.5H1.75a1 1 0 0 1-.85-1.45L7.15 1.15Z"
+                    fill={triFill}
+                  />
+                  <rect x="7.25" y="4.8" width="1.5" height="4.4" rx="0.6" fill={triFg} />
+                  <circle cx="8" cy="11.1" r="0.9" fill={triFg} />
+                </svg>
                 <span className="ai-warning-text" style={hasErrors ? { color: "#ff9b96" } : undefined}>
                   {warnings.length} {hasErrors ? (warnings.length === 1 ? "Error" : "Issues") : (warnings.length === 1 ? "Warning" : "Warnings")}
                 </span>
@@ -845,7 +840,9 @@ function StudioShell() {
               {warningsOpen && (
                 <div className="ai-warning-popover">
                   <div className="ai-warning-list">
-                    {warnings.slice(0, 12).map((w, idx) => (
+                    {warnings.slice(0, 12).map((w, idx) => {
+                      const errCode = diagnosticErrorCode(w.code, w.severity);
+                      return (
                       <button
                         key={`${w.code}-${w.glyphName ?? idx}-${idx}`}
                         type="button"
@@ -861,13 +858,17 @@ function StudioShell() {
                       >
                         <span
                           className="ai-warning-glyph ai-mono"
-                          style={{ color: w.severity === "error" ? "#ff7b72" : "#f5a623" }}
+                          style={{
+                            color: w.severity === "error" ? "#ff7b72" : "#f5a623",
+                            minWidth: 32
+                          }}
                         >
-                          {w.glyphName ?? "Font"}
+                          {errCode}
                         </span>
                         <span className="ai-warning-msg">{w.message}</span>
                       </button>
-                    ))}
+                      );
+                    })}
                   </div>
                   <div className="ai-warning-foot" style={{ justifyContent: "space-between" }}>
                     <button
@@ -1084,15 +1085,7 @@ function StudioShell() {
                   : undefined
             }
           >
-            {warnings.some((w) => w.severity === "error") ? (
-              <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-                <circle cx="8" cy="8" r="6.2" fill="#e5534b" />
-                <rect x="7.2" y="4.2" width="1.6" height="4.8" rx="0.6" fill="#ffffff" />
-                <circle cx="8" cy="11.2" r="0.95" fill="#ffffff" />
-              </svg>
-            ) : (
-              <IconDiagnostics size={14} />
-            )}
+            <IconDiagnostics size={14} />
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "export" ? "is-active" : ""}`}
