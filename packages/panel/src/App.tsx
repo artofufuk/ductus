@@ -16,7 +16,6 @@ import {
   insertLiveTypeSampleInIllustrator,
   isRunningInIllustrator,
   openKerningExtension,
-  openMastersExtension,
   openOrCreateGlyphArtboardInIllustrator,
   openSpacingExtension,
   pullArtboardsFromIllustrator,
@@ -62,8 +61,7 @@ import { ExportView } from "./views/ExportView";
 
 type DrawerTab = "kerning" | "masters" | "opentype" | "export";
 
-const COMPACT_WIDTH = 360;
-const EXPANDED_WIDTH = 620;
+const DRAWER_WIDTH = 256;
 
 function useIllustratorTheme() {
   const [theme, setTheme] = useState<IllustratorThemeId>(() => detectIllustratorTheme());
@@ -108,39 +106,6 @@ function KerningPanelShell() {
     <div className="ai-shell">
       <div className="ai-main" style={{ borderTop: "none", borderBottom: "none" }}>
         <KerningView />
-      </div>
-    </div>
-  );
-}
-
-function MastersPanelShell() {
-  const { state, dispatch } = useStudio();
-  useIllustratorTheme();
-
-  useEffect(() => {
-    if (!isRunningInIllustrator()) return;
-    let busy = false;
-    const id = window.setInterval(async () => {
-      if (busy) return;
-      busy = true;
-      try {
-        const { glyphName } = await getActiveGlyphFromIllustrator();
-        if (glyphName && glyphName !== state.selectedGlyphName) {
-          dispatch({ type: "SELECT_GLYPH", name: glyphName });
-        }
-      } catch {
-        // Ignore transient busy states during drag
-      } finally {
-        busy = false;
-      }
-    }, 450);
-    return () => window.clearInterval(id);
-  }, [dispatch, state.selectedGlyphName]);
-
-  return (
-    <div className="ai-shell">
-      <div className="ai-main" style={{ borderTop: "none", borderBottom: "none" }}>
-        <MastersView />
       </div>
     </div>
   );
@@ -601,17 +566,33 @@ function StudioShell() {
     });
   }, [dispatch]);
 
+  const baseWidthRef = useRef<number | null>(null);
+
   const toggleDrawer = (tab: DrawerTab) => {
     setDrawerTab((prev) => {
       const next = prev === tab ? null : tab;
-      resizeCepPanel(next ? EXPANDED_WIDTH : COMPACT_WIDTH);
+      if (prev === null && next !== null) {
+        const currentW = Math.max(300, Math.round(window.innerWidth || 360));
+        baseWidthRef.current = currentW;
+        resizeCepPanel(currentW + DRAWER_WIDTH);
+      } else if (prev !== null && next === null) {
+        const targetW = baseWidthRef.current ?? Math.max(300, Math.round((window.innerWidth || 616) - DRAWER_WIDTH));
+        baseWidthRef.current = null;
+        resizeCepPanel(targetW);
+      }
       return next;
     });
   };
 
   const closeDrawer = () => {
-    setDrawerTab(null);
-    resizeCepPanel(COMPACT_WIDTH);
+    setDrawerTab((prev) => {
+      if (prev !== null) {
+        const targetW = baseWidthRef.current ?? Math.max(300, Math.round((window.innerWidth || 616) - DRAWER_WIDTH));
+        baseWidthRef.current = null;
+        resizeCepPanel(targetW);
+      }
+      return null;
+    });
   };
 
   const handleActivateSlot = async (slot: GlyphSlot) => {
@@ -939,10 +920,8 @@ function StudioShell() {
             <IconKerning size={13} />
           </button>
           <button
-            className="ai-flat-icon-btn"
-            onClick={() => {
-              if (!openMastersExtension()) toggleDrawer("masters");
-            }}
+            className={`ai-flat-icon-btn ${drawerTab === "masters" ? "is-active" : ""}`}
+            onClick={() => toggleDrawer("masters")}
             title="Masters & Variable"
             aria-label="Masters"
           >
@@ -1035,8 +1014,6 @@ export function App() {
     <StudioProvider>
       {view === "kerning" ? (
         <KerningPanelShell />
-      ) : view === "masters" ? (
-        <MastersPanelShell />
       ) : view === "spacing" ? (
         <SpacingPanelShell />
       ) : (

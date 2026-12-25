@@ -10,6 +10,115 @@ import {
   previewVariableGlyphInIllustrator
 } from "../lib/cep";
 import { getActiveGlyphLayer, useStudio } from "../state/project-store";
+import { StepperField, type StepperPreset } from "../components/StepperField";
+
+const WEIGHT_PRESETS: StepperPreset[] = [
+  { label: "100 Thin", value: 100 },
+  { label: "300 Light", value: 300 },
+  { label: "400 Regular", value: 400 },
+  { label: "500 Medium", value: 500 },
+  { label: "600 SemiBold", value: 600 },
+  { label: "700 Bold", value: 700 },
+  { label: "900 Black", value: 900 }
+];
+
+const WIDTH_PRESETS: StepperPreset[] = [
+  { label: "75%", value: 75 },
+  { label: "85%", value: 85 },
+  { label: "100%", value: 100 },
+  { label: "115%", value: 115 },
+  { label: "125%", value: 125 }
+];
+
+const SLANT_PRESETS: StepperPreset[] = [
+  { label: "0°", value: 0 },
+  { label: "-6°", value: -6 },
+  { label: "-12°", value: -12 }
+];
+
+const UPM_PRESETS: StepperPreset[] = [
+  { label: "1000", value: 1000 },
+  { label: "1024", value: 1024 },
+  { label: "2048", value: 2048 }
+];
+
+/* Exact Illustrator Character-panel style minimal monochrome icons */
+function IconWeight() {
+  return (
+    <svg width="16" height="15" viewBox="0 0 18 16" fill="currentColor">
+      <text x="0.5" y="13.5" fontSize="10" fontWeight="600" fontFamily="Georgia, serif">T</text>
+      <text x="7.5" y="13.5" fontSize="14.5" fontWeight="700" fontFamily="Georgia, serif">T</text>
+    </svg>
+  );
+}
+
+function IconWidth() {
+  return (
+    <svg width="16" height="15" viewBox="0 0 18 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+      <text x="5.2" y="10.2" fontSize="11" fontWeight="700" fontFamily="Georgia, serif" fill="currentColor" stroke="none">T</text>
+      <path d="M2.5 13.2h13M4.5 11.4l-2 1.8 2 1.8M13.5 11.4l2 1.8-2 1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function IconSlant() {
+  return (
+    <svg width="16" height="15" viewBox="0 0 18 16" fill="none" stroke="currentColor" strokeWidth="1.2">
+      <path d="M9 2.2a5.8 5.8 0 1 1-4.6 2.3" strokeLinecap="round" />
+      <path d="M9 0.8l2 1.6-2 1.6" strokeLinecap="round" strokeLinejoin="round" />
+      <text x="6.1" y="11.3" fontSize="9.5" fontWeight="700" fontFamily="Georgia, serif" fill="currentColor" stroke="none">T</text>
+    </svg>
+  );
+}
+
+function IconUpm() {
+  return (
+    <svg width="16" height="15" viewBox="0 0 18 16" fill="none" stroke="currentColor" strokeWidth="1.2">
+      <path d="M3 2.5v11M1.5 4.2L3 2.5l1.5 1.7M1.5 11.8L3 13.5l1.5-1.7" strokeLinecap="round" strokeLinejoin="round" />
+      <text x="7.5" y="7.5" fontSize="7.5" fontWeight="600" fontFamily="sans-serif" fill="currentColor" stroke="none">A</text>
+      <path d="M7 8.5h8" strokeWidth="1" />
+      <text x="7.5" y="14.5" fontSize="7.5" fontWeight="600" fontFamily="sans-serif" fill="currentColor" stroke="none">A</text>
+    </svg>
+  );
+}
+
+function IconCapHeight() {
+  return (
+    <svg width="16" height="15" viewBox="0 0 18 16" fill="none" stroke="currentColor" strokeWidth="1.25">
+      <path d="M3.2 2.2v11.6M1.6 4L3.2 2.2 4.8 4M1.6 12L3.2 13.8 4.8 12" strokeLinecap="round" strokeLinejoin="round" />
+      <text x="7.5" y="13" fontSize="13.5" fontWeight="700" fontFamily="Georgia, serif" fill="currentColor" stroke="none">T</text>
+    </svg>
+  );
+}
+
+function IconXHeight() {
+  return (
+    <svg width="16" height="15" viewBox="0 0 18 16" fill="none" stroke="currentColor" strokeWidth="1.2">
+      <text x="1.5" y="12.5" fontSize="10.5" fontWeight="600" fontFamily="sans-serif" fill="currentColor" stroke="none">A</text>
+      <text x="10.5" y="8" fontSize="7.5" fontWeight="600" fontFamily="sans-serif" fill="currentColor" stroke="none">a</text>
+      <path d="M12.5 9.5v4.5M10.8 11.2l1.7-1.7 1.7 1.7" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M1.5 14h7" strokeWidth="1.1" />
+    </svg>
+  );
+}
+
+function IconAscender() {
+  return (
+    <svg width="16" height="15" viewBox="0 0 18 16" fill="none" stroke="currentColor" strokeWidth="1.2">
+      <path d="M2 2.5h14" strokeDasharray="2 1.8" />
+      <path d="M9 13.5V4.8M6.6 7.2L9 4.8l2.4 2.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function IconDescender() {
+  return (
+    <svg width="16" height="15" viewBox="0 0 18 16" fill="none" stroke="currentColor" strokeWidth="1.2">
+      <path d="M2 13.5h14" strokeDasharray="2 1.8" />
+      <path d="M9 2.5v8.7M6.6 8.8L9 11.2l2.4-2.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
 
 export function MastersView() {
   const { state, dispatch } = useStudio();
@@ -67,7 +176,8 @@ export function MastersView() {
     };
   }, []);
 
-  const handleAddAxis = (tag: "wght" | "wdth" | "slnt") => {
+  const ensureAndSetAxis = (tag: "wght" | "wdth" | "slnt", nextVal: number) => {
+    setLocation((prev) => ({ ...prev, [tag]: nextVal }));
     if (project.axes.some((a) => a.tag === tag)) return;
     const def =
       tag === "wght"
@@ -83,7 +193,6 @@ export function MastersView() {
         [tag]: m.location[tag] ?? (idx === 0 ? def.default : tag === "wght" ? 700 : def.max)
       }
     }));
-    setLocation((prev) => ({ ...prev, [tag]: def.default }));
     dispatch({
       type: "COMMIT_PROJECT",
       project: { ...project, axes: nextAxes, masters: nextMasters }
@@ -160,16 +269,103 @@ export function MastersView() {
     });
   };
 
-  const commitCoord = (tag: string, raw: string, min: number, max: number) => {
-    const n = Number(raw);
-    if (Number.isNaN(n)) return;
-    const clamped = Math.max(min, Math.min(max, n));
-    setLocation((prev) => ({ ...prev, [tag]: clamped }));
-  };
+  const wghtVal = location.wght ?? project.axes.find((a) => a.tag === "wght")?.default ?? 400;
+  const wdthVal = location.wdth ?? project.axes.find((a) => a.tag === "wdth")?.default ?? 100;
+  const slntVal = location.slnt ?? project.axes.find((a) => a.tag === "slnt")?.default ?? 0;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      {/* Masters List (Illustrator Layers-style) */}
+      {/* Block 1: Illustrator Character-panel 2×2 Variable Axes */}
+      <div style={{ padding: "8px 8px 8px 8px", borderBottom: "1px solid var(--ai-border)" }}>
+        <div className="ai-char-grid">
+          <StepperField
+            icon={<IconWeight />}
+            title="Weight (wght)"
+            value={wghtVal}
+            min={100}
+            max={900}
+            step={10}
+            presets={WEIGHT_PRESETS}
+            onChange={(v) => ensureAndSetAxis("wght", v)}
+          />
+          <StepperField
+            icon={<IconWidth />}
+            title="Width (wdth)"
+            value={wdthVal}
+            min={75}
+            max={125}
+            step={1}
+            suffix="%"
+            presets={WIDTH_PRESETS}
+            onChange={(v) => ensureAndSetAxis("wdth", v)}
+          />
+          <StepperField
+            icon={<IconSlant />}
+            title="Slant (slnt)"
+            value={slntVal}
+            min={-15}
+            max={15}
+            step={1}
+            suffix="°"
+            presets={SLANT_PRESETS}
+            onChange={(v) => ensureAndSetAxis("slnt", v)}
+          />
+          <StepperField
+            icon={<IconUpm />}
+            title="Units Per Em"
+            value={project.metrics.unitsPerEm}
+            min={256}
+            max={4096}
+            step={100}
+            presets={UPM_PRESETS}
+            onChange={(v) => updateActiveMetrics({ unitsPerEm: v })}
+          />
+        </div>
+      </div>
+
+      {/* Block 2: Illustrator Character-panel 2×2 Vertical Metrics */}
+      <div style={{ padding: "8px 8px 8px 8px", borderBottom: "1px solid var(--ai-border)" }}>
+        <div className="ai-char-grid">
+          <StepperField
+            icon={<IconCapHeight />}
+            title="Cap Height"
+            value={project.metrics.capHeight}
+            min={0}
+            max={2000}
+            step={10}
+            onChange={(v) => updateActiveMetrics({ capHeight: v })}
+          />
+          <StepperField
+            icon={<IconXHeight />}
+            title="x-Height"
+            value={project.metrics.xHeight}
+            min={0}
+            max={2000}
+            step={10}
+            onChange={(v) => updateActiveMetrics({ xHeight: v })}
+          />
+          <StepperField
+            icon={<IconAscender />}
+            title="Ascender"
+            value={project.metrics.ascender}
+            min={0}
+            max={2000}
+            step={10}
+            onChange={(v) => updateActiveMetrics({ ascender: v })}
+          />
+          <StepperField
+            icon={<IconDescender />}
+            title="Descender"
+            value={project.metrics.descender}
+            min={-1000}
+            max={0}
+            step={10}
+            onChange={(v) => updateActiveMetrics({ descender: v })}
+          />
+        </div>
+      </div>
+
+      {/* Block 3: Compact Masters List */}
       <div style={{ flex: 1, overflowY: "auto", minHeight: 0 }}>
         {project.masters.map((m) => {
           const isActive = m.id === project.activeMasterId;
@@ -186,7 +382,7 @@ export function MastersView() {
                 borderRadius: 0,
                 borderBottom: "1px solid var(--ai-border)",
                 padding: "0 10px",
-                height: 26
+                height: 24
               }}
               onClick={() => handleSelectMaster(m.id, m.illustratorLayerName)}
               title={m.illustratorLayerName ? `Layer: ${m.illustratorLayerName}` : m.name}
@@ -198,113 +394,16 @@ export function MastersView() {
         })}
       </div>
 
-      {/* Compact Native Properties Inspector (Axes + Vertical Metrics) */}
-      <div className="ai-prop-section" style={{ borderTop: "1px solid var(--ai-border)", gap: 6 }}>
-        {project.axes.length > 0 && (
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "5px 10px" }}>
-            {project.axes.map((axis) => {
-              const val = location[axis.tag] ?? axis.default;
-              return (
-                <label
-                  key={axis.tag}
-                  className="ai-metric-cell"
-                  title={`${axis.name} (${axis.min}..${axis.max})`}
-                >
-                  <span style={{ minWidth: 38 }}>{axis.name}</span>
-                  <input
-                    type="number"
-                    className="ai-metric-input ai-mono"
-                    value={val}
-                    min={axis.min}
-                    max={axis.max}
-                    step={axis.tag === "wght" ? 10 : 1}
-                    onChange={(e) => commitCoord(axis.tag, e.target.value, axis.min, axis.max)}
-                  />
-                </label>
-              );
-            })}
-          </div>
-        )}
-
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "5px 10px" }}>
-          <label className="ai-metric-cell" title="Cap Height (UPM)">
-            <span style={{ minWidth: 38 }}>Cap</span>
-            <input
-              type="number"
-              className="ai-metric-input ai-mono"
-              value={project.metrics.capHeight}
-              step={10}
-              onChange={(e) => {
-                const n = Number(e.target.value);
-                if (!Number.isNaN(n)) updateActiveMetrics({ capHeight: n });
-              }}
-            />
-          </label>
-          <label className="ai-metric-cell" title="x-Height (UPM)">
-            <span style={{ minWidth: 38 }}>x-H</span>
-            <input
-              type="number"
-              className="ai-metric-input ai-mono"
-              value={project.metrics.xHeight}
-              step={10}
-              onChange={(e) => {
-                const n = Number(e.target.value);
-                if (!Number.isNaN(n)) updateActiveMetrics({ xHeight: n });
-              }}
-            />
-          </label>
-          <label className="ai-metric-cell" title="Ascender (UPM)">
-            <span style={{ minWidth: 38 }}>Asc</span>
-            <input
-              type="number"
-              className="ai-metric-input ai-mono"
-              value={project.metrics.ascender}
-              step={10}
-              onChange={(e) => {
-                const n = Number(e.target.value);
-                if (!Number.isNaN(n)) updateActiveMetrics({ ascender: n });
-              }}
-            />
-          </label>
-          <label className="ai-metric-cell" title="Descender (UPM)">
-            <span style={{ minWidth: 38 }}>Desc</span>
-            <input
-              type="number"
-              className="ai-metric-input ai-mono"
-              value={project.metrics.descender}
-              step={10}
-              onChange={(e) => {
-                const n = Number(e.target.value);
-                if (!Number.isNaN(n)) updateActiveMetrics({ descender: n });
-              }}
-            />
-          </label>
-        </div>
-      </div>
-
-      {/* Native Borderless Footer (Compatibility + Flat Icons) */}
+      {/* Borderless Native Footer (Compatibility + Flat Icons) */}
       <div className="ai-kern-footer">
         <span style={{ color: compatIssues.length === 0 ? "var(--ai-text-muted)" : "var(--ai-error)" }}>
           {compatIssues.length === 0 ? "Compatible" : `${compatIssues.length} issue(s)`}
         </span>
         <div className="ai-row" style={{ gap: 2 }}>
-          {!project.axes.some((a) => a.tag === "slnt") && (
-            <button
-              className="ai-flat-icon-btn"
-              style={{ width: 22, height: 20 }}
-              title="Add Slant Axis"
-              aria-label="Add Slant Axis"
-              onClick={() => handleAddAxis("slnt")}
-            >
-              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round">
-                <path d="M5.5 13L10.5 3M6 3h5M5 13h5" />
-              </svg>
-            </button>
-          )}
           <button
             className="ai-flat-icon-btn"
             style={{ width: 22, height: 20 }}
-            title="Instantiate Static Font at Current Coordinates"
+            title="Instantiate Static Font"
             aria-label="Instantiate"
             onClick={handleFreezeInstance}
           >
