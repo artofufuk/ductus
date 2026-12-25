@@ -20,7 +20,6 @@ import {
   insertLiveTypeSampleInIllustrator,
   isRunningInIllustrator,
   openKerningExtension,
-  openMastersExtension,
   openOrCreateGlyphArtboardInIllustrator,
   openSpacingExtension,
   pullArtboardsFromIllustrator,
@@ -64,51 +63,6 @@ type DrawerTab = "kerning" | "masters" | "opentype" | "export";
 
 const COMPACT_WIDTH = 360;
 const EXPANDED_WIDTH = 620;
-
-function MastersPanelShell() {
-  const { state, dispatch } = useStudio();
-  const [theme, setTheme] = useState<IllustratorThemeId>(() => detectIllustratorTheme());
-
-  useEffect(() => {
-    const root = document.documentElement;
-    root.setAttribute("data-ai-theme", theme);
-    root.classList.remove("spectrum--darkest", "spectrum--dark", "spectrum--light");
-    if (theme === "darkest") root.classList.add("spectrum--darkest");
-    else if (theme === "medium-dark") root.classList.add("spectrum--dark");
-    else root.classList.add("spectrum--light");
-  }, [theme]);
-
-  useEffect(() => subscribeThemeChanges(setTheme), []);
-
-  // Live-track whichever glyph artboard or shape the user clicks/edits in Illustrator
-  useEffect(() => {
-    if (!isRunningInIllustrator()) return;
-    let busy = false;
-    const id = window.setInterval(async () => {
-      if (busy) return;
-      busy = true;
-      try {
-        const { glyphName } = await getActiveGlyphFromIllustrator();
-        if (glyphName && glyphName !== state.selectedGlyphName) {
-          dispatch({ type: "SELECT_GLYPH", name: glyphName });
-        }
-      } catch {
-        // Ignore transient busy states during drag
-      } finally {
-        busy = false;
-      }
-    }, 450);
-    return () => window.clearInterval(id);
-  }, [dispatch, state.selectedGlyphName]);
-
-  return (
-    <div className="ai-shell">
-      <div className="ai-main" style={{ borderTop: "none", borderBottom: "none" }}>
-        <MastersView />
-      </div>
-    </div>
-  );
-}
 
 function KerningPanelShell() {
   const { state, dispatch } = useStudio();
@@ -1034,9 +988,7 @@ function StudioShell() {
                   className="ai-flyout-item"
                   onClick={() => {
                     setFlyoutOpen(false);
-                    if (!openMastersExtension()) {
-                      toggleDrawer("masters");
-                    }
+                    toggleDrawer("masters");
                   }}
                 >
                   <span>Masters &amp; Variable…</span>
@@ -1211,8 +1163,6 @@ export function App() {
         <KerningPanelShell />
       ) : view === "spacing" ? (
         <SpacingPanelShell />
-      ) : view === "masters" ? (
-        <MastersPanelShell />
       ) : (
         <StudioShell />
       )}

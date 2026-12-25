@@ -11,7 +11,7 @@ What Ductus does today, where it does it, and what is not built yet. The interfa
 | Spacing panel | Detachable `Spacing` CEP panel (`LSB`, `RSB`, `W`) synced live with the active glyph, supporting Glyphs-style metrics keys (`=H`, `=O*0.95`, `=\|n`), one-click optical auto-spacing, and artboard width locking. |
 | Sync & Live type | Paths on visible, unlocked layers are read back every time the document changes, with the artboard's width as the advance width. The font is compiled to Adobe's fonts folder after each sync, so the type tool can set it at once. |
 | Kerning panel | Detachable `Kerning` CEP panel with `Pairs`, functional `Groups` (`@Name` class kerning), one-click optical `Auto Kern`, and live kerning preview in its own Illustrator document. |
-| Masters panel | Detachable `Masters` CEP panel for variable axes (`wght`), adding/switching masters synced to Illustrator layers, live interpolation preview, and compatibility checks. |
+| Masters & Variable | In-panel `Masters & Variable` drawer with native Illustrator sliders (`wght`, `wdth`), adding/switching masters synced to Illustrator layers, live interpolation preview, and compatibility checks. |
 | Font info & FEA | Names, vertical metrics, editable custom OpenType FEA, and live compiled FEA preview. |
 | Export and preflight | `TTF`, `OTF (CFF)`, `WOFF2`, `Variable TTF`, `.designspace`, opening a UFO, live three-size proof, and preflight diagnostics with one-click `Fix` / `Fix All` outline repair. |
 

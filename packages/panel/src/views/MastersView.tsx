@@ -5,7 +5,7 @@ import {
   interpolateGlyph
 } from "@ductus/font-engine";
 import { isRunningInIllustrator, prepareDocumentInIllustrator } from "../lib/cep";
-import { useStudio } from "../state/project-store";
+import { getActiveGlyphLayer, useStudio } from "../state/project-store";
 import { contoursToSvgPath } from "../lib/svg-path";
 
 export function MastersView() {
@@ -26,10 +26,15 @@ export function MastersView() {
     return all;
   }, [project]);
 
+  const activeGlyph = selectedGlyphName ? project.glyphs[selectedGlyphName] : undefined;
+  const activeHasContours = activeGlyph
+    ? getActiveGlyphLayer(project, activeGlyph).contours.length > 0
+    : false;
+
   const interpolated = useMemo(() => {
-    if (!selectedGlyphName) return null;
+    if (!selectedGlyphName || !activeHasContours) return null;
     return interpolateGlyph(project, selectedGlyphName, location);
-  }, [project, selectedGlyphName, location]);
+  }, [project, selectedGlyphName, activeHasContours, location]);
 
   const handleAddWeightAxis = () => {
     if (project.axes.some((a) => a.tag === "wght")) return;
@@ -59,14 +64,18 @@ export function MastersView() {
   };
 
   const handleAddMaster = () => {
-    const id = `master_${project.masters.length + 1}`;
-    const newLoc = { ...location };
+    const idx = project.masters.length + 1;
+    const id = `master_${idx}`;
+    const newLoc: Record<string, number> = {};
+    for (const a of project.axes) {
+      newLoc[a.tag] = location[a.tag] ?? a.max;
+    }
     const nextMasters = [
       ...project.masters,
       {
         id,
-        name: `Master ${project.masters.length + 1}`,
-        illustratorLayerName: `Master_${project.masters.length + 1}`,
+        name: `Master ${idx}`,
+        illustratorLayerName: `Master_${idx}`,
         location: newLoc,
         metrics: { ...project.metrics }
       }
@@ -88,8 +97,7 @@ export function MastersView() {
     }
     dispatch({
       type: "COMMIT_PROJECT",
-      project: { ...project, masters: nextMasters, glyphs: nextGlyphs },
-      message: `Added master '${id}' duplicating default outlines.`
+      project: { ...project, masters: nextMasters, glyphs: nextGlyphs }
     });
   };
 
@@ -100,8 +108,7 @@ export function MastersView() {
     const staticProj = instantiateProject(project, location, label);
     dispatch({
       type: "COMMIT_PROJECT",
-      project: staticProj,
-      message: `Instantiated static style '${label}'.`
+      project: staticProj
     });
   };
 
@@ -110,121 +117,158 @@ export function MastersView() {
     : "";
 
   return (
-    <>
-      <div className="ai-section">
-        <div className="ai-section-header">
-          <span>Variable Axes ({project.axes.length})</span>
-          <div className="ai-row" style={{ gap: 4 }}>
-            {project.axes.length === 0 && (
-              <button className="ai-btn sm" onClick={handleAddWeightAxis}>
-                + Weight
-              </button>
-            )}
-            {project.axes.length > 0 && (
-              <button className="ai-btn sm" onClick={handleFreezeInstance}>
-                Instantiate
-              </button>
-            )}
-          </div>
+    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+      {/* Variable Axes */}
+      <div className="ai-prop-section">
+        <div className="ai-prop-title">
+          <span>Variable Axes</span>
+          {project.axes.length === 0 ? (
+            <button
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS"
+              onClick={handleAddWeightAxis}
+            >
+              <span className="spectrum-ActionButton-label">+ Weight</span>
+            </button>
+          ) : (
+            <button
+              className="spectrum-ActionButton spectrum-ActionButton--sizeS"
+              onClick={handleFreezeInstance}
+            >
+              <span className="spectrum-ActionButton-label">Instantiate</span>
+            </button>
+          )}
         </div>
-        {project.axes.map((axis) => (
-          <div key={axis.tag} className="ai-field" style={{ marginBottom: 8 }}>
-            <label className="ai-mono">
-              {axis.name} ({axis.tag}): {location[axis.tag] ?? axis.default} [{axis.min}..
-              {axis.max}]
-            </label>
-            <input
-              type="range"
-              min={axis.min}
-              max={axis.max}
-              value={location[axis.tag] ?? axis.default}
-              onChange={(e) =>
-                setLocation((prev) => ({ ...prev, [axis.tag]: Number(e.target.value) }))
-              }
-            />
-          </div>
-        ))}
 
-        <div className="ai-canvas-box" style={{ marginTop: 6 }}>
-          <svg
-            viewBox={`-60 -60 ${Math.max((interpolated?.advanceWidth ?? 600) + 120, 740)} ${
-              project.metrics.unitsPerEm + 120
-            }`}
-            width="100%"
-            height="140"
-          >
-            <line
-              x1={-60}
-              y1={project.metrics.ascender}
-              x2={900}
-              y2={project.metrics.ascender}
-              stroke="var(--ai-guide)"
-              strokeWidth="2"
-            />
-            {interpPath ? (
+        {project.axes.length === 0 ? (
+          <div style={{ fontSize: 10.5, color: "var(--ai-text-subtle)", padding: "2px 0" }}>
+            No variable axes defined.
+          </div>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {project.axes.map((axis) => {
+              const val = Math.round(location[axis.tag] ?? axis.default);
+              return (
+                <div key={axis.tag} className="ai-axis-row">
+                  <span className="ai-axis-label" title={`${axis.name} (${axis.tag}) [${axis.min}..${axis.max}]`}>
+                    {axis.name}
+                  </span>
+                  <input
+                    type="range"
+                    className="ai-slider"
+                    min={axis.min}
+                    max={axis.max}
+                    value={val}
+                    onChange={(e) =>
+                      setLocation((prev) => ({ ...prev, [axis.tag]: Number(e.target.value) }))
+                    }
+                  />
+                  <input
+                    type="number"
+                    className="ai-metric-input ai-mono"
+                    style={{ width: 44, flexShrink: 0 }}
+                    min={axis.min}
+                    max={axis.max}
+                    value={val}
+                    onChange={(e) => {
+                      const n = Number(e.target.value);
+                      if (!Number.isNaN(n)) {
+                        const clamped = Math.max(axis.min, Math.min(axis.max, n));
+                        setLocation((prev) => ({ ...prev, [axis.tag]: clamped }));
+                      }
+                    }}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Compact Native Preview Box */}
+        <div className="ai-interp-preview">
+          {interpPath ? (
+            <svg
+              viewBox={`-60 -60 ${Math.max((interpolated?.advanceWidth ?? 600) + 120, 740)} ${
+                project.metrics.unitsPerEm + 120
+              }`}
+              width="100%"
+              height="84"
+              preserveAspectRatio="xMidYMid meet"
+            >
+              <line
+                x1={-60}
+                y1={project.metrics.ascender}
+                x2={900}
+                y2={project.metrics.ascender}
+                stroke="var(--ai-border-control)"
+                strokeWidth="4"
+                strokeDasharray="16 14"
+              />
               <path d={interpPath} fill="var(--ai-text)" fillRule="nonzero" />
-            ) : (
-              <text x="40" y="400" fontSize="36" fill="var(--ai-text-muted)">
-                Incompatible masters for {selectedGlyphName}
-              </text>
-            )}
-          </svg>
+            </svg>
+          ) : (
+            <span className="ai-interp-empty">
+              {activeHasContours
+                ? `Incompatible contours in ${selectedGlyphName}`
+                : "Draw a glyph to preview"}
+            </span>
+          )}
         </div>
       </div>
 
-      <div className="ai-section">
-        <div className="ai-section-header">
-          <span>Masters ({project.masters.length})</span>
-          <button className="ai-btn sm" onClick={handleAddMaster}>
-            + Add Master
+      {/* Masters List */}
+      <div className="ai-prop-section" style={{ flex: 1, overflowY: "auto" }}>
+        <div className="ai-prop-title">
+          <span>Masters</span>
+          <button
+            className="spectrum-ActionButton spectrum-ActionButton--sizeS"
+            onClick={handleAddMaster}
+          >
+            <span className="spectrum-ActionButton-label">+ Add</span>
           </button>
         </div>
-        <table className="ai-table">
-          <thead>
-            <tr>
-              <th>Master</th>
-              <th>AI Layer</th>
-              <th>Location</th>
-            </tr>
-          </thead>
-          <tbody>
-            {project.masters.map((m) => (
-              <tr
+
+        <div className="ai-master-list">
+          {project.masters.map((m) => {
+            const isActive = m.id === project.activeMasterId;
+            const locSummary = Object.entries(m.location)
+              .map(([k, v]) => `${k} ${v}`)
+              .join(" · ");
+            return (
+              <button
                 key={m.id}
-                style={{
-                  cursor: "pointer",
-                  background:
-                    m.id === project.activeMasterId ? "rgba(75, 156, 245, 0.22)" : undefined
-                }}
+                type="button"
+                className={`ai-master-row ${isActive ? "is-active" : ""}`}
                 onClick={() => handleSelectMaster(m.id, m.illustratorLayerName)}
+                title={m.illustratorLayerName ? `Layer: ${m.illustratorLayerName}` : m.name}
               >
-                <td>{m.name}</td>
-                <td className="ai-mono">{m.illustratorLayerName ?? "-"}</td>
-                <td className="ai-mono">
-                  {Object.entries(m.location)
-                    .map(([k, v]) => `${k}=${v}`)
-                    .join(" ")}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                <span className="ai-master-name">{m.name}</span>
+                <span className="ai-master-meta">{locSummary || "Default"}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      <div className="ai-section">
-        <div className="ai-section-header">
-          <span>Compatibility Report</span>
-          <span className="ai-badge">
-            <span className={`ai-dot ${compatIssues.length === 0 ? "ok" : "err"}`} />
-            {compatIssues.length === 0 ? "Compatible" : `${compatIssues.length} issue(s)`}
+      {/* Quiet Native Compatibility Footer */}
+      <div className="ai-prop-section" style={{ borderBottom: "none", padding: "7px 10px" }}>
+        <div className="ai-prop-title" style={{ fontWeight: 500 }}>
+          <span style={{ color: "var(--ai-text-muted)", fontSize: 10.5 }}>Compatibility</span>
+          <span
+            style={{
+              fontSize: 10.5,
+              fontWeight: 400,
+              color: compatIssues.length === 0 ? "var(--ai-text-muted)" : "var(--ai-error)"
+            }}
+          >
+            {compatIssues.length === 0 ? "All compatible" : `${compatIssues.length} issue(s)`}
           </span>
         </div>
-        {compatIssues.slice(0, 8).map((d, i) => (
-          <div key={i} className="ai-mono" style={{ fontSize: 10, color: "var(--ai-error)" }}>
-            {d.glyphName}: {d.message}
+        {compatIssues.slice(0, 5).map((d, i) => (
+          <div key={i} style={{ fontSize: 10, color: "var(--ai-error)", lineHeight: 1.35 }}>
+            <strong>{d.glyphName}</strong> {d.message}
           </div>
         ))}
       </div>
-    </>
+    </div>
   );
 }
