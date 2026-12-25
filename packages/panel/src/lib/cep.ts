@@ -300,6 +300,10 @@ export async function getDocumentSignatureFromIllustrator(): Promise<{ sig: stri
   return evalIllustratorScript<{ sig: string }>("DuctusHost.getDocumentSignature()");
 }
 
+export async function getActiveGlyphFromIllustrator(): Promise<{ glyphName: string | null }> {
+  return evalIllustratorScript<{ glyphName: string | null }>("DuctusHost.getActiveGlyph()");
+}
+
 export async function pullArtboardsFromIllustrator(opts: {
   unitsPerEm: number;
   descender?: number;
