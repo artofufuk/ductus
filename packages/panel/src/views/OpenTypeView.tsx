@@ -33,10 +33,20 @@ function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function FilterIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="7" cy="7" r="4.3" />
+      <line x1="10.3" y1="10.3" x2="13.5" y2="13.5" />
+    </svg>
+  );
+}
+
 export function OpenTypeView() {
   const { state, dispatch } = useStudio();
   const { project } = state;
 
+  const [showFilter, setShowFilter] = useState(false);
   const [filter, setFilter] = useState("");
   const [showCode, setShowCode] = useState(false);
 
@@ -46,15 +56,15 @@ export function OpenTypeView() {
 
   const generatedFea = useMemo(() => generateFeatures(project), [project]);
 
-  // Unified FEA text: shows user's edited FEA if present, otherwise live compiled FEA
-  const unifiedFea = project.rawFeaHeader && project.rawFeaHeader.trim().length > 0
-    ? project.rawFeaHeader
-    : generatedFea;
+  const unifiedFea =
+    project.rawFeaHeader && project.rawFeaHeader.trim().length > 0
+      ? project.rawFeaHeader
+      : generatedFea;
 
   const lineCount = useMemo(() => Math.max(1, unifiedFea.split("\n").length), [unifiedFea]);
 
   const { highlightedNodes, matchCount } = useMemo(() => {
-    const q = filter.trim();
+    const q = showFilter ? filter.trim() : "";
     if (!q) {
       return { highlightedNodes: unifiedFea + "\n", matchCount: 0 };
     }
@@ -74,7 +84,7 @@ export function OpenTypeView() {
     });
     nodes.push(<React.Fragment key="trail">{"\n"}</React.Fragment>);
     return { highlightedNodes: nodes, matchCount: count };
-  }, [unifiedFea, filter]);
+  }, [unifiedFea, filter, showFilter]);
 
   const handleCodeScroll = (e: React.UIEvent<HTMLTextAreaElement>) => {
     const top = e.currentTarget.scrollTop;
@@ -111,12 +121,12 @@ export function OpenTypeView() {
   };
 
   const visible = useMemo(() => {
-    const q = filter.trim().toLowerCase();
+    const q = showFilter ? filter.trim().toLowerCase() : "";
     if (!q) return OPENTYPE_FEATURES;
     return OPENTYPE_FEATURES.filter(
       (f) => f.tag.includes(q) || f.name.toLowerCase().includes(q) || f.group.toLowerCase().includes(q)
     );
-  }, [filter]);
+  }, [filter, showFilter]);
 
   const handleCopyFea = () => {
     try {
@@ -127,39 +137,62 @@ export function OpenTypeView() {
     }
   };
 
+  const toggleFilterBar = () => {
+    setShowFilter((v) => {
+      if (v) setFilter("");
+      return !v;
+    });
+  };
+
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", minWidth: 0 }}>
-      <div
-        className="ai-kern-filter-wrap"
-        style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 10px 6px 10px" }}
-      >
-        <div style={{ position: "relative", flex: 1, minWidth: 0, display: "flex", alignItems: "center" }}>
-          <input
-            className="ai-kern-filter-input"
-            style={{ width: "100%", paddingRight: showCode && filter.trim() ? 34 : 7 }}
-            placeholder="Filter"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          />
-          {showCode && filter.trim() && (
-            <span
-              className="ai-mono"
-              style={{
-                position: "absolute",
-                right: 6,
-                fontSize: 9.5,
-                color: matchCount > 0 ? "#ffffff" : "#8e8e8e",
-                pointerEvents: "none"
+      {showFilter && (
+        <div
+          className="ai-kern-filter-wrap"
+          style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 10px 6px 10px" }}
+        >
+          <div style={{ position: "relative", flex: 1, minWidth: 0, display: "flex", alignItems: "center" }}>
+            <input
+              className="ai-kern-filter-input"
+              autoFocus
+              style={{ width: "100%", paddingRight: showCode && filter.trim() ? 32 : 7 }}
+              placeholder={showCode ? "Search FEA..." : "Filter"}
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setFilter("");
+                  setShowFilter(false);
+                }
               }}
-            >
-              {matchCount}
-            </span>
-          )}
+            />
+            {showCode && filter.trim() && (
+              <span
+                className="ai-mono"
+                style={{
+                  position: "absolute",
+                  right: 6,
+                  fontSize: 9.5,
+                  color: matchCount > 0 ? "#ffffff" : "#8e8e8e",
+                  pointerEvents: "none"
+                }}
+              >
+                {matchCount}
+              </span>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {showCode ? (
-        <div style={{ flex: 1, minHeight: 0, padding: "0 10px 10px 10px", display: "flex" }}>
+        <div
+          style={{
+            flex: 1,
+            minHeight: 0,
+            padding: showFilter ? "0 8px 8px 8px" : "8px",
+            display: "flex"
+          }}
+        >
           <div className="ai-fea-ide">
             <div ref={gutterRef} className="ai-fea-gutter ai-mono" aria-hidden="true">
               {Array.from({ length: lineCount }, (_, i) => (
@@ -199,44 +232,18 @@ export function OpenTypeView() {
             return (
               <div
                 key={feat.tag}
-                className="ai-kern-row"
-                style={{ gridTemplateColumns: "16px 46px minmax(0, 1fr) 42px" }}
+                className={`ai-kern-row ${active ? "is-active" : "is-muted"}`}
+                style={{ gridTemplateColumns: "46px minmax(0, 1fr) 42px" }}
                 onClick={() => toggleFeature(feat.tag)}
+                title={active ? `Active (${feat.tag}) — click to disable` : `Inactive (${feat.tag}) — click to enable`}
               >
-                <button
-                  type="button"
-                  className="ai-kern-plus"
-                  title={active ? `Disable ${feat.tag}` : `Enable ${feat.tag}`}
-                >
-                  <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
-                    <rect
-                      x="1.2"
-                      y="1.2"
-                      width="9.6"
-                      height="9.6"
-                      rx="1.5"
-                      stroke={active ? "#dcdcdc" : "#787878"}
-                      strokeWidth="1.15"
-                      fill={active ? "#555555" : "transparent"}
-                    />
-                    {active && (
-                      <path
-                        d="M3.2 6.2L5.1 8.1L8.8 3.9"
-                        stroke="#ffffff"
-                        strokeWidth="1.4"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    )}
-                  </svg>
-                </button>
-                <div className="ai-kern-chip ai-mono" style={{ fontSize: 10, color: "#dcdcdc" }}>
+                <div className="ai-kern-chip ai-mono" style={{ fontSize: 10 }}>
                   {feat.tag}
                 </div>
                 <div className="ai-kern-chip" style={{ justifyContent: "flex-start", padding: "0 6px" }}>
                   {feat.name}
                 </div>
-                <div className="ai-kern-chip ai-mono" style={{ fontSize: 9.5, color: "#9c9c9c" }}>
+                <div className="ai-kern-chip ai-mono" style={{ fontSize: 9.5 }}>
                   {feat.group}
                 </div>
               </div>
@@ -247,6 +254,15 @@ export function OpenTypeView() {
 
       {/* Uniform 26px Native Footer */}
       <footer className="ai-native-footer">
+        <button
+          type="button"
+          className={`ai-flat-icon-btn ${showFilter ? "is-active" : ""}`}
+          title="Filter / Search"
+          aria-label="Filter"
+          onClick={toggleFilterBar}
+        >
+          <FilterIcon />
+        </button>
         <button
           type="button"
           className={`ai-flat-icon-btn ${showCode ? "is-active" : ""}`}
