@@ -1,0 +1,443 @@
+/** Sources of the Glyphs app, as versions 1 to 3 of its file format have them, as a multi-master FontProject. */
+import type {
+  DesignAxis,
+  FontInstance,
+  FontMaster,
+  FontProject,
+  FontVerticalMetrics,
+  GlyphAnchor,
+  GlyphComponent,
+  GlyphContour,
+  GlyphData,
+  GlyphLayer,
+  GlyphNode,
+  KerningPair,
+  OpenTypeFeatureSpec,
+} from "@ductus/shared";
+import { asOpened, type OpenedFont } from "../import/opened.js";
+import { mappedAxis } from "../ufo/axis-map.js";
+import { dictOf, dictsOf, isDict, listOf, numberOf, parseOpenStep, textOf, type Dict, type Value } from "./plist.js";
+
+/** Tags of axes that version 1 files give without one. */
+const AXIS_TAGS: Record<string, string> = { Weight: "wght", Width: "wdth", Italic: "ital", Slant: "slnt", "Optical Size": "opsz" };
+/** Where version 1 files keep the places of a master, and of an instance, on its first axes. */
+const MASTER_AXIS_KEYS = ["weightValue", "widthValue", "customValue", "customValue1", "customValue2", "customValue3"];
+const INSTANCE_AXIS_KEYS = ["interpolationWeight", "interpolationWidth", "interpolationCustom", "interpolationCustom1", "interpolationCustom2", "interpolationCustom3"];
+const MASTER_AXIS_DEFAULTS = [100, 100, 0, 0, 0, 0];
+
+/** Project fields by the property (version 3) or key (version 1) that holds them. */
+const INFO = [
+  ["copyright", "copyrights", "copyright"],
+  ["trademark", "trademarks", "trademark"],
+  ["designer", "designers", "designer"],
+  ["designerURL", "designerURL", "designerURL"],
+  ["manufacturer", "manufacturers", "manufacturer"],
+  ["manufacturerURL", "manufacturerURL", "manufacturerURL"],
+  ["license", "licenses", "license"],
+  ["licenseURL", "licenseURL", "licenseURL"],
+  ["description", "descriptions", "description"],
+  ["sampleText", "sampleTexts", "sampleText"],
+  ["vendorID", "vendorID", "vendorID"],
+  ["postscriptName", "postscriptFontName", "postscriptFontName"],
+] as const satisfies readonly (readonly [keyof FontProject, string, string])[];
+
+/** The `{x, y}` and `{a, b, c, d, x, y}` strings of version 1. */
+const numbersIn = (value: Value | undefined): number[] => (textOf(value)?.match(/-?[\d.]+(?:e[-+]?\d+)?/gi) ?? []).map(Number);
+const pairOf = (value: Value | undefined, fallback: number): [number, number] => {
+  const list = Array.isArray(value) ? value.map((item) => numberOf(item)) : numbersIn(value);
+  return list.length >= 2 ? [list[0], list[1]] : [fallback, fallback];
+};
+
+/** The values of custom parameters that are not turned off. */
+function parameters(dict: Dict): Map<string, Value> {
+  return new Map(dictsOf(dict.customParameters).flatMap(({ name, value, disabled }) => (value !== undefined && numberOf(disabled) === 0 ? [[String(name), value]] : [])));
+}
+
+/** A property of version 3, in the default language where it has several. */
+function property(dict: Dict, key: string): string | undefined {
+  const found = dictsOf(dict.properties).find((own) => own.key === key);
+  if (!found) return undefined;
+  const values = dictsOf(found.values);
+  const best = values.find(({ language }) => language === "dflt") ?? values.find(({ language }) => language === "ENG") ?? values[0];
+  return textOf(found.value) ?? textOf(best?.value);
+}
+
+interface SourceNode {
+  x: number;
+  y: number;
+  /** "o" for an off-curve point, or how the segment into the point is drawn: "l", "c" or "q". */
+  kind: string;
+  smooth: boolean;
+}
+
+function parseNode(node: Value): SourceNode {
+  if (Array.isArray(node)) {
+    const kind = textOf(node[2]) ?? "l";
+    return { x: numberOf(node[0]), y: numberOf(node[1]), kind: kind[0], smooth: kind.includes("s") };
+  }
+  const [x = "0", y = "0", kind = "LINE", smooth] = (textOf(node) ?? "").split(/\s+/);
+  return { x: Number(x) || 0, y: Number(y) || 0, kind: { OFFCURVE: "o", CURVE: "c", QCURVE: "q" }[kind] ?? "l", smooth: smooth === "SMOOTH" };
+}
+
+function parsePath(path: Dict): GlyphContour | null {
+  const closed = numberOf(path.closed) !== 0;
+  const points = listOf(path.nodes).map(parseNode);
+  const nodes: GlyphNode[] = [];
+  /** The off-curve points before each node, and how the segment into it is drawn. */
+  const segments: { own: SourceNode[]; kind: string }[] = [];
+  let controls: SourceNode[] = [];
+  for (const point of points) {
+    if (point.kind === "o") {
+      controls.push(point);
+      continue;
+    }
+    const { x, y, smooth, kind } = point;
+    nodes.push({ x, y, inX: x, inY: y, outX: x, outY: y, degree: 1, ...(smooth && { smooth }) });
+    segments.push({ own: controls, kind });
+    controls = [];
+  }
+  if (nodes.length < 2) return null;
+  // Points at the end of a closed path lead into its first node
+  if (closed) segments[0].own.unshift(...controls);
+  segments.forEach(({ own, kind }, i) => {
+    if (own.length === 0 || kind === "l" || (i === 0 && !closed)) return;
+    const from = nodes[(i - 1 + nodes.length) % nodes.length];
+    const to = nodes[i];
+    const isCubic = own.length >= 2 && kind !== "q";
+    const [first, last] = [own[0], own[own.length - 1]];
+    const third = (control: number, end: number) => (isCubic ? control : end + (2 / 3) * (control - end));
+    [from.outX, from.outY, from.degree] = [third(first.x, from.x), third(first.y, from.y), 3];
+    [to.inX, to.inY] = [third(last.x, to.x), third(last.y, to.y)];
+  });
+  // The start of a closed path stands last in the file
+  return { closed, nodes: closed ? [nodes[nodes.length - 1], ...nodes.slice(0, -1)] : nodes };
+}
+
+function parseComponent(source: Dict): GlyphComponent {
+  const baseGlyph = textOf(source.ref) ?? textOf(source.name) ?? "";
+  if (source.transform !== undefined) {
+    const [xScale = 1, xyScale = 0, yxScale = 0, yScale = 1, xOffset = 0, yOffset = 0] = numbersIn(source.transform);
+    return withMatrix({ baseGlyph, xOffset, yOffset }, [xScale, xyScale, yxScale, yScale]);
+  }
+  const [xOffset, yOffset] = pairOf(source.pos, 0);
+  const [sx, sy] = pairOf(source.scale, 1);
+  const [slantX, slantY] = pairOf(source.slant, 0).map((degrees) => Math.tan((degrees * Math.PI) / 180));
+  const angle = (numberOf(source.angle) * Math.PI) / 180;
+  const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+  // Scaled, then turned, then slanted
+  const [a, b, c, d] = [cos * sx, sin * sx, -sin * sy, cos * sy];
+  return withMatrix({ baseGlyph, xOffset, yOffset }, [a + slantX * b, slantY * a + b, c + slantX * d, slantY * c + d]);
+}
+
+function withMatrix(component: GlyphComponent, matrix: number[]): GlyphComponent {
+  const [xScale, xyScale, yxScale, yScale] = matrix.map((v) => Math.round(v * 1e6) / 1e6 + 0);
+  if (xScale === 1 && yScale === 1 && xyScale === 0 && yxScale === 0) return component;
+  return { ...component, xScale, yScale, ...((xyScale !== 0 || yxScale !== 0) && { xyScale, yxScale }) };
+}
+
+function parseLayer(layer: Dict): GlyphLayer {
+  const shapes = dictsOf(layer.shapes);
+  const paths = [...dictsOf(layer.paths), ...shapes.filter((shape) => shape.nodes !== undefined)];
+  const components = [...dictsOf(layer.components), ...shapes.filter((shape) => shape.ref !== undefined)];
+  return {
+    advanceWidth: numberOf(layer.width, 600),
+    contours: paths.flatMap((path) => parsePath(path) ?? []),
+    anchors: dictsOf(layer.anchors).flatMap((anchor): GlyphAnchor[] => {
+      const name = textOf(anchor.name);
+      const [x, y] = pairOf(anchor.pos ?? anchor.position, 0);
+      return name ? [{ name, x, y }] : [];
+    }),
+    components: components.map(parseComponent),
+  };
+}
+
+/** Characters: hexadecimal text in version 1, numbers in version 3. */
+function parseUnicodes(value: Value | undefined, isHex: boolean): number[] {
+  const items = Array.isArray(value) ? value : (textOf(value)?.split(",") ?? []);
+  return items.map((item) => (isHex ? parseInt(String(item), 16) : numberOf(item, -1))).filter((cp) => cp >= 0 && cp <= 0x10ffff);
+}
+
+/** The places in the design that an intermediate layer is for: `{75, 600}`. */
+function braceLocation(layer: Dict): number[] | null {
+  const coordinates = listOf(dictOf(layer.attr).coordinates);
+  if (coordinates.length > 0) return coordinates.map((value) => numberOf(value));
+  const inName = /^[^{]*\{([-\d., ]+)\}\s*$/.exec(textOf(layer.name) ?? "")?.[1];
+  return inName === undefined ? null : inName.split(",").map(Number);
+}
+
+interface ParsedAxes {
+  axes: DesignAxis[];
+  /** Axis values, from places in the design in axis order. */
+  locationOf(values: number[]): Record<string, number>;
+}
+
+function parseAxes(font: Dict, masters: Dict[], isVersion3: boolean): ParsedAxes {
+  const fontParameters = parameters(font);
+  const valuesOf = (master: Dict): number[] =>
+    isVersion3 ? listOf(master.axesValues).map((value) => numberOf(value)) : MASTER_AXIS_KEYS.map((key, i) => numberOf(master[key], MASTER_AXIS_DEFAULTS[i]));
+  const places = masters.map(valuesOf);
+  const declared = isVersion3
+    ? dictsOf(font.axes).map(({ name, tag }) => ({ name: textOf(name) ?? "", tag: textOf(tag) ?? "" }))
+    : dictsOf(fontParameters.get("Axes")).map(({ Name, Tag }) => ({ name: textOf(Name) ?? "", tag: textOf(Tag) ?? "" }));
+  // Without a list, those axes count that some masters differ on
+  const usual = [["Weight", "wght"], ["Width", "wdth"], ["Custom", "XXXX"]].map(([name, tag]) => ({ name, tag }));
+  const all = declared.length > 0 ? declared : usual;
+
+  const origin = textOf(fontParameters.get("Variable Font Origin"));
+  const originIndex = Math.max(0, masters.findIndex((master) => textOf(master.id) === origin));
+  const found = all.flatMap(({ name, tag }, i) => {
+    const own = places.map((values) => values[i] ?? MASTER_AXIS_DEFAULTS[i] ?? 0);
+    if (Math.min(...own) === Math.max(...own)) return [];
+    const mappings = dictOf(dictOf(fontParameters.get("Axis Mappings"))[tag]);
+    const fromMasters = masters.flatMap((master, m): [number, number][] => {
+      const place = dictsOf(parameters(master).get("Axis Location")).find((location) => location.Axis === name);
+      return place ? [[numberOf(place.Location), own[m]]] : [];
+    });
+    const pairs = Object.keys(mappings).length > 0 ? Object.entries(mappings).map(([user, design]): [number, number] => [Number(user), numberOf(design)]) : fromMasters;
+    const { userValue } = mappedAxis({ tag, name, min: 0, default: 0, max: 1 }, pairs);
+    const users = own.map(userValue);
+    const range: DesignAxis = { tag: (tag || AXIS_TAGS[name] || "XXXX").slice(0, 4), name: name || tag, min: Math.min(...users), default: users[originIndex], max: Math.max(...users) };
+    return [{ index: i, ...mappedAxis(range, pairs) }];
+  });
+  return {
+    axes: found.map(({ axis }) => axis),
+    locationOf: (values) => Object.fromEntries(found.map(({ axis, index, userValue }) => [axis.tag, values[index] === undefined ? axis.default : userValue(values[index])])),
+  };
+}
+
+function parseMetrics(font: Dict, master: Dict, isVersion3: boolean): FontVerticalMetrics {
+  const custom = parameters(master);
+  const values = new Map<string, number>();
+  if (isVersion3) {
+    const stored = listOf(master.metricValues);
+    dictsOf(font.metrics).forEach((metric, i) => {
+      const type = textOf(metric.type) ?? textOf(metric.name) ?? "";
+      if (!values.has(type) && metric.filter === undefined) values.set(type, numberOf(dictOf(stored[i]).pos));
+    });
+  } else {
+    for (const [type, key] of [["ascender", "ascender"], ["cap height", "capHeight"], ["descender", "descender"], ["x-height", "xHeight"], ["italic angle", "italicAngle"]]) {
+      if (master[key] !== undefined) values.set(type, numberOf(master[key]));
+    }
+  }
+  return {
+    unitsPerEm: numberOf(font.unitsPerEm, 1000),
+    ascender: numberOf(custom.get("typoAscender"), values.get("ascender") ?? 800),
+    descender: numberOf(custom.get("typoDescender"), values.get("descender") ?? -200),
+    capHeight: values.get("cap height") ?? 700,
+    xHeight: values.get("x-height") ?? 500,
+    baseline: 0,
+    // Glyphs counts clockwise, OpenType the other way
+    italicAngle: -(values.get("italic angle") ?? 0) + 0,
+    lineGap: numberOf(custom.get("typoLineGap"), 0),
+  };
+}
+
+/** The anchors of a glyph of components alone, which it has from them: a mark moves on the anchor it sits on. */
+function inheritedAnchors(layer: GlyphLayer, anchorsOf: (name: string) => GlyphAnchor[]): GlyphAnchor[] {
+  const result = new Map<string, GlyphAnchor>();
+  (layer.components ?? []).forEach((component, i) => {
+    const { xScale = 1, yScale = 1, xyScale = 0, yxScale = 0, xOffset, yOffset } = component;
+    const own = anchorsOf(component.baseGlyph).map(({ name, x, y }) => ({
+      name,
+      x: Math.round(xScale * x + yxScale * y + xOffset),
+      y: Math.round(xyScale * x + yScale * y + yOffset),
+    }));
+    const attached = new Set(own.filter(({ name }) => name.startsWith("_")).map(({ name }) => name.slice(1)));
+    for (const anchor of own) {
+      if (i === 0 || attached.has(anchor.name)) result.set(anchor.name, anchor);
+    }
+  });
+  return [...result.values()];
+}
+
+function propagateAnchors(glyphs: Record<string, GlyphData>, masterIds: (string | null)[]): void {
+  for (const masterId of masterIds) {
+    const layerOf = (name: string): GlyphLayer | undefined => (masterId === null ? glyphs[name] : glyphs[name]?.layers?.[masterId]);
+    const done = new Map<string, GlyphAnchor[]>();
+    const anchorsOf = (name: string): GlyphAnchor[] => {
+      const known = done.get(name);
+      if (known) return known;
+      const layer = layerOf(name);
+      if (!layer) return [];
+      done.set(name, layer.anchors); // a glyph that leads back to itself ends here
+      if (layer.contours.length > 0 || (layer.components ?? []).length === 0) return layer.anchors;
+      const own = new Map([...inheritedAnchors(layer, anchorsOf), ...layer.anchors].map((anchor) => [anchor.name, anchor]));
+      layer.anchors = [...own.values()];
+      done.set(name, layer.anchors);
+      return layer.anchors;
+    };
+    for (const name of Object.keys(glyphs)) anchorsOf(name);
+  }
+}
+
+function parseFeatures(font: Dict): { features: OpenTypeFeatureSpec[]; header: string } {
+  const isOff = ({ disabled }: Dict) => numberOf(disabled) !== 0;
+  const features = dictsOf(font.features).flatMap((feature): OpenTypeFeatureSpec[] => {
+    const tag = textOf(feature.tag) ?? textOf(feature.name);
+    const code = (textOf(feature.code) ?? "").trim();
+    return tag && code ? [{ tag, title: tag, enabled: !isOff(feature), autoGenerate: false, code }] : [];
+  });
+  const classes = dictsOf(font.classes)
+    .filter((own) => !isOff(own))
+    .map((own) => `@${textOf(own.name) ?? "class"} = [${(textOf(own.code) ?? "").trim()}];`);
+  const prefixes = dictsOf(font.featurePrefixes)
+    .filter((own) => !isOff(own))
+    // The two that every font has are written anyway
+    .map((own) => (textOf(own.code) ?? "").replace(/languagesystem\s+(DFLT|latn)\s+dflt\s*;/g, "").trim());
+  return { features, header: [...prefixes, ...classes].filter(Boolean).join("\n") };
+}
+
+/** Reads the text of a .glyphs file. */
+export function parseGlyphs(source: string): OpenedFont {
+  const font = parseOpenStep(source);
+  if (!isDict(font) || (font.fontMaster === undefined && font.glyphs === undefined)) throw new Error("This is not a Glyphs file");
+  return readGlyphsFont(font);
+}
+
+/** Reads the files of a .glyphspackage, by their path in it. */
+export function parseGlyphsPackage(files: ReadonlyMap<string, string>): OpenedFont {
+  const info = files.get("fontinfo.plist");
+  if (info === undefined) throw new Error("The Glyphs package has no fontinfo.plist");
+  const glyphs = [...files].filter(([path]) => /^glyphs\/.*\.glyph$/.test(path)).map(([, text]) => parseOpenStep(text));
+  const order = files.has("order.plist") ? listOf(parseOpenStep(files.get("order.plist")!)).map(textOf) : [];
+  const rank = new Map(order.map((name, i) => [name, i]));
+  const rankOf = (glyph: Value) => rank.get(textOf(dictOf(glyph).glyphname)) ?? order.length;
+  return readGlyphsFont({ ...dictOf(parseOpenStep(info)), glyphs: glyphs.sort((a, b) => rankOf(a) - rankOf(b)) });
+}
+
+function readGlyphsFont(font: Dict): OpenedFont {
+  const warnings: string[] = [];
+  const isVersion3 = numberOf(font[".formatVersion"]) >= 3;
+  const sources = dictsOf(font.fontMaster);
+  const { axes, locationOf } = parseAxes(font, sources, isVersion3);
+  const originId = textOf(parameters(font).get("Variable Font Origin"));
+  const nameOfMaster = (master: Dict): string => {
+    const parts = [master.weight, master.width, master.custom].flatMap((part) => textOf(part) ?? []);
+    return textOf(master.name) ?? textOf(parameters(master).get("Master Name")) ?? (parts.join(" ") || "Regular");
+  };
+  const placeOf = (master: Dict) =>
+    isVersion3 ? listOf(master.axesValues).map((value) => numberOf(value)) : MASTER_AXIS_KEYS.map((key, i) => numberOf(master[key], MASTER_AXIS_DEFAULTS[i]));
+  const masters = sources.map((master, i): FontMaster => ({
+    id: textOf(master.id) ?? `master-${i + 1}`,
+    name: nameOfMaster(master),
+    location: locationOf(placeOf(master)),
+    metrics: parseMetrics(font, master, isVersion3),
+  }));
+  if (masters.length === 0) throw new Error("The Glyphs file has no masters");
+  const base = masters.find(({ id }) => id === originId) ?? masters[0];
+
+  // Glyphs, with intermediate layers as masters that only some glyphs have
+  const between = new Map<string, FontMaster>();
+  const skipped = new Set<string>();
+  const glyphs: Record<string, GlyphData> = {};
+  const leftClass: Record<string, string[]> = {};
+  const rightClass: Record<string, string[]> = {};
+  for (const source of dictsOf(font.glyphs)) {
+    const name = textOf(source.glyphname);
+    if (!name) continue;
+    const layers: Record<string, GlyphLayer> = {};
+    for (const layer of dictsOf(source.layers)) {
+      const id = textOf(layer.layerId) ?? "";
+      if (dictsOf(layer.hints).some((hint) => /Corner|Cap|Segment|Brush/.test(textOf(hint.type) ?? ""))) skipped.add("corner and cap components");
+      if ([...dictsOf(layer.components), ...dictsOf(layer.shapes)].some((shape) => isDict(shape.piece))) skipped.add("settings of smart components");
+      if (masters.some((master) => master.id === id)) {
+        layers[id] = parseLayer(layer);
+        continue;
+      }
+      const place = braceLocation(layer);
+      if (place && axes.length > 0) {
+        const location = locationOf(place);
+        const key = `{${place.join(", ")}}`;
+        const known = masters.find((master) => axes.every(({ tag }) => master.location[tag] === location[tag])) ?? between.get(key);
+        const master = known ?? { id: `layer-${place.join("-")}`, name: key, location, metrics: base.metrics };
+        if (!known) between.set(key, master);
+        layers[master.id] ??= parseLayer(layer);
+      } else if (listOf(dictOf(layer.attr).axisRules).length > 0 || /\[[^\]]+\]/.test(textOf(layer.name) ?? "")) skipped.add("alternate layers ([...])");
+      else if (dictOf(layer.attr).color !== undefined || dictOf(layer.attr).colorPalette !== undefined || /^Color \d|^svg$|^iColor/i.test(textOf(layer.name) ?? "")) skipped.add("color layers");
+    }
+    const { [base.id]: own = { advanceWidth: 600, contours: [], anchors: [], components: [] }, ...others } = layers;
+    const [unicode = null, ...unicodes] = parseUnicodes(source.unicode, !isVersion3);
+    const text = (...keys: string[]) => keys.map((key) => textOf(source[key])).find((value) => value !== undefined && value !== "");
+    const [leftKey, rightKey, widthKey, note] = [text("metricLeft", "leftMetricsKey"), text("metricRight", "rightMetricsKey"), text("metricWidth", "widthMetricsKey"), text("note")];
+    glyphs[name] = {
+      name,
+      unicode,
+      ...(unicodes.length > 0 && { unicodes }),
+      ...(unicode !== null && { character: String.fromCodePoint(unicode) }),
+      status: "draft",
+      ...own,
+      components: own.components ?? [],
+      ...(leftKey && { leftMetricsKey: metricsKey(leftKey) }),
+      ...(rightKey && { rightMetricsKey: metricsKey(rightKey) }),
+      ...(widthKey && { widthMetricsKey: metricsKey(widthKey) }),
+      ...(numberOf(source.export, 1) === 0 && { export: false }),
+      ...(note && { note }),
+      ...(Object.keys(others).length > 0 && { layers: others }),
+    };
+    // The right side of a letter is what stands left in a pair
+    const [first, second] = [text("kernRight", "rightKerningGroup"), text("kernLeft", "leftKerningGroup")];
+    if (first) (leftClass[`@MMK_L_${first}`] ??= []).push(name);
+    if (second) (rightClass[`@MMK_R_${second}`] ??= []).push(name);
+  }
+  const allMasters = [...masters, ...between.values()];
+  propagateAnchors(glyphs, allMasters.map(({ id }) => (id === base.id ? null : id)));
+
+  const kerningByMaster = dictOf(font.kerningLTR ?? font.kerning);
+  const pairsOf = (id: string) =>
+    Object.entries(dictOf(kerningByMaster[id])).flatMap(([left, rights]) =>
+      Object.entries(dictOf(rights)).flatMap(([right, value]): KerningPair[] => {
+        if (typeof value === "object" || numberOf(value) === 0) return [];
+        return [{ left, right, value: numberOf(value), exception: !left.startsWith("@") || !right.startsWith("@") }];
+      })
+    );
+  const kerning = pairsOf(base.id);
+  if (masters.some(({ id }) => id !== base.id && JSON.stringify(pairsOf(id)) !== JSON.stringify(kerning))) {
+    warnings.push(`Every master has its own kerning; that of '${base.name}' was read`);
+  }
+  if (Object.keys(dictOf(font.kerningRTL)).length > 0) warnings.push("Right-to-left kerning was not read");
+  for (const what of skipped) warnings.push(`Not read: ${what}`);
+
+  const instances = dictsOf(font.instances)
+    .filter((instance) => numberOf(instance.exports ?? instance.active, 1) !== 0 && (textOf(instance.type) ?? "single") === "single")
+    .map((instance): FontInstance => {
+      const values = isVersion3 ? listOf(instance.axesValues).map((value) => numberOf(value)) : INSTANCE_AXIS_KEYS.map((key, i) => numberOf(instance[key], MASTER_AXIS_DEFAULTS[i]));
+      const postscriptName = property(instance, "postscriptFontName") ?? textOf(parameters(instance).get("postscriptFontName"));
+      return { name: textOf(instance.name) ?? "Regular", ...(postscriptName && { postscriptName }), location: locationOf(values) };
+    });
+  const { features, header } = parseFeatures(font);
+  const fontParameters = parameters(font);
+  const familyName = textOf(font.familyName) ?? property(font, "familyNames") ?? "Untitled";
+  const info = Object.fromEntries(
+    INFO.flatMap(([field, key, old]) => {
+      const value = property(font, key) ?? textOf(font[old]) ?? textOf(fontParameters.get(old));
+      return value ? [[field, value]] : [];
+    })
+  ) as Partial<FontProject>;
+  const order = listOf(fontParameters.get("glyphOrder")).flatMap((name) => textOf(name) ?? []);
+  const plain = (text: string) => text.replace(/[^A-Za-z0-9]/g, "");
+  const project: FontProject = {
+    schemaVersion: "1.0",
+    id: `${familyName}-${base.name}`.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+    familyName,
+    styleName: base.name,
+    postscriptName: `${plain(familyName)}-${plain(base.name)}`,
+    versionMajor: numberOf(font.versionMajor, 1),
+    versionMinor: numberOf(font.versionMinor, 0),
+    ...info,
+    ...(instances.length > 0 && axes.length > 0 && { instances }),
+    glyphOrder: order.length > 0 ? order : Object.keys(glyphs),
+    metrics: base.metrics,
+    axes,
+    masters: allMasters,
+    activeMasterId: base.id,
+    glyphs,
+    kerning,
+    kerningClasses: { left: leftClass, right: rightClass },
+    features,
+    ...(header && { rawFeaHeader: header }),
+  };
+  return { project: asOpened(project), warnings };
+}
+
+/** `H` alone means the same side of H, which a project writes as `=H`. */
+const metricsKey = (key: string) => (key.startsWith("=") ? key : `=${key}`);

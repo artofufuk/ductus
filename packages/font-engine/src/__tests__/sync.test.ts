@@ -62,6 +62,14 @@ describe("sync with artboards", () => {
     assert.deepEqual(project.glyphs.H.contours, first.glyphs.H.contours);
   });
 
+  it("keeps glyphs whose artboard is said to be unchanged", () => {
+    const first = mergeArtboards(makeBaseProject({}), [artboard("A"), artboard("H")]).project;
+    const { project, drawnCount, changed } = mergeArtboards(first, [{ glyphName: "A", unchanged: true }, artboard("H", 320)]);
+    assert.deepEqual([drawnCount, changed], [2, true]);
+    assert.equal(project.glyphs.A, first.glyphs.A);
+    assert.equal(mergeArtboards(first, ["A", "H"].map((glyphName) => ({ glyphName, unchanged: true as const }))).project, first);
+  });
+
   it("is whole again after saving without the drawings", () => {
     const drawn = mergeArtboards(makeBaseProject({}), [artboard("A"), artboard("H")]).project;
     const A = { ...drawn.glyphs.A, leftMetricsKey: "=H" };

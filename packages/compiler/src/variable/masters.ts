@@ -2,7 +2,7 @@
 import type { DesignAxis, FontMaster, FontProject, GlyphComponent, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
 import { decomposedContours } from "../glyphs/components.js";
 import { cubicToQuadraticCompatible } from "../glyphs/quadratic.js";
-import { normalizeValue, quantize, type Location } from "./model.js";
+import { mapValue, normalizeValue, quantize, type Location } from "./model.js";
 
 /** Thrown when the masters cannot be merged into one variable font. */
 export class IncompatibleMastersError extends Error {
@@ -47,10 +47,10 @@ export function resolveDesignSpace(project: FontProject): DesignSpace {
   const masters = project.masters.map((master): ResolvedMaster => {
     const name = master.name || master.id;
     const location: Location = {};
-    for (const { tag, min, default: def, max } of axes) {
+    for (const { tag, min, default: def, max, map } of axes) {
       const value = master.location[tag] ?? def;
       if (value < min || value > max) problems.push(`master '${name}' lies outside axis '${tag}' (${value})`);
-      const normalized = quantize(normalizeValue(value, min, def, max));
+      const normalized = quantize(mapValue(map, normalizeValue(value, min, def, max)));
       if (normalized !== 0) location[tag] = normalized;
     }
     return { master, name, location };

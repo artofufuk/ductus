@@ -1,0 +1,210 @@
+/** A project as a source of the Glyphs app, in version 3 of its file format. */
+import type { FontMaster, FontProject, GlyphComponent, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
+import { decomposeGlyph } from "../components.js";
+import { featureSources } from "../features/index.js";
+import { defaultMasterId, masterLayer } from "../interpolation/index.js";
+import { isLeftClass, isRightClass } from "../kerning.js";
+import { designValue } from "../ufo/axis-map.js";
+import { Tuple, writeOpenStep, type Writable } from "./plist.js";
+
+const round = (v: number) => Math.round(v * 1000) / 1000 + 0;
+
+const PROPERTIES = [
+  ["copyright", "copyrights", true],
+  ["description", "descriptions", true],
+  ["designer", "designers", true],
+  ["designerURL", "designerURL", false],
+  ["license", "licenses", true],
+  ["licenseURL", "licenseURL", false],
+  ["manufacturer", "manufacturers", true],
+  ["manufacturerURL", "manufacturerURL", false],
+  ["sampleText", "sampleTexts", true],
+  ["trademark", "trademarks", true],
+  ["vendorID", "vendorID", false],
+] as const satisfies readonly (readonly [keyof FontProject, string, boolean])[];
+
+function writePath({ closed, nodes }: GlyphContour): Writable {
+  const written: Tuple[] = [];
+  const at = (x: number, y: number, kind: string) => written.push(new Tuple([round(x), round(y), kind]));
+  // The first node of a closed path stands last, after the points that lead into it
+  const order = closed ? [...nodes.slice(1), nodes[0]] : nodes;
+  order.forEach((node, i) => {
+    const before = closed ? nodes[i] : nodes[i - 1];
+    const suffix = node.smooth ? "s" : "";
+    if (!before || before.degree === 1) {
+      at(node.x, node.y, `l${suffix}`);
+      return;
+    }
+    if (before.degree === 2) at(before.outX, before.outY, "o");
+    else {
+      at(before.outX, before.outY, "o");
+      at(node.inX, node.inY, "o");
+    }
+    at(node.x, node.y, `${before.degree === 2 ? "q" : "c"}${suffix}`);
+  });
+  return { closed: closed ? 1 : 0, nodes: written };
+}
+
+/** Position, scale, angle and slant; null for a matrix that these cannot make. */
+function writeComponent({ baseGlyph, xOffset, yOffset, xScale: a = 1, xyScale: b = 0, yxScale: c = 0, yScale: d = 1 }: GlyphComponent): Writable | null {
+  const place = { ref: baseGlyph, ...((xOffset || yOffset) && { pos: new Tuple([round(xOffset), round(yOffset)]) }) };
+  const make = (angle: number, sx: number, sy: number, slant: number): Writable => {
+    const degrees = (radians: number) => round((radians * 180) / Math.PI);
+    return {
+      ...place,
+      ...(angle && { angle: degrees(angle) }),
+      ...((round(sx) !== 1 || round(sy) !== 1) && { scale: new Tuple([round(sx), round(sy)]) }),
+      ...(Math.abs(slant) > 1e-6 && { slant: new Tuple([degrees(Math.atan(slant)), 0]) }),
+    };
+  };
+  if (Math.abs(b) < 1e-9) return d === 0 ? null : make(0, a, d, c / d);
+  // Scaled, turned and then slanted: b = sin * sx and d = cos * sy, and the area stays sx * sy
+  const area = a * d - b * c;
+  const doubled = (2 * b * d) / area;
+  if (area === 0 || Math.abs(doubled) > 1 + 1e-9) return null;
+  const angle = Math.asin(Math.max(-1, Math.min(1, doubled))) / 2;
+  for (const turn of [angle, Math.PI / 2 - angle]) {
+    const [sin, cos] = [Math.sin(turn), Math.cos(turn)];
+    const sx = Math.abs(sin) > 1e-9 ? b / sin : a / cos;
+    const sy = area / sx;
+    const slant = Math.abs(sin * sx) > 1e-9 ? (a - cos * sx) / (sin * sx) : 0;
+    if (Math.abs(-sin * sy + slant * cos * sy - c) < 1e-3 && Math.abs(cos * sy - d) < 1e-3) return make(turn, sx, sy, slant);
+  }
+  return null;
+}
+
+/** Glyphs knows its masters by UUIDs; other IDs are turned into some that stay the same from export to export. */
+function masterUuid(id: string, index: number): string {
+  if (/^[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}$/.test(id)) return id;
+  let hash = 0x811c9dc5 ^ index;
+  let hex = "";
+  for (let round = 0; hex.length < 32; round++) {
+    for (const char of `${round}${id}`) hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193) >>> 0;
+    hex += hash.toString(16).padStart(8, "0");
+  }
+  const digits = hex.toUpperCase();
+  return [digits.slice(0, 8), digits.slice(8, 12), digits.slice(12, 16), digits.slice(16, 20), digits.slice(20, 32)].join("-");
+}
+
+const METRICS = [
+  ["ascender", "ascender"],
+  ["cap height", "capHeight"],
+  ["x-height", "xHeight"],
+  ["baseline", "baseline"],
+  ["descender", "descender"],
+  ["italic angle", "italicAngle"],
+] as const;
+
+/** The text of a .glyphs file with every master, the kerning, the features and the instances. */
+export function serializeGlyphs(project: FontProject): string {
+  const { axes } = project;
+  const defaultId = defaultMasterId(project);
+  const only: FontMaster = { id: defaultId, name: project.styleName || "Regular", location: {}, metrics: project.metrics };
+  const all = project.masters.length > 0 ? project.masters : [only];
+  // The first master is the default one, unless a parameter names another
+  const drawnBy = (id: string) => Object.values(project.glyphs).filter((glyph) => id === defaultId || glyph.layers?.[id]).length;
+  // A master that only some glyphs have is an intermediate layer of those glyphs
+  const isBetween = ({ id }: FontMaster) => axes.length > 0 && drawnBy(id) < Object.keys(project.glyphs).length / 2;
+  const own = all.filter((master) => !isBetween(master));
+  const between = all.filter(isBetween);
+  const masters = [...own.filter(({ id }) => id === defaultId), ...own.filter(({ id }) => id !== defaultId)];
+  const uuids = new Map(masters.map(({ id }, i) => [id, masterUuid(id, i)]));
+  const placeOf = (location: Record<string, number>) => new Tuple(axes.map((axis) => round(designValue(axis, location[axis.tag] ?? axis.default))));
+
+  const groupOf = new Map<string, { kernLeft?: string; kernRight?: string }>();
+  const groups = (side: "kernLeft" | "kernRight", classes: Record<string, string[]>) => {
+    for (const [name, members] of Object.entries(classes)) {
+      for (const glyph of members) groupOf.set(glyph, { [side]: plainGroup(name), ...groupOf.get(glyph) });
+    }
+  };
+  groups("kernRight", project.kerningClasses.left);
+  groups("kernLeft", project.kerningClasses.right);
+
+  const kerning: Record<string, Record<string, number>> = {};
+  for (const { left, right, value } of project.kerning) {
+    const first = isLeftClass(left) ? `@MMK_L_${plainGroup(left)}` : left;
+    const second = isRightClass(right) ? `@MMK_R_${plainGroup(right)}` : right;
+    (kerning[first] ??= {})[second] = round(value);
+  }
+
+  const writeLayer = (glyph: GlyphData, layer: GlyphLayer, masterId: string, place?: Tuple): Writable => {
+    const components = (layer.components ?? []).map(writeComponent);
+    const drawn = components.includes(null) ? { contours: decomposeGlyph(project, glyph.name, masterId), components: [] } : { contours: layer.contours, components };
+    return {
+      ...(layer.anchors.length > 0 && { anchors: layer.anchors.map(({ name, x, y }) => ({ name, pos: new Tuple([round(x), round(y)]) })) }),
+      ...(place
+        ? { associatedMasterId: uuids.get(defaultId)!, attr: { coordinates: place.items }, layerId: masterUuid(`${masterId} ${glyph.name}`, 0), name: `{${place.items.join(", ")}}` }
+        : { layerId: uuids.get(masterId)! }),
+      shapes: [...(drawn.components as Writable[]), ...drawn.contours.filter(({ nodes }) => nodes.length > 1).map(writePath)],
+      width: round(layer.advanceWidth),
+    };
+  };
+  const order = [...new Set([...(project.glyphOrder ?? []), ...Object.keys(project.glyphs)])].filter((name) => project.glyphs[name]);
+  const glyphs = order.map((name): Writable => {
+    const glyph = project.glyphs[name];
+    const cps = [glyph.unicode, ...(glyph.unicodes ?? [])].filter((cp) => cp !== null && cp !== undefined);
+    const key = (value: string | undefined) => value || undefined;
+    return {
+      ...(glyph.export === false && { export: 0 }),
+      glyphname: name,
+      ...groupOf.get(name),
+      layers: [
+        ...masters.map(({ id }) => writeLayer(glyph, masterLayer(project, name, id) ?? glyph, id)),
+        ...between.flatMap(({ id, location }) => (glyph.layers?.[id] ? [writeLayer(glyph, glyph.layers[id], id, placeOf(location))] : [])),
+      ],
+      metricLeft: key(glyph.leftMetricsKey),
+      metricRight: key(glyph.rightMetricsKey),
+      metricWidth: key(glyph.widthMetricsKey),
+      note: key(glyph.note),
+      ...(cps.length === 1 ? { unicode: cps[0] } : cps.length > 1 ? { unicode: new Tuple(cps) } : {}),
+    };
+  });
+
+  const { header, features } = featureSources(project);
+  const font: Writable = {
+    ".appVersion": "3300",
+    ".formatVersion": 3,
+    ...(axes.length > 0 && { axes: axes.map(({ name, tag }) => ({ name, tag })) }),
+    ...(header && { featurePrefixes: [{ code: header, name: "Ductus" }] }),
+    ...(features.length > 0 && { features: features.map(({ tag, code, enabled }) => ({ code: `${code}\n`, ...(!enabled && { disabled: 1 }), tag })) }),
+    familyName: project.familyName,
+    fontMaster: masters.map((master) => ({
+      ...(axes.length > 0 && { axesValues: placeOf(master.location) }),
+      // Said for every master, so that no reader has to guess the scale of the axes
+      ...(axes.length > 0 && {
+        customParameters: [
+          { name: "Axis Location", value: axes.map((axis) => ({ Axis: axis.name, Location: round(master.location[axis.tag] ?? axis.default) })) },
+        ],
+      }),
+      id: uuids.get(master.id)!,
+      metricValues: METRICS.map(([, field]) => {
+        const value = round(field === "italicAngle" ? -master.metrics.italicAngle : (master.metrics[field] ?? 0));
+        return value === 0 ? {} : { pos: value };
+      }),
+      name: master.name,
+    })),
+    glyphs,
+    ...(axes.length > 0 &&
+      (project.instances ?? []).length > 0 && {
+        instances: project.instances!.map(({ name, postscriptName, location }) => ({
+          axesValues: placeOf(location),
+          name,
+          ...(location.wght && { weightClass: Math.round(location.wght) }),
+          ...(postscriptName && { properties: [{ key: "postscriptFontName", value: postscriptName }] }),
+        })),
+      }),
+    ...(Object.keys(kerning).length > 0 && { kerningLTR: Object.fromEntries(masters.map(({ id }) => [uuids.get(id)!, kerning])) }),
+    metrics: METRICS.map(([type]) => ({ type })),
+    properties: PROPERTIES.flatMap(([field, key, isLocal]): Writable[] => {
+      const value = project[field];
+      if (!value) return [];
+      return [isLocal ? { key, values: [{ language: "dflt", value }] } : { key, value }];
+    }),
+    unitsPerEm: project.metrics.unitsPerEm,
+    versionMajor: project.versionMajor,
+    versionMinor: project.versionMinor,
+  };
+  return `${writeOpenStep(font)}\n`;
+}
+
+const plainGroup = (name: string) => name.replace(/^@MMK_[LR]_|^public\.kern[12]\./, "");

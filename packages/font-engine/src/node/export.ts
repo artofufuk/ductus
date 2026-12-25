@@ -1,4 +1,6 @@
 /** Export of a project to font files and sources on disk. */
+import { serializeGlyphs } from "../glyphs-app/write.js";
+import { fileSegment } from "../ufo/names.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { encodeWoff2, type CompileResult as CompiledFont, type SubsetOptions } from "@ductus/compiler";
@@ -9,14 +11,14 @@ import { compileWithFontc, compileWithFontTools } from "./external.js";
 import { writeUfoSources } from "./ufo.js";
 
 type CompiledFormat = "ttf" | "otf" | "woff2" | "variable-ttf" | "variable-woff2";
-export type ExportFormat = CompiledFormat | "ufo";
+export type ExportFormat = CompiledFormat | "ufo" | "glyphs";
 
 export interface MultiFormatExportResult {
   format: ExportFormat;
   ok: boolean;
   outputPath: string;
   /** "ductus" is the built-in compiler (TypeScript + C++ native core). */
-  compiler: "ductus" | "fontc" | "fonttools" | "ufo";
+  compiler: "ductus" | "fontc" | "fonttools" | "ufo" | "glyphs";
   error?: string;
   /** Compiler warnings, and the reason when an external compiler was used. */
   warnings?: string[];
@@ -49,7 +51,7 @@ function isVariable(format: CompiledFormat): format is VariableFormat {
 
 function outputName(project: FontProject, format: CompiledFormat): string {
   const safe = (name: string) => name.replace(/[^A-Za-z0-9_-]/g, "_") || "Font";
-  if (isVariable(format)) return `${safe(project.familyName)}-VF.${format === "variable-ttf" ? "ttf" : "woff2"}`;
+  if (isVariable(format)) return `${fileSegment(project.familyName)}-VF.${format === "variable-ttf" ? "ttf" : "woff2"}`;
   return `${safe(project.postscriptName)}.${format}`;
 }
 
@@ -154,6 +156,12 @@ export async function compileAllFormats(
   for (const format of formats) {
     if (format === "ufo") {
       results.push({ format, ok: true, outputPath: designspacePath, compiler: "ufo" });
+      continue;
+    }
+    if (format === "glyphs") {
+      const outputPath = path.join(outputDir, `${fileSegment(project.familyName)}.glyphs`);
+      await fs.writeFile(outputPath, serializeGlyphs(project), "utf8");
+      results.push({ format, ok: true, outputPath, compiler: "glyphs" });
       continue;
     }
     const outputPath = path.join(outputDir, outputName(project, format));
