@@ -26,9 +26,11 @@ import {
   pullArtboardsFromIllustrator,
   readAutoFitSetting,
   resizeCepPanel,
+  setAutoFitInIllustrator,
   subscribeThemeChanges,
   updateGlyphArtboardMetricsInIllustrator,
-  writeAutoFitSetting
+  writeAutoFitSetting,
+  type ActiveIllustratorGlyph
 } from "./lib/cep";
 import {
   defaultAdvanceForGlyph,
@@ -158,6 +160,8 @@ function SpacingPanelShell() {
   const { project } = state;
   const [theme, setTheme] = useState<IllustratorThemeId>(() => detectIllustratorTheme());
   const [autoFitArtboard, setAutoFitArtboard] = useState<boolean>(() => readAutoFitSetting());
+  const [liveGlyph, setLiveGlyph] = useState<ActiveIllustratorGlyph | null>(null);
+  const focusedFieldRef = useRef<string | null>(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -170,73 +174,125 @@ function SpacingPanelShell() {
 
   useEffect(() => subscribeThemeChanges(setTheme), []);
 
-  // Live-track whichever glyph artboard or shape the user clicks/edits in Illustrator
+  // Poll Illustrator directly for the active artboard/selection and its live metrics
   useEffect(() => {
     if (!isRunningInIllustrator()) return;
     let busy = false;
-    const id = window.setInterval(async () => {
+    const poll = async () => {
       if (busy) return;
       busy = true;
       try {
-        const { glyphName } = await getActiveGlyphFromIllustrator();
-        if (glyphName && glyphName !== state.selectedGlyphName) {
-          dispatch({ type: "SELECT_GLYPH", name: glyphName });
+        const res = await getActiveGlyphFromIllustrator(project.metrics.unitsPerEm);
+        if (res.glyphName) {
+          setLiveGlyph(res);
+          if (typeof res.autoFit === "boolean") setAutoFitArtboard(res.autoFit);
+          if (res.glyphName !== state.selectedGlyphName) {
+            dispatch({ type: "SELECT_GLYPH", name: res.glyphName });
+          }
         }
       } catch {
         // Ignore transient busy states during drag
       } finally {
         busy = false;
       }
-    }, 450);
+    };
+    poll();
+    const id = window.setInterval(poll, 350);
     return () => window.clearInterval(id);
-  }, [dispatch, state.selectedGlyphName]);
+  }, [dispatch, project.metrics.unitsPerEm, state.selectedGlyphName]);
 
-  const activeGlyphName = state.selectedGlyphName;
+  const activeGlyphName = liveGlyph?.glyphName ?? state.selectedGlyphName;
   const activeGlyph = activeGlyphName ? project.glyphs[activeGlyphName] : undefined;
   const activeLayer = activeGlyph ? getActiveGlyphLayer(project, activeGlyph) : null;
   const activeBounds = useMemo(
     () => (activeLayer ? getContoursHorizontalBounds(activeLayer.contours) : null),
     [activeLayer]
   );
+
+  const resolvedUnicode =
+    activeGlyph?.unicode ?? (activeGlyphName ? codepointForGlyphName(activeGlyphName) : null);
+  const resolvedChar =
+    activeGlyph?.character ??
+    (resolvedUnicode !== null ? String.fromCodePoint(resolvedUnicode) : activeGlyphName);
+
   const currentWidth = Math.round(
-    activeLayer?.advanceWidth ??
-      defaultAdvanceForGlyph(activeGlyph?.character, activeGlyph?.unicode, project.metrics.unitsPerEm)
+    liveGlyph?.advanceWidth ??
+      activeLayer?.advanceWidth ??
+      defaultAdvanceForGlyph(resolvedChar, resolvedUnicode, project.metrics.unitsPerEm)
   );
   const defaultSb = defaultSidebearingsForGlyph(
-    activeGlyph?.character,
-    activeGlyph?.unicode,
+    resolvedChar,
+    resolvedUnicode,
     project.metrics.unitsPerEm
   );
-  const currentLsb = activeBounds ? Math.round(activeBounds.minX) : null;
-  const currentRsb = activeBounds ? Math.round(currentWidth - activeBounds.maxX) : null;
+  const currentLsb =
+    liveGlyph?.hasArtwork && liveGlyph.lsb !== null && liveGlyph.lsb !== undefined
+      ? liveGlyph.lsb
+      : activeBounds
+        ? Math.round(activeBounds.minX)
+        : null;
+  const currentRsb =
+    liveGlyph?.hasArtwork && liveGlyph.rsb !== null && liveGlyph.rsb !== undefined
+      ? liveGlyph.rsb
+      : activeBounds
+        ? Math.round(currentWidth - activeBounds.maxX)
+        : null;
 
   const [lsbDraft, setLsbDraft] = useState("");
   const [rsbDraft, setRsbDraft] = useState("");
   const [widthDraft, setWidthDraft] = useState("");
 
   useEffect(() => {
-    setLsbDraft(
-      activeGlyph?.leftMetricsKey || String(currentLsb !== null ? currentLsb : defaultSb.lsb)
-    );
+    if (focusedFieldRef.current !== "lsb") {
+      setLsbDraft(
+        activeGlyph?.leftMetricsKey || String(currentLsb !== null ? currentLsb : defaultSb.lsb)
+      );
+    }
   }, [activeGlyphName, activeGlyph?.leftMetricsKey, currentLsb, defaultSb.lsb]);
 
   useEffect(() => {
-    setRsbDraft(
-      activeGlyph?.rightMetricsKey || String(currentRsb !== null ? currentRsb : defaultSb.rsb)
-    );
+    if (focusedFieldRef.current !== "rsb") {
+      setRsbDraft(
+        activeGlyph?.rightMetricsKey || String(currentRsb !== null ? currentRsb : defaultSb.rsb)
+      );
+    }
   }, [activeGlyphName, activeGlyph?.rightMetricsKey, currentRsb, defaultSb.rsb]);
 
   useEffect(() => {
-    setWidthDraft(activeGlyph?.widthMetricsKey || String(currentWidth));
+    if (focusedFieldRef.current !== "width") {
+      setWidthDraft(activeGlyph?.widthMetricsKey || String(currentWidth));
+    }
   }, [activeGlyphName, activeGlyph?.widthMetricsKey, currentWidth]);
+
+  const applyDirectSpacing = (nextWidth: number, deltaLsb = 0) => {
+    if (!activeGlyphName) return;
+    const clampedWidth = Math.max(0, Math.round(nextWidth));
+    if (activeGlyph) {
+      const updated = updateActiveGlyphLayer(project, activeGlyphName, (layer) => ({
+        ...layer,
+        advanceWidth: clampedWidth,
+        contours: deltaLsb !== 0 ? shiftContoursX(layer.contours, deltaLsb) : layer.contours
+      }));
+      const cascaded = applyMetricsKeys(updated);
+      dispatch({ type: "COMMIT_PROJECT", project: cascaded.project });
+    }
+    if (isRunningInIllustrator()) {
+      updateGlyphArtboardMetricsInIllustrator({
+        glyphName: activeGlyphName,
+        advanceWidth: clampedWidth,
+        deltaLsb,
+        unitsPerEm: project.metrics.unitsPerEm
+      }).catch(() => {});
+    }
+  };
 
   const commitMetricsKeyOrNumber = (
     field: "leftMetricsKey" | "rightMetricsKey" | "widthMetricsKey",
     raw: string
   ) => {
-    if (!activeGlyphName || !activeGlyph) return;
+    if (!activeGlyphName) return;
     const trimmed = raw.trim();
-    if (trimmed.startsWith("=")) {
+    if (trimmed.startsWith("=") && activeGlyph) {
       const withKey = {
         ...project,
         glyphs: {
@@ -267,75 +323,14 @@ function SpacingPanelShell() {
 
     const num = Number(trimmed);
     if (trimmed === "" || Number.isNaN(num)) return;
-    // Clear metrics key when user types an explicit number
-    const cleared =
-      activeGlyph[field] !== undefined
-        ? {
-            ...project,
-            glyphs: {
-              ...project.glyphs,
-              [activeGlyphName]: { ...activeGlyph, [field]: undefined }
-            }
-          }
-        : project;
-    const applyNum = (nextWidth: number, deltaLsb = 0) => {
-      const clampedWidth = Math.max(0, Math.round(nextWidth));
-      let updated = updateActiveGlyphLayer(cleared, activeGlyphName, (layer) => ({
-        ...layer,
-        advanceWidth: clampedWidth,
-        contours: deltaLsb !== 0 ? shiftContoursX(layer.contours, deltaLsb) : layer.contours
-      }));
-      const cascaded = applyMetricsKeys(updated);
-      updated = cascaded.project;
-      dispatch({ type: "COMMIT_PROJECT", project: updated });
-      if (isRunningInIllustrator()) {
-        updateGlyphArtboardMetricsInIllustrator({
-          glyphName: activeGlyphName,
-          advanceWidth: clampedWidth,
-          deltaLsb,
-          unitsPerEm: updated.metrics.unitsPerEm
-        }).catch(() => {});
-        for (const dep of cascaded.changed) {
-          if (dep === activeGlyphName) continue;
-          const dg = updated.glyphs[dep];
-          if (!dg) continue;
-          updateGlyphArtboardMetricsInIllustrator({
-            glyphName: dep,
-            advanceWidth: getActiveGlyphLayer(updated, dg).advanceWidth,
-            deltaLsb: 0,
-            unitsPerEm: updated.metrics.unitsPerEm
-          }).catch(() => {});
-        }
-      }
-    };
-
     if (field === "leftMetricsKey" && currentLsb !== null) {
       const dx = Math.round(num) - currentLsb;
-      if (dx !== 0) applyNum(currentWidth + dx, dx);
-    } else if (field === "rightMetricsKey" && activeBounds) {
-      applyNum(Math.max(0, Math.round(activeBounds.maxX + num)), 0);
+      if (dx !== 0) applyDirectSpacing(currentWidth + dx, dx);
+    } else if (field === "rightMetricsKey" && currentRsb !== null) {
+      const dr = Math.round(num) - currentRsb;
+      if (dr !== 0) applyDirectSpacing(currentWidth + dr, 0);
     } else if (field === "widthMetricsKey") {
-      applyNum(num, 0);
-    }
-  };
-
-  const commitGlyphSpacing = (nextWidth: number, deltaLsb = 0) => {
-    if (!activeGlyphName || !activeGlyph) return;
-    const clampedWidth = Math.max(0, Math.round(nextWidth));
-    const updated = updateActiveGlyphLayer(project, activeGlyphName, (layer) => ({
-      ...layer,
-      advanceWidth: clampedWidth,
-      contours: deltaLsb !== 0 ? shiftContoursX(layer.contours, deltaLsb) : layer.contours
-    }));
-    const cascaded = applyMetricsKeys(updated);
-    dispatch({ type: "COMMIT_PROJECT", project: cascaded.project });
-    if (isRunningInIllustrator()) {
-      updateGlyphArtboardMetricsInIllustrator({
-        glyphName: activeGlyphName,
-        advanceWidth: clampedWidth,
-        deltaLsb,
-        unitsPerEm: cascaded.project.metrics.unitsPerEm
-      }).catch(() => {});
+      applyDirectSpacing(num, 0);
     }
   };
 
@@ -343,23 +338,28 @@ function SpacingPanelShell() {
     if (currentLsb === null || Number.isNaN(nextLsb)) return;
     const dx = Math.round(nextLsb) - currentLsb;
     if (dx === 0) return;
-    commitGlyphSpacing(currentWidth + dx, dx);
+    applyDirectSpacing(currentWidth + dx, dx);
   };
 
   const handleChangeRsb = (nextRsb: number) => {
-    if (!activeBounds || Number.isNaN(nextRsb)) return;
-    commitGlyphSpacing(Math.max(0, Math.round(activeBounds.maxX + nextRsb)), 0);
+    if (currentRsb === null || Number.isNaN(nextRsb)) return;
+    const dr = Math.round(nextRsb) - currentRsb;
+    if (dr === 0) return;
+    applyDirectSpacing(currentWidth + dr, 0);
   };
 
   const handleChangeWidth = (nextWidth: number) => {
     if (Number.isNaN(nextWidth)) return;
-    commitGlyphSpacing(nextWidth, 0);
+    applyDirectSpacing(nextWidth, 0);
   };
 
   const toggleAutoFit = () => {
     setAutoFitArtboard((prev) => {
       const next = !prev;
       writeAutoFitSetting(next);
+      if (isRunningInIllustrator()) {
+        setAutoFitInIllustrator(next).catch(() => {});
+      }
       return next;
     });
   };
@@ -367,7 +367,7 @@ function SpacingPanelShell() {
   return (
     <div className="ai-shell" style={{ justifyContent: "center" }}>
       <div className="ai-metrics-strip" style={{ borderTop: "none", height: "100%" }} aria-label="Glyph Spacing">
-        <label className="ai-metric-cell" title="Left Sidebearing (number or metrics key like =H, =O*0.95, =|n)">
+        <label className="ai-metric-cell" title={`${activeGlyphName || "Glyph"} — Left Sidebearing (number or =H, =O*0.95, =|n)`}>
           <span>LSB</span>
           <input
             type="text"
@@ -375,8 +375,12 @@ function SpacingPanelShell() {
             disabled={currentLsb === null && !activeGlyph?.leftMetricsKey}
             value={lsbDraft}
             placeholder="–"
+            onFocus={() => { focusedFieldRef.current = "lsb"; }}
             onChange={(e) => setLsbDraft(e.target.value)}
-            onBlur={() => commitMetricsKeyOrNumber("leftMetricsKey", lsbDraft)}
+            onBlur={() => {
+              focusedFieldRef.current = null;
+              commitMetricsKeyOrNumber("leftMetricsKey", lsbDraft);
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 commitMetricsKeyOrNumber("leftMetricsKey", lsbDraft);
@@ -394,7 +398,7 @@ function SpacingPanelShell() {
           />
         </label>
 
-        <label className="ai-metric-cell" title="Right Sidebearing (number or metrics key like =H, =O, =|n)">
+        <label className="ai-metric-cell" title={`${activeGlyphName || "Glyph"} — Right Sidebearing (number or =H, =O, =|n)`}>
           <span>RSB</span>
           <input
             type="text"
@@ -402,8 +406,12 @@ function SpacingPanelShell() {
             disabled={currentRsb === null && !activeGlyph?.rightMetricsKey}
             value={rsbDraft}
             placeholder="–"
+            onFocus={() => { focusedFieldRef.current = "rsb"; }}
             onChange={(e) => setRsbDraft(e.target.value)}
-            onBlur={() => commitMetricsKeyOrNumber("rightMetricsKey", rsbDraft)}
+            onBlur={() => {
+              focusedFieldRef.current = null;
+              commitMetricsKeyOrNumber("rightMetricsKey", rsbDraft);
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 commitMetricsKeyOrNumber("rightMetricsKey", rsbDraft);
@@ -421,15 +429,19 @@ function SpacingPanelShell() {
           />
         </label>
 
-        <label className="ai-metric-cell" title="Advance Width (number or metrics key like =H)">
+        <label className="ai-metric-cell" title={`${activeGlyphName || "Glyph"} — Advance Width (number or =H)`}>
           <span>W</span>
           <input
             type="text"
             className="ai-metric-input ai-mono"
-            disabled={!activeGlyph}
+            disabled={!activeGlyphName}
             value={widthDraft}
+            onFocus={() => { focusedFieldRef.current = "width"; }}
             onChange={(e) => setWidthDraft(e.target.value)}
-            onBlur={() => commitMetricsKeyOrNumber("widthMetricsKey", widthDraft)}
+            onBlur={() => {
+              focusedFieldRef.current = null;
+              commitMetricsKeyOrNumber("widthMetricsKey", widthDraft);
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 commitMetricsKeyOrNumber("widthMetricsKey", widthDraft);
