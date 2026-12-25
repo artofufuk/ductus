@@ -46,7 +46,7 @@ export function FeaturesView() {
   };
 
   return (
-    <div className="ai-char-panel" style={{ flex: 1, overflowY: "auto" }}>
+    <div className="ai-char-panel" style={{ height: "100%", boxSizing: "border-box", overflowY: "auto" }}>
       <div className="ai-form-row">
         <span className="ai-form-label">Family</span>
         <input
@@ -104,10 +104,34 @@ export function FeaturesView() {
         />
       </div>
 
-      <div className="ai-char-divider" />
+      {showFea && (
+        <>
+          <div className="ai-char-divider" />
+          <textarea
+            className="ai-textarea ai-mono"
+            style={{
+              minHeight: 110,
+              borderRadius: 3,
+              background: "#454545",
+              borderColor: "#636363",
+              color: "#f0f0f0"
+            }}
+            placeholder={"feature liga {\n  sub f i by f_i;\n} liga;"}
+            value={project.rawFeaHeader ?? ""}
+            onChange={(e) => updateFontInfo({ rawFeaHeader: e.target.value })}
+          />
+        </>
+      )}
 
-      {/* Minimal Illustrator OpenType-panel style icon row */}
-      <div className="ai-char-actions-row">
+      {/* Minimal Illustrator OpenType-panel style icon row pinned to bottom */}
+      <div
+        className="ai-char-actions-row"
+        style={{
+          marginTop: "auto",
+          borderTop: "1px solid #494949",
+          paddingTop: 6
+        }}
+      >
         <button
           type="button"
           className={`ai-char-tile-btn ${hasFeatureTag("liga") ? "is-active" : ""}`}
@@ -161,25 +185,6 @@ export function FeaturesView() {
           </svg>
         </button>
       </div>
-
-      {showFea && (
-        <>
-          <div className="ai-char-divider" />
-          <textarea
-            className="ai-textarea ai-mono"
-            style={{
-              minHeight: 110,
-              borderRadius: 3,
-              background: "#454545",
-              borderColor: "#636363",
-              color: "#f0f0f0"
-            }}
-            placeholder={"feature liga {\n  sub f i by f_i;\n} liga;"}
-            value={project.rawFeaHeader ?? ""}
-            onChange={(e) => updateFontInfo({ rawFeaHeader: e.target.value })}
-          />
-        </>
-      )}
     </div>
   );
 }
