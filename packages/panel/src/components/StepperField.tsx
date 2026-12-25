@@ -93,7 +93,7 @@ export function StepperField({
             aria-label={`Increase ${title}`}
             onClick={() => nudge(step)}
           >
-            <svg width="7" height="5" viewBox="0 0 8 5" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="8" height="5" viewBox="0 0 8 5" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round">
               <path d="M1 4L4 1l3 3" />
             </svg>
           </button>
@@ -104,7 +104,7 @@ export function StepperField({
             aria-label={`Decrease ${title}`}
             onClick={() => nudge(-step)}
           >
-            <svg width="7" height="5" viewBox="0 0 8 5" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="8" height="5" viewBox="0 0 8 5" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round">
               <path d="M1 1l3 3 3-3" />
             </svg>
           </button>
@@ -146,7 +146,7 @@ export function StepperField({
             aria-label={`${title} presets`}
             onClick={() => setOpen((v) => !v)}
           >
-            <svg width="7" height="5" viewBox="0 0 8 5" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="8" height="5" viewBox="0 0 8 5" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round">
               <path d="M1 1l3 3 3-3" />
             </svg>
           </button>
