@@ -5,9 +5,13 @@ import { DEMO_PROJECT } from "../data/demo-project";
 import {
   broadcastProjectSync,
   isRunningInIllustrator,
+  onProjectRequest,
   readLiveProjectSync,
+  requestProjectSync,
   subscribeProjectSync
 } from "../lib/cep";
+
+import { takeOver } from "../lib/handover";
 
 const STORAGE_KEY = "ductus.project.v1";
 const MAX_HISTORY = 100;
@@ -84,16 +88,17 @@ export function createBlankProject(): FontProject {
   };
 }
 
-function loadInitialProject(): { project: FontProject; selectedGlyphName?: string } {
-  const view =
-    typeof window !== "undefined"
-      ? new URLSearchParams(window.location.search).get("view")
-      : null;
-  const isSecondaryPanel =
-    view === "kerning" || view === "spacing" || view === "export";
+/** The Spacing panel and the export dialog show the font of the main panel. */
+function isSecondaryPanel(): boolean {
+  const view = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("view") : null;
+  return view === "kerning" || view === "spacing" || view === "export";
+}
 
+function loadInitialProject(): { project: FontProject; selectedGlyphName?: string } {
   if (isRunningInIllustrator()) {
-    if (isSecondaryPanel) {
+    const handed = new URLSearchParams(window.location.search).get("view") === "export" ? takeOver() : null;
+    if (handed) return { project: handed };
+    if (isSecondaryPanel()) {
       const synced = readLiveProjectSync();
       if (synced) {
         try {
@@ -311,8 +316,13 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
 
   // The first edit goes to the other panels at once; those that follow within
   // the interval (a kerning drag, a held arrow key) go together when it ends.
+  // A panel that has just opened has nothing to tell, and would overwrite the font.
+  /** Another panel has asked for the font. Until then nobody listens, and a large font is megabytes per edit. */
+  const isHeardRef = useRef(!isRunningInIllustrator() || isSecondaryPanel());
+  const hasProjectRef = useRef(!(isRunningInIllustrator() && isSecondaryPanel()));
+
   useEffect(() => {
-    if (broadcastTimerRef.current !== null) return;
+    if (broadcastTimerRef.current !== null || !hasProjectRef.current || !isHeardRef.current) return;
     const broadcast = () => {
       broadcastTimerRef.current = null;
       lastBroadcastRef.current = performance.now();
@@ -354,6 +364,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         const parsed = JSON.parse(envelope.projectJson) as FontProject;
         if (parsed && parsed.schemaVersion === "1.0" && parsed.glyphs) {
           lastAppliedSigRef.current = sig;
+          hasProjectRef.current = true;
           dispatch({ type: "REPLACE_PROJECT_TRANSIENT", project: parsed });
           if (envelope.selectedGlyphName) {
             dispatch({ type: "SELECT_GLYPH", name: envelope.selectedGlyphName });
@@ -363,6 +374,24 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         // Ignore malformed payloads
       }
     });
+  }, []);
+
+  useEffect(() => {
+    if (!isRunningInIllustrator()) return;
+    if (!isSecondaryPanel()) {
+      return onProjectRequest(sourceIdRef.current, () => {
+        isHeardRef.current = true;
+        const { project, selectedGlyphName } = stateRef.current;
+        broadcastProjectSync(sourceIdRef.current, JSON.stringify(project), selectedGlyphName);
+      });
+    }
+    // The main panel may be busy with Illustrator, so it is asked until it answers
+    requestProjectSync(sourceIdRef.current);
+    const id = window.setInterval(() => {
+      if (hasProjectRef.current) window.clearInterval(id);
+      else requestProjectSync(sourceIdRef.current);
+    }, 500);
+    return () => window.clearInterval(id);
   }, []);
 
   useEffect(() => {

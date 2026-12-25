@@ -3,10 +3,13 @@ import { getActiveGlyphLayer } from "../state/project-store";
 import { isRunningInIllustrator, replaceOutlinesInIllustrator } from "./cep";
 
 const DELAY_MS = 120;
+const RETRY_MS = 700;
+const MAX_TRIES = 5;
 
 let latest: FontProject | null = null;
 let timer: number | null = null;
 let writing = false;
+let failures = 0;
 const pending = new Set<string>();
 
 /** True while outlines of the panel are on their way; a sync would bring back the old ones. */
@@ -31,8 +34,13 @@ async function flush(): Promise<void> {
       descender: project.metrics.descender,
       layerName: project.masters.find((m) => m.id === project.activeMasterId)?.illustratorLayerName
     });
+    failures = 0;
   } catch {
-    // Illustrator is busy, for example during a drag; the next sync shows what it has
+    // Illustrator is busy, for example during a drag: once more in a moment, before the next sync brings the old outlines back
+    if (++failures <= MAX_TRIES) {
+      for (const { glyphName } of glyphs) pending.add(glyphName);
+      timer = window.setTimeout(() => void flush(), RETRY_MS);
+    } else failures = 0;
   } finally {
     writing = false;
   }

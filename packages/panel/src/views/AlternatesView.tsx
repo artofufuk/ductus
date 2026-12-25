@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
+import { hasFeatureRule, setFeatureRule } from "@ductus/font-engine";
 import { useStudio } from "../state/project-store";
 
 interface AlternatesViewProps {
@@ -61,34 +62,11 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
 
   const activeQuery = showFilter ? filter.trim() : "";
 
-  const isRuleActive = (row: FeatureRow) => {
-    const rule = `sub ${row.input} by ${row.target};`;
-    return (project.rawFeaHeader ?? "").includes(rule);
-  };
+  const ruleOf = (row: FeatureRow) => `sub ${row.input} by ${row.target};`;
+  const isRuleActive = (row: FeatureRow) => hasFeatureRule(project, row.tag, ruleOf(row));
 
-  const toggleRule = (row: FeatureRow) => {
-    const current = project.rawFeaHeader ?? "";
-    const rule = `sub ${row.input} by ${row.target};`;
-    if (current.includes(rule)) {
-      const escaped = rule.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const nextFea = current
-        .replace(new RegExp(`feature ${row.tag}\\s*\\{\\s*${escaped}\\s*\\}\\s*${row.tag};\\n?`, "g"), "")
-        .trim();
-      dispatch({
-        type: "COMMIT_PROJECT",
-        project: { ...project, rawFeaHeader: nextFea }
-      });
-    } else {
-      const block = `feature ${row.tag} {\n  ${rule}\n} ${row.tag};`;
-      dispatch({
-        type: "COMMIT_PROJECT",
-        project: {
-          ...project,
-          rawFeaHeader: current ? `${current.trim()}\n\n${block}` : block
-        }
-      });
-    }
-  };
+  const toggleRule = (row: FeatureRow) =>
+    dispatch({ type: "COMMIT_PROJECT", project: setFeatureRule(project, row.tag, ruleOf(row), !isRuleActive(row)) });
 
   const rows = useMemo<FeatureRow[]>(() => {
     const map = new Map<string, FeatureRow>();
@@ -156,19 +134,8 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
   };
 
   const handleEnableStandardLiga = () => {
-    let current = project.rawFeaHeader ?? "";
-    for (const row of DEFAULT_LIGATURES.filter((r) => r.tag === "liga")) {
-      const rule = `sub ${row.input} by ${row.target};`;
-      if (!current.includes(rule)) {
-        const block = `feature ${row.tag} {\n  ${rule}\n} ${row.tag};`;
-        current = current ? `${current.trim()}\n\n${block}` : block;
-      }
-    }
-    dispatch({
-      type: "COMMIT_PROJECT",
-      project: { ...project, rawFeaHeader: current },
-      message: "Enabled standard ligatures"
-    });
+    const next = DEFAULT_LIGATURES.filter((row) => row.tag === "liga").reduce((own, row) => setFeatureRule(own, row.tag, ruleOf(row), true), project);
+    dispatch({ type: "COMMIT_PROJECT", project: next, message: "Enabled standard ligatures" });
   };
 
   const handleCopyFea = () => {

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { FieldIcon, Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import { compileTTF } from "@ductus/compiler";
+import { generateFeatures } from "@ductus/font-engine";
 import { useStudio } from "../state/project-store";
 import { glyphOutline } from "../lib/outlines";
 import { StepperField, type StepperPreset } from "../components/StepperField";
@@ -70,6 +71,7 @@ export function ProofView() {
     const t = window.setTimeout(() => {
       try {
         const { bytes } = compileTTF(project, {
+          features: generateFeatures(project),
           format: "ttf",
           quadraticTolerance: 1,
           includeKerning: true,

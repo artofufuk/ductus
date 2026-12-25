@@ -11,6 +11,8 @@ import {
 export interface BridgeHandlers {
   getProject: () => FontProject;
   setProject: (project: FontProject) => void;
+  /** Takes over a project and draws its glyphs, or those named, on artboards. */
+  drawFont: (project: FontProject, glyphNames?: string[]) => Promise<unknown>;
   onStatusChange: (connected: boolean) => void;
 }
 
@@ -64,6 +66,14 @@ export function connectMcpBridge(
         if (p.project && typeof p.project === "object") {
           handlers.setProject(p.project as FontProject);
           return { ok: true };
+        }
+        throw new Error("Missing project payload.");
+      case "panel.drawFont":
+        if (p.project && typeof p.project === "object") {
+          return handlers.drawFont(
+            p.project as FontProject,
+            Array.isArray(p.glyphNames) ? (p.glyphNames as string[]) : undefined
+          );
         }
         throw new Error("Missing project payload.");
       case "panel.notifyProjectUpdated":
