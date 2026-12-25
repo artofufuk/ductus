@@ -43,7 +43,7 @@ export function FeaturesView() {
     : "Human-Crafted · Native Illustrator";
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", minWidth: 0 }}>
       <div className="ai-char-panel" style={{ flex: 1, overflowY: "auto" }}>
         <div className="ai-form-row">
           <span className="ai-form-label">Family</span>
@@ -94,9 +94,6 @@ export function FeaturesView() {
             onChange={(e) => updateFontInfo({ vendorID: e.target.value.toUpperCase().slice(0, 4) })}
           />
         </div>
-
-        <div className="ai-char-divider" />
-
         <div className="ai-form-row">
           <span className="ai-form-label">Designer</span>
           <input
@@ -168,9 +165,24 @@ export function FeaturesView() {
             onChange={(e) => updateFontInfo({ copyright: e.target.value })}
           />
         </div>
-
-        <div className="ai-char-divider" />
-
+        <div className="ai-form-row">
+          <span className="ai-form-label">Description</span>
+          <input
+            className="ai-form-input"
+            placeholder="Typeface summary / classification"
+            value={project.description ?? ""}
+            onChange={(e) => updateFontInfo({ description: e.target.value })}
+          />
+        </div>
+        <div className="ai-form-row">
+          <span className="ai-form-label">Sample Text</span>
+          <input
+            className="ai-form-input"
+            placeholder="Hamburgefonstiv"
+            value={project.sampleText ?? ""}
+            onChange={(e) => updateFontInfo({ sampleText: e.target.value })}
+          />
+        </div>
         {/* Immutable Provenance Stamp (automatically records MCP / AI edits; locked & non-deletable) */}
         <div className="ai-form-row" title="Immutable provenance record — automatically stamped when AI/MCP tools modify this font">
           <span className="ai-form-label">Origin</span>
@@ -196,6 +208,16 @@ export function FeaturesView() {
               <path d="M5 6.5V4.5a2 2 0 0 1 4 0v2" />
             </svg>
           </div>
+        </div>
+        <div className="ai-form-row ai-form-row--top">
+          <span className="ai-form-label" style={{ paddingTop: 5 }}>Notes</span>
+          <textarea
+            className="ai-form-textarea"
+            rows={5}
+            placeholder="Font production notes, design brief, release changelog..."
+            value={project.note ?? ""}
+            onChange={(e) => updateFontInfo({ note: e.target.value })}
+          />
         </div>
       </div>
 
