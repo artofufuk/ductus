@@ -49,8 +49,8 @@ function pathItem(points, extra = {}) {
 }
 
 /** The host object in a stand-in for Illustrator with one document. */
-function hostWith(document) {
-  const context = { app: { version: "30.0", documents: [document], activeDocument: document }, PointType: { SMOOTH: "smooth", CORNER: "corner" } };
+function hostWith(document, extra = {}) {
+  const context = { app: { version: "30.0", documents: [document], activeDocument: document }, PointType: { SMOOTH: "smooth", CORNER: "corner" }, ...extra };
   // ExtendScript has no JSON object, so that the script has to bring its own.
   vm.runInNewContext(`JSON = undefined;${source}`, context);
   return context.DuctusHost;
@@ -97,6 +97,96 @@ describe("host script", () => {
     const [{ glyphName, advanceWidthPt, drawing }] = result.artboards;
     assert.deepEqual([glyphName, advanceWidthPt, drawing.unitsPerPoint, drawing.origin], ["A", 100, 10, [100, -80]]);
     assert.deepEqual(drawing.paths.map(({ pathPoints }) => pathPoints.map(({ anchor }) => anchor)), [[[110, -20], [150, -20], [150, -90]]]);
+  });
+
+  it("notices every edit that changes the font, and nothing else", () => {
+    const signature = (change = () => {}) => {
+      const shape = pathItem([[110, -20], [150, -20], [150, -90]], { length: 197.6, area: 1400 });
+      const other = pathItem([[160, -20], [170, -20], [170, -90]], { length: 150.7, area: 350 });
+      const document = {
+        name: "Font.ai",
+        artboards: [{ name: "A", artboardRect: [100, 0, 200, -100] }],
+        layers: [{ name: "Master_Regular", visible: true, locked: false, pageItems: [shape, other] }],
+      };
+      change({ document, shape, other, artboard: document.artboards[0] });
+      return JSON.parse(hostWith(document).getDocumentSignature()).result.sig;
+    };
+    const before = signature();
+    assert.equal(signature(), before);
+    const move = (item, dx) => (item.geometricBounds = item.geometricBounds.map((v, i) => (i % 2 ? v : v + dx)));
+    const edits = {
+      "a point inside the bounds": ({ shape }) => Object.assign(shape, { length: 201.3, area: 1322 }),
+      "the artboard's width": ({ artboard }) => (artboard.artboardRect = [100, 0, 212, -100]),
+      "the artboard's name": ({ artboard }) => (artboard.name = "B"),
+      "two shapes moved in opposite directions": ({ shape, other }) => [move(shape, 5), move(other, -5)],
+    };
+    for (const [name, edit] of Object.entries(edits)) assert.notEqual(signature(edit), before, name);
+  });
+
+  it("reads each path and guide once, however many artboards there are", () => {
+    let reads = 0;
+    const counted = (item) => {
+      const bounds = item.geometricBounds;
+      return Object.defineProperty(item, "geometricBounds", { get: () => (reads++, bounds) });
+    };
+    const count = 40;
+    const rects = Array.from({ length: count }, (_, i) => [i * 200, 0, i * 200 + 100, -100]);
+    const shapes = rects.map(([x]) => counted(pathItem([[x + 10, -20], [x + 50, -20], [x + 50, -90]])));
+    const guides = rects.map(([x], i) => counted(pathItem([[x, -80 - (i % 5)], [x + 100, -80 - (i % 5)]], { guides: true, name: "baseline" })));
+    const document = {
+      name: "Font.ai",
+      artboards: rects.map((artboardRect, i) => ({ name: `g${i}`, artboardRect })),
+      layers: [{ name: "Master_Regular", visible: true, locked: false, pageItems: shapes }],
+      pathItems: [...shapes, ...guides],
+    };
+    const { artboards } = JSON.parse(hostWith(document).pullArtboards({ unitsPerEm: 1000, descender: -200 })).result;
+    assert.deepEqual(artboards.map(({ drawing }) => [drawing.paths.length, drawing.origin]), rects.map(([x], i) => [1, [x, -80 - (i % 5)]]));
+    assert.equal(reads, 2 * count);
+  });
+
+  it("moves the points of a path in place, and draws again when there are others", () => {
+    const at = (x, y) => ({ x, y, inX: x, inY: y, outX: x, outY: y });
+    const shape = pathItem([[110, -80], [150, -80], [150, -10]], { filled: true, fillColor: "ink" });
+    shape.remove = () => (layer.pageItems = []);
+    const added = [];
+    const compoundPathItems = {
+      add: () => ({ pathItems: { add: () => (added.push({ pathPoints: Object.assign([], { add() { this.push({}); return this.at(-1); } }) }), added.at(-1)) } }),
+    };
+    const layer = { name: "Master_Regular", visible: true, locked: false, pageItems: [shape], compoundPathItems };
+    shape.layer = layer;
+    const document = { name: "Font.ai", artboards: [{ name: "A", artboardRect: [100, 0, 200, -100] }], layers: [layer], pathItems: [shape] };
+    const host = hostWith(document);
+    const send = (nodes) => JSON.parse(host.replaceOutlines({ unitsPerEm: 1000, descender: -200, glyphs: [{ glyphName: "A", contours: [{ closed: true, nodes }] }, { glyphName: "nowhere", contours: [] }] }));
+    assert.deepEqual(send([at(100, 0), at(600, 0), at(600, 700)]), { ok: true, result: { replaced: 1 } });
+    assert.deepEqual(shape.pathPoints.map(({ anchor }) => [...anchor]), [[110, -80], [160, -80], [160, -10]]);
+    assert.equal(added.length, 0);
+    send([at(0, 0), at(600, 0), at(600, 700), at(0, 700)]);
+    assert.equal(layer.pageItems.length, 0);
+    assert.deepEqual([added.length, added[0].pathPoints.length, added[0].fillColor, added[0].closed], [1, 4, "ink", true]);
+  });
+
+  it("keeps the panel's data in the document's metadata, once", () => {
+    const document = { name: "Font.ai", artboards: [{ name: "A" }], XMPString: '<x><rdf:RDF><rdf:Description dc:title="Font"/></rdf:RDF></x>' };
+    const host = hostWith(document);
+    const read = () => JSON.parse(host.readFontData()).result;
+    assert.deepEqual(read(), { document: "Font.ai", data: "", artboards: ["A"] });
+    for (const data of ["%7B%22a%22%3A1%7D", "second"]) assert.deepEqual(JSON.parse(host.writeFontData({ document: "Font.ai", data })).result, { written: true });
+    assert.equal(read().data, "second");
+    assert.equal(document.XMPString.match(/ductus:font>/g).length, 2);
+    assert.match(document.XMPString, /dc:title="Font"/);
+    // Illustrator may write a simple property as an attribute
+    document.XMPString = '<rdf:RDF><rdf:Description xmlns:ductus="n" ductus:font="attr"/></rdf:RDF>';
+    assert.equal(read().data, "attr");
+    host.writeFontData({ document: "Font.ai", data: "third" });
+    assert.deepEqual([read().data, document.XMPString.includes("attr")], ["third", false]);
+    assert.deepEqual(JSON.parse(host.writeFontData({ document: "Other.ai", data: "x" })).result, { written: false });
+  });
+
+  it("never sets the live sample in a font that is not the one drawn", () => {
+    const textFonts = Object.assign([], { getByName: () => { throw new Error("no such font"); } });
+    const document = { name: "Font.ai", artboards: [], layers: [] };
+    const answer = JSON.parse(hostWith(document, { app: { documents: [document], activeDocument: document, textFonts } }).insertLiveTypeSample({ postscriptName: "Mine", familyName: "Mine" }));
+    assert.deepEqual(answer, { ok: true, result: { foundFont: false, fontName: null } });
   });
 
   it("answers with the reason when it cannot do something", () => {
