@@ -887,7 +887,7 @@ function StudioShell() {
     <div className="ai-split-shell">
       {/* MAIN PANEL: Clean Native Illustrator Anatomy (Ductus panel = Glyphs) */}
       <div className="ai-main-col" style={{ minWidth: 320 }}>
-        {/* ZONE 1: Single-Row Top Bar (Show + Unicode + Native Flyout Menu ≡) */}
+        {/* ZONE 1: Single-Row Top Bar (Show + Unicode — clean, no flyout clutter) */}
         <header className="ai-native-topbar">
           <div className="ai-row" style={{ flex: 1, minWidth: 0 }}>
             <span style={{ color: "var(--ai-text-muted)", fontSize: 11 }}>Show:</span>
@@ -906,113 +906,6 @@ function StudioShell() {
                 return active?.name ?? "";
               })()}
             </span>
-          </div>
-
-          <div ref={flyoutRef} className="ai-flyout-wrap">
-            <button
-              className={`ai-panel-menu-btn ${flyoutOpen ? "is-active" : ""}`}
-              onClick={() => setFlyoutOpen((v) => !v)}
-              title="Panel Options"
-              aria-label="Panel Menu"
-            >
-              <svg width="12" height="10" viewBox="0 0 14 12" fill="currentColor">
-                <rect x="1" y="1" width="12" height="1.3" rx="0.5" />
-                <rect x="1" y="5.3" width="12" height="1.3" rx="0.5" />
-                <rect x="1" y="9.6" width="12" height="1.3" rx="0.5" />
-              </svg>
-            </button>
-
-            {flyoutOpen && (
-              <div className="ai-flyout-popover">
-                <button
-                  className="ai-flyout-item"
-                  onClick={() => {
-                    setFlyoutOpen(false);
-                    handleNewProject();
-                  }}
-                >
-                  <span>New Project</span>
-                </button>
-                <button
-                  className="ai-flyout-item"
-                  onClick={() => {
-                    setFlyoutOpen(false);
-                    ufoOpenRef.current?.click();
-                  }}
-                >
-                  <span>Open UFO…</span>
-                </button>
-                <button
-                  className="ai-flyout-item"
-                  onClick={() => {
-                    setFlyoutOpen(false);
-                    handleSaveUfo();
-                  }}
-                >
-                  <span>Save UFO…</span>
-                </button>
-                <button
-                  className="ai-flyout-item"
-                  onClick={() => {
-                    setFlyoutOpen(false);
-                    const res = buildAllComposites(project);
-                    if (res.built.length > 0) {
-                      dispatch({ type: "COMMIT_PROJECT", project: res.project });
-                    }
-                  }}
-                >
-                  <span>Build Accents</span>
-                </button>
-                <div className="ai-menu-divider" />
-                <button
-                  className="ai-flyout-item"
-                  onClick={() => {
-                    setFlyoutOpen(false);
-                    openSpacingExtension();
-                  }}
-                >
-                  <span>Spacing…</span>
-                </button>
-                <button
-                  className="ai-flyout-item"
-                  onClick={() => {
-                    setFlyoutOpen(false);
-                    if (!openKerningExtension()) {
-                      toggleDrawer("kerning");
-                    }
-                  }}
-                >
-                  <span>Kerning…</span>
-                </button>
-                <button
-                  className="ai-flyout-item"
-                  onClick={() => {
-                    setFlyoutOpen(false);
-                    toggleDrawer("masters");
-                  }}
-                >
-                  <span>Masters &amp; Variable…</span>
-                </button>
-                <button
-                  className="ai-flyout-item"
-                  onClick={() => {
-                    setFlyoutOpen(false);
-                    toggleDrawer("opentype");
-                  }}
-                >
-                  <span>Font Info…</span>
-                </button>
-                <button
-                  className="ai-flyout-item"
-                  onClick={() => {
-                    setFlyoutOpen(false);
-                    toggleDrawer("export");
-                  }}
-                >
-                  <span>Export &amp; Preflight…</span>
-                </button>
-              </div>
-            )}
           </div>
 
           <input
@@ -1059,8 +952,116 @@ function StudioShell() {
           onHoverSlot={setHoveredSlot}
         />
 
-        {/* ZONE 3: Clean Native Illustrator Borderless Footer (right-aligned icons only) */}
-        <footer className="ai-native-footer" style={{ justifyContent: "flex-end" }}>
+        {/* ZONE 3: Clean Native Illustrator Borderless Footer (≡ Menu on left + Action Icons on right) */}
+        <footer className="ai-native-footer">
+          <div ref={flyoutRef} className="ai-flyout-wrap">
+            <button
+              className={`ai-flat-icon-btn ${flyoutOpen ? "is-active" : ""}`}
+              onClick={() => setFlyoutOpen((v) => !v)}
+              title="Menu"
+              aria-label="Panel Menu"
+            >
+              <svg width="12" height="10" viewBox="0 0 14 12" fill="currentColor">
+                <rect x="1" y="1" width="12" height="1.3" rx="0.5" />
+                <rect x="1" y="5.3" width="12" height="1.3" rx="0.5" />
+                <rect x="1" y="9.6" width="12" height="1.3" rx="0.5" />
+              </svg>
+            </button>
+
+            {flyoutOpen && (
+              <div className="ai-flyout-popover dir-up align-left">
+                <button
+                  className="ai-flyout-item"
+                  onClick={() => {
+                    setFlyoutOpen(false);
+                    handleNewProject();
+                  }}
+                >
+                  <span>New Project</span>
+                </button>
+                <button
+                  className="ai-flyout-item"
+                  onClick={() => {
+                    setFlyoutOpen(false);
+                    ufoOpenRef.current?.click();
+                  }}
+                >
+                  <span>Open UFO…</span>
+                </button>
+                <button
+                  className="ai-flyout-item"
+                  onClick={() => {
+                    setFlyoutOpen(false);
+                    handleSaveUfo();
+                  }}
+                >
+                  <span>Save UFO…</span>
+                </button>
+                <div className="ai-menu-divider" />
+                <button
+                  className="ai-flyout-item"
+                  onClick={() => {
+                    setFlyoutOpen(false);
+                    openSpacingExtension();
+                  }}
+                >
+                  <span>Spacing…</span>
+                </button>
+                <button
+                  className="ai-flyout-item"
+                  onClick={() => {
+                    setFlyoutOpen(false);
+                    if (!openKerningExtension()) {
+                      toggleDrawer("kerning");
+                    }
+                  }}
+                >
+                  <span>Kerning…</span>
+                </button>
+                <button
+                  className="ai-flyout-item"
+                  onClick={() => {
+                    setFlyoutOpen(false);
+                    const res = buildAllComposites(project);
+                    if (res.built.length > 0) {
+                      dispatch({ type: "COMMIT_PROJECT", project: res.project });
+                    }
+                  }}
+                >
+                  <span>Build Accents</span>
+                </button>
+                <div className="ai-menu-divider" />
+                <button
+                  className="ai-flyout-item"
+                  onClick={() => {
+                    setFlyoutOpen(false);
+                    toggleDrawer("masters");
+                  }}
+                >
+                  <span>Masters &amp; Variable…</span>
+                </button>
+                <button
+                  className="ai-flyout-item"
+                  onClick={() => {
+                    setFlyoutOpen(false);
+                    toggleDrawer("opentype");
+                  }}
+                >
+                  <span>Font Info…</span>
+                </button>
+                <button
+                  className="ai-flyout-item"
+                  onClick={() => {
+                    setFlyoutOpen(false);
+                    toggleDrawer("export");
+                  }}
+                >
+                  <span>Export &amp; Preflight…</span>
+                </button>
+              </div>
+            )}
+          </div>
+
           <div className="ai-row" style={{ gap: 2, flexShrink: 0, paddingRight: 10 }}>
             <button
               className={`ai-flat-icon-btn ${showAddBar ? "is-active" : ""}`}
