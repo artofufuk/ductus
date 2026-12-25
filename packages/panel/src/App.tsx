@@ -83,7 +83,7 @@ type DrawerTab =
 
 const DRAWER_WIDTH = 274;
 const LEFT_DRAWER_WIDTH = 248;
-const BOTTOM_KERN_HEIGHT = 176;
+const BOTTOM_KERN_HEIGHT = 192;
 
 function StudioShell() {
   const { state, dispatch } = useStudio();

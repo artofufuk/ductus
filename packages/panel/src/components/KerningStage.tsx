@@ -1,13 +1,27 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  applyMetricsKeys,
   autoKernProject,
   decomposeGlyph,
   getKerningValue,
   setKerningPair
 } from "@ductus/font-engine";
+import {
+  isRunningInIllustrator,
+  updateGlyphArtboardMetricsInIllustrator
+} from "../lib/cep";
 import { contoursToSvgPath } from "../lib/svg-path";
-import { defaultAdvanceForGlyph, getContoursHorizontalBounds } from "../lib/glyph-metrics";
-import { getActiveGlyphLayer, useStudio } from "../state/project-store";
+import {
+  defaultAdvanceForGlyph,
+  defaultSidebearingsForGlyph,
+  getContoursHorizontalBounds,
+  shiftContoursX
+} from "../lib/glyph-metrics";
+import {
+  getActiveGlyphLayer,
+  updateActiveGlyphLayer,
+  useStudio
+} from "../state/project-store";
 
 interface KerningStageProps {
   sequence: string[];
@@ -19,6 +33,11 @@ interface KerningStageProps {
 
 type ContextMode = "none" | "H" | "O" | "n" | "o";
 type StageAlign = "center" | "left" | "right";
+
+function formatUnicodeHex(cp: number | null | undefined): string {
+  if (cp === null || cp === undefined) return "----";
+  return `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
+}
 
 export function KerningStage({
   sequence,
@@ -41,6 +60,7 @@ export function KerningStage({
   const [stepSize, setStepSize] = useState<number>(10);
   const [zoomScale, setZoomScale] = useState<number>(1);
   const [swapped, setSwapped] = useState<boolean>(false);
+  const [selectedGlyphPos, setSelectedGlyphPos] = useState<number>(0);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{
@@ -69,6 +89,17 @@ export function KerningStage({
   const contextOffset = contextMode === "none" ? 0 : 2;
   const activeDisplayPairIdx = clampedIdx + contextOffset;
 
+  // Keep clicked glyph index valid inside displaySeq
+  const clampedGlyphIdx = Math.max(
+    0,
+    Math.min(selectedGlyphPos, displaySeq.length - 1)
+  );
+  const inspectedGlyphName = displaySeq[clampedGlyphIdx] ?? activeLeft;
+  const inspectedGlyph = project.glyphs[inspectedGlyphName];
+  const inspectedLayer = inspectedGlyph
+    ? getActiveGlyphLayer(project, inspectedGlyph)
+    : null;
+
   const activeKernVal = useMemo(
     () => getKerningValue(project, activeLeft, activeRight).value,
     [project, activeLeft, activeRight]
@@ -79,6 +110,117 @@ export function KerningStage({
   const desc = project.metrics.descender || -200;
   const cap = project.metrics.capHeight || 720;
   const xh = project.metrics.xHeight || 520;
+
+  // Compute live metrics for the clicked glyph (Glyphs / FontLab info box)
+  const inspectedInfo = useMemo(() => {
+    const contours = inspectedGlyph
+      ? decomposeGlyph(project, inspectedGlyphName, project.activeMasterId)
+      : [];
+    const bounds = contours.length > 0 ? getContoursHorizontalBounds(contours) : null;
+    const ch = inspectedGlyph?.character ?? inspectedGlyphName;
+    const unicode = inspectedGlyph?.unicode ?? null;
+    const width = Math.round(
+      inspectedLayer?.advanceWidth ?? defaultAdvanceForGlyph(ch, unicode, upm)
+    );
+    const defSb = defaultSidebearingsForGlyph(ch, unicode, upm);
+    const lsb = bounds ? Math.round(bounds.minX) : defSb.lsb;
+    const rsb = bounds ? Math.round(width - bounds.maxX) : defSb.rsb;
+    return {
+      name: inspectedGlyphName,
+      unicode,
+      hasOutline: Boolean(bounds),
+      lsb,
+      rsb,
+      width
+    };
+  }, [project, inspectedGlyph, inspectedLayer, inspectedGlyphName, upm]);
+
+  const [lsbDraft, setLsbDraft] = useState("");
+  const [rsbDraft, setRsbDraft] = useState("");
+  const [widthDraft, setWidthDraft] = useState("");
+  const [uniDraft, setUniDraft] = useState("");
+  const focusedInfoRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (focusedInfoRef.current !== "lsb") setLsbDraft(String(inspectedInfo.lsb));
+  }, [inspectedInfo.name, inspectedInfo.lsb]);
+
+  useEffect(() => {
+    if (focusedInfoRef.current !== "rsb") setRsbDraft(String(inspectedInfo.rsb));
+  }, [inspectedInfo.name, inspectedInfo.rsb]);
+
+  useEffect(() => {
+    if (focusedInfoRef.current !== "width") setWidthDraft(String(inspectedInfo.width));
+  }, [inspectedInfo.name, inspectedInfo.width]);
+
+  useEffect(() => {
+    if (focusedInfoRef.current !== "uni") {
+      setUniDraft(formatUnicodeHex(inspectedInfo.unicode));
+    }
+  }, [inspectedInfo.name, inspectedInfo.unicode]);
+
+  const commitInspectedSpacing = (kind: "lsb" | "rsb" | "width", raw: string) => {
+    const n = Number(raw.trim());
+    if (raw.trim() === "" || Number.isNaN(n)) return;
+    const target = Math.round(n);
+    let nextWidth = inspectedInfo.width;
+    let deltaLsb = 0;
+
+    if (kind === "lsb") {
+      deltaLsb = target - inspectedInfo.lsb;
+      if (deltaLsb === 0) return;
+      nextWidth = Math.max(0, inspectedInfo.width + deltaLsb);
+    } else if (kind === "rsb") {
+      const dr = target - inspectedInfo.rsb;
+      if (dr === 0) return;
+      nextWidth = Math.max(0, inspectedInfo.width + dr);
+    } else {
+      if (target === inspectedInfo.width) return;
+      nextWidth = Math.max(0, target);
+    }
+
+    if (inspectedGlyph) {
+      const updated = updateActiveGlyphLayer(project, inspectedGlyph.name, (layer) => ({
+        ...layer,
+        advanceWidth: nextWidth,
+        contours: deltaLsb !== 0 ? shiftContoursX(layer.contours, deltaLsb) : layer.contours
+      }));
+      const cascaded = applyMetricsKeys(updated);
+      dispatch({ type: "COMMIT_PROJECT", project: cascaded.project });
+    }
+    if (isRunningInIllustrator()) {
+      updateGlyphArtboardMetricsInIllustrator({
+        glyphName: inspectedInfo.name,
+        advanceWidth: nextWidth,
+        deltaLsb,
+        unitsPerEm: upm
+      }).catch(() => {});
+    }
+  };
+
+  const commitInspectedUnicode = (raw: string) => {
+    if (!inspectedGlyph) return;
+    const cleaned = raw.trim().replace(/^U\+/i, "").replace(/^0x/i, "");
+    if (!cleaned || cleaned === "----") return;
+    if (!/^[0-9a-fA-F]{1,6}$/.test(cleaned)) return;
+    const cp = parseInt(cleaned, 16);
+    if (Number.isNaN(cp) || cp < 0 || cp > 0x10ffff || cp === inspectedGlyph.unicode) return;
+    dispatch({
+      type: "COMMIT_PROJECT",
+      project: {
+        ...project,
+        glyphs: {
+          ...project.glyphs,
+          [inspectedGlyph.name]: {
+            ...inspectedGlyph,
+            unicode: cp,
+            character: String.fromCodePoint(cp)
+          }
+        }
+      },
+      message: `${inspectedGlyph.name} → ${formatUnicodeHex(cp)}`
+    });
+  };
 
   const layout = useMemo(() => {
     let cursor = 0;
@@ -238,48 +380,19 @@ export function KerningStage({
   const preserveAspect =
     align === "left" ? "xMinYMid meet" : align === "right" ? "xMaxYMid meet" : "xMidYMid meet";
 
-  const leftChar = project.glyphs[activeLeft]?.character ?? activeLeft;
-  const rightChar = project.glyphs[activeRight]?.character ?? activeRight;
-
   return (
     <section className="ai-bottom-kern" aria-label="Interactive Kerning Stage">
-      {/* Ultra-clean 28px Topbar: sequence tokens only + aligned close button */}
-      <div className="ai-native-topbar ai-drawer-topbar" style={{ height: 28 }}>
-        <div className="ai-row" style={{ gap: 6, minWidth: 0, overflow: "hidden" }}>
-          <div className="ai-bottom-kern-seq">
-            {baseSeq.map((gName, idx) => {
-              const ch = project.glyphs[gName]?.character ?? gName;
-              const isPairMember = idx === clampedIdx || idx === clampedIdx + 1;
-              return (
-                <React.Fragment key={`${gName}-${idx}`}>
-                  <span
-                    className={`ai-bottom-kern-token ${isPairMember ? "is-pair" : ""}`}
-                    onClick={() => {
-                      if (idx < pairCount) onSelectPairIndex(idx);
-                      else onSelectPairIndex(pairCount - 1);
-                    }}
-                  >
-                    {ch}
-                  </span>
-                  {idx < pairCount && (
-                    <button
-                      type="button"
-                      className={`ai-bottom-kern-gap-btn ai-mono ${idx === clampedIdx ? "is-active" : ""}`}
-                      onClick={() => onSelectPairIndex(idx)}
-                      title={`Select pair ${baseSeq[idx]} / ${baseSeq[idx + 1]}`}
-                    >
-                      {getKerningValue(project, baseSeq[idx], baseSeq[idx + 1]).value}
-                    </button>
-                  )}
-                </React.Fragment>
-              );
-            })}
-          </div>
-        </div>
-
+      {/* Live Draggable SVG Kerning Canvas (Close X cleanly aligned top-right) */}
+      <div
+        ref={stageRef}
+        tabIndex={0}
+        className={`ai-bottom-kern-stage ${darkStage ? "is-dark" : ""}`}
+        onKeyDown={handleKeyDown}
+        title="Click a glyph to inspect LSB/W/RSB/Unicode · Drag or ←/→ to kern"
+      >
         <button
           type="button"
-          className="ai-flat-icon-btn ai-drawer-close-btn"
+          className="ai-flat-icon-btn ai-drawer-close-btn ai-bottom-kern-float-close"
           onClick={onClose}
           title="Close"
           aria-label="Close"
@@ -297,16 +410,7 @@ export function KerningStage({
             <line x1="9.5" y1="2.5" x2="2.5" y2="9.5" />
           </svg>
         </button>
-      </div>
 
-      {/* Live Draggable SVG Kerning Canvas */}
-      <div
-        ref={stageRef}
-        tabIndex={0}
-        className={`ai-bottom-kern-stage ${darkStage ? "is-dark" : ""}`}
-        onKeyDown={handleKeyDown}
-        title="Drag between letters or use ← / → arrow keys (Shift ×2, Alt ±1, 0 reset)"
-      >
         <svg
           viewBox={`${vbX} ${vbY} ${vbW} ${vbH}`}
           width="100%"
@@ -398,9 +502,10 @@ export function KerningStage({
             );
           })}
 
-          {/* Glyphs + Optional Sidebearing Metrics Overlay */}
+          {/* Glyphs + Active Glyph Underline Indicator + Optional Sidebearings */}
           {layout.items.map((item, idx) => {
             const dPairIdx = idx > 0 ? idx - 1 : 0;
+            const isClickedGlyph = idx === clampedGlyphIdx;
             const ink = item.isContext
               ? darkStage
                 ? "#7a7a7a"
@@ -415,10 +520,22 @@ export function KerningStage({
                 transform={`translate(${item.x}, 0)`}
                 style={{ cursor: idx > 0 ? "ew-resize" : "pointer" }}
                 onMouseDown={(e) => {
+                  setSelectedGlyphPos(idx);
                   if (idx > 0) startDragPair(dPairIdx, e);
                   else onSelectPairIndex(0);
                 }}
               >
+                {/* Subtle underline under the clicked glyph (Glyphs/FontLab active glyph marker) */}
+                {isClickedGlyph && (
+                  <line
+                    x1={12}
+                    y1={asc - desc + 18}
+                    x2={Math.max(24, item.advance - 12)}
+                    y2={asc - desc + 18}
+                    stroke={darkStage ? "#dcdcdc" : "#404040"}
+                    strokeWidth={10}
+                  />
+                )}
                 {showSidebearings && (
                   <>
                     <line
@@ -437,18 +554,6 @@ export function KerningStage({
                       stroke={darkStage ? "#555555" : "#d0d0d0"}
                       strokeWidth={4}
                     />
-                    <text
-                      x={item.advance / 2}
-                      y={asc - desc + 95}
-                      textAnchor="middle"
-                      fontSize={92}
-                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                      fill={darkStage ? "#888888" : "#808080"}
-                    >
-                      {item.lsb !== null && item.rsb !== null
-                        ? `${item.lsb}·${item.advance}·${item.rsb}`
-                        : `W ${item.advance}`}
-                    </text>
                   </>
                 )}
                 {item.hasOutline ? (
@@ -471,8 +576,122 @@ export function KerningStage({
         </svg>
       </div>
 
-      {/* Uniform 26px Pro Type-Editor Footer (Glyphs / MetricsMachine / FontLab controls) */}
-      <footer className="ai-native-footer" style={{ justifyContent: "space-between", padding: "0 6px" }}>
+      {/* Glyphs / FontLab-style Active Glyph Info Strip (directly under the clicked glyph) */}
+      <div className="ai-glyph-infobox ai-mono">
+        <span className="ai-infobox-name" title="Technical glyph name">
+          {inspectedInfo.name}
+        </span>
+        <input
+          className="ai-infobox-input ai-infobox-uni"
+          title="Unicode codepoint (editable)"
+          value={uniDraft}
+          onFocus={() => {
+            focusedInfoRef.current = "uni";
+          }}
+          onChange={(e) => setUniDraft(e.target.value)}
+          onBlur={() => {
+            focusedInfoRef.current = null;
+            commitInspectedUnicode(uniDraft);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              commitInspectedUnicode(uniDraft);
+              (e.target as HTMLInputElement).blur();
+            }
+          }}
+        />
+        <span className="ai-infobox-sep" />
+        <label className="ai-infobox-field" title="Left Sidebearing (UPM)">
+          <span>LSB</span>
+          <input
+            type="text"
+            className="ai-infobox-input"
+            value={lsbDraft}
+            onFocus={(e) => {
+              focusedInfoRef.current = "lsb";
+              e.target.select();
+            }}
+            onChange={(e) => setLsbDraft(e.target.value)}
+            onBlur={() => {
+              focusedInfoRef.current = null;
+              commitInspectedSpacing("lsb", lsbDraft);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                commitInspectedSpacing("lsb", lsbDraft);
+                (e.target as HTMLInputElement).blur();
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                commitInspectedSpacing("lsb", String(inspectedInfo.lsb + (e.shiftKey ? 10 : 1)));
+              } else if (e.key === "ArrowDown") {
+                e.preventDefault();
+                commitInspectedSpacing("lsb", String(inspectedInfo.lsb - (e.shiftKey ? 10 : 1)));
+              }
+            }}
+          />
+        </label>
+        <label className="ai-infobox-field" title="Advance Width (UPM)">
+          <span>W</span>
+          <input
+            type="text"
+            className="ai-infobox-input"
+            value={widthDraft}
+            onFocus={(e) => {
+              focusedInfoRef.current = "width";
+              e.target.select();
+            }}
+            onChange={(e) => setWidthDraft(e.target.value)}
+            onBlur={() => {
+              focusedInfoRef.current = null;
+              commitInspectedSpacing("width", widthDraft);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                commitInspectedSpacing("width", widthDraft);
+                (e.target as HTMLInputElement).blur();
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                commitInspectedSpacing("width", String(inspectedInfo.width + (e.shiftKey ? 10 : 1)));
+              } else if (e.key === "ArrowDown") {
+                e.preventDefault();
+                commitInspectedSpacing("width", String(inspectedInfo.width - (e.shiftKey ? 10 : 1)));
+              }
+            }}
+          />
+        </label>
+        <label className="ai-infobox-field" title="Right Sidebearing (UPM)">
+          <span>RSB</span>
+          <input
+            type="text"
+            className="ai-infobox-input"
+            value={rsbDraft}
+            onFocus={(e) => {
+              focusedInfoRef.current = "rsb";
+              e.target.select();
+            }}
+            onChange={(e) => setRsbDraft(e.target.value)}
+            onBlur={() => {
+              focusedInfoRef.current = null;
+              commitInspectedSpacing("rsb", rsbDraft);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                commitInspectedSpacing("rsb", rsbDraft);
+                (e.target as HTMLInputElement).blur();
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                commitInspectedSpacing("rsb", String(inspectedInfo.rsb + (e.shiftKey ? 10 : 1)));
+              } else if (e.key === "ArrowDown") {
+                e.preventDefault();
+                commitInspectedSpacing("rsb", String(inspectedInfo.rsb - (e.shiftKey ? 10 : 1)));
+              }
+            }}
+          />
+        </label>
+      </div>
+
+      {/* Uniform 26px 3-Zone Pro Footer: Left Proof Icons | Centered Technical Pair + Stepper | Right Action Icons */}
+      <footer className="ai-bottom-kern-footer">
         {/* Left: Pair Navigation & Visual Proofing Modes */}
         <div className="ai-row" style={{ gap: 1 }}>
           <button
@@ -551,7 +770,7 @@ export function KerningStage({
             type="button"
             className={`ai-flat-icon-btn ${showSidebearings ? "is-active" : ""}`}
             onClick={() => setShowSidebearings((v) => !v)}
-            title="Show Sidebearing Bounds & LSB·W·RSB Metrics"
+            title="Toggle Sidebearing Vertical Bounds"
             aria-label="Sidebearing Overlay"
           >
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
@@ -564,7 +783,7 @@ export function KerningStage({
             type="button"
             className="ai-flat-icon-btn"
             onClick={cycleAlign}
-            title={`Stage Alignment: ${align} (click to cycle center / left / right)`}
+            title={`Stage Alignment: ${align}`}
             aria-label="Stage Alignment"
           >
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
@@ -605,12 +824,23 @@ export function KerningStage({
           )}
         </div>
 
-        {/* Right: Active Pair Stepper + Pair Actions, Step Size, Guides, Zoom & Invert */}
-        <div className="ai-row" style={{ gap: 2 }}>
-          <span className="ai-mono" style={{ fontSize: 10.5, color: "#a8a8a8", marginRight: 2 }}>
-            {leftChar}/{rightChar}
+        {/* Center: Technical OpenType Pair Name + Native Kerning Stepper */}
+        <div className="ai-row" style={{ gap: 6, justifyContent: "center", minWidth: 0 }}>
+          <span
+            className="ai-mono"
+            style={{
+              fontSize: 10.5,
+              color: "#bcbcbc",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              maxWidth: 150
+            }}
+            title={`${activeLeft} / ${activeRight}`}
+          >
+            {activeLeft}/{activeRight}
           </span>
-          <div className="ai-bottom-kern-stepper" style={{ height: 20, marginRight: 3 }}>
+          <div className="ai-bottom-kern-stepper" style={{ height: 20 }}>
             <button
               type="button"
               className="ai-bottom-kern-step-btn"
@@ -622,7 +852,7 @@ export function KerningStage({
             <input
               type="number"
               className="ai-bottom-kern-input ai-mono"
-              style={{ width: 40 }}
+              style={{ width: 42 }}
               value={activeKernVal}
               onChange={(e) => {
                 const v = Number(e.target.value);
@@ -638,6 +868,10 @@ export function KerningStage({
               +
             </button>
           </div>
+        </div>
+
+        {/* Right: Pair Actions, Step Size, Guides, Zoom & Invert */}
+        <div className="ai-row" style={{ gap: 1, justifyContent: "flex-end" }}>
           <button
             type="button"
             className="ai-flat-icon-btn"
@@ -653,7 +887,7 @@ export function KerningStage({
             type="button"
             className={`ai-flat-icon-btn ${swapped ? "is-active" : ""}`}
             onClick={() => setSwapped((v) => !v)}
-            title="Swap Pair Order (A/V ↔ V/A)"
+            title="Swap Pair Order"
             aria-label="Swap Pair"
           >
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
@@ -677,7 +911,7 @@ export function KerningStage({
             type="button"
             className="ai-flat-icon-btn"
             onClick={cycleStep}
-            title={`Kerning Step Increment: ±${stepSize} UPM (click to cycle 1 / 5 / 10 / 20)`}
+            title={`Kerning Step Increment: ±${stepSize} UPM (click: 1 / 5 / 10 / 20)`}
             aria-label="Step Increment"
           >
             <span className="ai-mono" style={{ fontSize: 9.5, fontWeight: 600 }}>
