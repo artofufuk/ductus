@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   applyMetricsKeys,
+  auditProject,
   autoSpaceProject,
-  codepointForGlyphName
+  codepointForGlyphName,
+  contoursBounds
 } from "@ductus/font-engine";
 import {
   getActiveGlyphFromIllustrator,
@@ -33,7 +35,16 @@ export function SpacingView() {
 
   const [autoFitArtboard, setAutoFitArtboard] = useState<boolean>(() => readAutoFitSetting());
   const [liveGlyph, setLiveGlyph] = useState<ActiveIllustratorGlyph | null>(null);
+  const [panelHeight, setPanelHeight] = useState<number>(() =>
+    typeof window !== "undefined" ? window.innerHeight : 44
+  );
   const focusedFieldRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const onResize = () => setPanelHeight(window.innerHeight);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   useEffect(() => {
     if (!isRunningInIllustrator()) return;
@@ -71,6 +82,10 @@ export function SpacingView() {
   const activeLayer = activeGlyph ? getActiveGlyphLayer(project, activeGlyph) : null;
   const activeBounds = useMemo(
     () => (activeLayer ? getContoursHorizontalBounds(activeLayer.contours) : null),
+    [activeLayer]
+  );
+  const fullBounds = useMemo(
+    () => (activeLayer && activeLayer.contours.length > 0 ? contoursBounds(activeLayer.contours) : null),
     [activeLayer]
   );
 
@@ -218,6 +233,14 @@ export function SpacingView() {
     applyDirectSpacing(nextWidth, 0);
   };
 
+  const handleEqualizeSb = () => {
+    if (currentLsb === null || currentRsb === null) return;
+    const avg = Math.round((currentLsb + currentRsb) / 2);
+    const dx = avg - currentLsb;
+    const nextWidth = currentWidth + dx + (avg - currentRsb);
+    applyDirectSpacing(nextWidth, dx);
+  };
+
   const toggleAutoFit = () => {
     setAutoFitArtboard((prev) => {
       const next = !prev;
@@ -229,9 +252,140 @@ export function SpacingView() {
     });
   };
 
+  const handleAutoSpaceAll = () => {
+    const res = autoSpaceProject(project);
+    if (res.spaced.length === 0) return;
+    dispatch({ type: "COMMIT_PROJECT", project: res.project });
+    if (isRunningInIllustrator()) {
+      for (const name of res.spaced) {
+        const g = res.project.glyphs[name];
+        if (!g) continue;
+        updateGlyphArtboardMetricsInIllustrator({
+          glyphName: name,
+          advanceWidth: getActiveGlyphLayer(res.project, g).advanceWidth,
+          deltaLsb: 0,
+          unitsPerEm: res.project.metrics.unitsPerEm
+        }).catch(() => {});
+      }
+    }
+  };
+
+  const glyphIssues = useMemo(() => {
+    if (!activeGlyphName) return [];
+    return auditProject(project).filter((i) => i.glyphName === activeGlyphName);
+  }, [project, activeGlyphName]);
+
+  const kernCount = useMemo(() => {
+    if (!activeGlyphName) return 0;
+    return project.kerning.filter(
+      (k) => k.left === activeGlyphName || k.right === activeGlyphName
+    ).length;
+  }, [project.kerning, activeGlyphName]);
+
+  const techRows = useMemo(() => {
+    const uHex =
+      resolvedUnicode !== null
+        ? `U+${resolvedUnicode.toString(16).toUpperCase().padStart(4, "0")}`
+        : "----";
+    const contoursCount = activeLayer?.contours.length ?? 0;
+    const nodesCount = activeLayer
+      ? activeLayer.contours.reduce((acc, c) => acc + c.nodes.length, 0)
+      : 0;
+    const bboxW = fullBounds ? Math.round(fullBounds.xMax - fullBounds.xMin) : 0;
+    const bboxH = fullBounds ? Math.round(fullBounds.yMax - fullBounds.yMin) : 0;
+    const anchors = activeLayer?.anchors ?? [];
+    const anchorStr = anchors.length > 0 ? anchors.map((a) => a.name).join(",") : "0";
+    const keysStr =
+      [
+        activeGlyph?.leftMetricsKey ? `L${activeGlyph.leftMetricsKey}` : "",
+        activeGlyph?.rightMetricsKey ? `R${activeGlyph.rightMetricsKey}` : "",
+        activeGlyph?.widthMetricsKey ? `W${activeGlyph.widthMetricsKey}` : ""
+      ]
+        .filter(Boolean)
+        .join(" ") || "none";
+
+    return [
+      { key: "glyph", val: activeGlyphName || "—", tone: "#ffffff" },
+      { key: "unicode", val: uHex, tone: "#d8d8d8" },
+      { key: "advance", val: `${currentWidth}`, tone: "#d8d8d8" },
+      {
+        key: "sidebearings",
+        val: `${currentLsb ?? defaultSb.lsb} / ${currentRsb ?? defaultSb.rsb}`,
+        tone: "#d8d8d8"
+      },
+      {
+        key: "bbox.x",
+        val: fullBounds ? `${Math.round(fullBounds.xMin)}..${Math.round(fullBounds.xMax)}` : "—",
+        tone: "#bdbdbd"
+      },
+      {
+        key: "bbox.y",
+        val: fullBounds ? `${Math.round(fullBounds.yMin)}..${Math.round(fullBounds.yMax)}` : "—",
+        tone: "#bdbdbd"
+      },
+      { key: "size", val: `${bboxW}×${bboxH}`, tone: "#bdbdbd" },
+      { key: "topology", val: `${contoursCount}c · ${nodesCount}n`, tone: "#bdbdbd" },
+      { key: "metrics.keys", val: keysStr, tone: "#bdbdbd" },
+      { key: "anchors", val: anchorStr, tone: "#bdbdbd" },
+      { key: "kerning.pairs", val: `${kernCount}`, tone: "#bdbdbd" },
+      {
+        key: "upm / cap / x",
+        val: `${project.metrics.unitsPerEm}/${project.metrics.capHeight}/${project.metrics.xHeight}`,
+        tone: "#9a9a9a"
+      },
+      {
+        key: "preflight",
+        val: glyphIssues.length === 0 ? "OK" : `${glyphIssues.length} WARN`,
+        tone: glyphIssues.length === 0 ? "#7cc68d" : "#f5a623"
+      }
+    ];
+  }, [
+    activeGlyphName,
+    resolvedUnicode,
+    currentWidth,
+    currentLsb,
+    currentRsb,
+    defaultSb.lsb,
+    defaultSb.rsb,
+    fullBounds,
+    activeLayer,
+    activeGlyph,
+    kernCount,
+    project.metrics,
+    glyphIssues.length
+  ]);
+
+  const isExpanded = panelHeight >= 76;
+
+  const handleCopyTechReport = () => {
+    const text = techRows.map((r) => `${r.key}\t${r.val}`).join("\n");
+    try {
+      navigator.clipboard?.writeText(text).catch(() => {});
+    } catch {
+      // Ignore clipboard errors
+    }
+  };
+
   return (
-    <div className="ai-shell" style={{ justifyContent: "center" }}>
-      <div className="ai-metrics-strip" style={{ borderTop: "none", height: "100%" }} aria-label="Glyph Spacing">
+    <div
+      className="ai-shell"
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        height: "100%",
+        justifyContent: isExpanded ? "flex-start" : "center"
+      }}
+    >
+      <div
+        className="ai-metrics-strip"
+        style={{
+          borderTop: "none",
+          borderBottom: isExpanded ? "1px solid var(--ai-border)" : "none",
+          height: isExpanded ? 34 : "100%",
+          flexShrink: 0
+        }}
+        aria-label="Glyph Spacing"
+      >
         <label
           className="ai-metric-cell"
           title={`${activeGlyphName || "Glyph"} — Left Sidebearing (number or =H, =O*0.95, =|n)`}
@@ -342,23 +496,7 @@ export function SpacingView() {
         <button
           className="ai-flat-icon-btn"
           style={{ width: 22, height: 20, flexShrink: 0 }}
-          onClick={() => {
-            const res = autoSpaceProject(project);
-            if (res.spaced.length === 0) return;
-            dispatch({ type: "COMMIT_PROJECT", project: res.project });
-            if (isRunningInIllustrator()) {
-              for (const name of res.spaced) {
-                const g = res.project.glyphs[name];
-                if (!g) continue;
-                updateGlyphArtboardMetricsInIllustrator({
-                  glyphName: name,
-                  advanceWidth: getActiveGlyphLayer(res.project, g).advanceWidth,
-                  deltaLsb: 0,
-                  unitsPerEm: res.project.metrics.unitsPerEm
-                }).catch(() => {});
-              }
-            }
-          }}
+          onClick={handleAutoSpaceAll}
           title="Smart Optical Auto-Space all drawn glyphs"
           aria-label="Auto-Space"
         >
@@ -418,6 +556,78 @@ export function SpacingView() {
           )}
         </button>
       </div>
+
+      {/* Expanded IDE / Terminal Technical Data Inspector (revealed automatically when dragged taller) */}
+      {isExpanded && (
+        <>
+          <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
+            <div
+              className="ai-term-box ai-term-box--right-gutter ai-mono"
+              style={{ ["--rg-w" as string]: "92px" }}
+            >
+              {techRows.map((row, idx) => (
+                <div
+                  key={row.key}
+                  className="ai-term-row"
+                  style={{
+                    gridTemplateColumns: "25px minmax(0, 1fr) 93px",
+                    paddingRight: 0,
+                    cursor: "default"
+                  }}
+                >
+                  <span className="ai-term-ln">{idx + 1}</span>
+                  <span className="ai-term-label" style={{ color: "#b8b8b8" }}>
+                    {row.key}
+                  </span>
+                  <span className="ai-term-rg" style={{ color: row.tone, fontSize: 10 }}>
+                    {row.val}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <footer className="ai-native-footer">
+            <button
+              type="button"
+              className="ai-flat-icon-btn"
+              title="Equalize LSB & RSB (Center Glyph)"
+              aria-label="Equalize Sidebearings"
+              disabled={currentLsb === null || currentRsb === null}
+              onClick={handleEqualizeSb}
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
+                <line x1="8" y1="2.5" x2="8" y2="13.5" />
+                <rect x="3.5" y="4.5" width="9" height="2.6" rx="0.4" />
+                <rect x="5" y="9" width="6" height="2.6" rx="0.4" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className="ai-flat-icon-btn"
+              title="Optical Auto-Space All Drawn Glyphs"
+              aria-label="Auto-Space All"
+              onClick={handleAutoSpaceAll}
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M2.5 13.5L10 6M10 6l1.5-1.5M8 3.2V1.8M12.8 8h1.4M11.8 4.2l1-1M4.2 8.2l-1-1" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className="ai-flat-icon-btn"
+              title="Copy Technical Telemetry"
+              aria-label="Copy Telemetry"
+              onClick={handleCopyTechReport}
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="5.5" y="5.5" width="7.5" height="8" rx="1" />
+                <path d="M10.5 5.5V3.5a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v6.5a1 1 0 0 0 1 1h1.5" />
+              </svg>
+            </button>
+          </footer>
+        </>
+      )}
     </div>
   );
 }
