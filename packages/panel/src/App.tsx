@@ -53,6 +53,7 @@ import {
   IconInfo,
   IconKerning,
   IconMasters,
+  IconOpenType,
   IconPlus,
   IconProof,
   IconSpacing,
@@ -63,6 +64,7 @@ import { GlyphsView, type GlyphSlot } from "./views/GlyphsView";
 import { KerningView } from "./views/KerningView";
 import { MastersView } from "./views/MastersView";
 import { FeaturesView } from "./views/FeaturesView";
+import { OpenTypeView } from "./views/OpenTypeView";
 import { ExportView } from "./views/ExportView";
 import { ProofView } from "./views/ProofView";
 import { AccentsView } from "./views/AccentsView";
@@ -74,6 +76,7 @@ type DrawerTab =
   | "proof"
   | "accents"
   | "alternates"
+  | "ot"
   | "opentype"
   | "export";
 
@@ -554,10 +557,43 @@ function StudioShell() {
     return connectMcpBridge({
       getProject: () => projectRef.current,
       setProject: (next) =>
-        dispatch({ type: "COMMIT_PROJECT", project: next, message: "Synced from MCP" }),
+        dispatch({
+          type: "COMMIT_PROJECT",
+          project: {
+            ...next,
+            aiAssisted: true,
+            aiTool: next.aiTool || "Ductus MCP",
+            aiTimestamp: next.aiTimestamp || new Date().toISOString().slice(0, 10)
+          },
+          message: "Synced from MCP"
+        }),
       onStatusChange: setMcpConnected
     });
   }, [dispatch]);
+
+  const hasOpenGlyphs = useMemo(
+    () => Object.keys(project.glyphs).some((k) => k !== ".notdef" && k !== "space"),
+    [project.glyphs]
+  );
+
+  useEffect(() => {
+    if (!hasOpenGlyphs && drawerTab === "kerning") {
+      closeDrawer();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasOpenGlyphs, drawerTab]);
+
+  // Keep drawer width safely clamped to window width on resize so nothing ever clips off-screen
+  useEffect(() => {
+    const onResize = () => {
+      setDrawerWidth((w) => {
+        const maxW = Math.max(210, window.innerWidth - 150);
+        return Math.min(w, maxW);
+      });
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   const baseWidthRef = useRef<number | null>(null);
 
@@ -613,7 +649,7 @@ function StudioShell() {
     setDraggingSplit(true);
     const onMove = (ev: MouseEvent) => {
       const dx = startX - ev.clientX;
-      const maxW = Math.max(260, Math.min(520, window.innerWidth - 200));
+      const maxW = Math.max(210, Math.min(520, window.innerWidth - 150));
       const nextW = Math.max(210, Math.min(maxW, Math.round(startW + dx)));
       setDrawerWidth(nextW);
     };
@@ -1069,8 +1105,9 @@ function StudioShell() {
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "kerning" ? "is-active" : ""}`}
+            disabled={!hasOpenGlyphs}
             onClick={() => toggleDrawer("kerning")}
-            title="Kerning"
+            title={hasOpenGlyphs ? "Kerning" : "Kerning (open a glyph first)"}
             aria-label="Kerning"
           >
             <IconKerning size={14} />
@@ -1108,10 +1145,18 @@ function StudioShell() {
             <IconMasters size={14} />
           </button>
           <button
+            className={`ai-flat-icon-btn ${drawerTab === "ot" ? "is-active" : ""}`}
+            onClick={() => toggleDrawer("ot")}
+            title="OpenType Features & FEA"
+            aria-label="OpenType"
+          >
+            <IconOpenType size={14} />
+          </button>
+          <button
             className={`ai-flat-icon-btn ${drawerTab === "opentype" ? "is-active" : ""}`}
             onClick={() => toggleDrawer("opentype")}
-            title="Font Info & OpenType"
-            aria-label="Font Info"
+            title="Metadata"
+            aria-label="Metadata"
           >
             <IconInfo size={14} />
           </button>
@@ -1140,8 +1185,9 @@ function StudioShell() {
               {drawerTab === "kerning" && "Kerning"}
               {drawerTab === "proof" && "Proof"}
               {drawerTab === "accents" && "Diacritics"}
-              {drawerTab === "alternates" && "Features"}
+              {drawerTab === "alternates" && "Ligatures"}
               {drawerTab === "masters" && "Masters"}
+              {drawerTab === "ot" && "OpenType"}
               {drawerTab === "opentype" && "Metadata"}
               {drawerTab === "export" && "Export"}
             </span>
@@ -1194,6 +1240,7 @@ function StudioShell() {
               />
             )}
             {drawerTab === "masters" && <MastersView />}
+            {drawerTab === "ot" && <OpenTypeView />}
             {drawerTab === "opentype" && <FeaturesView />}
             {drawerTab === "export" && (
               <ExportView

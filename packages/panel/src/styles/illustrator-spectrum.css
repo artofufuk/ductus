@@ -1769,9 +1769,15 @@ body,
   overflow: hidden;
 }
 
+.ai-flat-icon-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+  pointer-events: none;
+}
+
 .ai-main-col {
   flex: 1;
-  min-width: 320px;
+  min-width: 140px;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -2038,7 +2044,7 @@ body,
 
 .ai-glyph-sheet-grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
   gap: 4px;
 }
 

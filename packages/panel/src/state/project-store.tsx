@@ -120,16 +120,27 @@ function loadInitialProject(): { project: FontProject; selectedGlyphName?: strin
   return { project: normalizeDemoProject(DEMO_PROJECT) };
 }
 
+function preserveAiProvenance(prev: FontProject, next: FontProject): FontProject {
+  if (!prev.aiAssisted) return next;
+  return {
+    ...next,
+    aiAssisted: true,
+    aiTool: next.aiTool || prev.aiTool || "Ductus MCP",
+    aiTimestamp: next.aiTimestamp || prev.aiTimestamp
+  };
+}
+
 function reducer(state: StudioState, action: StudioAction): StudioState {
   switch (action.type) {
     case "COMMIT_PROJECT": {
+      const merged = preserveAiProvenance(state.project, action.project);
       const nextPast = [...state.past, state.project].slice(-MAX_HISTORY);
-      const validSelection = action.project.glyphs[state.selectedGlyphName]
+      const validSelection = merged.glyphs[state.selectedGlyphName]
         ? state.selectedGlyphName
-        : Object.keys(action.project.glyphs)[0] ?? "";
+        : Object.keys(merged.glyphs)[0] ?? "";
       return {
         ...state,
-        project: action.project,
+        project: merged,
         past: nextPast,
         future: [],
         selectedGlyphName: validSelection,
@@ -139,7 +150,7 @@ function reducer(state: StudioState, action: StudioAction): StudioState {
     case "REPLACE_PROJECT_TRANSIENT":
       return {
         ...state,
-        project: action.project
+        project: preserveAiProvenance(state.project, action.project)
       };
     case "UNDO": {
       if (state.past.length === 0) return state;

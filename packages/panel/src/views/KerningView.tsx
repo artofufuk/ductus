@@ -315,10 +315,16 @@ export function KerningView() {
       {/* Collapsible inline add pair row */}
       {showAddRow && (
         <div
-          className="ai-kern-row"
-          style={{ paddingBottom: 6, borderBottom: "1px solid var(--ai-border)" }}
+          style={{
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr 56px 22px",
+            gap: 6,
+            padding: "0 10px 6px 10px",
+            borderBottom: "1px solid var(--ai-border)",
+            marginBottom: 6,
+            alignItems: "center"
+          }}
         >
-          <span />
           <input
             className="ai-kern-val"
             autoFocus
