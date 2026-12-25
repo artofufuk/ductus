@@ -845,24 +845,25 @@ function StudioShell() {
 
         {showAddBar && (
           <div className="ai-inline-add-bar">
-            <div className="spectrum-Textfield spectrum-Textfield--sizeS" style={{ flex: 1 }}>
-              <input
-                className="spectrum-Textfield-input"
-                autoFocus
-                placeholder="Type any char in the world or U+XXXX (Enter)..."
-                value={anyCharInput}
-                onChange={(e) => setAnyCharInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") handleAddAnyCharacter();
-                  if (e.key === "Escape") setShowAddBar(false);
-                }}
-              />
-            </div>
+            <input
+              className="ai-form-input"
+              style={{ flex: 1, minWidth: 0 }}
+              autoFocus
+              placeholder="Type any char in the world or U+XXXX (Enter)..."
+              value={anyCharInput}
+              onChange={(e) => setAnyCharInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") handleAddAnyCharacter();
+                if (e.key === "Escape") setShowAddBar(false);
+              }}
+            />
             <button
-              className="spectrum-ActionButton spectrum-ActionButton--sizeS"
+              type="button"
+              className="ai-kern-chip"
+              style={{ padding: "0 10px", cursor: "pointer", flexShrink: 0 }}
               onClick={handleAddAnyCharacter}
             >
-              <span className="spectrum-ActionButton-label">Add</span>
+              Add
             </button>
           </div>
         )}

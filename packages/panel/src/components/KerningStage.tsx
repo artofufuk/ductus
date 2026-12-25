@@ -576,122 +576,171 @@ export function KerningStage({
         </svg>
       </div>
 
-      {/* Glyphs / FontLab-style Active Glyph Info Strip (directly under the clicked glyph) */}
+      {/* Glyphs / FontLab-style Info Strip: Left Spacer | Centered Glyph Info (LSB/W/RSB/Unicode) | Right Pair Stepper */}
       <div className="ai-glyph-infobox ai-mono">
-        <span className="ai-infobox-name" title="Technical glyph name">
-          {inspectedInfo.name}
-        </span>
-        <input
-          className="ai-infobox-input ai-infobox-uni"
-          title="Unicode codepoint (editable)"
-          value={uniDraft}
-          onFocus={() => {
-            focusedInfoRef.current = "uni";
-          }}
-          onChange={(e) => setUniDraft(e.target.value)}
-          onBlur={() => {
-            focusedInfoRef.current = null;
-            commitInspectedUnicode(uniDraft);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
+        <div className="ai-infobox-side" />
+
+        <div className="ai-infobox-center">
+          <span className="ai-infobox-name" title="Technical glyph name">
+            {inspectedInfo.name}
+          </span>
+          <input
+            className="ai-infobox-input ai-infobox-uni"
+            title="Unicode codepoint (editable)"
+            value={uniDraft}
+            onFocus={() => {
+              focusedInfoRef.current = "uni";
+            }}
+            onChange={(e) => setUniDraft(e.target.value)}
+            onBlur={() => {
+              focusedInfoRef.current = null;
               commitInspectedUnicode(uniDraft);
-              (e.target as HTMLInputElement).blur();
-            }
-          }}
-        />
-        <span className="ai-infobox-sep" />
-        <label className="ai-infobox-field" title="Left Sidebearing (UPM)">
-          <span>LSB</span>
-          <input
-            type="text"
-            className="ai-infobox-input"
-            value={lsbDraft}
-            onFocus={(e) => {
-              focusedInfoRef.current = "lsb";
-              e.target.select();
-            }}
-            onChange={(e) => setLsbDraft(e.target.value)}
-            onBlur={() => {
-              focusedInfoRef.current = null;
-              commitInspectedSpacing("lsb", lsbDraft);
             }}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
+                commitInspectedUnicode(uniDraft);
+                (e.target as HTMLInputElement).blur();
+              }
+            }}
+          />
+          <span className="ai-infobox-sep" />
+          <label className="ai-infobox-field" title="Left Sidebearing (UPM)">
+            <span>LSB</span>
+            <input
+              type="text"
+              className="ai-infobox-input"
+              value={lsbDraft}
+              onFocus={(e) => {
+                focusedInfoRef.current = "lsb";
+                e.target.select();
+              }}
+              onChange={(e) => setLsbDraft(e.target.value)}
+              onBlur={() => {
+                focusedInfoRef.current = null;
                 commitInspectedSpacing("lsb", lsbDraft);
-                (e.target as HTMLInputElement).blur();
-              } else if (e.key === "ArrowUp") {
-                e.preventDefault();
-                commitInspectedSpacing("lsb", String(inspectedInfo.lsb + (e.shiftKey ? 10 : 1)));
-              } else if (e.key === "ArrowDown") {
-                e.preventDefault();
-                commitInspectedSpacing("lsb", String(inspectedInfo.lsb - (e.shiftKey ? 10 : 1)));
-              }
-            }}
-          />
-        </label>
-        <label className="ai-infobox-field" title="Advance Width (UPM)">
-          <span>W</span>
-          <input
-            type="text"
-            className="ai-infobox-input"
-            value={widthDraft}
-            onFocus={(e) => {
-              focusedInfoRef.current = "width";
-              e.target.select();
-            }}
-            onChange={(e) => setWidthDraft(e.target.value)}
-            onBlur={() => {
-              focusedInfoRef.current = null;
-              commitInspectedSpacing("width", widthDraft);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  commitInspectedSpacing("lsb", lsbDraft);
+                  (e.target as HTMLInputElement).blur();
+                } else if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  commitInspectedSpacing("lsb", String(inspectedInfo.lsb + (e.shiftKey ? 10 : 1)));
+                } else if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  commitInspectedSpacing("lsb", String(inspectedInfo.lsb - (e.shiftKey ? 10 : 1)));
+                }
+              }}
+            />
+          </label>
+          <label className="ai-infobox-field" title="Advance Width (UPM)">
+            <span>W</span>
+            <input
+              type="text"
+              className="ai-infobox-input"
+              value={widthDraft}
+              onFocus={(e) => {
+                focusedInfoRef.current = "width";
+                e.target.select();
+              }}
+              onChange={(e) => setWidthDraft(e.target.value)}
+              onBlur={() => {
+                focusedInfoRef.current = null;
                 commitInspectedSpacing("width", widthDraft);
-                (e.target as HTMLInputElement).blur();
-              } else if (e.key === "ArrowUp") {
-                e.preventDefault();
-                commitInspectedSpacing("width", String(inspectedInfo.width + (e.shiftKey ? 10 : 1)));
-              } else if (e.key === "ArrowDown") {
-                e.preventDefault();
-                commitInspectedSpacing("width", String(inspectedInfo.width - (e.shiftKey ? 10 : 1)));
-              }
-            }}
-          />
-        </label>
-        <label className="ai-infobox-field" title="Right Sidebearing (UPM)">
-          <span>RSB</span>
-          <input
-            type="text"
-            className="ai-infobox-input"
-            value={rsbDraft}
-            onFocus={(e) => {
-              focusedInfoRef.current = "rsb";
-              e.target.select();
-            }}
-            onChange={(e) => setRsbDraft(e.target.value)}
-            onBlur={() => {
-              focusedInfoRef.current = null;
-              commitInspectedSpacing("rsb", rsbDraft);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  commitInspectedSpacing("width", widthDraft);
+                  (e.target as HTMLInputElement).blur();
+                } else if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  commitInspectedSpacing("width", String(inspectedInfo.width + (e.shiftKey ? 10 : 1)));
+                } else if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  commitInspectedSpacing("width", String(inspectedInfo.width - (e.shiftKey ? 10 : 1)));
+                }
+              }}
+            />
+          </label>
+          <label className="ai-infobox-field" title="Right Sidebearing (UPM)">
+            <span>RSB</span>
+            <input
+              type="text"
+              className="ai-infobox-input"
+              value={rsbDraft}
+              onFocus={(e) => {
+                focusedInfoRef.current = "rsb";
+                e.target.select();
+              }}
+              onChange={(e) => setRsbDraft(e.target.value)}
+              onBlur={() => {
+                focusedInfoRef.current = null;
                 commitInspectedSpacing("rsb", rsbDraft);
-                (e.target as HTMLInputElement).blur();
-              } else if (e.key === "ArrowUp") {
-                e.preventDefault();
-                commitInspectedSpacing("rsb", String(inspectedInfo.rsb + (e.shiftKey ? 10 : 1)));
-              } else if (e.key === "ArrowDown") {
-                e.preventDefault();
-                commitInspectedSpacing("rsb", String(inspectedInfo.rsb - (e.shiftKey ? 10 : 1)));
-              }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  commitInspectedSpacing("rsb", rsbDraft);
+                  (e.target as HTMLInputElement).blur();
+                } else if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  commitInspectedSpacing("rsb", String(inspectedInfo.rsb + (e.shiftKey ? 10 : 1)));
+                } else if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  commitInspectedSpacing("rsb", String(inspectedInfo.rsb - (e.shiftKey ? 10 : 1)));
+                }
+              }}
+            />
+          </label>
+        </div>
+
+        <div className="ai-infobox-side ai-infobox-side--right">
+          <span
+            className="ai-mono"
+            style={{
+              fontSize: 10.5,
+              color: "#bcbcbc",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              maxWidth: 110
             }}
-          />
-        </label>
+            title={`${activeLeft} / ${activeRight}`}
+          >
+            {activeLeft}/{activeRight}
+          </span>
+          <div className="ai-bottom-kern-stepper" style={{ height: 18 }}>
+            <button
+              type="button"
+              className="ai-bottom-kern-step-btn"
+              onClick={() => updateKern(activeLeft, activeRight, activeKernVal - stepSize)}
+              title={`Tighten (-${stepSize})`}
+            >
+              −
+            </button>
+            <input
+              type="number"
+              className="ai-bottom-kern-input ai-mono"
+              style={{ width: 38 }}
+              value={activeKernVal}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (!Number.isNaN(v)) updateKern(activeLeft, activeRight, v);
+              }}
+            />
+            <button
+              type="button"
+              className="ai-bottom-kern-step-btn"
+              onClick={() => updateKern(activeLeft, activeRight, activeKernVal + stepSize)}
+              title={`Loosen (+${stepSize})`}
+            >
+              +
+            </button>
+          </div>
+        </div>
       </div>
 
-      {/* Uniform 26px 3-Zone Pro Footer: Left Proof Icons | Centered Technical Pair + Stepper | Right Action Icons */}
-      <footer className="ai-bottom-kern-footer">
+      {/* Uniform 26px Pro Icon Footer */}
+      <footer className="ai-native-footer" style={{ justifyContent: "space-between", padding: "0 6px" }}>
         {/* Left: Pair Navigation & Visual Proofing Modes */}
         <div className="ai-row" style={{ gap: 1 }}>
           <button
@@ -822,52 +871,6 @@ export function KerningStage({
               </svg>
             </button>
           )}
-        </div>
-
-        {/* Center: Technical OpenType Pair Name + Native Kerning Stepper */}
-        <div className="ai-row" style={{ gap: 6, justifyContent: "center", minWidth: 0 }}>
-          <span
-            className="ai-mono"
-            style={{
-              fontSize: 10.5,
-              color: "#bcbcbc",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-              maxWidth: 150
-            }}
-            title={`${activeLeft} / ${activeRight}`}
-          >
-            {activeLeft}/{activeRight}
-          </span>
-          <div className="ai-bottom-kern-stepper" style={{ height: 20 }}>
-            <button
-              type="button"
-              className="ai-bottom-kern-step-btn"
-              onClick={() => updateKern(activeLeft, activeRight, activeKernVal - stepSize)}
-              title={`Tighten (-${stepSize})`}
-            >
-              −
-            </button>
-            <input
-              type="number"
-              className="ai-bottom-kern-input ai-mono"
-              style={{ width: 42 }}
-              value={activeKernVal}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                if (!Number.isNaN(v)) updateKern(activeLeft, activeRight, v);
-              }}
-            />
-            <button
-              type="button"
-              className="ai-bottom-kern-step-btn"
-              onClick={() => updateKern(activeLeft, activeRight, activeKernVal + stepSize)}
-              title={`Loosen (+${stepSize})`}
-            >
-              +
-            </button>
-          </div>
         </div>
 
         {/* Right: Pair Actions, Step Size, Guides, Zoom & Invert */}
