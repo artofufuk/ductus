@@ -1989,6 +1989,18 @@ body,
   box-sizing: border-box;
 }
 
+/* Strip native white browser spin arrows from every numeric input across Ductus */
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
 /* Live Vector Preview Stage inside Outline & Metrics drawers */
 .ai-live-glyph-box {
   width: 100%;
