@@ -267,12 +267,38 @@ var DuctusHost = (function () {
     return owners;
   }
 
+  // A part of a compound path that is too far from every artboard goes with the
+  // other parts, like the first dot of a dieresis that stands before its artboard.
+  function adoptParts(items, owners) {
+    function compoundOf(item) {
+      var parent = item.parent;
+      return parent && parent.typename === "CompoundPathItem" ? parent.geometricBounds.join() : "";
+    }
+    for (var i = 0; i < items.length; i++) {
+      if (owners[i] >= 0) continue;
+      var compound = compoundOf(items[i]);
+      // The parts of one compound path follow each other
+      for (var step = -1; compound && owners[i] < 0 && step <= 1; step += 2) {
+        for (var k = i + step; k >= 0 && k < items.length && compoundOf(items[k]) === compound; k += step) {
+          if (owners[k] < 0) continue;
+          owners[i] = owners[k];
+          break;
+        }
+      }
+    }
+    return owners;
+  }
+
   // The paths that the user drew on an artboard, the ones that a sync reads
   function drawnPathsOn(artboardRect, survey) {
     if (!survey.owners) {
       var bounds = [];
-      for (var i = 0; i < survey.paths.length; i++) bounds.push(survey.paths[i].bounds);
-      survey.owners = ownersOf(bounds, survey.rects, NEAR);
+      var items = [];
+      for (var i = 0; i < survey.paths.length; i++) {
+        bounds.push(survey.paths[i].bounds);
+        items.push(survey.paths[i].item);
+      }
+      survey.owners = adoptParts(items, ownersOf(bounds, survey.rects, NEAR));
     }
     var found = [];
     for (var j = 0; j < survey.paths.length; j++) {
@@ -1350,7 +1376,7 @@ var DuctusHost = (function () {
         var metricGuides = readMetricGuides(doc, "baseline");
         var artboardRects = [];
         for (var ri = 0, rectCount = doc.artboards.length; ri < rectCount; ri++) artboardRects.push(doc.artboards[ri].artboardRect);
-        var owners = ownersOf(candidateBounds, artboardRects, NEAR);
+        var owners = adoptParts(candidatePaths, ownersOf(candidateBounds, artboardRects, NEAR));
         var pathsByArtboard = {};
         for (var wi = 0; wi < owners.length; wi++) {
           if (owners[wi] < 0) continue;

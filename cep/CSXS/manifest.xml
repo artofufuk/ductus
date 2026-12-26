@@ -132,15 +132,15 @@
           <Menu>Export Font</Menu>
           <Geometry>
             <Size>
-              <Height>228</Height>
+              <Height>264</Height>
               <Width>460</Width>
             </Size>
             <MinSize>
-              <Height>228</Height>
+              <Height>264</Height>
               <Width>460</Width>
             </MinSize>
             <MaxSize>
-              <Height>228</Height>
+              <Height>264</Height>
               <Width>460</Width>
             </MaxSize>
           </Geometry>
