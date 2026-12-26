@@ -265,6 +265,20 @@ describe("host script", () => {
     assert.deepEqual(artboards.map(({ glyphName, drawing }) => [glyphName, drawing.paths.map(({ points }) => points[0])]), [["a", [10]], ["gravecomb", [196]], ["f", [265]], ["T", [352]]]);
   });
 
+  it("keeps the parts of a compound path together, however far one is from the artboard", () => {
+    const compound = { typename: "CompoundPathItem", geometricBounds: [100, -10, 190, -30] };
+    const dot = (x) => Object.assign(pathItem([[x, -10], [x + 10, -10], [x + 10, -30]]), { parent: compound });
+    compound.pathItems = [dot(100), dot(180)];
+    const document = {
+      name: "Font.ai",
+      artboards: [{ name: "dieresiscomb", artboardRect: [200, 0, 208, -180] }],
+      layers: [{ name: "Master_Regular", visible: true, locked: false, pageItems: [compound] }],
+      pathItems: [],
+    };
+    const { artboards } = JSON.parse(hostWith(document).pullArtboards({ unitsPerEm: 1000, descender: -200 })).result;
+    assert.equal(artboards[0].drawing.paths.length, 2);
+  });
+
   it("asks and tells in Illustrator's own windows, with messages on again", () => {
     const shown = [];
     const host = hostWith({ name: "Font.ai", artboards: [], layers: [], pathItems: [] }, {
