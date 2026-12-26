@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "description": "ExtendScript that runs inside Illustrator for the Ductus panel",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/artofufuk/ductus.git",

@@ -2,7 +2,7 @@
   "name": "@ductus/native-core",
   "version": "0.2.0",
   "description": "C++ kernels for outlines and font tables, compiled to WebAssembly, with their TypeScript interface",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/artofufuk/ductus.git",

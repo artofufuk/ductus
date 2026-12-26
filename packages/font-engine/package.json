@@ -2,7 +2,7 @@
   "name": "@ductus/font-engine",
   "version": "0.2.0",
   "description": "Outline geometry, spacing, interpolation, UFO and designspace files, and export for Ductus",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/artofufuk/ductus.git",
