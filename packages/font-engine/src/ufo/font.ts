@@ -1,9 +1,10 @@
 /** UFO v3 directories, as maps from file path to text. */
-import type { FontMaster, FontProject, FontVerticalMetrics, GlyphData, KerningPair } from "@ductus/shared";
+import type { FontMaster, FontProject, FontVerticalMetrics, GlyphData, KerningPair, MasterHinting } from "@ductus/shared";
 import { generateFeatures } from "../features/index.js";
 import { parseFeatureCode } from "../features/parse.js";
 import { asOpened } from "../import/opened.js";
 import { kerningOfMaster, masterLayer } from "../interpolation/index.js";
+import { blueValuesOf, zonesOfBlues } from "../hinting.js";
 import { isLeftClass, isRightClass } from "../kerning.js";
 import { parseGlifXml, renderGlifXml } from "./glif.js";
 import { fileSegment, ufoGlyphFileName, ufoGroupName, uniqueNames } from "./names.js";
@@ -53,6 +54,27 @@ function present<T extends PlistValue>(entries: Iterable<readonly [string, T | u
   return Object.fromEntries([...entries].filter((entry): entry is [string, T] => entry[1] !== undefined && entry[1] !== ""));
 }
 
+/** Zones and stems that were set; measured ones are left to the program that compiles the source. */
+function hintInfo({ hinting }: FontMaster): PlistDict {
+  if (!hinting) return {};
+  const { blueValues, otherBlues } = blueValuesOf(hinting);
+  const lists: [string, number[]][] = [
+    ["postscriptBlueValues", blueValues],
+    ["postscriptOtherBlues", otherBlues],
+    ["postscriptStemSnapH", hinting.horizontalStems ?? []],
+    ["postscriptStemSnapV", hinting.verticalStems ?? []],
+  ];
+  return Object.fromEntries(lists.filter(([, values]) => values.length > 0));
+}
+
+function readHinting(info: PlistDict): MasterHinting | undefined {
+  const list = (key: string) => (Array.isArray(info[key]) ? (info[key] as unknown[]).filter((value): value is number => typeof value === "number") : []);
+  const zones = zonesOfBlues(list("postscriptBlueValues"), list("postscriptOtherBlues"));
+  const [horizontalStems, verticalStems] = [list("postscriptStemSnapH"), list("postscriptStemSnapV")];
+  const hinting = { ...(zones.length > 0 && { zones }), ...(horizontalStems.length > 0 && { horizontalStems }), ...(verticalStems.length > 0 && { verticalStems }) };
+  return Object.keys(hinting).length > 0 ? hinting : undefined;
+}
+
 function fontInfo(project: FontProject, master: FontMaster, isDefault: boolean): PlistDict {
   const ownName = `${lettersAndDigits(project.familyName)}-${lettersAndDigits(master.name) || "Regular"}`;
   return {
@@ -64,6 +86,7 @@ function fontInfo(project: FontProject, master: FontMaster, isDefault: boolean):
     ...present(Object.keys(INFO_METRICS).map((field) => [field, master.metrics[field as keyof typeof INFO_METRICS]])),
     ...(master.metrics.lineGap && Object.fromEntries(LINE_GAP_KEYS.map((key) => [key, Math.round(master.metrics.lineGap)]))),
     ...present(INFO_STRINGS.map(([field, key]) => [key, project[field]])),
+    ...hintInfo(master),
   };
 }
 
@@ -185,6 +208,7 @@ export function parseUfo(files: ReadonlyMap<string, string>): FontProject {
     Array.isArray(members) ? [[name, strings(members)] as const] : []
   );
   const masterId = fileSegment(styleName);
+  const hinting = readHinting(info);
   const project: FontProject = {
     schemaVersion: "1.0",
     id: fileSegment(`${familyName}-${styleName}`).toLowerCase(),
@@ -197,7 +221,7 @@ export function parseUfo(files: ReadonlyMap<string, string>): FontProject {
     ...(Array.isArray(order) && { glyphOrder: strings(order) }),
     metrics,
     axes: [],
-    masters: [{ id: masterId, name: styleName, location: {}, metrics }],
+    masters: [{ id: masterId, name: styleName, location: {}, metrics, ...(hinting && { hinting }) }],
     activeMasterId: masterId,
     glyphs,
     kerning: parseKerning(plist("kerning.plist")),

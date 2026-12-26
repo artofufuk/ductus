@@ -30,15 +30,16 @@ What Ductus does today, where it does it, and what is not built yet. The interfa
 | Features | Generated `locl`, `liga`, `dlig`, `smcp`, `c2sc`, `ss01` to `ss20`, `frac`, `case`, `tnum`, `onum`, `sups`, `subs`, `ordn`, `zero`, `kern`, `mark` and `mkmk`, with hand-written feature code beside them |
 | Fonts | TTF, OTF with CFF outlines, WOFF2, and variable TTF and WOFF2 (`fvar`, `avar`, `gvar`, `HVAR`, `MVAR`, `STAT`) with kerning and marks that vary, whole or as a subset, each checked by the built-in validator |
 | Sources | UFO 3, `.designspace` and `.glyphs` (version 3), read and written; `.glyphspackage` and `.glyphs` versions 1 and 2, read |
-| Color fonts | Fill colors as `COLR` version 0 layers with a `CPAL` palette, static and variable |
+| Color fonts | Fill colors and linear and radial gradients as `COLR` layers with a `CPAL` palette, static and variable |
+| Hinting | Stem hints and alignment zones in CFF fonts, instructions for the height of letters in TrueType fonts, measured or set for each master |
 | Finished fonts | OTF, TTF, WOFF, WOFF2 and variable fonts open with outlines, components, kerning, anchors, substitutions, names and masters |
 | Preflight | Open contours, direction, extremes, points off the grid, empty segments, self-intersections, missing component bases, masters that do not match |
 
 ## not built yet
 
-- Drawing two masters side by side: the artboards show one at a time.
+- Drawing two masters side by side: the artboards show one at a time, with others faint behind it.
 - Variable fonts with CFF2 outlines.
-- Hinting instructions, gradients in color fonts (`COLR` version 1), `SVG ` glyphs and vertical metrics.
+- Hinting of variable fonts, sweeping gradients and blending in color fonts, `SVG ` glyphs and vertical metrics.
 - Boolean operations outside Illustrator: the panel removes overlaps with Pathfinder, the engine and the MCP server cannot.
 - The closed formats of FontLab, FontForge and FontCreator. What an opened file has beyond a project is listed when it is opened.
 - Contextual alternates and a few other statements of the feature language, listed in the [engine API](engine-api.md).

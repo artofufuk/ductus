@@ -47,6 +47,7 @@ import { handOver } from "./lib/handover";
 import { decodeFontData, encodeFontData, encodeProject } from "./lib/font-data";
 import { askUser, reasonOf, showAlert } from "./lib/alert";
 import { keepBackup, readBackup } from "./lib/backup";
+import { useOutlinesBehind } from "./lib/behind";
 import { layerNameOf, layersFor, layersToRead, withLayerNames } from "./lib/master-layers";
 import { pickFont } from "./lib/open-font";
 import { onPanelMenu, setPanelMenu, type MenuItem } from "./lib/panel-menu";
@@ -211,6 +212,8 @@ function StudioShell() {
   const [autoFit, setAutoFit] = useState(readAutoFitSetting);
 
   const report = (message: string) => dispatch({ type: "SET_STATUS", message });
+  const isBusy = useStableCallback(() => syncingRef.current || switchingRef.current || openingRef.current || isWritingBack());
+  useOutlinesBehind(project, isBusy);
 
   const saveFont = async () => {
     // Illustrator does one thing at a time
@@ -342,6 +345,8 @@ function StudioShell() {
       return { drawn: drawable.length, artboards, document: documentRef.current };
     } finally {
       syncingRef.current = false;
+      // Learns at once what the artboards look like, or the first edit after this would be taken for a part of it
+      window.setTimeout(() => void syncFromIllustrator(true), 0);
     }
   };
 

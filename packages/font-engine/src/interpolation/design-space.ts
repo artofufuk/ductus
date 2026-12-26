@@ -454,9 +454,16 @@ export function sortedStyles<Item extends { location: Location }>(items: readonl
   });
 }
 
+/** What was set for the master of a style. Between masters the letters are measured. */
+function hintingAt({ axes, masters }: FontProject, location: Location): FontMaster["hinting"] {
+  return masters.find((master) => axes.every((axis) => (master.location[axis.tag] ?? axis.default) === (location[axis.tag] ?? axis.default)))?.hinting;
+}
+
 /** The static font of one style, with its name, weight and width for the font menu. */
 export function styleProject(project: FontProject, { name, location, postscriptName }: FontInstance): FontProject {
   const own = instantiateProject(project, location, name);
+  const hinting = hintingAt(project, location);
+  if (hinting) own.masters = own.masters.map((master) => ({ ...master, hinting }));
   const has = (tag: string) => project.axes.some((axis) => axis.tag === tag);
   return {
     ...own,

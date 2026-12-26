@@ -6,7 +6,7 @@
 import { styleFlags } from "../tables/style.js";
 import type { FontMaster, FontProject, FontVerticalMetrics, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
 import { OutOfBounds, View } from "../validate/context.js";
-import { decomposedContours } from "../glyphs/components.js";
+import { decomposedContours, transformContour } from "../glyphs/components.js";
 import { cffOutlines } from "./cff.js";
 import { readColorLayers } from "./color.js";
 import { fontTables, type FontDecoders } from "./container.js";
@@ -189,7 +189,8 @@ function read(bytes: Uint8Array, options: ReadFontOptions): ReadFontResult {
     return own;
   };
   const layerNames = new Set<string>();
-  const colored = [...readColorLayers(colr, table("CPAL"))].flatMap(([gid, layers]) => {
+  const colors = readColorLayers(colr, table("CPAL"));
+  const colored = [...colors.layers].flatMap(([gid, layers]) => {
     const glyph = glyphs[nameOf(gid)];
     if (!glyph) return [];
     const drawn = (id: string | null): GlyphContour[] => {
@@ -197,7 +198,10 @@ function read(bytes: Uint8Array, options: ReadFontOptions): ReadFontResult {
       return [...layers].reverse().flatMap((layer) => {
         const own = masterGlyphs.get(nameOf(layer.gid));
         const contours = own ? decomposedContours(own, masterGlyphs, []) : [];
-        return contours.map((contour) => (layer.fill === undefined ? contour : { ...contour, fill: layer.fill }));
+        return contours.map((contour): GlyphContour => {
+          const placed = layer.transform ? transformContour(contour, layer.transform) : contour;
+          return layer.fill === undefined ? placed : { ...placed, fill: layer.fill, ...(layer.gradient && { gradient: layer.gradient }) };
+        });
       });
     };
     for (const layer of layers) if (layer.gid !== gid) layerNames.add(nameOf(layer.gid));
@@ -208,7 +212,7 @@ function read(bytes: Uint8Array, options: ReadFontOptions): ReadFontResult {
     glyph.components = [];
     for (const [id, own] of others) glyph.layers![id] = { ...glyph.layers![id], contours: own, components: [] };
   }
-  if ((colr?.u16(0) ?? 0) > 0) warnings.push("Gradients and other effects of the color glyphs were not read");
+  if (colors.isPartial) warnings.push("Sweeping gradients, blending and other effects of the color glyphs were not read");
   // The glyphs of the layers are made again when the font is compiled
   const code = `${featureHeader} ${features.map((feature) => feature.code).join(" ")}`;
   const mentioned = new Set(code.match(/[A-Za-z0-9._-]+/g));

@@ -18,7 +18,11 @@ export interface SimpleGlyph {
   bbox: BBox;
   pointCount: number;
   contourCount: number;
+  instructionLength?: number;
 }
+
+/** Makes the program of a glyph from its points. */
+export type Instruct = (rings: readonly TTPoint[][]) => Uint8Array | null;
 
 interface SimpleGlyphBuild {
   /** Null when no contour has an area to draw. */
@@ -78,12 +82,13 @@ function writeFlags(w: BinaryWriter, flags: number[]): void {
   }
 }
 
-function encodeRings(rings: TTPoint[][], bbox: BBox, pointCount: number): { bytes: Uint8Array; clamped: boolean } {
+function encodeRings(rings: TTPoint[][], bbox: BBox, pointCount: number, instructions: Uint8Array | null = null): { bytes: Uint8Array; clamped: boolean } {
   const w = new BinaryWriter(128);
   w.int16(rings.length).int16(bbox.xMin).int16(bbox.yMin).int16(bbox.xMax).int16(bbox.yMax);
   let end = -1;
   for (const ring of rings) w.uint16((end += ring.length));
-  w.uint16(0); // instructionLength
+  w.uint16(instructions?.length ?? 0);
+  if (instructions) w.bytes(instructions);
   const xs = new DeltaWriter(X_FLAGS, pointCount);
   const ys = new DeltaWriter(Y_FLAGS, pointCount);
   writeFlags(w, rings.flat().map((p) => (p.onCurve ? ON_CURVE_POINT : 0) | xs.moveTo(p.x) | ys.moveTo(p.y)));
@@ -92,7 +97,7 @@ function encodeRings(rings: TTPoint[][], bbox: BBox, pointCount: number): { byte
 }
 
 /** TypeScript reference implementation of the native dt_build_simple_glyph(). */
-function buildSimpleGlyphTS(contours: GlyphContour[], tolerance: number, keepAll = false): SimpleGlyphBuild {
+function buildSimpleGlyphTS(contours: GlyphContour[], tolerance: number, keepAll = false, instruct: Instruct | null = null): SimpleGlyphBuild {
   let status = 0;
   let firstBadContour = -1;
   const rings: TTPoint[][] = [];
@@ -111,9 +116,10 @@ function buildSimpleGlyphTS(contours: GlyphContour[], tolerance: number, keepAll
   }
   const bbox = pointsBBox(rings.flat());
   if (!bbox) return { glyph: null, status, firstBadContour };
-  const { bytes, clamped } = encodeRings(rings, bbox, pointCount);
+  const instructions = instruct?.(rings) ?? null;
+  const { bytes, clamped } = encodeRings(rings, bbox, pointCount, instructions);
   if (clamped) status |= OUTLINE_STATUS.Int16Overflow;
-  return { glyph: { bytes, bbox, pointCount, contourCount: rings.length }, status, firstBadContour };
+  return { glyph: { bytes, bbox, pointCount, contourCount: rings.length, instructionLength: instructions?.length ?? 0 }, status, firstBadContour };
 }
 
 function buildNative(contours: GlyphContour[], tolerance: number): SimpleGlyphBuild | null {
@@ -134,10 +140,12 @@ export function buildSimpleGlyph(
   contours: GlyphContour[],
   tolerance: number,
   warnings: string[],
-  keepAll = false
+  keepAll = false,
+  instruct: Instruct | null = null
 ): SimpleGlyph | null {
-  const native = keepAll ? null : buildNative(contours, tolerance);
-  const { glyph, status, firstBadContour } = native ?? buildSimpleGlyphTS(contours, tolerance, keepAll);
+  // Hints need the points where curves turn, which may be left out otherwise
+  const native = keepAll || instruct ? null : buildNative(contours, tolerance);
+  const { glyph, status, firstBadContour } = native ?? buildSimpleGlyphTS(contours, tolerance, keepAll || instruct !== null, instruct);
   warnOutlineStatus(name, status, firstBadContour, warnings);
   return glyph;
 }

@@ -1,4 +1,5 @@
 /** Measuring and transforming whole contours. */
+import { moveGradient } from "@ductus/compiler";
 import type { FontProject, GlyphContour, GlyphNode } from "@ductus/shared";
 import { pointAt, segmentExtrema, segmentPoints, type Point } from "./bezier.js";
 
@@ -17,8 +18,8 @@ export function cloneNode({ x, y, inX, inY, outX, outY, degree, smooth }: GlyphN
 }
 
 /** The fill of a contour, for one that takes its place. */
-export function fillOf({ fill }: GlyphContour): Pick<GlyphContour, "fill"> {
-  return fill === undefined ? {} : { fill };
+export function fillOf({ fill, gradient }: GlyphContour): Pick<GlyphContour, "fill" | "gradient"> {
+  return { ...(fill !== undefined && { fill }), ...(gradient && { gradient }) };
 }
 
 export function cloneContour(contour: GlyphContour): GlyphContour {
@@ -30,6 +31,7 @@ function mapPoints(contours: GlyphContour[], move: (x: number, y: number) => rea
   return contours.map((contour) => ({
     closed: contour.closed,
     ...fillOf(contour),
+    ...(contour.gradient && { gradient: moveGradient(contour.gradient, move) }),
     nodes: contour.nodes.map((node) => {
       const [x, y] = move(node.x, node.y);
       const [inX, inY] = move(node.inX, node.inY);
@@ -137,5 +139,5 @@ export function flattenContour({ nodes, closed }: GlyphContour, stepsPerCurve = 
  * black a counter that somebody drew instead of cutting it out.
  */
 export function isColorFont({ glyphs }: Pick<FontProject, "glyphs">): boolean {
-  return Object.values(glyphs).some(({ contours }) => new Set(contours.map(({ fill }) => fill ?? "").filter((fill) => fill.toLowerCase() !== "#ffffff")).size > 1);
+  return Object.values(glyphs).some(({ contours }) => contours.some(({ gradient }) => gradient) || new Set(contours.map(({ fill }) => fill ?? "").filter((fill) => fill.toLowerCase() !== "#ffffff")).size > 1);
 }

@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { compileTTF, compileVariableTTF, readFont, styleFlags } from "@ductus/compiler";
 import type { FontProject, GlyphContour } from "@ductus/shared";
 import {
-  addAxis, addMaster, artboardMasterId, checkCompatibility, contoursBounds, masterLayer, masterProject, masterStem, mergeArtboards,
+  addAxis, addMaster, artboardMasterId, hintingOf, illustratorDrawingToContours, isColorFont, parseDesignspace, serializeUfoSources, setHinting, checkCompatibility, contoursBounds, masterLayer, masterProject, masterStem, mergeArtboards,
   missingStyles, onArtboard, removeAxis, removeMaster, restyleMaster, setAxis, setMaster, setMasterPlace, undrawnGlyphs, draftGlyphs, sortedStyles, styleNameAt, styleProject, withoutDrawings
 } from "../index.js";
 import { makeBaseProject, makeGlyph, rectCCW, rectCW } from "./helpers.js";
@@ -197,5 +197,43 @@ describe("artboards of another master", () => {
     // Nothing of any master is lost when the document is saved
     const saved = withoutDrawings({ ...synced, glyphs: { ...synced.glyphs, H: onArtboard(synced.glyphs.H) } });
     assert.deepEqual([saved.glyphs.H.contours, saved.glyphs.H.layers], [synced.glyphs.H.contours, synced.glyphs.H.layers]);
+  });
+});
+
+describe("hinting and gradients of masters", () => {
+  it("belong to a master, and go with its style and its source", () => {
+    const { project, masterId } = addMaster(family(), { location: { wght: 700 } });
+    assert.deepEqual(hintingOf(project, masterId).zones.map(({ position }) => position), [0, 700]);
+    const zones = [{ position: -210, overshoot: -14 }, { position: 0, overshoot: -14 }, { position: 700, overshoot: 14 }];
+    const next = setHinting(project, masterId, { zones, verticalStems: [150, 162] });
+    assert.equal(next.masters[0].hinting, undefined);
+    assert.deepEqual(hintingOf(next, masterId).zones, zones);
+    assert.deepEqual(masterProject(next, masterId).masters[0].hinting?.zones, zones);
+    assert.equal(styleProject(next, { name: "SemiBold", location: { wght: 600 } }).masters[0].hinting, undefined);
+    const files = [...serializeUfoSources(next)];
+    const ufos = new Map<string, Map<string, string>>();
+    for (const [name, text] of files.filter(([file]) => file.includes(".ufo/"))) {
+      const slash = name.indexOf("/");
+      ufos.set(name.slice(0, slash), (ufos.get(name.slice(0, slash)) ?? new Map<string, string>()).set(name.slice(slash + 1), text));
+    }
+    const read = parseDesignspace(files.find(([file]) => file.endsWith(".designspace"))![1], ufos);
+    const bold = read.masters.find(({ location }) => location.wght === 700)!;
+    assert.deepEqual([bold.hinting?.zones, bold.hinting?.verticalStems], [zones, [150, 162]]);
+    assert.equal(read.masters.find(({ location }) => location.wght === 400)!.hinting, undefined);
+  });
+
+  it("lean and grow with the letters", () => {
+    const at = (x: number, y: number) => ({ anchor: [x, y] as [number, number], leftDirection: [x, y] as [number, number], rightDirection: [x, y] as [number, number], pointType: "corner" as const });
+    const stops = [{ offset: 0, color: "#ff0000" }, { offset: 1, color: "#0000ff" }];
+    const [contour] = illustratorDrawingToContours({ origin: [10, 20], unitsPerPoint: 5, yDown: false, paths: [{ closed: true, pathPoints: [at(10, 20), at(110, 20), at(110, 160), at(10, 160)], gradient: { type: "linear", stops, start: [10, 20], end: [10, 160], side: [-130, 20] } }] });
+    assert.deepEqual([contour.fill, contour.gradient?.start, contour.gradient?.end, contour.gradient?.side], ["#800080", [0, 0], [0, 700], [-700, 0]]);
+    const base = family();
+    const font = { ...base, glyphs: { ...base.glyphs, H: { ...base.glyphs.H, contours: [contour] } } };
+    assert.equal(isColorFont(font), true);
+    const { project, masterId } = addMaster(font, { location: { slnt: -12 } });
+    const { start, end } = masterLayer(project, "H", masterId)!.contours[0].gradient!;
+    assert.ok(Math.abs(end[0] - start[0] - 700 * Math.tan((12 * Math.PI) / 180)) <= 1);
+    const half = styleProject(project, { name: "Half", location: { slnt: -6 } }).glyphs.H.contours[0].gradient!;
+    assert.ok(Math.abs(half.end[0] - half.start[0] - (end[0] - start[0]) / 2) <= 1);
   });
 });

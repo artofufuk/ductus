@@ -1,12 +1,13 @@
 /** Conversion between Illustrator drawings and glyph contours. */
 import type { GlyphContour, GlyphNode, IllustratorDrawing, IllustratorPath, IllustratorPathPoint, Point2D } from "@ductus/shared";
+import { moveGradient, plainColor } from "@ductus/compiler";
 import { correctDirection } from "./outline/index.js";
 
 function near([ax, ay]: Point2D, [bx, by]: Point2D): boolean {
   return Math.abs(ax - bx) <= 1e-4 && Math.abs(ay - by) <= 1e-4;
 }
 
-function pathToContour({ closed, reverse, pathPoints, fill }: IllustratorPath, map: (point: Point2D) => Point2D): GlyphContour {
+function pathToContour({ closed, reverse, pathPoints, fill, gradient }: IllustratorPath, map: (point: Point2D) => Point2D, place: (x: number, y: number) => Point2D): GlyphContour {
   const points = pathPoints.map(({ anchor, leftDirection, rightDirection, pointType }) => ({
     anchor: map(anchor),
     // On a reversed path the two handles change places.
@@ -21,6 +22,8 @@ function pathToContour({ closed, reverse, pathPoints, fill }: IllustratorPath, m
     const [[x, y], [inX, inY], [outX, outY]] = [anchor, incoming, outgoing];
     return { x, y, inX, inY, outX, outY, degree: isLine ? 1 : 3, smooth };
   });
+  // Without gradients a program shows their mean color
+  if (gradient) return { closed, nodes, fill: fill ?? plainColor(gradient), gradient: moveGradient(gradient, place) };
   return { closed, nodes, ...(fill !== undefined && { fill }) };
 }
 
@@ -36,7 +39,12 @@ export function illustratorDrawingToContours(drawing: IllustratorDrawing, roundT
     const up = (y - originY) * scale;
     return [round((x - originX) * scale), round(drawing.yDown ? -up : up)];
   };
-  return correctDirection(drawing.paths.map((path) => pathToContour(path, map)));
+  /** To a tenth of a unit: more is noise of the drawing program. */
+  const place = (x: number, y: number): Point2D => {
+    const up = (y - originY) * scale;
+    return [Math.round((x - originX) * scale * 10) / 10 + 0, Math.round((drawing.yDown ? -up : up) * 10) / 10 + 0];
+  };
+  return correctDirection(drawing.paths.map((path) => pathToContour(path, map, place)));
 }
 
 /** The handles of `node` for cubic curves on both sides; a line has them on the point. */
@@ -58,9 +66,10 @@ export function contoursToIllustratorDrawing(
 ): IllustratorDrawing {
   const scale = unitsPerPoint !== 0 ? 1 / unitsPerPoint : 1;
   const map = ([x, y]: Point2D): Point2D => [originX + x * scale, originY + y * scale];
-  const paths = contours.map(({ closed, nodes, fill }): IllustratorPath => ({
+  const paths = contours.map(({ closed, nodes, fill, gradient }): IllustratorPath => ({
     closed,
     ...(fill !== undefined && { fill }),
+    ...(gradient && { gradient: moveGradient(gradient, (x, y) => map([x, y])) }),
     pathPoints: nodes.map((node, i): IllustratorPathPoint => {
       const { incoming, outgoing } = cubicHandles(node, nodes[(i - 1 + nodes.length) % nodes.length]);
       return {
