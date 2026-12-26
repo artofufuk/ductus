@@ -1,4 +1,5 @@
 /** A project as a source of the Glyphs app, in version 3 of its file format. */
+import { pairDirection, rightToLeftGlyphs } from "@ductus/compiler";
 import type { FontMaster, FontProject, GlyphComponent, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
 import { decomposeGlyph } from "../components.js";
 import { featureSources } from "../features/index.js";
@@ -111,20 +112,25 @@ export function serializeGlyphs(project: FontProject): string {
   const uuids = new Map(masters.map(({ id }, i) => [id, masterUuid(id, i)]));
   const placeOf = (location: Record<string, number>) => new Tuple(axes.map((axis) => round(designValue(axis, location[axis.tag] ?? axis.default))));
 
+  const backwards = rightToLeftGlyphs(project);
+  const isRightToLeft = pairDirection(project);
   const groupOf = new Map<string, { kernLeft?: string; kernRight?: string }>();
   const groups = (side: "kernLeft" | "kernRight", classes: Record<string, string[]>) => {
     for (const [name, members] of Object.entries(classes)) {
-      for (const glyph of members) groupOf.set(glyph, { [side]: plainGroup(name), ...groupOf.get(glyph) });
+      const other = side === "kernLeft" ? "kernRight" : "kernLeft";
+      for (const glyph of members) groupOf.set(glyph, { [backwards.has(glyph) ? other : side]: plainGroup(name), ...groupOf.get(glyph) });
     }
   };
   groups("kernRight", project.kerningClasses.left);
   groups("kernLeft", project.kerningClasses.right);
 
-  const kerningOf = (master: FontMaster): Record<string, Record<string, number>> => {
+  /** Pairs from right to left are kept apart, and their classes named by the other side. */
+  const kerningOf = (master: FontMaster, ofRightToLeft = false): Record<string, Record<string, number>> => {
     const kerning: Record<string, Record<string, number>> = {};
     for (const { left, right, value } of (master.id === defaultId ? undefined : master.kerning) ?? project.kerning) {
-      const first = isLeftClass(left) ? `@MMK_L_${plainGroup(left)}` : left;
-      const second = isRightClass(right) ? `@MMK_R_${plainGroup(right)}` : right;
+      if (isRightToLeft(left, right) !== ofRightToLeft) continue;
+      const first = isLeftClass(left) ? `@MMK_${ofRightToLeft ? "R" : "L"}_${plainGroup(left)}` : left;
+      const second = isRightClass(right) ? `@MMK_${ofRightToLeft ? "L" : "R"}_${plainGroup(right)}` : right;
       (kerning[first] ??= {})[second] = round(value);
     }
     return kerning;
@@ -198,6 +204,9 @@ export function serializeGlyphs(project: FontProject): string {
       }),
     ...(masters.some((master) => Object.keys(kerningOf(master)).length > 0) && {
       kerningLTR: Object.fromEntries(masters.map((master) => [uuids.get(master.id)!, kerningOf(master)])),
+    }),
+    ...(masters.some((master) => Object.keys(kerningOf(master, true)).length > 0) && {
+      kerningRTL: Object.fromEntries(masters.map((master) => [uuids.get(master.id)!, kerningOf(master, true)])),
     }),
     metrics: METRICS.map(([type]) => ({ type })),
     properties: PROPERTIES.flatMap(([field, key, isLocal]): Writable[] => {

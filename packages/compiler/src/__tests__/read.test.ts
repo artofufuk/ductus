@@ -145,6 +145,49 @@ describe("reading fonts", () => {
     assert.equal(compileVariableTTF(font).report.validation?.ok, true);
   });
 
+  it("reads positioning that is neither kerning nor anchors as rules, and writes the same font from them", () => {
+    const code = `languagesystem DFLT dflt;
+languagesystem deva dflt;
+markClass acutecomb <anchor 0 500> @over;
+lookup raise { pos o <0 40 0 0>; } raise;
+feature dist { script deva; pos A' lookup raise o' V; pos A o <-20 0 -20 0>; } dist;
+feature abvm { script deva; pos base A <anchor 300 700> mark @over; } abvm;
+feature curs { script deva; lookupflag RightToLeft IgnoreMarks; pos cursive o <anchor 0 10> <anchor 500 20>; } curs;
+feature mark { script deva; pos ligature f_i <anchor 90 700> mark @over ligComponent <anchor NULL>; } mark;
+table GDEF { GlyphClassDef [A o], [f_i], [acutecomb V],; } GDEF;`;
+    const font = sample();
+    const first = readFont(compileTTF(font, { features: code, includeKerning: false, includeMarks: false }).bytes);
+    assert.deepEqual(first.warnings, []);
+    const { rawFeaHeader = "", features } = first.project;
+    for (const rule of [/pos cursive o <anchor 0 10> <anchor 500 20>;/, /pos base A <anchor 300 700> mark @\w+;/, /pos ligature f_i <anchor 90 700> mark @\w+ ligComponent <anchor NULL>;/, /pos A' lookup pos_\d+ o' V;|pos A' o' lookup|pos A' lookup/, /lookupflag RightToLeft IgnoreMarks;/, /GlyphClassDef [^;]*\[(V acutecomb|acutecomb V)\]/])
+      assert.match(rawFeaHeader, rule);
+    assert.deepEqual(features.map(({ tag }) => tag).sort(), ["abvm", "curs", "dist"]);
+    const again = (source: FontProject) => {
+      const own = source.features.map(({ tag, code: rules }) => `feature ${tag} { ${rules} } ${tag};`).join("\n");
+      const all = `languagesystem DFLT dflt;\nlanguagesystem deva dflt;\n${source.rawFeaHeader}\n${own}`;
+      const { bytes, report } = compileTTF(source, { features: all, includeKerning: false, includeMarks: false });
+      assert.deepEqual([report.unsupportedFeatures, report.validation?.ok], [[], true]);
+      return readFont(bytes).project;
+    };
+    // The numbers of lookups change once, as marks go last; then nothing does
+    const second = again(first.project);
+    const third = again(second);
+    assert.deepEqual([third.rawFeaHeader, third.features], [second.rawFeaHeader, second.features]);
+    const plain = (text = "") => text.split("\n").map((line) => line.replace(/_\d+/g, "").trim()).sort();
+    assert.deepEqual(plain(second.rawFeaHeader), plain(rawFeaHeader));
+  });
+
+  it("puts many rules of a context into one table, in their order", () => {
+    const letters = Array.from({ length: 24 }, (_, i) => glyph(`l${i}`, 0x4e00 + i, [rect(0, 0, 300, 500)]));
+    const rules = Array.from({ length: 20 }, (_, i) => `sub l${i}' lookup turn [l20 l21] l22;`);
+    const code = `lookup turn { ${Array.from({ length: 20 }, (_, i) => `sub l${i} by l23;`).join(" ")} } turn;\nfeature calt { ignore sub l3' l20 l22; ${rules.join(" ")} } calt;`;
+    const { bytes, report } = compileTTF(project(letters), { features: code });
+    assert.deepEqual([report.unsupportedFeatures, report.validation?.ok], [[], true]);
+    const { rawFeaHeader = "" } = readFont(bytes).project;
+    assert.ok(rawFeaHeader.indexOf("ignore sub l3'") >= 0 && rawFeaHeader.indexOf("ignore sub l3'") < rawFeaHeader.indexOf("sub l3' lookup"));
+    assert.equal(rawFeaHeader.match(/^ {2}sub l\d+' lookup/gm)?.length, 20);
+  });
+
   it("says what is wrong with files that are no fonts, or damaged ones", () => {
     assert.throws(() => readFont(new Uint8Array(3)), /not a font file/);
     assert.throws(() => readFont(new TextEncoder().encode("<!doctype html><html></html>")), /not a font file/);

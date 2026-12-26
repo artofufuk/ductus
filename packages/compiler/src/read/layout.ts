@@ -19,9 +19,16 @@ export interface FeatureUse {
   lookups: number[];
 }
 
+/** Lookups that features have in addition in a part of the design space. */
+export interface ConditionalUses {
+  ranges: { axis: number; min: number; max: number }[];
+  uses: FeatureUse[];
+}
+
 export interface LayoutTable {
   lookups: Lookup[];
   uses: FeatureUse[];
+  conditional: ConditionalUses[];
 }
 
 const tagOf = (t: View, at: number) => String.fromCharCode(t.u8(at), t.u8(at + 1), t.u8(at + 2), t.u8(at + 3));
@@ -30,8 +37,10 @@ export const list16 = (t: View, at: number, count: number) => Array.from({ lengt
 export { tail };
 
 export function readLayout(t: View | undefined, kind: "GSUB" | "GPOS"): LayoutTable {
-  if (!t) return { lookups: [], uses: [] };
+  if (!t) return { lookups: [], uses: [], conditional: [] };
   const [scriptsAt, featuresAt, lookupsAt] = [4, 6, 8].map((at) => t.u16(at));
+  // Some fonts have the table and nothing in it
+  if (lookupsAt === 0 || featuresAt === 0) return { lookups: [], uses: [], conditional: [] };
   const lookups = list16(t, lookupsAt + 2, t.u16(lookupsAt)).map((offset): Lookup => {
     const at = lookupsAt + offset;
     const flag = t.u16(at + 2);
@@ -52,22 +61,52 @@ export function readLayout(t: View | undefined, kind: "GSUB" | "GPOS"): LayoutTa
     return { tag: tagOf(t, at), lookups: list16(t, feature + 4, t.u16(feature + 2)) };
   });
   const uses: FeatureUse[] = [];
+  const systemsOf = new Map<number, { script: string; language: string }[]>();
   const addSystem = (script: string, language: string, at: number) => {
     const required = t.u16(at + 2);
     const own = list16(t, at + 6, t.u16(at + 4));
+    // Some fonts give a language more than one record of a feature: all of their lookups apply
+    const byTag = new Map<string, Set<number>>();
     for (const index of required === 0xffff ? own : [required, ...own]) {
       const feature = features[index];
-      if (feature) uses.push({ ...feature, script, language });
+      if (!feature) continue;
+      systemsOf.set(index, [...(systemsOf.get(index) ?? []), { script, language }]);
+      const all = byTag.get(feature.tag) ?? new Set();
+      for (const lookup of feature.lookups) all.add(lookup);
+      byTag.set(feature.tag, all);
     }
+    for (const [tag, all] of byTag) uses.push({ tag, script, language, lookups: [...all].sort((a, b) => a - b) });
   };
-  if (scriptsAt === 0) return { lookups, uses };
+  if (scriptsAt === 0) return { lookups, uses, conditional: [] };
   for (let i = 0; i < t.u16(scriptsAt); i++) {
     const script = tagOf(t, scriptsAt + 2 + i * 6);
     const at = scriptsAt + t.u16(scriptsAt + 2 + i * 6 + 4);
     if (t.u16(at) !== 0) addSystem(script, "dflt", at + t.u16(at));
     for (let l = 0; l < t.u16(at + 2); l++) addSystem(script, tagOf(t, at + 4 + l * 6), at + t.u16(at + 4 + l * 6 + 4));
   }
-  return { lookups, uses };
+  const variationsAt = t.u16(2) === 1 ? t.u32(10) : 0;
+  const conditional = variationsAt === 0 ? [] : readVariations(tail(t, variationsAt), (index, all) => {
+    const own = new Set(features[index]?.lookups);
+    const lookups = all.filter((lookup) => !own.has(lookup));
+    return lookups.length === 0 ? [] : (systemsOf.get(index) ?? []).map((system) => ({ ...system, tag: features[index].tag, lookups }));
+  });
+  return { lookups, uses, conditional };
+}
+
+function readVariations(t: View, usesOf: (feature: number, lookups: number[]) => FeatureUse[]): ConditionalUses[] {
+  return Array.from({ length: t.u32(4) }, (_, i) => {
+    const [conditionsAt, featuresAt] = [t.u32(8 + i * 8), t.u32(12 + i * 8)];
+    const ranges = conditionsAt === 0 ? [] : Array.from({ length: t.u16(conditionsAt) }, (_, c) => {
+      const at = conditionsAt + t.u32(conditionsAt + 2 + c * 4);
+      return { axis: t.u16(at + 2), min: t.i16(at + 4) / 0x4000, max: t.i16(at + 6) / 0x4000 };
+    });
+    const uses = featuresAt === 0 ? [] : Array.from({ length: t.u16(featuresAt + 4) }, (_, f) => {
+      const at = featuresAt + 6 + f * 6;
+      const feature = featuresAt + t.u32(at + 2);
+      return usesOf(t.u16(at), list16(t, feature + 4, t.u16(feature + 2)));
+    }).flat();
+    return { ranges, uses };
+  }).filter(({ uses }) => uses.length > 0);
 }
 
 /** Glyph IDs of a coverage table, in the order of their coverage index. */

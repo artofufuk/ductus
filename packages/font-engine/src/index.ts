@@ -25,3 +25,4 @@ preloadNativeCore();
 export * from "./sync.js";
 export * from "./stems.js";
 export * from "./svg-path.js";
+export { rightToLeftGlyphs } from "@ductus/compiler";

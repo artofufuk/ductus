@@ -5,6 +5,7 @@ import {
   applyMetricsKeys,
   autoKernProject,
   getKerningValue,
+  rightToLeftGlyphs,
   setKerningPair
 } from "@ductus/font-engine";
 import {
@@ -33,7 +34,9 @@ interface KerningStageProps {
   onSelectPairIndex: (idx: number) => void;
   onStepGlobalPair?: (dir: -1 | 1) => void;
   onClearSequence?: () => void;
-  onClose: () => void;
+  /** Neither is there when the stage is a panel of its own. */
+  onDetach?: () => void;
+  onClose?: () => void;
 }
 
 type ContextMode = "none" | "H" | "O" | "n" | "o";
@@ -54,6 +57,7 @@ export function KerningStage({
   onSelectPairIndex,
   onStepGlobalPair,
   onClearSequence,
+  onDetach,
   onClose
 }: KerningStageProps) {
   const { state, dispatch } = useStudio();
@@ -81,6 +85,7 @@ export function KerningStage({
     scale: number;
     /** The last value set, null until the pair moves. */
     lastVal: number | null;
+    isRightToLeft: boolean;
   } | null>(null);
 
   const baseSeq = useMemo(() => {
@@ -283,7 +288,12 @@ export function KerningStage({
       cursor += advance;
     }
 
-    return { items, totalWidth: Math.max(cursor, 600) };
+    // Arabic, Hebrew and their like: the first letter stands at the right
+    const width = Math.max(cursor, 600);
+    const backwards = rightToLeftGlyphs(project);
+    const isRightToLeft = displaySeq.some((name) => backwards.has(name));
+    if (isRightToLeft) for (const item of items) item.x = width - item.x - item.advance;
+    return { items, totalWidth: width, isRightToLeft };
   }, [displaySeq, project, upm, contextMode, contextOffset, baseSeq.length, bypassKerning]);
 
   const updateKern = (left: string, right: string, nextVal: number) => {
@@ -301,8 +311,9 @@ export function KerningStage({
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
       if (!dragRef.current) return;
-      const { startX, startVal, left, right, scale, lastVal } = dragRef.current;
-      const dxPx = upsideDown ? startX - e.clientX : e.clientX - startX;
+      const { startX, startVal, left, right, scale, lastVal, isRightToLeft } = dragRef.current;
+      // Towards the letter before is always closer
+      const dxPx = upsideDown !== isRightToLeft ? startX - e.clientX : e.clientX - startX;
       const deltaUpm = Math.round(dxPx * scale);
       const nextVal = Math.round(startVal + deltaUpm);
       if (nextVal === (lastVal ?? startVal)) return;
@@ -339,7 +350,7 @@ export function KerningStage({
     const stageW = stageRef.current?.clientWidth || 360;
     const vbW = (layout.totalWidth + 280) / zoomScale;
     const scale = vbW / Math.max(120, stageW);
-    dragRef.current = { startX: e.clientX, startVal, left, right, scale, lastVal: null };
+    dragRef.current = { startX: e.clientX, startVal, left, right, scale, lastVal: null, isRightToLeft: layout.isRightToLeft };
   };
 
   useEffect(() => {
@@ -369,11 +380,13 @@ export function KerningStage({
         return;
       }
     }
-    if (e.key === "ArrowLeft") {
+    // The arrow points where the letter goes: towards the one before it, the pair gets closer
+    const [closer, apart] = layout.isRightToLeft ? ["ArrowRight", "ArrowLeft"] : ["ArrowLeft", "ArrowRight"];
+    if (e.key === closer) {
       e.preventDefault();
       const step = e.shiftKey ? stepSize * 2 : e.altKey ? 1 : stepSize;
       updateKern(activeLeft, activeRight, activeKernVal - step);
-    } else if (e.key === "ArrowRight") {
+    } else if (e.key === apart) {
       e.preventDefault();
       const step = e.shiftKey ? stepSize * 2 : e.altKey ? 1 : stepSize;
       updateKern(activeLeft, activeRight, activeKernVal + step);
@@ -482,15 +495,18 @@ export function KerningStage({
             : "Click a glyph to inspect LSB/W/RSB/Unicode · Drag or ←/→ to kern"
         }
       >
-        <button
-          type="button"
-          className="ai-flat-icon-btn ai-drawer-close-btn ai-bottom-kern-float-close"
-          onClick={onClose}
-          title="Close"
-          aria-label="Close"
-        >
-          <Icon name="close" width={10} />
-        </button>
+        <div className="ai-stage-corner">
+          {onDetach && (
+            <button type="button" className="ai-flat-icon-btn ai-drawer-close-btn" onClick={onDetach} title="Open as a Panel of Its Own" aria-label="Open Stage as a Panel">
+              <Icon name="detach" />
+            </button>
+          )}
+          {onClose && (
+            <button type="button" className="ai-flat-icon-btn ai-drawer-close-btn" onClick={onClose} title="Close" aria-label="Close">
+              <Icon name="close" width={10} />
+            </button>
+          )}
+        </div>
 
         <svg
           viewBox={`${vbX} ${vbY} ${vbW} ${vbH}`}
@@ -510,7 +526,7 @@ export function KerningStage({
                 y1={asc}
                 x2={vbX + vbW + 200}
                 y2={asc}
-                stroke={darkStage ? "#5e5e5e" : "#c4c4c4"}
+                stroke="var(--stage-baseline)"
                 strokeWidth={5}
               />
               <line
@@ -518,7 +534,7 @@ export function KerningStage({
                 y1={asc - xh}
                 x2={vbX + vbW + 200}
                 y2={asc - xh}
-                stroke={darkStage ? "#3c3c3c" : "#ebebeb"}
+                stroke="var(--stage-guide)"
                 strokeWidth={4}
                 strokeDasharray="16 14"
               />
@@ -527,7 +543,7 @@ export function KerningStage({
                 y1={asc - cap}
                 x2={vbX + vbW + 200}
                 y2={asc - cap}
-                stroke={darkStage ? "#444444" : "#e0e0e0"}
+                stroke="var(--stage-guide)"
                 strokeWidth={4}
                 strokeDasharray="16 14"
               />
@@ -540,15 +556,12 @@ export function KerningStage({
             const dPairIdx = idx - 1;
             const isActive = dPairIdx === activeDisplayPairIdx;
             const kv = item.kernBefore;
-            const gapX = kv < 0 ? item.x : item.x - kv;
             const gapW = Math.max(Math.abs(kv), 20);
-            const fill = !showGuides
-              ? "transparent"
-              : kv === 0 && !isActive
-                ? "transparent"
-                : `rgba(${darkStage ? "255, 255, 255" : "0, 0, 0"}, ${
-                    kv === 0 ? 0.06 : (kv < 0 ? 0.22 : 0.12) * (isActive ? 1 : 0.45)
-                  })`;
+            // Where the letter meets the one before it
+            const meets = layout.isRightToLeft ? item.x + item.advance : item.x;
+            const gapX = (kv < 0) !== layout.isRightToLeft ? meets : layout.isRightToLeft ? meets - gapW : meets - kv;
+            const isShown = showGuides && (kv !== 0 || isActive);
+            const tone = kv < 0 ? "is-tight" : kv > 0 ? "is-loose" : "is-none";
             return (
               <g
                 key={`gap-${dPairIdx}`}
@@ -560,15 +573,16 @@ export function KerningStage({
                   y={-40}
                   width={gapW}
                   height={asc - desc + 80}
-                  fill={fill}
+                  className={isShown ? `ai-kern-band ${tone} ${isActive ? "is-active" : ""}` : undefined}
+                  fill="transparent"
                 />
                 {showGuides && isActive && (
                   <line
-                    x1={item.x}
+                    x1={meets}
                     y1={-40}
-                    x2={item.x}
+                    x2={meets}
                     y2={asc - desc + 40}
-                    stroke={darkStage ? "#d4d4d4" : "#5a5a5a"}
+                    stroke="var(--stage-mark)"
                     strokeWidth={5}
                     strokeDasharray="14 12"
                   />
@@ -581,14 +595,6 @@ export function KerningStage({
           {layout.items.map((item, idx) => {
             const dPairIdx = idx > 0 ? idx - 1 : 0;
             const isClickedGlyph = idx === clampedGlyphIdx;
-            const ink = item.isContext
-              ? darkStage
-                ? "#7a7a7a"
-                : "#9a9a9a"
-              : darkStage
-                ? "#f0f0f0"
-                : "#111111";
-            const ghost = darkStage ? "#5c5c5c" : "#bcbcbc";
             return (
               <g
                 key={`g-${item.name}-${idx}`}
@@ -608,8 +614,8 @@ export function KerningStage({
                       y={0}
                       width={item.advance}
                       height={asc - desc}
-                      fill={darkStage ? "rgba(255, 255, 255, 0.05)" : "rgba(0, 0, 0, 0.03)"}
-                      stroke={darkStage ? "#8a8a8a" : "#a0a0a0"}
+                      fill="var(--stage-box)"
+                      stroke="var(--stage-box-edge)"
                       strokeWidth={3.5}
                       strokeDasharray="16 14"
                     />
@@ -622,7 +628,7 @@ export function KerningStage({
                       y1={-20}
                       x2={0}
                       y2={asc - desc + 20}
-                      stroke={darkStage ? "#555555" : "#d0d0d0"}
+                      stroke="var(--stage-side)"
                       strokeWidth={4}
                     />
                     <line
@@ -630,13 +636,13 @@ export function KerningStage({
                       y1={-20}
                       x2={item.advance}
                       y2={asc - desc + 20}
-                      stroke={darkStage ? "#555555" : "#d0d0d0"}
+                      stroke="var(--stage-side)"
                       strokeWidth={4}
                     />
                   </>
                 )}
                 {item.hasOutline ? (
-                  <path d={item.pathD} fill={ink} fillRule="nonzero" />
+                  <path d={item.pathD} fill={item.isContext ? "var(--stage-context)" : "var(--stage-ink)"} fillRule="nonzero" />
                 ) : (
                   <text
                     x={item.advance / 2}
@@ -644,7 +650,7 @@ export function KerningStage({
                     textAnchor="middle"
                     fontSize={cap * 1.05}
                     fontFamily="-apple-system, BlinkMacSystemFont, sans-serif"
-                    fill={ghost}
+                    fill="var(--stage-ghost)"
                   >
                     {item.char}
                   </text>
@@ -659,7 +665,7 @@ export function KerningStage({
               y1={Math.max(40, asc - cap - 40)}
               x2={layout.totalWidth + 18}
               y2={asc + 60}
-              stroke={darkStage ? "#f0f0f0" : "#111111"}
+              stroke="var(--stage-ink)"
               strokeWidth={10}
               strokeLinecap="round"
             />

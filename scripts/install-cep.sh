@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# With --debug the panels can be inspected in a browser, at the ports in cep/.debug.
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 EXT_DIR="$HOME/Library/Application Support/Adobe/CEP/extensions/com.artofufuk.ductus"
 
@@ -17,7 +18,7 @@ rm -rf "$EXT_DIR"
 rm -rf "$HOME/Library/Caches/CSXS/cep_cache/"*ductus* 2>/dev/null || true
 mkdir -p "$EXT_DIR/CSXS" "$EXT_DIR/client" "$EXT_DIR/host"
 cp "$REPO_ROOT/cep/CSXS/manifest.xml" "$EXT_DIR/CSXS/manifest.xml"
-cp "$REPO_ROOT/cep/.debug" "$EXT_DIR/.debug"
+if [ "${1:-}" = "--debug" ]; then cp "$REPO_ROOT/cep/.debug" "$EXT_DIR/.debug"; fi
 cp -R "$REPO_ROOT/cep/icons" "$EXT_DIR/icons"
 cp -R "$REPO_ROOT/packages/panel/dist/"* "$EXT_DIR/client/"
 cp "$REPO_ROOT/packages/host-jsx/src/index.jsx" "$EXT_DIR/host/index.jsx"

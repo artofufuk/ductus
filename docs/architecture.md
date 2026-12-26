@@ -54,6 +54,7 @@ Illustrator measures in points from the artboard's origin; fonts measure in unit
 
 ## artboards
 
+- An artboard is as large as what is drawn on it, at least from the descender to a little above the capitals. The note of its baseline guide says how high an em is and, where the artboard is wider than the glyph, where the glyph starts and how wide it is; two upright guides show it. Without such a note the artboard is the box of the glyph.
 - A click in the glyph sheet goes to the artboard of that glyph, or makes one in a grid that starts in the top left corner of the canvas.
 - Metric guides are on the locked layer `Ductus_Metrics`, the faint reference character on `Ductus_Ghost`. Neither is read back as a drawing.
 - The panel asks for a signature of the document (`getDocumentSignature`) every 1.2 seconds and reads the artboards again when it changes.

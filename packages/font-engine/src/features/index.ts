@@ -2,6 +2,8 @@
 import type { FontProject, OpenTypeFeatureSpec } from "@ductus/shared";
 import { kerningRules } from "./kerning.js";
 import { markRules } from "./marks.js";
+import { languageSystems } from "./systems.js";
+import { conditionalForms } from "./variations.js";
 import { dottedITarget, SUBSTITUTIONS } from "./substitutions.js";
 
 /** Lines and an empty one after them, or nothing when there are no lines. */
@@ -74,8 +76,9 @@ export function generateFeatures(project: FontProject): string {
   const hasLocalForms = isGenerated("locl") && dottedITarget(exported) !== undefined;
   const kerning = kerningRules(project, exported);
   const marks = markRules(project, exported);
+  const written = [project.rawFeaHeader ?? "", ...project.features.filter(({ enabled, autoGenerate }) => enabled && !autoGenerate).map(({ code }) => `feature x {\n${code}`)].join("\n");
   const lines = [
-    ...section(["DFLT dflt", "latn dflt", ...(hasLocalForms ? ["latn TRK", "latn AZE"] : [])].map((system) => `languagesystem ${system};`)),
+    ...section(languageSystems(project, written, hasLocalForms ? ["latn TRK", "latn AZE"] : [])),
     ...section([project.rawFeaHeader?.trim() ?? ""].filter(Boolean)),
     ...section(kerning.classes),
     ...section(isGenerated("mark") || isGenerated("mkmk") ? marks.classes : []),
@@ -84,6 +87,7 @@ export function generateFeatures(project: FontProject): string {
     ...generated("mkmk", marks.mkmk),
     ...generated("kern", kerning.kern),
     ...project.features.filter(({ enabled, autoGenerate }) => enabled && !autoGenerate).flatMap(manualFeature),
+    ...(isGenerated("rvrn") && !/\bvariation\s+rvrn\b/.test(project.rawFeaHeader ?? "") ? conditionalForms(exported, project.axes) : []),
   ];
   return `${lines.join("\n").trimEnd()}\n`;
 }

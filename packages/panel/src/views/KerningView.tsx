@@ -42,6 +42,10 @@ function highlightText(text: string, query: string): React.ReactNode {
   );
 }
 
+/** Classes, letters, then figures and punctuation; marks, which nobody kerns by hand, come last. */
+const rankOf = (label: string) => (label.startsWith("@") && label.length > 1 ? 0 : /^\p{L}/u.test(label) ? 1 : /^[\p{N}\p{P}\p{S}]/u.test(label) ? 2 : 3);
+const inReadingOrder = (a: string, b: string) => rankOf(a) - rankOf(b) || a.localeCompare(b);
+
 export function KerningView({ selectedSequence = [], onSelectPair }: KerningViewProps) {
   const { state, dispatch } = useStudio();
   const { project, selectedGlyphName } = state;
@@ -73,9 +77,7 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
     return Object.values(project.glyphs)
       .filter((g) => g.name !== ".notdef" && g.name !== "space")
       .sort((a, b) => {
-        const ca = a.character ?? a.name;
-        const cb = b.character ?? b.name;
-        return ca.localeCompare(cb);
+        return inReadingOrder(a.character ?? a.name, b.character ?? b.name);
       });
   }, [project.glyphs]);
 
@@ -136,9 +138,7 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
     }
 
     return Array.from(map.values()).sort((a, b) => {
-      const lc = a.leftChar.localeCompare(b.leftChar);
-      if (lc !== 0) return lc;
-      return a.rightChar.localeCompare(b.rightChar);
+      return inReadingOrder(a.leftChar, b.leftChar) || inReadingOrder(a.rightChar, b.rightChar);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project, openGlyphs, selectedSequence]);

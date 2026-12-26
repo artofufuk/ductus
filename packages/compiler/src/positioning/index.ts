@@ -69,24 +69,33 @@ export function buildPositioning(
 
   let gpos: Uint8Array | null = null;
   if (fea && fea.gpos.count > 0) {
-    gpos = encodeLayoutTable([...lookups, ...fea.gpos.encode(lookups.length)], mergeFeatures(features, fea, lookups.length), "GPOS");
+    // Letters are joined and moved before marks go on them; what the code adds to the generated features comes after those
+    const later = new Set(["kern", "mark", "mkmk"].flatMap((tag) => [...(fea.gpos.features.get(tag)?.values() ?? [])].flat()));
+    const all = Array.from({ length: fea.gpos.count }, (_, i) => i);
+    const [first, last] = [all.filter((i) => !later.has(i)), all.filter((i) => later.has(i))];
+    const places = new Map([...first.map((i, at) => [i, at] as const), ...last.map((i, at) => [i, first.length + lookups.length + at] as const)]);
+    const encoded = fea.gpos.encode((i) => places.get(i)!);
+    const inOrder = [...first.map((i) => encoded[i]), ...lookups, ...last.map((i) => encoded[i])];
+    const moved = features.map(({ tag, lookups: own }) => ({ tag, lookups: own.map((i) => i + first.length) }));
+    gpos = encodeLayoutTable(inOrder, mergeFeatures(moved, fea, (i) => places.get(i)!), "GPOS");
   } else if (lookups.length > 0) {
-    gpos = encodeUniformLayoutTable(lookups, features, "GPOS");
+    // Programs may want the script itself in the table: without hebr, HarfBuzz sets no Hebrew marks at all
+    const others = layout?.languageSystems.some((key) => !/^(DFLT|latn)\//.test(key));
+    gpos = layout && others ? encodeLayoutTable(lookups, mergeFeatures(features, layout, (i) => i), "GPOS") : encodeUniformLayoutTable(lookups, features, "GPOS");
   }
   return { gdef, gpos, kerningPairs: kerning.pairCount };
 }
 
 /**
- * Positioning from the feature source follows the data lookups, from index
- * `base` on, and every feature is registered under the language systems the
- * source declares.
+ * Positioning from the feature source beside that from data. Every feature is
+ * registered under the language systems the source declares.
  */
-function mergeFeatures(fromData: { tag: string; lookups: number[] }[], fea: FeaLayout, base: number): Map<string, Map<string, number[]>> {
+function mergeFeatures(fromData: { tag: string; lookups: number[] }[], fea: FeaLayout, indexOf: (lookup: number) => number): Map<string, Map<string, number[]>> {
   const merged = new Map(fromData.map(({ tag, lookups }) => [tag, new Map(fea.languageSystems.map((key) => [key, lookups]))]));
   for (const [tag, registrations] of fea.gpos.features) {
     const feature = merged.get(tag) ?? new Map<string, number[]>();
     for (const [key, indices] of registrations) {
-      feature.set(key, [...(feature.get(key) ?? []), ...indices.map((i) => i + base)]);
+      feature.set(key, [...(feature.get(key) ?? []), ...indices.map(indexOf)]);
     }
     merged.set(tag, feature);
   }

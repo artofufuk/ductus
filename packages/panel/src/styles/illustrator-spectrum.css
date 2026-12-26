@@ -789,6 +789,49 @@ body,
   flex-shrink: 0;
 }
 
+.ai-drawer-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-e6);
+}
+
+/* While a drawer is dragged: its tab at the pointer, and the edge it will stand at */
+.ai-drag-tab {
+  position: fixed;
+  z-index: 200;
+  padding: 4px 12px;
+  background: var(--ai-bg-panel);
+  border: 1px solid var(--line-8a);
+  font-size: 11px;
+  color: var(--ink-e6);
+  opacity: 0.86;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.ai-drop-edge {
+  position: fixed;
+  z-index: 199;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--press-a0);
+  pointer-events: none;
+}
+
+.ai-drop-edge.is-left {
+  left: 0;
+}
+
+.ai-drop-edge.is-right {
+  right: 0;
+}
+
 .ai-drawer-topbar {
   padding: 0 2px 0 10px;
 }
@@ -2189,26 +2232,28 @@ input[type="number"] {
   overflow: hidden;
 }
 
-.ai-bottom-kern-float-close {
+.ai-root-col.is-stage-only .ai-bottom-kern {
+  flex: 1;
+  height: auto;
+  border-top: none;
+}
+
+.ai-stage-corner {
   position: absolute;
   top: 4px;
   right: 3px;
   z-index: 10;
-  color: #777777;
+  display: flex;
 }
 
-.ai-bottom-kern-stage.is-dark .ai-bottom-kern-float-close {
-  color: #bdbdbd;
+.ai-stage-corner .ai-flat-icon-btn {
+  color: var(--stage-button);
 }
 
-.ai-bottom-kern-float-close:hover {
+.ai-stage-corner .ai-flat-icon-btn:hover {
   background: rgba(128, 128, 128, 0.22);
   border-color: transparent;
-  color: #222222;
-}
-
-.ai-bottom-kern-stage.is-dark .ai-bottom-kern-float-close:hover {
-  color: #ffffff;
+  color: var(--stage-ink);
 }
 
 /* Glyphs / FontLab-style Editable Glyph Info Strip: Centered LSB/W/RSB + Right-Aligned Pair Stepper */
@@ -2417,17 +2462,59 @@ input[type="number"] {
   margin: 0;
 }
 
+/* A white sheet in every brightness setting, like an artboard; dark on request.
+   Bands are lighter than any letter, and tell tight from loose by their edge. */
 .ai-bottom-kern-stage {
+  --stage-sheet: #ffffff;
+  --stage-ink: #111111;
+  --stage-context: #9a9a9a;
+  --stage-ghost: #bcbcbc;
+  --stage-baseline: #c4c4c4;
+  --stage-guide: #e6e6e6;
+  --stage-side: #d0d0d0;
+  --stage-mark: #8c8c8c;
+  --stage-box: rgba(0, 0, 0, 0.02);
+  --stage-box-edge: #b4b4b4;
+  --stage-button: #777777;
+  --stage-band: #ececec;
+  --stage-band-active: #dedede;
+  --stage-band-loose: #f3f3f3;
   flex: 1;
   min-height: 0;
-  background: #ffffff;
+  background: var(--stage-sheet);
   position: relative;
   overflow: hidden;
   outline: none;
 }
 
 .ai-bottom-kern-stage.is-dark {
-  background: #2b2b2b;
+  --stage-sheet: #2b2b2b;
+  --stage-ink: #f0f0f0;
+  --stage-context: #7a7a7a;
+  --stage-ghost: #5c5c5c;
+  --stage-baseline: #5e5e5e;
+  --stage-guide: #404040;
+  --stage-side: #555555;
+  --stage-mark: #9a9a9a;
+  --stage-box: rgba(255, 255, 255, 0.03);
+  --stage-box-edge: #707070;
+  --stage-button: #bdbdbd;
+  --stage-band: #373737;
+  --stage-band-active: #454545;
+  --stage-band-loose: #323232;
+}
+
+.ai-kern-band {
+  fill: var(--stage-band);
+}
+
+.ai-kern-band.is-loose,
+.ai-kern-band.is-none {
+  fill: var(--stage-band-loose);
+}
+
+.ai-kern-band.is-active {
+  fill: var(--stage-band-active);
 }
 
 .ai-bottom-kern-stage:focus {
@@ -3160,4 +3247,54 @@ input[type="number"] {
 
 .ai-crash-title {
   font-weight: 600;
+}
+
+/* Languages: what is missing, as letters to click */
+.ai-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--ai-border);
+}
+
+.ai-language-sum {
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--ink-b4);
+  border-bottom: 1px solid var(--ai-border);
+}
+
+.ai-language-detail {
+  padding: 4px 8px 8px 33px;
+  font-family: var(--ai-font, inherit);
+  font-size: 11px;
+  color: var(--ink-c4);
+}
+
+.ai-language-detail p {
+  margin: 3px 0;
+  line-height: 1.45;
+}
+
+.ai-language-letters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.ai-language-letters button {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 3px;
+  border: 1px solid var(--line-5e);
+  border-radius: 2px;
+  background: var(--face-47);
+  color: var(--ink-f0);
+  font: 13px system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.ai-language-letters button:hover {
+  background: var(--face-5c);
 }

@@ -58,6 +58,19 @@ export class BlockCompiler {
     return "done";
   }
 
+  /** `variation TAG CONDITIONS { ... } TAG;` */
+  variationBlock(statement: Statement, known: ReadonlySet<string>): Outcome {
+    const [, tagToken, conditions] = statement.tokens;
+    if (statement.tokens.length !== 3 || !known.has(conditions.text) || statement.trailer?.[0]?.text !== tagToken.text) return "unsupported";
+    const tag = tag4(tagToken.text);
+    const [script, language] = [...this.languageSystems].sort()[0].split("/");
+    const scope = newScope({ feature: tag, langsys: [...this.languageSystems], script, language });
+    this.rules(scope, statement.block ?? []);
+    if ([...scope.registrations.GPOS.values()].some((lookups) => lookups.length > 0)) return "unsupported";
+    this.ctx.builder.endVariation(tag, conditions.text, scope);
+    return "done";
+  }
+
   /** `lookup NAME { ... } NAME;`, at the top level (`outer` null) or inside a feature block. */
   lookupBlock(outer: Scope | null, statement: Statement): Outcome {
     const { named } = this.ctx.builder;

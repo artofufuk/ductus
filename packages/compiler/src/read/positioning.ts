@@ -9,6 +9,8 @@ export interface Kerning {
 }
 
 const LOOKUP = { pair: 2, markToBase: 4, markToMark: 6 } as const;
+/** Fonts of Indic scripts have the same kerning as dist, which programs do not let people switch off. */
+const KERNING_TAGS = ["kern", "dist"];
 /** Bits of a value format before the x advance, which is where kerning stands. */
 const BEFORE_ADVANCE = 0x0003;
 const ADVANCE = 0x0004;
@@ -20,10 +22,36 @@ const bits = (format: number) => {
   return count;
 };
 
+/**
+ * Whether a pair lookup only moves letters closer or apart: by the advance of
+ * the first, and its placement by as much where a script runs from right to left.
+ */
+export function isKerning({ type, subtables }: Lookup): boolean {
+  if (type !== LOOKUP.pair) return false;
+  return subtables.every((t) => {
+    const [first, second] = [t.u16(4), t.u16(6)];
+    const [firstSize, secondSize] = [bits(first) * 2, bits(second) * 2];
+    if ((second & 0xf) === 0 && (first & 0xf & ~ADVANCE) === 0) return true;
+    const fields = [0, 1, 2, 3].filter((bit) => first & (1 << bit));
+    const isPlain = (at: number) => {
+      const value = [0, 0, 0, 0];
+      fields.forEach((field, i) => (value[field] = t.i16(at + i * 2)));
+      const own = bits(second & 0xf);
+      for (let i = 0; i < own; i++) if (t.i16(at + firstSize + i * 2) !== 0) return false;
+      return value[1] === 0 && value[3] === 0 && (value[0] === 0 || value[0] === value[2]);
+    };
+    const size = firstSize + secondSize;
+    if (t.u16(0) === 1) {
+      return list16(t, 10, t.u16(8)).every((set) => Array.from({ length: t.u16(set) }, (_, p) => set + 4 + p * (2 + size)).every(isPlain));
+    }
+    return Array.from({ length: t.u16(12) * t.u16(14) }, (_, i) => 16 + i * size).every(isPlain);
+  });
+}
+
 /** The lookups of a feature, in lookup order. */
-function lookupsOf({ lookups, uses }: LayoutTable, tag: string, type: number): Lookup[] {
-  const used = new Set(uses.filter((use) => use.tag === tag).flatMap((use) => use.lookups));
-  return [...used].sort((a, b) => a - b).flatMap((index) => (lookups[index]?.type === type ? [lookups[index]] : []));
+function lookupsOf({ lookups, uses }: LayoutTable, tags: readonly string[], type: number): Lookup[] {
+  const used = new Set(uses.filter((use) => tags.includes(use.tag)).flatMap((use) => use.lookups));
+  return [...used].sort((a, b) => a - b).flatMap((index) => (lookups[index]?.type === type && (type !== LOOKUP.pair || isKerning(lookups[index])) ? [lookups[index]] : []));
 }
 
 /** A class pair subtable: the class of each glyph, and a value for each pair of them. */
@@ -41,7 +69,7 @@ export type DeltaAt = (outer: number, inner: number) => number;
 
 /** Whether kerning differs between the masters of the font. */
 export function kerningVaries(gpos: LayoutTable): boolean {
-  return lookupsOf(gpos, "kern", LOOKUP.pair).some(({ subtables }) => subtables.some((t) => (t.u16(4) & ADVANCE_DEVICE) !== 0));
+  return lookupsOf(gpos, KERNING_TAGS, LOOKUP.pair).some(({ subtables }) => subtables.some((t) => (t.u16(4) & ADVANCE_DEVICE) !== 0));
 }
 
 export function readKerning(gpos: LayoutTable, kern: View | undefined, nameOf: (gid: number) => string, deltaAt?: DeltaAt): Kerning {
@@ -54,7 +82,7 @@ export function readKerning(gpos: LayoutTable, kern: View | undefined, nameOf: (
     if (!glyphPairs.has(key) && !decided) glyphPairs.set(key, { left, right, lookup, value });
   };
 
-  for (const [lookup, { subtables }] of lookupsOf(gpos, "kern", LOOKUP.pair).entries()) {
+  for (const [lookup, { subtables }] of lookupsOf(gpos, KERNING_TAGS, LOOKUP.pair).entries()) {
     for (const t of subtables) {
       const coverage = readCoverage(t, t.u16(2));
       const [first, second] = [t.u16(4), t.u16(6)];
@@ -193,35 +221,50 @@ const isBelow = (cp: number) =>
 const isAttached = (cp: number) => cp === 0x327 || cp === 0x328 || cp === 0x321 || cp === 0x322;
 
 /** Anchors by glyph ID, named after where the marks of their class go: `top` on a base and `_top` on a mark. */
-export function readAnchors(gpos: LayoutTable, codepointOf: (gid: number) => number | undefined): Map<number, GlyphAnchor[]> {
-  const anchors = new Map<number, GlyphAnchor[]>();
+export function readAnchors(gpos: LayoutTable, codepointOf: (gid: number) => number | undefined): Map<number, ReadAnchor[]> {
+  const anchors = new Map<number, ReadAnchor[]>();
   const place = (gid: number, name: string) => anchors.get(gid)?.find((anchor) => anchor.name === name);
-  const add = (gid: number, name: string, [x, y]: readonly [number, number]) => {
-    if (!place(gid, name)) anchors.set(gid, [...(anchors.get(gid) ?? []), { name, x, y }]);
+  const add = (gid: number, name: string, [x, y, vary]: Place) => {
+    if (!place(gid, name)) anchors.set(gid, [...(anchors.get(gid) ?? []), { name, x, y, ...(vary && { vary }) }]);
   };
-  type Placed = [gid: number, at: readonly [number, number]];
   /** Marks by the name of their class. */
   const classes = new Map<string, Set<number>>();
   /** Marks that a glyph has a place for already. */
   const attached = new Map<number, Set<number>>();
-  const attach = (marks: Placed[], allBases: Placed[]) => {
+  const attach = (allMarks: Placed[], allBases: Placed[]) => {
     // A later lookup moves a mark again, so what it says stands; it has been read before
-    const bases = allBases.filter(([base]) => !marks.every(([mark]) => attached.get(base)?.has(mark)));
-    if (bases.length === 0) return;
+    const groups = new Map<string, { marks: Placed[]; bases: Placed[] }>();
+    for (const base of allBases) {
+      const done = attached.get(base[0]);
+      const marks = done ? allMarks.filter(([mark]) => !done.has(mark)) : allMarks;
+      if (marks.length === 0) continue;
+      const key = marks.length === allMarks.length ? "" : marks.map(([mark]) => mark).join();
+      const group = groups.get(key) ?? { marks, bases: [] };
+      group.bases.push(base);
+      groups.set(key, group);
+    }
+    for (const { marks, bases } of groups.values()) attachGroup(marks, bases);
+  };
+  const attachGroup = (marks: Placed[], bases: Placed[]) => {
     for (const [base] of bases) attached.set(base, new Set([...(attached.get(base) ?? []), ...marks.map(([mark]) => mark)]));
     const cps = marks.flatMap(([gid]) => codepointOf(gid) ?? []);
     const count = (test: (cp: number) => boolean) => cps.filter(test).length;
     const base = cps.length === 0 ? "mark" : count(isAttached) * 2 > cps.length ? "ogonek" : count(isBelow) * 2 > cps.length ? "bottom" : "top";
     const agrees = (name: string) =>
-      [...marks.map(([gid, at]) => [gid, `_${name}`, at] as const), ...bases.map(([gid, at]) => [gid, name, at] as const)].every(([gid, own, [x, y]]) => {
+      [...marks.map(([gid, at]) => [gid, `_${name}`, at] as const), ...bases.map(([gid, at]) => [gid, name, at] as const)].every(([gid, own, [x, y, vary]]) => {
         const known = place(gid, own);
-        return !known || (known.x === x && known.y === y);
+        return !known || (known.x === x && known.y === y && String(known.vary) === String(vary ?? undefined));
       });
     // Several subtables may be about the same marks. A name is shared only if that puts no other mark on a glyph
     const marksHere = marks.map(([gid]) => gid);
+    const here = new Set(marksHere);
     const fits = (name: string) => {
       const known = classes.get(name);
-      return !known || (marksHere.every((gid) => known.has(gid)) && agrees(name));
+      if (!known) return true;
+      if (!marksHere.every((gid) => known.has(gid)) || !agrees(name)) return false;
+      // The base would take the other marks of the class too, which must have no place of their own on it
+      const others = known.size > marksHere.length ? [...known].filter((gid) => !here.has(gid)) : [];
+      return bases.every(([gid]) => !others.some((mark) => wanted.get(gid)?.has(mark)));
     };
     let name = [...classes.keys()].find((own) => own.startsWith(base) && fits(own)) ?? base;
     for (let n = 1; !fits(name); n++) name = `${base}${n <= 26 ? String.fromCharCode(64 + n) : `X${n}`}`; // topA, topB
@@ -230,26 +273,56 @@ export function readAnchors(gpos: LayoutTable, codepointOf: (gid: number) => num
     for (const [gid, at] of bases) add(gid, name, at);
   };
 
-  for (const [tag, type] of [["mark", LOOKUP.markToBase], ["mkmk", LOOKUP.markToMark]] as const) {
-    for (const { subtables } of lookupsOf(gpos, tag, type).reverse()) {
-      for (const t of subtables) {
-        const [marks, bases] = [readCoverage(t, t.u16(2)), readCoverage(t, t.u16(4))];
-        const classCount = t.u16(6);
-        const [marksAt, basesAt] = [t.u16(8), t.u16(10)];
-        const anchorAt = (at: number) => [t.i16(at + 2), t.i16(at + 4)] as const;
-        for (let cls = 0; cls < classCount; cls++) {
-          const ownMarks = marks.flatMap((gid, i): Placed[] =>
-            t.u16(marksAt + 2 + i * 4) === cls ? [[gid, anchorAt(marksAt + t.u16(marksAt + 4 + i * 4))]] : []
-          );
-          const ownBases = bases.flatMap((gid, i): Placed[] => {
-            const offset = t.u16(basesAt + 2 + (i * classCount + cls) * 2);
-            return offset === 0 ? [] : [[gid, anchorAt(basesAt + offset)]];
-          });
-          if (ownMarks.length > 0 && ownBases.length > 0) attach(ownMarks, ownBases);
-        }
-      }
+  const attachments = ([["mark", LOOKUP.markToBase], ["mkmk", LOOKUP.markToMark]] as const).flatMap(([tag, type]) =>
+    lookupsOf(gpos, [tag], type).reverse().flatMap(({ subtables }) => subtables.flatMap(attachmentsOf))
+  );
+  /** All marks that any lookup puts on a glyph. */
+  const wanted = new Map<number, Set<number>>();
+  for (const { marks, bases } of attachments) {
+    for (const [base] of bases) {
+      const own = wanted.get(base) ?? new Set<number>();
+      for (const [mark] of marks) own.add(mark);
+      wanted.set(base, own);
     }
   }
+  for (const { marks, bases } of attachments) attach(marks, bases);
   return anchors;
 }
 
+/** Rows of the variation store that move x and y between the masters. */
+type Movement = [x: VariationRow | null, y: VariationRow | null];
+type VariationRow = [outer: number, inner: number];
+type Place = readonly [x: number, y: number, vary: Movement | null];
+type Placed = [gid: number, at: Place];
+
+export interface ReadAnchor extends GlyphAnchor {
+  vary?: Movement;
+}
+
+/** An anchor as the default master has it, or where `deltaAt` moves it. */
+export function anchorAt({ name, x, y, vary }: ReadAnchor, deltaAt?: DeltaAt): GlyphAnchor {
+  const moved = (value: number, row: VariationRow | null | undefined) => (deltaAt && row ? Math.round(value + deltaAt(...row)) : value);
+  return { name, x: moved(x, vary?.[0]), y: moved(y, vary?.[1]) };
+}
+
+/** The marks and bases of each mark class of a subtable. */
+function attachmentsOf(t: View): { marks: Placed[]; bases: Placed[] }[] {
+  const [marks, bases] = [readCoverage(t, t.u16(2)), readCoverage(t, t.u16(4))];
+  const classCount = t.u16(6);
+  const [marksAt, basesAt] = [t.u16(8), t.u16(10)];
+  const variation = (at: number, field: number): VariationRow | null => {
+    const device = t.u16(at + 6 + field * 2);
+    return device !== 0 && t.u16(at + device + 4) === 0x8000 ? [t.u16(at + device), t.u16(at + device + 2)] : null;
+  };
+  const placeAt = (at: number): Place => {
+    const vary: Movement | null = t.u16(at) === 3 ? [variation(at, 0), variation(at, 1)] : null;
+    return [t.i16(at + 2), t.i16(at + 4), vary?.some(Boolean) ? vary : null];
+  };
+  return Array.from({ length: classCount }, (_, cls) => ({
+    marks: marks.flatMap((gid, i): Placed[] => (t.u16(marksAt + 2 + i * 4) === cls ? [[gid, placeAt(marksAt + t.u16(marksAt + 4 + i * 4))]] : [])),
+    bases: bases.flatMap((gid, i): Placed[] => {
+      const offset = t.u16(basesAt + 2 + (i * classCount + cls) * 2);
+      return offset === 0 ? [] : [[gid, placeAt(basesAt + offset)]];
+    }),
+  })).filter((own) => own.marks.length > 0 && own.bases.length > 0);
+}

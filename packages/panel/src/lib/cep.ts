@@ -44,16 +44,6 @@ export function isRunningInIllustrator(): boolean {
   return typeof window !== "undefined" && Boolean(window.__adobe_cep__);
 }
 
-export function openSpacingExtension(): boolean {
-  if (!isRunningInIllustrator()) return false;
-  try {
-    window.__adobe_cep__?.requestOpenExtension?.("com.artofufuk.ductus.spacing", "");
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export function openExportExtension(): boolean {
   if (!isRunningInIllustrator()) return false;
   try {
@@ -112,7 +102,7 @@ export function broadcastProjectSync(
 }
 
 /** Every extension has a storage of its own, so events are the only way between them. */
-function dispatchToPanels(type: string, data: string): void {
+export function dispatchToPanels(type: string, data: string): void {
   if (!isRunningInIllustrator()) return;
   try {
     const cep = window.__adobe_cep__;
@@ -139,7 +129,7 @@ export function onProjectRequest(sourceId: string, answer: () => void): () => vo
 }
 
 /** What an event carries: JSON, which some versions of CEP have parsed already. */
-function eventData(event?: { data?: unknown }): unknown {
+export function eventData(event?: { data?: unknown }): unknown {
   if (typeof event?.data !== "string") return event?.data ?? null;
   try {
     return JSON.parse(event.data);
@@ -344,12 +334,18 @@ export async function replaceOutlinesInIllustrator(opts: {
   );
 }
 
-/** How far artwork stands out of the em box, in units: above and below for the whole font, left and right for the glyph. */
+/** Where artwork reaches, in units from the origin of the glyph. The artboard is made to show all of it. */
 export interface GlyphRoom {
+  /** Of the whole font, above and below the baseline, so that all artboards of a row are as high. */
   above: number;
   below: number;
+  /** Of the glyph; below the baseline `bottom` is positive. */
   left: number;
   right: number;
+  top: number;
+  bottom: number;
+  /** In points; a large font needs longer rows to stay on the canvas. */
+  rowWidth?: number;
 }
 
 export async function drawGlyphsInIllustrator(opts: {
@@ -518,6 +514,7 @@ export async function openOrCreateGlyphArtboardInIllustrator(opts: {
   cellHeightPt?: number;
   advanceWidth?: number;
   contours?: GlyphContour[];
+  room?: GlyphRoom;
 }): Promise<{ action: "created" | "focused"; glyphName: string; index: number }> {
   return evalIllustratorScript<{ action: "created" | "focused"; glyphName: string; index: number }>(
     `DuctusHost.openOrCreateGlyphArtboard(${JSON.stringify(opts)})`
@@ -535,12 +532,14 @@ export async function updateGlyphArtboardMetricsInIllustrator(opts: {
   );
 }
 
-export async function autoFitArtboardsInIllustrator(opts?: {
+export async function autoFitArtboardsInIllustrator(opts: {
+  unitsPerEm: number;
+  descender: number;
   padPt?: number;
   gapX?: number;
 }): Promise<{ resized: number }> {
   return evalIllustratorScript<{ resized: number }>(
-    `DuctusHost.autoFitArtboards(${JSON.stringify(opts ?? { padPt: 10, gapX: 24 })})`
+    `DuctusHost.autoFitArtboards(${JSON.stringify(opts)})`
   );
 }
 

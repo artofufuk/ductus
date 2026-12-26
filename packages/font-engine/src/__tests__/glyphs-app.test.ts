@@ -77,6 +77,21 @@ describe("Glyphs files", () => {
     assert.deepEqual({ axes, kerning, kerningClasses, features, instances, metrics }, Object.fromEntries((["axes", "kerning", "kerningClasses", "features", "instances", "metrics"] as const).map((key) => [key, project[key]])));
   });
 
+  it("reads an alternate layer as a letter that takes over from its weight on", () => {
+    const layer = (id: string, width: number, more = "") => `{ layerId = ${id}; ${more} width = ${width}; paths = ( { closed = 1; nodes = ( "0 0 LINE", "${width} 0 LINE", "${width} 700 LINE" ); } ); }`;
+    const { project, warnings } = parseGlyphs(`{
+familyName = Alt; unitsPerEm = 1000;
+fontMaster = ( { id = m1; weightValue = 100; }, { id = m2; weightValue = 200; weight = Bold; } );
+glyphs = ( { glyphname = dollar; unicode = 0024; layers = ( ${layer("m1", 500)}, ${layer("m2", 600)},
+  ${layer("x1", 510, 'associatedMasterId = m1; name = "Regular [150]";')}, ${layer("x2", 610, 'associatedMasterId = m2; name = "Bold [150]";')} ); } );
+}`);
+    const alternate = Object.keys(project.glyphs).find((name) => name !== "dollar")!;
+    assert.match(alternate, /^dollar\.wght\d+$/);
+    assert.deepEqual([project.glyphs[alternate].advanceWidth, project.glyphs[alternate].layers?.m2.advanceWidth], [510, 610]);
+    assert.match(generateFeatures(project), new RegExp(`variation rvrn from_wght_\\d+ \\{\\s+sub dollar by ${alternate.replace(".", "\\.")};`));
+    assert.deepEqual(warnings, []);
+  });
+
   it("reads packages in the order that they give", () => {
     const glyph = (name: string) => `{ glyphname = ${name}; layers = ( { layerId = m; shapes = ( { closed = 1; nodes = ( (0,0,l), (10,0,ls), (10,10,o), (5,20,o), (0,10,c) ); } ); width = 100; } ); unicode = (65,913); }`;
     const { project } = parseGlyphsPackage(
