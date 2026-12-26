@@ -3,16 +3,18 @@
  * CFF2 outlines, WOFF and WOFF2. Of a variable font every place that its
  * outlines have deltas for becomes a master.
  */
-import type { FontMaster, FontProject, FontVerticalMetrics, GlyphAnchor, GlyphData, GlyphLayer } from "@ductus/shared";
+import type { FontMaster, FontProject, FontVerticalMetrics, GlyphAnchor, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
 import { OutOfBounds, View } from "../validate/context.js";
+import { decomposedContours } from "../glyphs/components.js";
 import { cffOutlines } from "./cff.js";
+import { readColorLayers } from "./color.js";
 import { fontTables, type FontDecoders } from "./container.js";
 import { trueTypeOutlines, type OutlineReader } from "./glyf.js";
 import { list16, membersOf, readClasses, readCoverage, readLayout } from "./layout.js";
 import { nameFields, readCmap, readNames, readPostNames } from "./names.js";
-import { readAnchors, readKerning } from "./positioning.js";
+import { kerningVaries, readAnchors, readKerning } from "./positioning.js";
 import { readSubstitutions } from "./substitution.js";
-import { advanceDeltas, readAxes, type FontAxes, type Place } from "./variations.js";
+import { advanceDeltas, readAxes, VariationStore, type FontAxes, type Place } from "./variations.js";
 
 export type { FontDecoders } from "./container.js";
 
@@ -154,7 +156,65 @@ function read(bytes: Uint8Array, options: ReadFontOptions): ReadFontResult {
       ];
     })
   );
+  // Color glyphs as contours with a fill, the front layer first
+  const colr = table("COLR");
+  const byName = new Map(Object.entries(glyphs));
+  /** The glyphs as one master has them, null for the default. */
+  const mastered = new Map<string | null, Map<string, GlyphData>>();
+  const glyphsOf = (id: string | null): Map<string, GlyphData> => {
+    const known = mastered.get(id);
+    if (known) return known;
+    const own = new Map(
+      [...byName].map(([name, glyph]): [string, GlyphData] => {
+        const layer = id === null ? undefined : glyph.layers?.[id];
+        return [name, layer ? { ...glyph, contours: layer.contours, components: layer.components ?? [] } : { ...glyph }];
+      })
+    );
+    mastered.set(id, own);
+    return own;
+  };
+  const layerNames = new Set<string>();
+  const colored = [...readColorLayers(colr, table("CPAL"))].flatMap(([gid, layers]) => {
+    const glyph = glyphs[nameOf(gid)];
+    if (!glyph) return [];
+    const drawn = (id: string | null): GlyphContour[] => {
+      const masterGlyphs = glyphsOf(id);
+      return [...layers].reverse().flatMap((layer) => {
+        const own = masterGlyphs.get(nameOf(layer.gid));
+        const contours = own ? decomposedContours(own, masterGlyphs, []) : [];
+        return contours.map((contour) => (layer.fill === undefined ? contour : { ...contour, fill: layer.fill }));
+      });
+    };
+    for (const layer of layers) if (layer.gid !== gid) layerNames.add(nameOf(layer.gid));
+    return [{ glyph, contours: drawn(null), masters: Object.keys(glyph.layers ?? {}).map((id) => [id, drawn(id)] as const) }];
+  });
+  for (const { glyph, contours, masters: others } of colored) {
+    glyph.contours = contours;
+    glyph.components = [];
+    for (const [id, own] of others) glyph.layers![id] = { ...glyph.layers![id], contours: own, components: [] };
+  }
+  if ((colr?.u16(0) ?? 0) > 0) warnings.push("Gradients and other effects of the color glyphs were not read");
+  // The glyphs of the layers are made again when the font is compiled
+  const code = `${substitutions.header} ${substitutions.features.map((feature) => feature.code).join(" ")}`;
+  const mentioned = new Set(code.match(/[A-Za-z0-9._-]+/g));
+  const inUse = new Set(Object.values(glyphs).flatMap(({ name, components }) => (layerNames.has(name) ? [] : components.map(({ baseGlyph }) => baseGlyph))));
+  for (const name of layerNames) {
+    if (glyphs[name].unicode === null && !mentioned.has(name) && !inUse.has(name)) delete glyphs[name];
+  }
   if (damaged.length > 0) warnings.push(`Outlines that could not be read: ${[...new Set(damaged)].slice(0, 8).join(", ")}`);
+
+  const { kerning, kerningClasses } = readKerning(gpos, table("kern"), nameOf);
+  const gdefStore = gdef && gdef.u32(0) >= 0x00010003 ? gdef.u32(14) : 0;
+  if (gdefStore !== 0 && kerningVaries(gpos)) {
+    const store = new VariationStore(gdef!.part(gdefStore, gdef!.length - gdefStore));
+    places.slice(1).forEach((place, i) => {
+      const own = readKerning(gpos, undefined, nameOf, (outer, inner) => store.delta(outer, inner, place));
+      masters[i + 1].kerning = own.kerning;
+      // A class that this master alone kerns
+      Object.assign(kerningClasses.left, { ...own.kerningClasses.left, ...kerningClasses.left });
+      Object.assign(kerningClasses.right, { ...own.kerningClasses.right, ...kerningClasses.right });
+    });
+  }
 
   const revision = head.u32(4);
   const project: FontProject = {
@@ -168,13 +228,14 @@ function read(bytes: Uint8Array, options: ReadFontOptions): ReadFontResult {
     ...nameFields(names),
     ...vendorOf(table("OS/2")),
     ...(space && space.instances.length > 0 && { instances: space.instances }),
-    glyphOrder: glyphNames,
+    glyphOrder: glyphNames.filter((name) => glyphs[name]),
     metrics,
     axes: space?.axes ?? [],
     masters,
     activeMasterId: masters[0].id,
     glyphs,
-    ...readKerning(gpos, table("kern"), nameOf),
+    kerning,
+    kerningClasses,
     features: substitutions.features,
     ...(substitutions.header && { rawFeaHeader: substitutions.header }),
   };

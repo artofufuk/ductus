@@ -60,6 +60,11 @@ const glyphInput = z.object({
   unicode: codePoint.nullable().optional(),
   unicodes: z.array(codePoint).optional().describe("Further code points for the same glyph"),
   path: z.string().optional().describe("SVG path data in font units with y UPWARDS, baseline at 0. Every closed shape is a contour; a contour inside another is a counter. Parts may overlap"),
+  colorPaths: z
+    .array(z.object({ path: z.string().min(1), fill: z.string().regex(/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/).optional() }))
+    .min(1)
+    .optional()
+    .describe("For a color font, instead of path: parts from back to front, each with its fill (#rrggbb or #rrggbbaa); without one a part has the color of the text"),
   advanceWidth: units.min(0).optional(),
   anchors: z.array(z.object({ name: z.string().min(1), x: units, y: units })).optional().describe("top, bottom on letters; _top, _bottom on marks"),
   components: z.array(z.object({ baseGlyph: z.string().min(1), xOffset: units.default(0), yOffset: units.default(0), xScale: z.number().optional(), yScale: z.number().optional() })).optional(),
@@ -113,9 +118,12 @@ function withGlyph(project: FontProject, input: z.infer<typeof glyphInput>, mast
 
   const before: GlyphLayer = masterLayer(project, name, masterId) ?? { advanceWidth: 600, contours: [], anchors: [], components: [] };
   let contours = before.contours;
-  if (input.path !== undefined) {
+  if (input.path !== undefined || input.colorPaths) {
+    // The first contour lies in front
+    const parts = input.colorPaths ? [...input.colorPaths].reverse() : [{ path: input.path!, fill: undefined }];
     try {
-      contours = roundContours(correctDirection(contoursFromSvgPath(input.path)));
+      const drawn = parts.flatMap(({ path, fill }) => contoursFromSvgPath(path).map((contour) => (fill ? { ...contour, fill: fill.toLowerCase() } : contour)));
+      contours = roundContours(correctDirection(drawn));
     } catch (error) {
       throw new Error(`${name}: ${error instanceof Error ? error.message : String(error)}`);
     }

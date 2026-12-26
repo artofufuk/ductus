@@ -120,12 +120,15 @@ export function serializeGlyphs(project: FontProject): string {
   groups("kernRight", project.kerningClasses.left);
   groups("kernLeft", project.kerningClasses.right);
 
-  const kerning: Record<string, Record<string, number>> = {};
-  for (const { left, right, value } of project.kerning) {
-    const first = isLeftClass(left) ? `@MMK_L_${plainGroup(left)}` : left;
-    const second = isRightClass(right) ? `@MMK_R_${plainGroup(right)}` : right;
-    (kerning[first] ??= {})[second] = round(value);
-  }
+  const kerningOf = (master: FontMaster): Record<string, Record<string, number>> => {
+    const kerning: Record<string, Record<string, number>> = {};
+    for (const { left, right, value } of (master.id === defaultId ? undefined : master.kerning) ?? project.kerning) {
+      const first = isLeftClass(left) ? `@MMK_L_${plainGroup(left)}` : left;
+      const second = isRightClass(right) ? `@MMK_R_${plainGroup(right)}` : right;
+      (kerning[first] ??= {})[second] = round(value);
+    }
+    return kerning;
+  };
 
   const writeLayer = (glyph: GlyphData, layer: GlyphLayer, masterId: string, place?: Tuple): Writable => {
     const components = (layer.components ?? []).map(writeComponent);
@@ -193,7 +196,9 @@ export function serializeGlyphs(project: FontProject): string {
           ...(postscriptName && { properties: [{ key: "postscriptFontName", value: postscriptName }] }),
         })),
       }),
-    ...(Object.keys(kerning).length > 0 && { kerningLTR: Object.fromEntries(masters.map(({ id }) => [uuids.get(id)!, kerning])) }),
+    ...(masters.some((master) => Object.keys(kerningOf(master)).length > 0) && {
+      kerningLTR: Object.fromEntries(masters.map((master) => [uuids.get(master.id)!, kerningOf(master)])),
+    }),
     metrics: METRICS.map(([type]) => ({ type })),
     properties: PROPERTIES.flatMap(([field, key, isLocal]): Writable[] => {
       const value = project[field];

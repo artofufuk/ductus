@@ -12,6 +12,7 @@ const LOOKUP = { pair: 2, markToBase: 4, markToMark: 6 } as const;
 /** Bits of a value format before the x advance, which is where kerning stands. */
 const BEFORE_ADVANCE = 0x0003;
 const ADVANCE = 0x0004;
+const ADVANCE_DEVICE = 0x0040;
 
 const bits = (format: number) => {
   let count = 0;
@@ -35,7 +36,15 @@ interface Matrix {
   value(left: number, right: number): number;
 }
 
-export function readKerning(gpos: LayoutTable, kern: View | undefined, nameOf: (gid: number) => string): Kerning {
+/** What the variations of the font add to a value, at one place of the design space. */
+export type DeltaAt = (outer: number, inner: number) => number;
+
+/** Whether kerning differs between the masters of the font. */
+export function kerningVaries(gpos: LayoutTable): boolean {
+  return lookupsOf(gpos, "kern", LOOKUP.pair).some(({ subtables }) => subtables.some((t) => (t.u16(4) & ADVANCE_DEVICE) !== 0));
+}
+
+export function readKerning(gpos: LayoutTable, kern: View | undefined, nameOf: (gid: number) => string, deltaAt?: DeltaAt): Kerning {
   const glyphPairs = new Map<string, { left: number; right: number; lookup: number; value: number }>();
   const matrices: Matrix[] = [];
   const addPair = (left: number, right: number, value: number, lookup = 0) => {
@@ -50,12 +59,19 @@ export function readKerning(gpos: LayoutTable, kern: View | undefined, nameOf: (
       const coverage = readCoverage(t, t.u16(2));
       const [first, second] = [t.u16(4), t.u16(6)];
       const advanceAt = bits(first & BEFORE_ADVANCE) * 2;
-      const valueAt = (at: number) => (first & ADVANCE ? t.i16(at + advanceAt) : 0);
+      const deviceAt = bits(first & (ADVANCE_DEVICE - 1)) * 2;
+      /** `table` is where the offset of a device table counts from. */
+      const valueAt = (at: number, table: number) => {
+        const value = first & ADVANCE ? t.i16(at + advanceAt) : 0;
+        const device = deltaAt && first & ADVANCE_DEVICE ? t.u16(at + deviceAt) : 0;
+        if (device === 0 || t.u16(table + device + 4) !== 0x8000) return value;
+        return Math.round(value + deltaAt!(t.u16(table + device), t.u16(table + device + 2)));
+      };
       const [firstSize, secondSize] = [bits(first) * 2, bits(second) * 2];
       if (t.u16(0) === 1) {
         list16(t, 10, t.u16(8)).forEach((set, i) => {
           const size = 2 + firstSize + secondSize;
-          for (let p = 0; p < t.u16(set); p++) addPair(coverage[i], t.u16(set + 2 + p * size), valueAt(set + 4 + p * size), lookup);
+          for (let p = 0; p < t.u16(set); p++) addPair(coverage[i], t.u16(set + 2 + p * size), valueAt(set + 4 + p * size, set), lookup);
         });
       } else if (t.u16(0) === 2) {
         const rightCount = t.u16(14);
@@ -65,7 +81,7 @@ export function readKerning(gpos: LayoutTable, kern: View | undefined, nameOf: (
           covered: new Set(coverage),
           left: readClasses(t, t.u16(8)),
           right: readClasses(t, t.u16(10)),
-          value: (left, right) => valueAt(16 + (left * rightCount + right) * size),
+          value: (left, right) => valueAt(16 + (left * rightCount + right) * size, 0),
         });
       }
     }
@@ -137,18 +153,20 @@ function classKerning(matrices: Matrix[], nameOf: (gid: number) => string): { pa
     kerningClasses[side][name] = members;
     return name;
   };
-  const rightNames = new Map<string, string>();
+  // Named before the values are looked at, so that every master gets the same names
+  const leftNames = [...lefts.values()].map(({ glyphs }) => nameClass("left", glyphs));
+  const rightNames = [...rights.values()].map(({ glyphs }) => nameClass("right", glyphs));
   const pairs: KerningPair[] = [];
-  for (const { rows, glyphs } of lefts.values()) {
-    let left: string | undefined;
-    for (const [key, { classes, glyphs: rightGlyphs }] of rights) {
+  for (const [l, { rows }] of [...lefts.values()].entries()) {
+    for (const [r, { classes }] of [...rights.values()].entries()) {
       const value = rows.reduce((sum, { matrix, cls }) => sum + matrices[matrix].value(cls, classes[matrix]), 0);
       if (value === 0) continue;
-      left ??= nameClass("left", glyphs);
-      const right = rightNames.get(key) ?? nameClass("right", rightGlyphs);
-      rightNames.set(key, right);
-      pairs.push({ left, right, value, exception: false });
+      pairs.push({ left: leftNames[l], right: rightNames[r], value, exception: false });
     }
+  }
+  const used = new Set(pairs.flatMap(({ left, right }) => [left, right]));
+  for (const side of [kerningClasses.left, kerningClasses.right]) {
+    for (const name of Object.keys(side)) if (!used.has(name)) delete side[name];
   }
   return { pairs, kerningClasses };
 }

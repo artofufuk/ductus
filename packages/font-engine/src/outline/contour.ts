@@ -1,5 +1,5 @@
 /** Measuring and transforming whole contours. */
-import type { GlyphContour, GlyphNode } from "@ductus/shared";
+import type { FontProject, GlyphContour, GlyphNode } from "@ductus/shared";
 import { pointAt, segmentExtrema, segmentPoints, type Point } from "./bezier.js";
 
 /** 2D affine matrix [a, b, c, d, e, f]: x' = a*x + c*y + e, y' = b*x + d*y + f */
@@ -16,15 +16,21 @@ export function cloneNode({ x, y, inX, inY, outX, outY, degree, smooth }: GlyphN
   return { x, y, inX, inY, outX, outY, degree, ...(smooth !== undefined && { smooth }) };
 }
 
-export function cloneContour({ closed, nodes }: GlyphContour): GlyphContour {
-  return { closed, nodes: nodes.map(cloneNode) };
+/** The fill of a contour, for one that takes its place. */
+export function fillOf({ fill }: GlyphContour): Pick<GlyphContour, "fill"> {
+  return fill === undefined ? {} : { fill };
+}
+
+export function cloneContour(contour: GlyphContour): GlyphContour {
+  return { closed: contour.closed, nodes: contour.nodes.map(cloneNode), ...fillOf(contour) };
 }
 
 /** A copy of `contours` whose points and handles are each moved by `move`. */
 function mapPoints(contours: GlyphContour[], move: (x: number, y: number) => readonly [number, number]): GlyphContour[] {
-  return contours.map(({ closed, nodes }) => ({
-    closed,
-    nodes: nodes.map((node) => {
+  return contours.map((contour) => ({
+    closed: contour.closed,
+    ...fillOf(contour),
+    nodes: contour.nodes.map((node) => {
       const [x, y] = move(node.x, node.y);
       const [inX, inY] = move(node.inX, node.inY);
       const [outX, outY] = move(node.outX, node.outY);
@@ -107,7 +113,7 @@ export function reverseContour(contour: GlyphContour): GlyphContour {
     const [inX, inY] = incoming === 1 ? [node.x, node.y] : [node.outX, node.outY];
     return { ...cloneNode(node), inX, inY, outX, outY, degree };
   });
-  return { closed, nodes: reversed.reverse() };
+  return { closed, nodes: reversed.reverse(), ...fillOf(contour) };
 }
 
 /** Flatten a contour into a polyline for point-in-polygon testing. */
@@ -123,4 +129,13 @@ export function flattenContour({ nodes, closed }: GlyphContour, stepsPerCurve = 
     }
     return polyline;
   });
+}
+
+/**
+ * Whether the drawings are meant as a color font: some glyph has parts in
+ * different colors. A single one is more likely a sketch in blue, and white on
+ * black a counter that somebody drew instead of cutting it out.
+ */
+export function isColorFont({ glyphs }: Pick<FontProject, "glyphs">): boolean {
+  return Object.values(glyphs).some(({ contours }) => new Set(contours.map(({ fill }) => fill ?? "").filter((fill) => fill.toLowerCase() !== "#ffffff")).size > 1);
 }

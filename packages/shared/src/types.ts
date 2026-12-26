@@ -14,6 +14,8 @@ export interface IllustratorPathPoint {
 export interface IllustratorPath {
   closed: boolean;
   reverse?: boolean;
+  /** `#rrggbb`; left out for black. */
+  fill?: string | undefined;
   pathPoints: IllustratorPathPoint[];
 }
 
@@ -42,6 +44,11 @@ export interface GlyphNode {
 export interface GlyphContour {
   closed: boolean;
   nodes: GlyphNode[];
+  /**
+   * `#rrggbb` or `#rrggbbaa` in a color font; without it the contour has the
+   * color of the text. Contours lie one over the other with the first in front.
+   */
+  fill?: string | undefined;
 }
 
 export interface GlyphAnchor {
@@ -145,6 +152,11 @@ export interface FontMaster {
   illustratorLayerName?: string;
   location: Record<string, number>; // e.g. { wght: 400 }
   metrics: FontVerticalMetrics;
+  /**
+   * Kerning of its own. The default master's is that of the project; another
+   * master without any lies between those that have some.
+   */
+  kerning?: KerningPair[] | undefined;
 }
 
 export interface KerningPair {

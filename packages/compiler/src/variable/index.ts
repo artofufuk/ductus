@@ -26,6 +26,7 @@
  */
 import type { FontProject } from "@ductus/shared";
 import { compileTrueTypeOutlines } from "../glyphs/glyf.js";
+import { colorLayers } from "../color.js";
 import { contourToTrueTypePoints } from "../glyphs/quadratic.js";
 import { withinLimits } from "../limits.js";
 import { compileResult, curveTolerance, type CompileOptions, type CompileReport, type CompileResult } from "../options.js";
@@ -33,6 +34,8 @@ import { assembleSfnt } from "../sfnt.js";
 import { buildStaticFont, requestedSubset } from "../static-font.js";
 import { buildNameTable } from "../tables/name.js";
 import { anchorVariations } from "./anchors.js";
+import { varyingKerning } from "./kerning.js";
+import { VariationRows } from "./variation-rows.js";
 import { advanceOf, readGlyphPoints, type GlyphPoints } from "./glyph-points.js";
 import { encodeGvar, optimizeTuple, type TupleVariation } from "./gvar.js";
 import { encodeHvar, encodeMvar } from "./item-variations.js";
@@ -65,7 +68,9 @@ export interface VariableCompileReport extends CompileReport {
 export function compileVariableTTF(source: FontProject, options: VariableCompileOptions = {}): CompileResult<VariableCompileReport> {
   const subset = requestedSubset(source, options);
   const inputWarnings: string[] = [];
-  const project = withinLimits(subset?.project ?? source, inputWarnings);
+  const plain = withinLimits(subset?.project ?? source, inputWarnings);
+  const colors = options.includeColor === false ? null : colorLayers(plain);
+  const project = colors?.project ?? plain;
   const space = resolveDesignSpace(project);
   const { masters, defaultIndex } = space;
   const model = variationModel(space);
@@ -76,16 +81,20 @@ export function compileVariableTTF(source: FontProject, options: VariableCompile
 
   // The default master is the font; the others contribute outlines, metrics
   // and anchor positions.
-  const defaultProject = mastered.projects[defaultIndex];
   const anchorWarnings: string[] = [];
-  const attachments = anchorVariations(mastered, space, model, anchorWarnings);
+  const rows = new VariationRows(model.axisOrder);
+  const anchorIndices = anchorVariations(mastered, space, model, rows, anchorWarnings);
+  const kerning = varyingKerning(project, defaultIndex, model, rows);
+  const variations = rows.isEmpty ? undefined : { anchorIndices, kerningIndex: kerning?.indexOf, varStore: rows.encode() };
   const keepAll = glyphsToKeepWhole(mastered.projects, tolerance);
+  const defaultProject = kerning ? { ...mastered.projects[defaultIndex], kerning: kerning.kerning } : mastered.projects[defaultIndex];
   const base = buildStaticFont(
     defaultProject,
     {
       ...options,
       subsetResult: subset && { ...subset, project: defaultProject },
-      anchorVariations: attachments,
+      layoutVariations: variations,
+      colors,
     },
     (project, warnings) => compileTrueTypeOutlines(project, tolerance, warnings, keepAll)
   );

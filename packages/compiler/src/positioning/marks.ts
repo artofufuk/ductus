@@ -7,12 +7,14 @@ import { encodeCoverageList } from "../otl/coverage.js";
 import { GLYPH_CLASS } from "../otl/gdef.js";
 
 /**
- * Anchor coordinates that vary between the masters of a variable font. Each
- * varying coordinate points at a row (a VariationIndex) of the
+ * Anchor coordinates and kerning that vary between the masters of a variable
+ * font. Each varying value points at a row (a VariationIndex) of the
  * ItemVariationStore that GDEF carries, as fontTools varLib writes them.
  */
-export interface AnchorVariations {
-  indices(glyph: string, anchor: string): AnchorVariation | undefined;
+export interface LayoutVariations {
+  anchorIndices?: ((glyph: string, anchor: string) => AnchorVariation | undefined) | undefined;
+  /** For a pair as the project's kerning names it. */
+  kerningIndex?: ((left: string, right: string) => number | undefined) | undefined;
   /** The ItemVariationStore for GDEF. */
   varStore: Uint8Array;
 }
@@ -46,14 +48,14 @@ function groupClasses(classes: string[], marks: AnchorsByClass): string[][] {
  * anchor `x` on a glyph without `_` anchors is a base attachment point; on a
  * mark glyph it is where other marks of class x attach.
  */
-export function markSubtables(glyphs: CompiledGlyph[], target: "base" | "mark", variations?: AnchorVariations): Uint8Array[] {
+export function markSubtables(glyphs: CompiledGlyph[], target: "base" | "mark", variations?: LayoutVariations): Uint8Array[] {
   const marks: AnchorsByClass = new Map();
   const bases: AnchorsByClass = new Map();
   for (const { gid, name, glyph } of glyphs) {
     const anchors = glyph.anchors ?? [];
     const isMark = anchors.some(isMarkAnchor);
     for (const source of anchors) {
-      const vary = variations?.indices(name, source.name);
+      const vary = variations?.anchorIndices?.(name, source.name);
       const anchor: Anchor = { x: source.x, y: source.y, ...(vary && { vary }) };
       if (isMarkAnchor(source)) {
         if (source.name !== "_") record(marks, source.name.slice(1), gid, anchor);
