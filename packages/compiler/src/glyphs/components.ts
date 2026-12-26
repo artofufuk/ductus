@@ -1,4 +1,5 @@
 /** Component transforms, and glyphs with their components drawn out as contours. */
+import { moveGradient } from "../gradient.js";
 import type { GlyphComponent, GlyphContour, GlyphData, GlyphNode } from "@ductus/shared";
 import type { BBox } from "./outline.js";
 
@@ -83,7 +84,7 @@ function reverseContour({ closed, nodes }: GlyphContour): GlyphContour {
 }
 
 /** Mirrored contours are reversed, so that filled areas stay filled. */
-function transformContour(contour: GlyphContour, m: Affine): GlyphContour {
+export function transformContour(contour: GlyphContour, m: Affine): GlyphContour {
   const nodes: GlyphNode[] = contour.nodes.map((node) => {
     const [x, y] = apply(m, node.x, node.y);
     const [inX, inY] = apply(m, node.inX, node.inY);
@@ -92,7 +93,11 @@ function transformContour(contour: GlyphContour, m: Affine): GlyphContour {
   });
   const transformed: GlyphContour = { closed: contour.closed, nodes };
   const drawn = m.xx * m.yy - m.xy * m.yx < 0 ? reverseContour(transformed) : transformed;
-  return contour.fill === undefined ? drawn : { ...drawn, fill: contour.fill };
+  return {
+    ...drawn,
+    ...(contour.fill !== undefined && { fill: contour.fill }),
+    ...(contour.gradient && { gradient: moveGradient(contour.gradient, (x, y) => apply(m, x, y)) }),
+  };
 }
 
 /**

@@ -5,8 +5,14 @@
  */
 import type { GlyphContour } from "@ductus/shared";
 import { buildCharstring as buildCharstringNative } from "@ductus/native-core";
+import { nodeKey, type CharstringHints } from "../hinting/postscript.js";
 import { hasValidCoordinates, OUTLINE_STATUS, type BBox } from "./outline.js";
 
+const OP_HSTEM = 1;
+const OP_VSTEM = 3;
+const OP_HSTEMHM = 18;
+const OP_HINTMASK = 19;
+const OP_VSTEMHM = 23;
 const OP_RLINETO = 5;
 const OP_RRCURVETO = 8;
 const OP_ENDCHAR = 14;
@@ -52,8 +58,8 @@ function cubicExtrema(p0: number, p1: number, p2: number, p3: number): number[] 
   return roots;
 }
 
-/** TypeScript reference implementation of dt_build_charstring(). */
-export function buildCharstringTS(contours: GlyphContour[], width: number): CharstringBuild {
+/** TypeScript reference implementation of dt_build_charstring(), which has no `hints`. */
+export function buildCharstringTS(contours: GlyphContour[], width: number, hints: CharstringHints | null = null): CharstringBuild {
   const out: number[] = [];
   let clamped = false;
   let status = 0;
@@ -121,6 +127,35 @@ export function buildCharstringTS(contours: GlyphContour[], width: number): Char
     cy = y;
   };
 
+  if (hints) {
+    if (widthPending) {
+      number(w);
+      widthPending = false;
+    }
+    const stems = (list: CharstringHints["horizontal"], op: number) => {
+      if (list.length === 0) return;
+      let last = 0;
+      for (const { at, width: thickness } of list) {
+        number(at - last);
+        number(thickness);
+        last = at + thickness;
+      }
+      out.push(op);
+    };
+    stems(hints.horizontal, hints.masks ? OP_HSTEMHM : OP_HSTEM);
+    stems(hints.vertical, hints.masks ? OP_VSTEMHM : OP_VSTEM);
+  }
+  const hintCount = hints ? hints.horizontal.length + hints.vertical.length : 0;
+  /** Changes the hints before what leads to a node. */
+  const mask = (contour: number, node: number) => {
+    const own = hints?.masks?.get(nodeKey(contour, node));
+    if (!own) return;
+    flush();
+    const bytes = new Array<number>(Math.ceil(hintCount / 8)).fill(0);
+    for (const i of own) bytes[i >> 3] |= 0x80 >> (i & 7);
+    out.push(OP_HINTMASK, ...bytes);
+  };
+
   let emitted = 0;
   let points = 0;
   for (let c = 0; c < contours.length; c++) {
@@ -140,6 +175,7 @@ export function buildCharstringTS(contours: GlyphContour[], width: number): Char
       number(w);
       widthPending = false;
     }
+    mask(c, 0);
     delta(sx, sy);
     out.push(OP_RMOVETO);
     include(sx, sy);
@@ -153,6 +189,7 @@ export function buildCharstringTS(contours: GlyphContour[], width: number): Char
       const degree = a.degree === 3 ? 3 : a.degree === 2 ? 2 : 1;
       const bx = Math.round(b.x);
       const by = Math.round(b.y);
+      if (!last) mask(c, i + 1);
       if (degree === 1) {
         if (last || (bx === cx && by === cy)) continue;
         begin(OP_RLINETO, MAX_LINE_PAIRS);
@@ -214,7 +251,8 @@ export function buildCharstringTS(contours: GlyphContour[], width: number): Char
   };
 }
 
-/** Charstring through the native core when loaded, else the TypeScript reference. */
-export function buildCharstring(contours: GlyphContour[], width: number): CharstringBuild {
+/** Charstring through the native core when loaded, else the TypeScript reference; hints are written by the latter. */
+export function buildCharstring(contours: GlyphContour[], width: number, hints: CharstringHints | null = null): CharstringBuild {
+  if (hints) return buildCharstringTS(contours, width, hints);
   return buildCharstringNative(contours, width) ?? buildCharstringTS(contours, width);
 }

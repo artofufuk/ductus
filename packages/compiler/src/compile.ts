@@ -8,8 +8,8 @@ import { buildStaticFont } from "./static-font.js";
 
 /** Compiles a project's default master into a TrueType font (.ttf). */
 export function compileTTF(project: FontProject, options: CompileOptions = {}): CompileResult {
-  const { tables, report } = buildStaticFont(project, options, (p, warnings) =>
-    compileTrueTypeOutlines(p, curveTolerance(options, warnings), warnings)
+  const { tables, report } = buildStaticFont(project, options, (p, warnings, hinting, unhinted) =>
+    compileTrueTypeOutlines(p, curveTolerance(options, warnings), warnings, undefined, hinting, unhinted)
   );
   return compileResult(assembleSfnt(tables), report, options.validate);
 }

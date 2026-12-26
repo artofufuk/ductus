@@ -30,6 +30,7 @@ import { useStudio } from "../state/project-store";
 type ExportFormat = "ttf" | "otf" | "woff2" | "variable" | "variable-woff2" | "bundle" | "glyphs" | "ufo";
 
 const LAST_DIRECTORY_KEY = "ductus.export.directory";
+const AUTOHINT_KEY = "ductus.export.autohint";
 
 const EXTENSIONS: Record<ExportFormat, string | null> = {
   ttf: "ttf",
@@ -83,6 +84,7 @@ export function ExportView({ standalone = false }: ExportViewProps) {
   const [includeKerningAndMarks, setIncludeKerningAndMarks] = useState(true);
   const isInColor = useMemo(() => isColorFont(project), [project]);
   const [includeColor, setIncludeColor] = useState(true);
+  const [autohint, setAutohint] = useState(() => window.localStorage.getItem(AUTOHINT_KEY) !== "off");
   const [inFolder, setInFolder] = useState(false);
   const [showWhenDone, setShowWhenDone] = useState(true);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -226,6 +228,7 @@ export function ExportView({ standalone = false }: ExportViewProps) {
     const options = {
       quadraticTolerance: 1,
       features: code,
+      autohint,
       includeColor: isInColor && includeColor,
       includeKerning: includeKerningAndMarks && hasFeature(p, "kern", code),
       includeMarks: includeKerningAndMarks && hasFeature(p, "mark", code)
@@ -390,6 +393,18 @@ export function ExportView({ standalone = false }: ExportViewProps) {
               onChange={(e) => setIncludeKerningAndMarks(e.target.checked)}
             />
             Include Kerning and Marks
+          </label>
+          <label className="ai-checkbox" title="Sets heads, feet and bars of letters on whole pixels at small sizes. Zones and stems are in the Masters panel. Variable fonts are not hinted.">
+            <input
+              type="checkbox"
+              checked={autohint && !isSource(format) && !isVariableFormat(format)}
+              disabled={isSource(format) || isVariableFormat(format)}
+              onChange={(e) => {
+                setAutohint(e.target.checked);
+                window.localStorage.setItem(AUTOHINT_KEY, e.target.checked ? "on" : "off");
+              }}
+            />
+            Autohint
           </label>
           {isInColor && (
             <label className="ai-checkbox" title="Colors of the fills as layers (COLR). Programs without color fonts show the letters in one color.">

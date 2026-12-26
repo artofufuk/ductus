@@ -95,7 +95,7 @@ function drawable({ artboards, items }) {
 function twoMasters() {
   const rows = [{ name: "A", artboardRect: [0, 0, 120, -180] }, { name: "B", artboardRect: [150, 0, 270, -180] }];
   const document = drawable({ artboards: rows, items: [] });
-  const host = hostWith(document, { RGBColor: class {}, GrayColor: class {}, CMYKColor: class {}, DocumentColorSpace: { RGB: "rgb", CMYK: "cmyk" }, ElementPlacement: {} });
+  const host = hostWith(document, { RGBColor: class {}, GrayColor: class {}, CMYKColor: class {}, DocumentColorSpace: { RGB: "rgb", CMYK: "cmyk" }, ElementPlacement: {}, ZOrderMethod: { SENDTOBACK: "back" } });
   const layer = document.layers.add();
   layer.name = "Master_Bold";
   const bold = layer.pageItems.add();
@@ -503,5 +503,47 @@ describe("host script", () => {
     const { ok } = JSON.parse(host.drawGlyphs({ glyphs: [{ glyphName: "B", advanceWidth: 700 }], metrics: { unitsPerEm: 1000, ascender: 800, descender: -200, capHeight: 700, xHeight: 500 }, layerName, isLast: false }));
     assert.equal(ok, true);
     assert.equal(boldLayer.pageItems.length, 1);
+  });
+
+  it("reads a gradient where it lies, with the place where its colors are even", () => {
+    const rgb = (red, green, blue) => ({ typename: "RGBColor", red, green, blue });
+    const stop = (rampPoint, color, midPoint = 50, opacity = 100) => ({ rampPoint, color, midPoint, opacity });
+    const fillColor = {
+      typename: "GradientColor",
+      gradient: { type: "GradientType.LINEAR", gradientStops: [stop(100, rgb(0, 0, 0), 50, 50), stop(0, rgb(255, 0, 100), 25)] },
+      angle: 0,
+      length: 40,
+      origin: [10, -20],
+      // A quarter turn
+      matrix: { mValueA: 0, mValueB: 1, mValueC: -1, mValueD: 0, mValueTX: 100, mValueTY: -50 },
+    };
+    const outer = pathItem([[10, -20], [90, -20], [90, -90]], { filled: true, fillColor });
+    // The second part of a compound path may still say what it had
+    const inner = pathItem([[30, -30], [60, -30], [60, -60]], { filled: true, fillColor: rgb(0, 200, 0) });
+    const compound = { typename: "CompoundPathItem", pathItems: [outer, inner] };
+    outer.parent = inner.parent = compound;
+    const document = { name: "Font.ai", artboards: [{ name: "A", artboardRect: [0, 0, 100, -100] }], layers: [{ name: "Master_Regular", visible: true, locked: false, pageItems: [compound] }], pathItems: [] };
+    const { drawing } = JSON.parse(hostWith(document).pullArtboards({ unitsPerEm: 1000, descender: -200 })).result.artboards[0];
+    const [first, second] = drawing.paths.map(({ gradient }) => gradient);
+    assert.deepEqual(first, second);
+    assert.deepEqual([first.type, first.stops], ["linear", [{ offset: 0, color: "#ff0064" }, { offset: 0.25, color: "#800032bf" }, { offset: 1, color: "#0000007f" }]]);
+    assert.deepEqual([first.start, first.end, first.side].map((point) => point.map(Math.round)), [[120, -40], [120, 0], [80, -40]]);
+  });
+
+  it("puts other masters behind the letters, out of the way", () => {
+    const { document, host } = twoMasters();
+    Object.assign(document, { activeLayer: document.layers[0] });
+    const add = document.layers.add;
+    document.layers.add = () => Object.assign(add(), { zOrder() { this.isBehind = true; } });
+    const node = (x, y) => ({ x, y, inX: x, inY: y, outX: x, outY: y, degree: 1 });
+    const contours = [{ closed: true, nodes: [node(0, 0), node(300, 0), node(300, 700)] }];
+    const show = (glyphs, isFirst) => JSON.parse(host.showBehind({ glyphs, isFirst, unitsPerEm: 1000, descender: -200 }));
+    assert.equal(show([{ glyphName: "A", contours }, { glyphName: "none", contours }], true).ok, true);
+    const layer = document.layers.find(({ name }) => name === "Ductus_Behind");
+    assert.deepEqual([layer.locked, layer.printable, layer.isBehind, layer.pageItems.length], [true, false, true, 1]);
+    // A sync does not take them for drawings
+    const { artboards } = JSON.parse(host.pullArtboards({ unitsPerEm: 1000, descender: -200 })).result;
+    assert.equal(artboards.find(({ glyphName }) => glyphName === "A").drawing.paths.length, 0);
+    assert.equal(document.activeLayer.name, "Master_Bold");
   });
 });

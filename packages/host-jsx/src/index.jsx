@@ -141,28 +141,108 @@ var DuctusHost = (function () {
     return text.length < 2 ? "0" + text : text;
   }
 
+  // The parts of a compound path have one fill, which only the first says for sure
+  function painted(item) {
+    var parent = item.parent;
+    if (!parent || parent.typename !== "CompoundPathItem") return item;
+    for (var i = 0; i < parent.pathItems.length; i++) if (parent.pathItems[i].pathPoints.length > 1) return parent.pathItems[i];
+    return item;
+  }
+
   // The fill of a path as "#rrggbb" for a color font, or "" for black, which is
   // the color of the text, and for patterns and gradients
-  function fillOf(item) {
+  function fillOf(part) {
+    var item = painted(part);
     if (!item.filled) return "";
-    var color = item.fillColor;
+    var rgb = rgbOf(item.fillColor);
+    // Rich and plain black, in either color mode
+    if (!rgb || (rgb[0] < 45 && rgb[1] < 45 && rgb[2] < 45)) return "";
+    return "#" + hexByte(rgb[0]) + hexByte(rgb[1]) + hexByte(rgb[2]);
+  }
+
+  // Red, green and blue of a color, or null for one that is not plain
+  function rgbOf(color) {
     var tint = 1;
     if (color && color.typename === "SpotColor") {
       tint = color.tint / 100;
       color = color.spot.color;
     }
-    if (!color) return "";
+    if (!color) return null;
     var rgb;
     if (color.typename === "RGBColor") rgb = [color.red, color.green, color.blue];
     else if (color.typename === "GrayColor") rgb = [255 - color.gray * 2.55, 255 - color.gray * 2.55, 255 - color.gray * 2.55];
     else if (color.typename === "CMYKColor") {
       var paper = 1 - color.black / 100;
       rgb = [255 * (1 - color.cyan / 100) * paper, 255 * (1 - color.magenta / 100) * paper, 255 * (1 - color.yellow / 100) * paper];
-    } else return "";
+    } else return null;
     for (var i = 0; i < 3; i++) rgb[i] = 255 - (255 - rgb[i]) * tint;
-    // Rich and plain black, in either color mode
-    if (rgb[0] < 45 && rgb[1] < 45 && rgb[2] < 45) return "";
-    return "#" + hexByte(rgb[0]) + hexByte(rgb[1]) + hexByte(rgb[2]);
+    return rgb;
+  }
+
+  // Where the gradient of a path begins, ends, and goes across, in the document
+  function gradientEnds(color) {
+    var angle = (color.angle * Math.PI) / 180;
+    var origin = color.origin;
+    var m = color.matrix;
+    var x = Math.cos(angle) * color.length;
+    var y = Math.sin(angle) * color.length;
+    function at(px, py) {
+      return [m.mValueA * px + m.mValueC * py + m.mValueTX, m.mValueB * px + m.mValueD * py + m.mValueTY];
+    }
+    return [at(origin[0], origin[1]), at(origin[0] + x, origin[1] + y), at(origin[0] - y, origin[1] + x)];
+  }
+
+  // The gradient of a path as JSON, or "" when it has none that a font can hold
+  function gradientOf(part) {
+    var item = painted(part);
+    if (!item.filled) return "";
+    var color = item.fillColor;
+    if (!color || color.typename !== "GradientColor") return "";
+    try {
+      var kind = String(color.gradient.type).toUpperCase();
+      var isRadial = kind.indexOf("RADIAL") >= 0;
+      if (!isRadial && kind.indexOf("LINEAR") < 0) return "";
+      var found = [];
+      var list = color.gradient.gradientStops;
+      for (var i = 0; i < list.length; i++) {
+        var rgb = rgbOf(list[i].color) || [0, 0, 0];
+        found.push({ at: list[i].rampPoint / 100, middle: list[i].midPoint, color: [rgb[0], rgb[1], rgb[2], (list[i].opacity === undefined ? 100 : list[i].opacity) * 2.55] });
+      }
+      found.sort(function (a, b) {
+        return a.at - b.at;
+      });
+      var stops = [];
+      function put(offset, color) {
+        var alpha = Math.round(color[3]);
+        stops.push('{"offset":' + Math.round(offset * 1e4) / 1e4 + ',"color":"#' + hexByte(color[0]) + hexByte(color[1]) + hexByte(color[2]) + (alpha >= 255 ? "" : hexByte(alpha)) + '"}');
+      }
+      for (var s = 0; s < found.length; s++) {
+        put(found[s].at, found[s].color);
+        var next = found[s + 1];
+        // Where the two colors are mixed evenly, if that is not halfway
+        if (next && Math.abs(found[s].middle - 50) > 0.5) {
+          var even = [];
+          for (var c = 0; c < 4; c++) even.push((found[s].color[c] + next.color[c]) / 2);
+          put(found[s].at + ((next.at - found[s].at) * found[s].middle) / 100, even);
+        }
+      }
+      var ends = gradientEnds(color);
+      var focus = "";
+      if (isRadial && color.hiliteLength > 0 && color.length > 0) {
+        var turn = ((color.hiliteAngle - color.angle) * Math.PI) / 180;
+        var far = Math.min(0.98, color.hiliteLength / color.length);
+        focus = ',"focus":[' + Math.cos(turn) * far + "," + Math.sin(turn) * far + "]";
+      }
+      return '{"type":"' + (isRadial ? "radial" : "linear") + '","stops":[' + stops.join(",") + '],"start":[' + ends[0].join(",") + '],"end":[' + ends[1].join(",") + '],"side":[' + ends[2].join(",") + "]" + focus + "}";
+    } catch (_unknown) {
+      return "";
+    }
+  }
+
+  function numberOf(text) {
+    var number = 7;
+    for (var i = 0; i < text.length; i++) number = (number * 31 + text.charCodeAt(i)) % 2147483647;
+    return text === "" ? 0 : number;
   }
 
   function colorOf(hex) {
@@ -186,8 +266,9 @@ var DuctusHost = (function () {
       var right = pt.rightDirection;
       values.push(anchor[0], anchor[1], left[0], left[1], right[0], right[1], pt.pointType === PointType.SMOOTH ? 1 : 0);
     }
-    var fill = fillOf(item);
-    return '{"closed":' + (item.closed ? "true" : "false") + (fill ? ',"fill":"' + fill + '"' : "") + ',"points":[' + values.join(",") + "]}";
+    var gradient = gradientOf(item);
+    var fill = gradient ? "" : fillOf(item);
+    return '{"closed":' + (item.closed ? "true" : "false") + (fill ? ',"fill":"' + fill + '"' : "") + (gradient ? ',"gradient":' + gradient : "") + ',"points":[' + values.join(",") + "]}";
   }
 
   function rectsIntersect(a, b) {
@@ -737,12 +818,141 @@ var DuctusHost = (function () {
     var front = null;
     for (var end = contours.length; end > 0; ) {
       var fill = contours[end - 1].fill || "";
+      var gradient = contours[end - 1].gradient;
+      var paint = paintOf(contours[end - 1]);
       var start = end - 1;
-      while (start > 0 && (contours[start - 1].fill || "") === fill) start--;
-      front = drawCompound(layer, contours.slice(start, end), frame, fill ? colorOf(fill) : fillColor) || front;
+      while (start > 0 && paintOf(contours[start - 1]) === paint) start--;
+      var run = contours.slice(start, end);
+      front = (gradient && drawWithGradient(layer, run, frame, gradient)) || drawCompound(layer, run, frame, fill ? colorOf(fill) : fillColor) || front;
       end = start;
     }
     return front;
+  }
+
+  function paintOf(contour) {
+    return contour.gradient ? stringify(contour.gradient) : contour.fill || "";
+  }
+
+  // The colors of a gradient from `from` on, over `length` of its line
+  function stopsWithin(stops, from, length) {
+    var sorted = stops.slice(0).sort(function (a, b) {
+      return a.offset - b.offset;
+    });
+    function channels(color) {
+      return [parseInt(color.substr(1, 2), 16), parseInt(color.substr(3, 2), 16), parseInt(color.substr(5, 2), 16), color.length > 7 ? parseInt(color.substr(7, 2), 16) : 255];
+    }
+    function colorAt(offset) {
+      if (offset <= sorted[0].offset) return channels(sorted[0].color);
+      for (var i = 1; i < sorted.length; i++) {
+        if (offset > sorted[i].offset) continue;
+        var a = channels(sorted[i - 1].color);
+        var b = channels(sorted[i].color);
+        var share = (offset - sorted[i - 1].offset) / Math.max(1e-6, sorted[i].offset - sorted[i - 1].offset);
+        var mixed = [];
+        for (var c = 0; c < 4; c++) mixed.push(a[c] + (b[c] - a[c]) * share);
+        return mixed;
+      }
+      return channels(sorted[sorted.length - 1].color);
+    }
+    var found = [{ at: 0, color: colorAt(from) }];
+    for (var s = 0; s < sorted.length; s++) {
+      var at = (sorted[s].offset - from) / length;
+      if (at > 0.001 && at < 0.999) found.push({ at: at, color: channels(sorted[s].color) });
+    }
+    found.push({ at: 1, color: colorAt(from + length) });
+    // Illustrator adds the ends itself, so ends that say nothing new are left to it
+    return found;
+  }
+
+  // A gradient of the document with these colors, made once
+  function gradientSwatch(doc, isRadial, stops) {
+    var name = "Ductus Gradient " + (isRadial ? "R" : "L") + numberOf(stringify(stops));
+    for (var i = 0; i < doc.gradients.length; i++) if (doc.gradients[i].name === name) return doc.gradients[i];
+    var gradient = doc.gradients.add();
+    gradient.name = name;
+    gradient.type = isRadial ? GradientType.RADIAL : GradientType.LINEAR;
+    // All stops first: a new one takes the color of the first away again
+    while (gradient.gradientStops.length < stops.length) gradient.gradientStops.add();
+    for (var r = 0; r < stops.length; r++) gradient.gradientStops[r].rampPoint = stops[r].at * 100;
+    for (var s = 0; s < stops.length; s++) {
+      var stop = gradient.gradientStops[s];
+      var color = new RGBColor();
+      color.red = stops[s].color[0];
+      color.green = stops[s].color[1];
+      color.blue = stops[s].color[2];
+      stop.color = color;
+      stop.opacity = Math.min(100, stops[s].color[3] / 2.55);
+      stop.midPoint = 50;
+    }
+    return gradient;
+  }
+
+  // Illustrator fits a gradient to the box of what it fills, and lets nobody say
+  // where it is. So the contours are drawn where the gradient is level and of a
+  // known length, filled there, and brought to their place with it.
+  var LEVEL_LENGTH = 100;
+  function drawWithGradient(layer, contours, frame, gradient) {
+    function placed(point) {
+      return [frame.x + point[0] * frame.scale, frame.y + point[1] * frame.scale];
+    }
+    var start = placed(gradient.start);
+    var end = placed(gradient.end);
+    var side = placed(gradient.side);
+    var a = end[0] - start[0];
+    var b = end[1] - start[1];
+    var c = side[0] - start[0];
+    var d = side[1] - start[1];
+    var area = a * d - b * c;
+    if (Math.abs(area) < 1e-4 || !gradient.stops || gradient.stops.length === 0) return null;
+    function level(x, y) {
+      var dx = frame.x + x * frame.scale - start[0];
+      var dy = frame.y + y * frame.scale - start[1];
+      return [(LEVEL_LENGTH * (dx * d - dy * c)) / area, (LEVEL_LENGTH * (dy * a - dx * b)) / area];
+    }
+    var turned = [];
+    var reach = [0, 0];
+    var box = null;
+    for (var i = 0; i < contours.length; i++) {
+      var nodes = [];
+      for (var n = 0; n < (contours[i].nodes || []).length; n++) {
+        var node = contours[i].nodes[n];
+        var at = level(node.x, node.y);
+        var into = level(node.inX, node.inY);
+        var out = level(node.outX, node.outY);
+        nodes.push({ x: at[0], y: at[1], inX: into[0], inY: into[1], outX: out[0], outY: out[1], smooth: node.smooth });
+        box = box ? [Math.min(box[0], at[0]), Math.min(box[1], at[1]), Math.max(box[2], at[0]), Math.max(box[3], at[1])] : [at[0], at[1], at[0], at[1]];
+      }
+      turned.push({ closed: contours[i].closed, nodes: nodes });
+    }
+    var compound = drawCompound(layer, turned, { x: 0, y: 0, scale: 1 }, null);
+    if (!compound) return null;
+    var doc = fontDocument();
+    var isRadial = gradient.type === "radial";
+    if (isRadial && (Math.abs(box[0] + box[2]) > 0.1 * (box[2] - box[0]) || Math.abs(box[1] + box[3]) > 0.1 * (box[3] - box[1]))) {
+      // A radial one is in the middle of the box, which two single points put where the center is
+      reach = [Math.max(-box[0], box[2]), Math.max(-box[1], box[3])];
+      compound.pathItems.add().setEntirePath([[-reach[0], -reach[1]]]);
+      compound.pathItems.add().setEntirePath([[reach[0], reach[1]]]);
+    }
+    var drawn = null;
+    for (var p = 0; !drawn && p < compound.pathItems.length; p++) if (compound.pathItems[p].pathPoints.length > 1) drawn = compound.pathItems[p];
+    var color = new GradientColor();
+    color.gradient = gradientSwatch(doc, isRadial, [{ at: 0, color: [0, 0, 0, 255] }, { at: 1, color: [255, 255, 255, 255] }]);
+    drawn.fillColor = color;
+    var given = gradientEnds(drawn.fillColor);
+    var length = Math.sqrt(Math.pow(given[1][0] - given[0][0], 2) + Math.pow(given[1][1] - given[0][1], 2)) / LEVEL_LENGTH;
+    color = new GradientColor();
+    color.gradient = gradientSwatch(doc, isRadial, stopsWithin(gradient.stops, isRadial ? 0 : given[0][0] / LEVEL_LENGTH, Math.max(1e-3, length)));
+    drawn.fillColor = color;
+    var move = new Matrix();
+    move.mValueA = a / LEVEL_LENGTH;
+    move.mValueB = b / LEVEL_LENGTH;
+    move.mValueC = c / LEVEL_LENGTH;
+    move.mValueD = d / LEVEL_LENGTH;
+    move.mValueTX = start[0];
+    move.mValueTY = start[1];
+    compound.transform(move, true, false, true, false, 1, Transformation.DOCUMENTORIGIN);
+    return compound;
   }
 
   function drawCompound(layer, contours, frame, fillColor) {
@@ -785,6 +995,20 @@ var DuctusHost = (function () {
     return true;
   }
 
+  function isInPlace(paths, contours, frame) {
+    function isNear(point, x, y) {
+      return Math.abs(point[0] - frame.x - x * frame.scale) < 0.01 && Math.abs(point[1] - frame.y - y * frame.scale) < 0.01;
+    }
+    for (var i = 0; i < paths.length; i++) {
+      var points = paths[i].pathPoints;
+      for (var k = 0; k < points.length; k++) {
+        var node = contours[i].nodes[k];
+        if (!isNear(points[k].anchor, node.x, node.y) || !isNear(points[k].leftDirection, node.inX, node.inY) || !isNear(points[k].rightDirection, node.outX, node.outY)) return false;
+      }
+    }
+    return true;
+  }
+
   // Puts the outline of a glyph on its artboard. Paths whose points only moved
   // keep their appearance; else they are drawn again as one compound path.
   function replaceOutline(doc, glyph, opts, always, survey) {
@@ -793,7 +1017,11 @@ var DuctusHost = (function () {
     var frame = glyphFrame(doc, rect, opts.unitsPerEm, opts.descender);
     var paths = drawnPathsOn(rect, survey);
     var contours = glyph.contours || [];
-    if (!always && hasSamePoints(paths, contours)) {
+    if (!always && hasSamePoints(paths, contours) && isInPlace(paths, contours, frame)) return paths;
+    var hasGradient = false;
+    for (var g = 0; g < paths.length; g++) if (gradientOf(paths[g])) hasGradient = true;
+    // A gradient is fitted again when points move, and has to be drawn with them
+    if (!always && !hasGradient && hasSamePoints(paths, contours)) {
       for (var i = 0; i < paths.length; i++) {
         var points = paths[i].pathPoints;
         for (var k = 0; k < points.length; k++) placePoint(points[k], contours[i].nodes[k], frame);
@@ -910,6 +1138,7 @@ var DuctusHost = (function () {
     return !(
       n !== "Ductus_Metrics" &&
       n !== "Ductus_Ghost" &&
+      n !== "Ductus_Behind" &&
       n !== "Ductus_Preview" &&
       n !== "Ductus_Kerning" &&
       n !== "Ductus_LiveType"
@@ -1013,8 +1242,10 @@ var DuctusHost = (function () {
       guideBounds.push(measureGuide(guides[g]));
     }
     things.push({ items: guideItems, owners: ownersOf(guideBounds, rects, 1), layer: findLayerByName(doc, "Ductus_Metrics") });
-    var ghosts = findLayerByName(doc, "Ductus_Ghost");
-    if (ghosts) {
+    var own = ["Ductus_Ghost", "Ductus_Behind"];
+    for (var o = 0; o < own.length; o++) {
+      var ghosts = findLayerByName(doc, own[o]);
+      if (!ghosts) continue;
       var ghostItems = [];
       var ghostBounds = [];
       for (var h = 0; h < ghosts.pageItems.length; h++) {
@@ -1375,6 +1606,8 @@ var DuctusHost = (function () {
             var gb = it.geometricBounds;
             for (var gi = 0; gi < 4; gi++) mix(gb[gi]);
             mix(it.pathPoints.length);
+            // Other colors change a color font. Asking for them takes time, which a large font has not
+            if (items.length < 400) mix(numberOf(fillOf(it) + gradientOf(it)) % 1e6);
             // A point or handle can move without changing the bounds
             mix(Number(it.length) || 0);
             mix(Number(it.area) || 0);
@@ -1443,6 +1676,44 @@ var DuctusHost = (function () {
         doc.selection = null;
         fittedArtwork = {};
         return ok({ hidden: hidden });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    // Letters of other masters, faint and behind those that are drawn. They cannot
+    // be selected and are not printed. They come in parts, the first of which
+    // clears what was there.
+    showBehind: function (opts) {
+      try {
+        var doc = fontDocument();
+        if (!doc) return ok({ shown: 0 });
+        var glyphs = opts.glyphs || [];
+        var layer = findLayerByName(doc, "Ductus_Behind");
+        if (!layer && glyphs.length === 0) return ok({ shown: 0 });
+        var active = doc.activeLayer;
+        layer = layer || getOrCreateLayer(doc, "Ductus_Behind");
+        layer.visible = true;
+        layer.locked = false;
+        if (opts.isFirst) {
+          while (layer.pageItems.length > 0) layer.pageItems[0].remove();
+          layer.zOrder(ZOrderMethod.SENDTOBACK);
+          layer.printable = false;
+        }
+        var rects = boardRects(doc);
+        for (var i = 0; i < glyphs.length; i++) {
+          var index = boardNamed(doc, String(glyphs[i].glyphName));
+          if (index < 0) continue;
+          var frame = glyphFrame(doc, rects[index], opts.unitsPerEm, opts.descender);
+          var plain = [];
+          for (var c = 0; c < glyphs[i].contours.length; c++) plain.push({ closed: glyphs[i].contours[c].closed, nodes: glyphs[i].contours[c].nodes });
+          var drawn = drawCompound(layer, plain, frame, null);
+          if (drawn) drawn.opacity = 14;
+        }
+        layer.locked = true;
+        if (glyphs.length === 0) layer.remove();
+        if (active && active.name !== "Ductus_Behind") doc.activeLayer = active;
+        return ok({ shown: glyphs.length });
       } catch (e) {
         return fail(e);
       }
@@ -1643,7 +1914,7 @@ var DuctusHost = (function () {
           var bounds = candidate.geometricBounds;
           candidateBounds.push(bounds);
           candidateKeys.push(
-            keyOf([bounds[0], bounds[1], bounds[2], bounds[3], candidate.pathPoints.length, candidate.length, candidate.area, candidate.closed ? 1 : 0, parseInt(fillOf(candidate).substr(1) || "0", 16)])
+            keyOf([bounds[0], bounds[1], bounds[2], bounds[3], candidate.pathPoints.length, candidate.length, candidate.area, candidate.closed ? 1 : 0, parseInt(fillOf(candidate).substr(1) || "0", 16), numberOf(gradientOf(candidate))])
           );
         }
         var artboardRects = [];

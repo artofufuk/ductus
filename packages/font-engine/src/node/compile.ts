@@ -18,6 +18,8 @@ export interface StaticFontOptions {
   subset?: SubsetOptions | undefined;
   /** How far TrueType curves may stray from the drawn ones, in font units; 1 by default. */
   quadraticTolerance?: number;
+  /** Hint the letters of static fonts for small sizes; see CompileOTFOptions in @ductus/compiler. */
+  autohint?: boolean;
 }
 
 /** Brotli as WOFF2 expects it: font mode, maximum quality. */

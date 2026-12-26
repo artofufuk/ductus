@@ -1,6 +1,6 @@
 /** Glyphs and whole projects at a location between the masters. */
 import { masterKerning, resolvedKerning } from "@ductus/compiler";
-import type { FontMaster, FontProject, FontVerticalMetrics, GlyphData, GlyphLayer, KerningPair } from "@ductus/shared";
+import type { FontMaster, FontProject, FontVerticalMetrics, Gradient, GlyphData, GlyphLayer, KerningPair } from "@ductus/shared";
 import { defaultLayer, defaultMasterId, masterLayer, normalizeLocation } from "./masters.js";
 import { masterWeights } from "./weights.js";
 
@@ -17,14 +17,22 @@ function haveSameNodes(a: GlyphLayer, b: GlyphLayer): boolean {
   return a.contours.length === b.contours.length && a.contours.every(({ nodes }, i) => nodes.length === b.contours[i].nodes.length);
 }
 
+/** The colors of `base`, where the masters have the gradient between them. */
+function mixGradients(base: Gradient, others: Gradient[], weights: number[]): Gradient {
+  const mix = (point: "start" | "end" | "side"): [number, number] =>
+    [0, 1].map((axis) => others.reduce((sum, other, i) => sum + weights[i] * (other.type === base.type ? other : base)[point][axis], 0)) as [number, number];
+  return { ...base, start: mix("start"), end: mix("end"), side: mix("side") };
+}
+
 /** The weighted sum of `layers`, which have the nodes of `base`. */
 function mixLayers(base: GlyphLayer, layers: GlyphLayer[], weights: number[]): GlyphLayer {
   const mix = (valueOf: (layer: GlyphLayer) => number) => layers.reduce((sum, layer, i) => sum + weights[i] * valueOf(layer), 0);
   return {
     advanceWidth: mix((layer) => layer.advanceWidth),
-    contours: base.contours.map(({ closed, nodes, fill }, c) => ({
+    contours: base.contours.map(({ closed, nodes, fill, gradient }, c) => ({
       closed,
       ...(fill !== undefined && { fill }),
+      ...(gradient && { gradient: mixGradients(gradient, layers.map((layer) => layer.contours[c].gradient ?? gradient), weights) }),
       nodes: nodes.map(({ degree, smooth }, n) => {
         const coordinate = (field: "x" | "y" | "inX" | "inY" | "outX" | "outY") => mix((layer) => layer.contours[c].nodes[n][field]);
         return {

@@ -253,6 +253,7 @@ function cubicToQuadraticWithPieces(contour: GlyphContour, tolerance: number, pi
     closed: contour.closed,
     nodes: outNodes,
     ...(contour.fill !== undefined && { fill: contour.fill }),
+    ...(contour.gradient && { gradient: contour.gradient }),
   };
 }
 

@@ -23,6 +23,11 @@ export interface CompileOTFOptions {
   subset?: SubsetOptions | undefined;
   /** Write the fills of contours as layers of a color font (COLR and CPAL). Default true. */
   includeColor?: boolean;
+  /**
+   * Hint the letters: stem hints in CFF outlines, instructions for the height of
+   * letters in TrueType ones. Default false. Variable fonts are not hinted.
+   */
+  autohint?: boolean;
   /** Check the compiled font with validateFont(); see CompileReport.validation. Default true. */
   validate?: boolean;
 }

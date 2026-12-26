@@ -5,6 +5,7 @@
  */
 import { BinaryWriter } from "../binary.js";
 import type { BBox } from "../glyphs/outline.js";
+import type { PrivateHints } from "../hinting/postscript.js";
 import { CFF_STANDARD_STRINGS } from "./cff-strings.js";
 
 const STANDARD_SID = new Map<string, number>(CFF_STANDARD_STRINGS.map((s, i) => [s, i]));
@@ -24,6 +25,8 @@ export interface CffFontInfo {
   glyphNames: string[];
   /** Type 2 charstrings in glyph ID order. */
   charstrings: Uint8Array[];
+  /** Zones and stems for the hints in the charstrings. */
+  hints?: PrivateHints | null;
 }
 
 /** Printable ASCII only, as CFF strings are not Unicode. */
@@ -95,6 +98,23 @@ function op(code: number): number[] {
   return code >= 1200 ? [12, code - 1200] : [code];
 }
 
+/** Entries of the Private DICT that hints refer to. Lists hold the first value and the steps to the next. */
+function hintEntries(hints: PrivateHints | null): number[] {
+  if (!hints) return [];
+  const list = (values: number[], code: number) => (values.length === 0 ? [] : [...values.flatMap((value, i) => dictInt(value - (i === 0 ? 0 : values[i - 1]))), ...op(code)]);
+  const one = (value: number | null, code: number) => (value === null ? [] : [...dictInt(value), ...op(code)]);
+  return [
+    ...list(hints.blueValues, 6),
+    ...list(hints.otherBlues, 7),
+    ...dictReal(hints.blueScale), ...op(1209),
+    ...dictInt(0), ...op(1211), // no fuzz: the zones are exact
+    ...one(hints.standardHorizontal, 10),
+    ...one(hints.standardVertical, 11),
+    ...(hints.snapHorizontal.length > 1 ? list(hints.snapHorizontal, 1212) : []),
+    ...(hints.snapVertical.length > 1 ? list(hints.snapVertical, 1213) : []),
+  ];
+}
+
 /** Builds the complete CFF table. */
 export function buildCffTable(info: CffFontInfo): Uint8Array {
   if (info.glyphNames.length !== info.charstrings.length || info.glyphNames[0] !== ".notdef") {
@@ -145,7 +165,7 @@ export function buildCffTable(info: CffFontInfo): Uint8Array {
   };
 
   // defaultWidthX 0, nominalWidthX 0: charstrings carry the full advance width.
-  const privateDict = Uint8Array.from([...dictInt(0), ...op(20), ...dictInt(0), ...op(21)]);
+  const privateDict = Uint8Array.from([...hintEntries(info.hints ?? null), ...dictInt(0), ...op(20), ...dictInt(0), ...op(21)]);
 
   const header = Uint8Array.of(1, 0, 4, 4);
   const nameIndex = encodeIndex([Uint8Array.from(psName, (c) => c.charCodeAt(0))]);

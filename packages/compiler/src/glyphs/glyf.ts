@@ -6,7 +6,10 @@ import { MetricsBuilder, type CompiledOutlines } from "./extents.js";
 import { orderGlyphs, type GlyphOrder } from "./order.js";
 import { mergeBBox, pointsBBox, type BBox } from "./outline.js";
 import { Cursor, readSimplePoints, viewOf } from "./records.js";
-import { buildSimpleGlyph, type SimpleGlyph } from "./simple.js";
+import { STACK_DEPTH, trueTypeHinter } from "../hinting/truetype.js";
+import type { Hinting } from "../hinting/zones.js";
+import { unitsPerEmOf } from "../tables/metrics.js";
+import { buildSimpleGlyph, type Instruct, type SimpleGlyph } from "./simple.js";
 
 const COMPONENT_FLAG = {
   ArgsAreWords: 0x0001,
@@ -39,13 +42,13 @@ type GlyphRecord = { kind: "simple"; glyph: SimpleGlyph } | { kind: "composite";
 
 const EMPTY: GlyphRecord = { kind: "empty" };
 
-function glyphRecord(glyph: GlyphData, order: GlyphOrder, tolerance: number, warnings: string[], keepAll: boolean): GlyphRecord {
+function glyphRecord(glyph: GlyphData, order: GlyphOrder, tolerance: number, warnings: string[], keepAll: boolean, instruct: Instruct | null): GlyphRecord {
   if (glyph.contours.length === 0 && canStayComposite(glyph, order)) {
     const components = placedComponents(glyph, order, warnings);
     return components.length > 0 ? { kind: "composite", components } : EMPTY;
   }
   const contours = glyph.components.length > 0 ? decomposedContours(glyph, order.byName, warnings) : glyph.contours;
-  const simple = buildSimpleGlyph(glyph.name, contours, tolerance, warnings, keepAll);
+  const simple = buildSimpleGlyph(glyph.name, contours, tolerance, warnings, keepAll, instruct);
   return simple ? { kind: "simple", glyph: simple } : EMPTY;
 }
 
@@ -167,11 +170,12 @@ function encodeComposite(components: PlacedComponent[], bbox: BBox | null): Uint
 }
 
 /** maxp version 1.0. */
-function encodeMaxp(records: GlyphRecord[], stats: GlyphStats[]): Uint8Array {
-  const max = { points: 0, contours: 0, compositePoints: 0, compositeContours: 0, components: 0, depth: 0 };
+function encodeMaxp(records: GlyphRecord[], stats: GlyphStats[], isHinted: boolean): Uint8Array {
+  const max = { instructions: 0, points: 0, contours: 0, compositePoints: 0, compositeContours: 0, components: 0, depth: 0 };
   records.forEach((record, gid) => {
     const { points, contours, depth } = stats[gid];
     if (record.kind === "simple") {
+      max.instructions = Math.max(max.instructions, record.glyph.instructionLength ?? 0);
       max.points = Math.max(max.points, points);
       max.contours = Math.max(max.contours, contours);
     } else if (record.kind === "composite") {
@@ -186,8 +190,8 @@ function encodeMaxp(records: GlyphRecord[], stats: GlyphStats[]): Uint8Array {
   w.uint16(max.points).uint16(max.contours).uint16(max.compositePoints).uint16(max.compositeContours);
   w.uint16(2); // maxZones
   w.zeros(8); // twilight points, storage, functions, instructions
-  w.uint16(1); // stack: `prep` pushes one value at a time
-  w.uint16(0); // instruction size
+  w.uint16(isHinted ? STACK_DEPTH : 1); // stack: `prep` pushes one value at a time without hints
+  w.uint16(max.instructions);
   w.uint16(max.components).uint16(max.depth);
   return w.toUint8Array();
 }
@@ -206,10 +210,13 @@ export function compileTrueTypeOutlines(
   project: FontProject,
   tolerance: number,
   warnings: string[],
-  keepAll: ReadonlySet<string> = new Set()
+  keepAll: ReadonlySet<string> = new Set(),
+  hinting: Hinting | null = null,
+  unhinted: ReadonlySet<string> = new Set()
 ): TrueTypeOutlines {
   const order = orderGlyphs(project, warnings);
-  const records = order.glyphs.map((glyph) => glyphRecord(glyph, order, tolerance, warnings, keepAll.has(glyph.name)));
+  const hinter = hinting && trueTypeHinter(hinting, { unitsPerEm: unitsPerEmOf(project.metrics), xHeight: project.metrics.xHeight });
+  const records = order.glyphs.map((glyph) => glyphRecord(glyph, order, tolerance, warnings, keepAll.has(glyph.name), hinter && !unhinted.has(glyph.name) ? hinter.instruct : null));
   const stats = resolveStats(records);
 
   const metrics = new MetricsBuilder(order);
@@ -235,9 +242,10 @@ export function compileTrueTypeOutlines(
     tables: [
       { tag: "glyf", data: glyf },
       { tag: "loca", data: loca },
-      { tag: "maxp", data: encodeMaxp(records, stats) },
+      { tag: "maxp", data: encodeMaxp(records, stats, hinter !== null) },
       { tag: "gasp", data: Uint8Array.from(GASP) },
-      { tag: "prep", data: Uint8Array.from(PREP) },
+      ...(hinter && hinter.cvt.length > 0 ? [{ tag: "cvt ", data: hinter.cvt.reduce((w, value) => w.int16(value), new BinaryWriter(hinter.cvt.length * 2)).toUint8Array() }] : []),
+      { tag: "prep", data: hinter ? hinter.prep : Uint8Array.from(PREP) },
     ],
   };
 }
