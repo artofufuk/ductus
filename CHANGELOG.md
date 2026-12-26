@@ -27,6 +27,9 @@
 
 - Every drawer can be a panel of its own in Illustrator, to float or to be docked beside Ductus: drag its title out, or use the button beside it. `Dock in Ductus` in its menu brings it back. Dragged to the other side of the panel it stays there. The kerning stage can be taken out too.
 - Artboards show the whole glyph. Commas, accents on capitals and marks stood out of them; now the artboard is as large as the drawing, and guides keep the width and origin of the glyph.
+- The faint reference character stands on its own baseline: a comma, a p and a cedilla reach below it, and an accent stands high.
+- A panel that was opened for the first time could stay without a size, where nobody saw it. It is opened again by itself, and starts with a size of its own.
+- The kerning list and stage begin with letters, not with signs and marks.
 - `Languages` says which of 292 languages the font supports, in which countries they are official, and which letters are missing for each. A click on a missing letter makes its artboard.
 - `Web Test` in the proof opens a page in the browser with the font in it: every size from 8 to 160 pixels, running text, small interface sizes, its languages, characters and kerning, with its features and axes to try, in light and dark. Font families are exported with this page.
 - The bands of the kerning stage are light, and letters from right to left stand in their order.

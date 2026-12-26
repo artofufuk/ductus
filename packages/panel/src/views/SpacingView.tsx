@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { settlePanel } from "../lib/panel-window";
 import { Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import {
@@ -73,6 +74,8 @@ export function SpacingView() {
   const [showTelemetry, setShowTelemetry] = useState(true);
   const [narrowTab, setNarrowTab] = useState<"glyphs" | "kerning" | "telemetry">("glyphs");
   const focusedFieldRef = useRef<string | null>(null);
+
+  useEffect(() => settlePanel("spacing"), []);
 
   useEffect(() => {
     const onResize = () =>

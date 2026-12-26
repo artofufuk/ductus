@@ -1,7 +1,8 @@
 /** The two drawers of the main panel, left and right, and the panels that were taken out of them. */
 import React, { useEffect, useRef, useState } from "react";
 import type { PanelView } from "../panels";
-import { openPanelExtension, resizeCepPanel } from "./cep";
+import { resizeCepPanel } from "./cep";
+import { openPanel } from "./panel-window";
 
 export type Side = "left" | "right";
 
@@ -61,7 +62,7 @@ export function useDrawers(defaultSide: (view: PanelView) => Side) {
   const show = (view: PanelView) => {
     const place = latest.current.places[view] ?? defaultSide(view);
     if (place === "window") {
-      openPanelExtension(view);
+      openPanel(view);
       return;
     }
     const { open: now } = latest.current;
@@ -91,7 +92,7 @@ export function useDrawers(defaultSide: (view: PanelView) => Side) {
     const { open: now } = latest.current;
     if (now.left === view) close("left");
     if (now.right === view) close("right");
-    openPanelExtension(view);
+    openPanel(view);
   };
 
   const dock = (view: PanelView) => {

@@ -2,6 +2,7 @@ import React, { lazy, Suspense, useEffect, useRef } from "react";
 import { focusExistingGlyphArtboardInIllustrator } from "../lib/cep";
 import { onPanelMenu, setPanelMenu } from "../lib/panel-menu";
 import { onPanelMessage, tellPanels } from "../lib/panel-messages";
+import { settlePanel } from "../lib/panel-window";
 import { useIllustratorTheme } from "../lib/use-illustrator-theme";
 import { useStageSequence } from "../lib/use-stage-sequence";
 import { PanelContent, type PanelActions, type PanelView } from "../panels";
@@ -21,6 +22,8 @@ export function DetachedPanel({ view }: { view: PanelView | "stage" }) {
   const stage = useStageSequence(state.project);
   const stageRef = useRef(stage);
   stageRef.current = stage;
+
+  useEffect(() => settlePanel(view), [view]);
 
   useEffect(() => {
     const dock = () => {

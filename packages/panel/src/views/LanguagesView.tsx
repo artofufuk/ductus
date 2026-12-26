@@ -78,7 +78,7 @@ export function LanguagesView({ onOpenGlyph }: LanguagesViewProps) {
         </div>
       )}
       <div className="ai-language-sum">
-        {complete} of {languages.length} languages, official in {countries} countries and territories
+        {complete} of {languages.length} languages, official in {countries} {countries === 1 ? "country or territory" : "countries and territories"}
       </div>
       <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
         <div className="ai-term-box ai-mono">

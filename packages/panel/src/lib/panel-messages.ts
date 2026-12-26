@@ -5,7 +5,10 @@ export type PanelMessage =
   | { type: "openGlyph"; name: string; character: string; unicode: number | null }
   | { type: "selectPair"; left: string; right: string }
   /** Back into a drawer of the main panel. */
-  | { type: "dock"; view: string };
+  | { type: "dock"; view: string }
+  /** From a panel that was opened, see ./panel-window. */
+  | { type: "opened"; view: string; width: number }
+  | { type: "close"; view: string };
 
 const EVENT_TYPE = "com.artofufuk.ductus.message";
 const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(EVENT_TYPE);
