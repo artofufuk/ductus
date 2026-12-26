@@ -4,12 +4,15 @@ import { ToolbarFooter } from "../components/ToolbarFooter";
 import {
   autoKernProject,
   getKerningValue,
-  setKerningPair
+  setKerningPair,
+  withoutKerningOf
 } from "@ductus/font-engine";
 import {
   deleteGlyphArtboardInIllustrator,
   isRunningInIllustrator
 } from "../lib/cep";
+import { KernMasterSelect } from "../components/KernMasterSelect";
+import { useKernMaster } from "../lib/kern-master";
 import { useStudio } from "../state/project-store";
 
 interface KerningViewProps {
@@ -49,6 +52,7 @@ const inReadingOrder = (a: string, b: string) => rankOf(a) - rankOf(b) || a.loca
 export function KerningView({ selectedSequence = [], onSelectPair }: KerningViewProps) {
   const { state, dispatch } = useStudio();
   const { project, selectedGlyphName } = state;
+  const { masterId, view } = useKernMaster(project);
 
   const [showFilter, setShowFilter] = useState(false);
   const [pairFilter, setPairFilter] = useState("");
@@ -96,7 +100,7 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
             right: r,
             leftChar: shortLabel(l),
             rightChar: shortLabel(r),
-            value: getKerningValue(project, l, r).value,
+            value: getKerningValue(view, l, r).value,
             isExplicit: true
           });
         }
@@ -104,7 +108,7 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
       return Array.from(map.values());
     }
 
-    for (const p of project.kerning) {
+    for (const p of view.kerning) {
       const key = `${p.left}|${p.right}`;
       map.set(key, {
         left: p.left,
@@ -129,7 +133,7 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
             right: r.name,
             leftChar: l.character ?? l.name,
             rightChar: r.character ?? r.name,
-            value: getKerningValue(project, l.name, r.name).value,
+            value: getKerningValue(view, l.name, r.name).value,
             isExplicit: false
           });
           added++;
@@ -141,7 +145,7 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
       return inReadingOrder(a.leftChar, b.leftChar) || inReadingOrder(a.rightChar, b.rightChar);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project, openGlyphs, selectedSequence]);
+  }, [view, openGlyphs, selectedSequence]);
 
   const visiblePairs = useMemo(() => {
     const q = activeQuery.toLowerCase();
@@ -186,7 +190,7 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
     if (Number.isNaN(nextVal)) return;
     dispatch({
       type: "COMMIT_PROJECT",
-      project: setKerningPair(project, left, right, Math.round(nextVal)),
+      project: setKerningPair(project, left, right, Math.round(nextVal), masterId),
       message: `${shortLabel(left)}/${shortLabel(right)}: ${Math.round(nextVal)}`
     });
   };
@@ -203,12 +207,9 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
   const handleDeleteGlyphArtboard = (glyphName: string) => {
     const nextGlyphs = { ...project.glyphs };
     delete nextGlyphs[glyphName];
-    const nextKerning = project.kerning.filter(
-      (p) => p.left !== glyphName && p.right !== glyphName
-    );
     dispatch({
       type: "COMMIT_PROJECT",
-      project: { ...project, glyphs: nextGlyphs, kerning: nextKerning },
+      project: { ...withoutKerningOf(project, [glyphName]), glyphs: nextGlyphs },
       message: `Deleted '${glyphName}' artboard`
     });
     if (isRunningInIllustrator()) {
@@ -226,7 +227,7 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
     if (activePair.isExplicit || activePair.value !== 0) {
       dispatch({
         type: "COMMIT_PROJECT",
-        project: setKerningPair(project, activePair.left, activePair.right, 0),
+        project: setKerningPair(project, activePair.left, activePair.right, 0, masterId),
         message: `Reset ${activePair.leftChar}/${activePair.rightChar}`
       });
     } else {
@@ -254,7 +255,7 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
   };
 
   const handleCopyKerningFea = () => {
-    const lines = project.kerning
+    const lines = view.kerning
       .filter((p) => p.value !== 0)
       .map((p) => `  pos ${p.left} ${p.right} ${p.value};`);
     const text = `feature kern {\n${lines.join("\n")}\n} kern;`;
@@ -268,6 +269,7 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", minWidth: 0 }}>
+      <KernMasterSelect className="ai-kern-master" />
       {showFilter && (
         <div
           className="ai-kern-filter-wrap"
@@ -454,7 +456,7 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
           title="Auto-Kern Open Glyphs"
           aria-label="Auto Kern"
           onClick={() => {
-            const res = autoKernProject(project);
+            const res = autoKernProject(project, { masterId });
             if (res.pairsAdded > 0) {
               dispatch({ type: "COMMIT_PROJECT", project: res.project });
             }

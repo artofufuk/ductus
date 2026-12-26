@@ -18,6 +18,7 @@
 - `subset: { codepoints, glyphs, keepFeatures }` compiles only what a text needs, with the components and every glyph that GSUB can reach.
 - `readFont(bytes)` reads a finished font back into a project: TrueType, CFF and CFF2 outlines, WOFF and WOFF2, components, kerning, anchors, substitutions as feature code, and every master of a variable font.
 - Color fonts: contours with a `fill` become `COLR` and `CPAL` layers, and are read back from them. `includeColor: false` leaves them out.
+- `kerningOfMaster` gives the kerning that a master has in the font, and the automatic kerning measures the shapes of the master it is for. UFO and Glyphs files get the same values, and a master that says the same as the default one no longer becomes a value in between when they are read.
 - Kerning of its own for every master (`FontMaster.kerning`) varies in the font, and is read from and written to variable fonts, UFO and Glyphs files.
 - TrueType fonts have `gasp` and `prep` tables for even rendering without hints.
 - Axes may have a map (`avar`), and kerning passes over marks, as ufo2ft and Glyphs write it.
@@ -25,6 +26,7 @@
 
 ### panel
 
+- Every master has its kerning in the panel. A font with several masters has a choice of them above the kerning list, in the stage and in `Spacing`; it is the same in all panels, and the letters show that master. A master starts with the values it had in the font, and its first change makes them its own. The artboards keep the default master.
 - Every drawer can be a panel of its own in Illustrator, to float or to be docked beside Ductus: drag its title out, or use the button beside it. `Dock in Ductus` in its menu brings it back. Dragged to the other side of the panel it stays there. The kerning stage can be taken out too.
 - Icons stand exactly in the middle of their buttons, on whole pixels, in every panel and at every width. No button lies under the corner that Illustrator covers for resizing.
 - `Diacritics`, `Ligatures`, `Unicode` and `Spacing` list letters as they look, like `Kerning`: the parts at the left, the result at the right. `Diacritics` has all 162 letters that can be built. `Languages` has no line of totals above the list.

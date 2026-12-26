@@ -3,7 +3,7 @@ import { pairDirection, rightToLeftGlyphs } from "@ductus/compiler";
 import type { FontMaster, FontProject, GlyphComponent, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
 import { decomposeGlyph } from "../components.js";
 import { featureSources } from "../features/index.js";
-import { defaultMasterId, masterLayer } from "../interpolation/index.js";
+import { defaultMasterId, kerningOfMaster, masterLayer } from "../interpolation/index.js";
 import { isLeftClass, isRightClass } from "../kerning.js";
 import { designValue } from "../ufo/axis-map.js";
 import { Tuple, writeOpenStep, type Writable } from "./plist.js";
@@ -127,7 +127,7 @@ export function serializeGlyphs(project: FontProject): string {
   /** Pairs from right to left are kept apart, and their classes named by the other side. */
   const kerningOf = (master: FontMaster, ofRightToLeft = false): Record<string, Record<string, number>> => {
     const kerning: Record<string, Record<string, number>> = {};
-    for (const { left, right, value } of (master.id === defaultId ? undefined : master.kerning) ?? project.kerning) {
+    for (const { left, right, value } of kerningOfMaster(project, master.id)) {
       if (isRightToLeft(left, right) !== ofRightToLeft) continue;
       const first = isLeftClass(left) ? `@MMK_${ofRightToLeft ? "R" : "L"}_${plainGroup(left)}` : left;
       const second = isRightClass(right) ? `@MMK_${ofRightToLeft ? "L" : "R"}_${plainGroup(right)}` : right;

@@ -24,7 +24,7 @@ What Ductus does today, where it does it, and what is not built yet. The interfa
 | :--- | :--- |
 | Outlines | Lines, quadratic and cubic curves; contour direction, extremes, exact bounds, splitting and deleting nodes |
 | Glyphs | Several code points per glyph, unencoded glyphs, AGL and `uniXXXX` names, glyphs kept out of the font |
-| Spacing | Sidebearings, metrics keys (`=H`, `=O*0.95`, `=\|n`), kerning pairs and classes |
+| Spacing | Sidebearings, metrics keys (`=H`, `=O*0.95`, `=\|n`), kerning pairs and classes, for every master |
 | Composites | Components with any affine transform, accented letters of Latin-1 and Latin Extended-A built from anchors |
 | Design space | Axes, masters and instances, compatibility checks, interpolation as in the compiled font |
 | Features | Generated `locl`, `liga`, `dlig`, `smcp`, `c2sc`, `ss01` to `ss20`, `frac`, `case`, `tnum`, `onum`, `sups`, `subs`, `ordn`, `zero`, `kern`, `mark` and `mkmk`, with hand-written feature code beside them |
@@ -36,8 +36,8 @@ What Ductus does today, where it does it, and what is not built yet. The interfa
 
 ## not built yet
 
-- Several masters in the panel: it draws and exports the default master. The engine and the MCP server handle design spaces.
-- Variable fonts with CFF2 outlines, and a view for kerning other masters in the panel; it comes from opened files and the MCP server.
+- Drawing several masters in the panel: the artboards hold the default master. Its kerning can be edited for every master, and the engine and the MCP server handle design spaces.
+- Variable fonts with CFF2 outlines.
 - Hinting instructions, gradients in color fonts (`COLR` version 1), `SVG ` glyphs and vertical metrics.
 - Boolean operations outside Illustrator: the panel removes overlaps with Pathfinder, the engine and the MCP server cannot.
 - The closed formats of FontLab, FontForge and FontCreator. What an opened file has beyond a project is listed when it is opened.

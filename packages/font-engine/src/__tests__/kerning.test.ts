@@ -1,7 +1,7 @@
 /** Kerning classes and which pair wins. */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { classOfGlyph, flattenKerning, getKerningValue, isLeftClass, isRightClass, setGlyphClass, setKerningPair } from "../index.js";
+import { autoKernProject, classOfGlyph, flattenKerning, getKerningValue, hasFeature, instantiateProject, isLeftClass, isRightClass, kerningOfMaster, parseGlyphs, serializeGlyphs, setGlyphClass, setKerningPair, withoutKerningOf } from "../index.js";
 import { makeBaseProject, makeGlyph, rectCCW } from "./helpers.js";
 
 describe("kerning priority and flattening", () => {
@@ -41,5 +41,64 @@ describe("kerning priority and flattening", () => {
     const aw = flat.find((p) => p.left === "A" && p.right === "W");
     assert.equal(av?.value, -80);
     assert.equal(aw?.value, -40);
+  });
+});
+
+describe("kerning of each master", () => {
+  function threeMasters() {
+    const layer = (inset: number) => ({ advanceWidth: 600, contours: [rectCCW(inset, 0, 600 - inset, 700)], anchors: [], components: [] });
+    const box = (name: string, unicode: number) => ({ ...makeGlyph(name, unicode, 600, [rectCCW(50, 0, 550, 700)]), layers: { medium: layer(100), black: layer(150) } });
+    const project = makeBaseProject({ A: box("A", 0x41), V: box("V", 0x56), T: box("T", 0x54) });
+    const [regular] = project.masters;
+    const at = (id: string, wght: number) => ({ ...regular, id, name: id, location: { ...regular.location, wght } });
+    return {
+      ...project,
+      axes: [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 800 }],
+      masters: [at(regular.id, 400), at("medium", 600), at("black", 800)],
+      kerning: [{ left: "A", right: "V", value: -40 }],
+    };
+  }
+
+  it("changes one master and leaves the others as they are in the font", () => {
+    const before = threeMasters();
+    const project = setKerningPair(before, "A", "V", -100, "black");
+    assert.equal(getKerningValue(project, "A", "V").value, -40);
+    assert.equal(getKerningValue(project, "A", "V", "black").value, -100);
+    assert.equal(project.masters[1].kerning, undefined);
+    assert.equal(getKerningValue(project, "A", "V", "medium").value, -70);
+    assert.equal(getKerningValue(instantiateProject(project, { wght: 600 }), "A", "V").value, -70);
+  });
+
+  it("starts from the values a master had without kerning of its own", () => {
+    const project = setKerningPair(setKerningPair(threeMasters(), "A", "V", -100, "black"), "T", "A", -30, "medium");
+    assert.deepEqual(kerningOfMaster(project, "medium").map(({ left, right, value }) => [left, right, value]), [["A", "V", -70], ["T", "A", -30]]);
+    assert.equal(getKerningValue(project, "T", "A").value, 0);
+  });
+
+  it("can take a pair of the default master away in another one", () => {
+    const project = setKerningPair(threeMasters(), "A", "V", 0, "black");
+    assert.equal(getKerningValue(project, "A", "V", "black").value, 0);
+    assert.equal(getKerningValue(project, "A", "V").value, -40);
+  });
+
+  it("kerns a master by its own shapes", () => {
+    const { project, pairsAdded } = autoKernProject(threeMasters(), { masterId: "black" });
+    assert.ok(pairsAdded > 0);
+    assert.deepEqual(project.kerning, threeMasters().kerning);
+    assert.notEqual(getKerningValue(project, "A", "V", "black").value, -40);
+  });
+
+  it("goes with its glyphs, and counts as kerning by itself", () => {
+    const only = setKerningPair({ ...threeMasters(), kerning: [] }, "A", "V", -50, "black");
+    assert.equal(hasFeature({ ...only, masters: threeMasters().masters }, "kern"), false);
+    assert.equal(hasFeature(only, "kern"), true);
+    assert.deepEqual(withoutKerningOf(only, ["V"]).masters[2].kerning, []);
+  });
+
+  it("comes back from a Glyphs file for every master", () => {
+    // Medium says the same as Regular, and must not become a value in between
+    const project = setKerningPair(setKerningPair(threeMasters(), "A", "V", -100, "black"), "A", "V", -40, "medium");
+    const { project: read } = parseGlyphs(serializeGlyphs(project));
+    assert.deepEqual(read.masters.map(({ id }) => getKerningValue(read, "A", "V", id).value), [-40, -40, -100]);
   });
 });

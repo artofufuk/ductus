@@ -13,6 +13,7 @@ import {
   previewVariableGlyphInIllustrator,
   syncGuidesInIllustrator
 } from "../lib/cep";
+import { chooseKernMaster } from "../lib/kern-master";
 import { getActiveGlyphLayer, useStudio } from "../state/project-store";
 import { StepperField, type StepperPreset } from "../components/StepperField";
 import { MenuSelect, type MenuOption } from "../components/MenuSelect";
@@ -159,6 +160,7 @@ export function MastersView() {
       return;
     }
     dispatch({ type: "SET_ACTIVE_MASTER", masterId });
+    chooseKernMaster(masterId);
     const picked = project.masters.find((m) => m.id === masterId);
     if (picked) {
       setLocation((prev) => ({ ...prev, ...picked.location }));
@@ -207,6 +209,7 @@ export function MastersView() {
       type: "COMMIT_PROJECT",
       project: { ...project, activeMasterId: id, masters: nextMasters, glyphs: nextGlyphs }
     });
+    chooseKernMaster(id);
   };
 
   const handleFreezeInstance = () => {
@@ -412,7 +415,7 @@ export function MastersView() {
           className="ai-flat-icon-btn"
           title="Optical Auto-Kern Drawn Pairs"
           onClick={() => {
-            const res = autoKernProject(project);
+            const res = autoKernProject(project, { masterId: project.activeMasterId });
             if (res.pairsAdded > 0) {
               dispatch({ type: "COMMIT_PROJECT", project: res.project });
             }

@@ -21,8 +21,7 @@
  * into an ItemVariationStore in GDEF, as varLib's GPOS merger writes them, so
  * marks follow their bases across the design space.
  *
- * Out of scope for now: avar (axis mappings), varying kerning (the project
- * keeps one kerning table for all masters), cvar and hinting.
+ * Out of scope for now: cvar and hinting.
  */
 import type { FontProject } from "@ductus/shared";
 import { compileTrueTypeOutlines } from "../glyphs/glyf.js";

@@ -10,9 +10,11 @@ import {
   buildAllComposites,
   checkCompatibility,
   correctDirection,
+  defaultMasterId,
   generateFeatures,
   instantiateProject,
   interpolateGlyph,
+  kerningOfMaster,
   setGlyphClass,
   setKerningPair,
   setSidebearings,
@@ -148,7 +150,7 @@ export function registerProjectTools(server: McpServer, workspace: Workspace): v
   server.registerTool(
     "studio_set_kerning",
     {
-      description: "Add, update, or remove (value = 0) a horizontal kerning pair or kerning class pair. With masterId it changes the kerning of that master, which begins as that of the default master; a variable font interpolates between them.",
+      description: "Add, update, or remove (value = 0) a horizontal kerning pair or kerning class pair. With masterId it changes the kerning of that master, which begins with the values it had without; a variable font interpolates between them.",
       inputSchema: {
         left: z.string().min(1),
         right: z.string().min(1),
@@ -159,7 +161,7 @@ export function registerProjectTools(server: McpServer, workspace: Workspace): v
     async ({ left, right, value, masterId }) => {
       if (masterId !== undefined && !workspace.project.masters.some(({ id }) => id === masterId)) throw new Error(`Master '${masterId}' not found.`);
       workspace.project = setKerningPair(workspace.project, left, right, value, masterId);
-      return json({ updated: { left, right, value }, totalPairs: workspace.project.kerning.length });
+      return json({ updated: { left, right, value }, totalPairs: kerningOfMaster(workspace.project, masterId ?? defaultMasterId(workspace.project)).length });
     }
   );
 

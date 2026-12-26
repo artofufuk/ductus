@@ -160,6 +160,9 @@ export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<strin
   const base = sources.find(atDefault) ?? sources[0];
   if (!base) throw new Error("Designspace contains no resolvable UFO sources.");
 
+  // Where one master differs, one that does not has to say so, or it would lie between them
+  const isKerningVaried = sources.some(({ project }) => JSON.stringify(project.kerning) !== JSON.stringify(base.project.kerning));
+
   const instances = listOf(root, "instances", "instance").map((node): FontInstance => {
     const { stylename, name, postscriptfontname: postscriptName } = node.attrs;
     return { name: stylename || name || "Instance", ...(postscriptName && { postscriptName }), location: locationOf(node) };
@@ -171,8 +174,7 @@ export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<strin
     axes,
     masters: sources.map((source): FontMaster => {
       const { id, styleName, location, project } = source;
-      const isSame = source === base || JSON.stringify(project.kerning) === JSON.stringify(base.project.kerning);
-      return { id, name: styleName, location, metrics: project.metrics, ...(!isSame && { kerning: project.kerning }) };
+      return { id, name: styleName, location, metrics: project.metrics, ...(isKerningVaried && source !== base && { kerning: project.kerning }) };
     }),
     activeMasterId: base.id,
     ...(instances.length > 0 && { instances }),
