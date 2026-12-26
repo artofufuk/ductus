@@ -199,7 +199,7 @@ export function SpacingView() {
         advanceWidth: clampedWidth,
         contours: deltaLsb !== 0 ? shiftContoursX(layer.contours, deltaLsb) : layer.contours
       }));
-      const cascaded = applyMetricsKeys(updated);
+      const cascaded = applyMetricsKeys(updated, undefined, project.activeMasterId);
       dispatch({ type: "COMMIT_PROJECT", project: cascaded.project });
     }
     if (isRunningInIllustrator()) {
@@ -234,7 +234,7 @@ export function SpacingView() {
           }
         }
       };
-      const applied = applyMetricsKeys(withKey);
+      const applied = applyMetricsKeys(withKey, undefined, project.activeMasterId);
       dispatch({ type: "COMMIT_PROJECT", project: applied.project });
       if (isRunningInIllustrator()) {
         for (const name of applied.changed) {
@@ -304,7 +304,7 @@ export function SpacingView() {
   };
 
   const handleAutoSpaceAll = () => {
-    const res = autoSpaceProject(project);
+    const res = autoSpaceProject(project, { masterId: project.activeMasterId });
     if (res.spaced.length === 0) return;
     dispatch({ type: "COMMIT_PROJECT", project: res.project });
     if (isRunningInIllustrator()) {

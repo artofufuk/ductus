@@ -14,7 +14,10 @@ import {
   isColorFont,
   roundContours,
   serializeGlyphs,
-  serializeUfoSources
+  serializeUfoSources,
+  sortedStyles,
+  masterProject,
+  styleProject
 } from "@ductus/font-engine";
 import { auditOnce } from "../lib/outlines";
 import { MenuSelect, type MenuOption } from "../components/MenuSelect";
@@ -22,7 +25,7 @@ import { askUser, reasonOf, showAlert } from "../lib/alert";
 import { nodeModule } from "../lib/node";
 import { askWhereToSave, nodeSystem } from "../lib/system";
 import { useIllustratorTheme } from "../lib/use-illustrator-theme";
-import { updateActiveGlyphLayer, useStudio } from "../state/project-store";
+import { useStudio } from "../state/project-store";
 
 type ExportFormat = "ttf" | "otf" | "woff2" | "variable" | "variable-woff2" | "bundle" | "glyphs" | "ufo";
 
@@ -71,6 +74,12 @@ export function ExportView({ standalone = false }: ExportViewProps) {
     return system && { ...system, cp: nodeModule<{ execFile: (file: string, args: string[]) => void }>("child_process") };
   }, []);
   const [format, setFormat] = useState<ExportFormat>("otf");
+  /** A master, a style, or all styles as fonts of their own. */
+  const [style, setStyle] = useState(() => {
+    const shown = project.masters.find(({ id }) => id === project.activeMasterId);
+    const own = sortedStyles(project.instances ?? []).findIndex(({ name }) => name === shown?.name);
+    return own >= 0 ? `style:${own}` : `master:${project.activeMasterId}`;
+  });
   const [includeKerningAndMarks, setIncludeKerningAndMarks] = useState(true);
   const isInColor = useMemo(() => isColorFont(project), [project]);
   const [includeColor, setIncludeColor] = useState(true);
@@ -107,8 +116,32 @@ export function ExportView({ standalone = false }: ExportViewProps) {
   );
 
   const versionStr = `${project.versionMajor ?? 1}.${project.versionMinor ?? 0}`;
-  const defaultBase = project.postscriptName || "MyFont-Regular";
-  const isFolder = format === "bundle" || format === "ufo" || (inFolder && format !== "glyphs");
+
+  const styles = useMemo(() => sortedStyles(project.instances ?? []), [project.instances]);
+  const isSingle = !hasMultipleMasters || isVariableFormat(format) || isSource(format);
+  const styleOptions: MenuOption[] = useMemo(
+    () => [
+      ...(styles.length > 1 ? [{ value: "all", label: `All ${styles.length} Styles` }] : []),
+      ...styles.map(({ name }, i) => ({ value: `style:${i}`, label: name, dividerBefore: i === 0 })),
+      // Masters that no style is named after
+      ...sortedStyles(project.masters)
+        .filter(({ name }) => !styles.some((own) => own.name === name))
+        .map(({ id, name }, i) => ({ value: `master:${id}`, label: name, dividerBefore: i === 0 && styles.length > 0 }))
+    ],
+    [project.masters, styles]
+  );
+  const isAll = !isSingle && style === "all";
+
+  const chosenName = isSingle
+    ? project.postscriptName
+    : isAll
+      ? `${(project.postscriptName || "MyFont").replace(/-[^-]*$/, "")}-Styles`
+      : (() => {
+          const own = style.startsWith("style:") ? styles[Number(style.slice(6))] : undefined;
+          return own ? styleProject({ ...project, glyphs: {} }, own).postscriptName : masterProject({ ...project, glyphs: {} }, style.slice(7)).postscriptName;
+        })();
+  const defaultBase = chosenName || "MyFont-Regular";
+  const isFolder = format === "bundle" || format === "ufo" || isAll || (inFolder && format !== "glyphs");
 
   const closeDialog = () => {
     window.__adobe_cep__?.closeExtension?.();
@@ -133,18 +166,28 @@ export function ExportView({ standalone = false }: ExportViewProps) {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const prepareProjectForCompile = () => {
-    let next = project;
-    for (const g of Object.values(project.glyphs)) {
-      if (g.name === ".notdef" || g.name === "space") continue;
-      if (g.contours.length === 0) continue;
-      next = updateActiveGlyphLayer(next, g.name, (layer) => ({
-        ...layer,
-        advanceWidth: Math.max(0, Math.round(layer.advanceWidth)),
-        contours: roundContours(addExtremes(correctDirection(layer.contours)))
-      }));
-    }
-    return next;
+  /** Letters ready for a static font. Masters of a variable font and of sources keep their points, or they would not fit together. */
+  const prepared = (font: typeof project): typeof project => {
+    const isStatic = !isVariableFormat(format) && !isSource(format);
+    const ready = <Layer extends { advanceWidth: number; contours: typeof project.glyphs[string]["contours"] }>(layer: Layer): Layer => ({
+      ...layer,
+      advanceWidth: Math.max(0, Math.round(layer.advanceWidth)),
+      contours: roundContours(isStatic || font.masters.length < 2 ? addExtremes(correctDirection(layer.contours)) : layer.contours)
+    });
+    const glyphs = Object.entries(font.glyphs).map(([name, glyph]) => {
+      const layers = glyph.layers && Object.fromEntries(Object.entries(glyph.layers).map(([id, layer]) => [id, ready(layer)]));
+      return [name, { ...ready(glyph), ...(layers && { layers }) }] as const;
+    });
+    return { ...font, glyphs: Object.fromEntries(glyphs) };
+  };
+
+  /** The fonts to make: one, or every style. */
+  const fontsToExport = (): (typeof project)[] => {
+    if (isSingle) return [prepared(project)];
+    if (isAll) return styles.map((own) => prepared(styleProject(project, own)));
+    const [kind, id] = [style.slice(0, style.indexOf(":")), style.slice(style.indexOf(":") + 1)];
+    const own = kind === "style" ? styles[Number(id)] : undefined;
+    return [prepared(own ? styleProject(project, own) : masterProject(project, id))];
   };
 
   const buildMetadataJson = (p: typeof project) =>
@@ -250,27 +293,28 @@ export function ExportView({ standalone = false }: ExportViewProps) {
   const exportTo = (target: string) => {
     if (!node) return;
     const { fs, path } = node;
-    const prepared = prepareProjectForCompile();
+    const fontsToWrite = fontsToExport();
+    const [first] = fontsToWrite;
     if (!isFolder) {
       const extension = path.extname(target);
       const file = extension ? target : `${target}.${EXTENSIONS[format]}`;
-      fs.writeFileSync(file, format === "glyphs" ? serializeGlyphs(prepared) : compileArtifacts(prepared, path.basename(target, extension))[0].bytes);
+      fs.writeFileSync(file, format === "glyphs" ? serializeGlyphs(first) : compileArtifacts(first, path.basename(target, extension))[0].bytes);
       reveal(file);
       return path.basename(file);
     }
     fs.mkdirSync(target, { recursive: true });
     if (format === "ufo") {
-      for (const [name, content] of serializeUfoSources(prepared)) {
+      for (const [name, content] of serializeUfoSources(first)) {
         const file = path.join(target, name);
         fs.mkdirSync(path.dirname(file), { recursive: true });
         fs.writeFileSync(file, content);
       }
     } else {
-      const fonts = compileArtifacts(prepared, defaultBase);
+      const fonts = fontsToWrite.flatMap((font) => compileArtifacts(font, isAll ? font.postscriptName : defaultBase));
       const fontsDirectory = path.join(target, "fonts");
       fs.mkdirSync(fontsDirectory, { recursive: true });
       for (const font of fonts) fs.writeFileSync(path.join(fontsDirectory, font.name), font.bytes);
-      writeCompanions(prepared, target, fonts.map(({ name }) => name));
+      writeCompanions(first, target, fonts.map(({ name }) => name));
     }
     reveal(target);
     return path.basename(target);
@@ -286,10 +330,9 @@ export function ExportView({ standalone = false }: ExportViewProps) {
       }
       if (!node) {
         // In a browser there is no save dialog: the files are downloaded
-        const prepared = prepareProjectForCompile();
         if (isSource(format)) throw new Error("Sources can be exported in Illustrator only");
-        for (const font of compileArtifacts(prepared, defaultBase)) {
-          triggerDownload(new Blob([new Uint8Array(font.bytes)], { type: font.mime }), font.name);
+        for (const own of fontsToExport()) {
+          for (const font of compileArtifacts(own, isAll ? own.postscriptName : defaultBase)) triggerDownload(new Blob([new Uint8Array(font.bytes)], { type: font.mime }), font.name);
         }
         return;
       }
@@ -330,6 +373,13 @@ export function ExportView({ standalone = false }: ExportViewProps) {
           />
         </div>
 
+        {!isSingle && (
+          <div className="ai-dialog-row">
+            <span className="ai-dialog-label">Style:</span>
+            <MenuSelect className="ai-menu-select--dialog" width={236} value={styleOptions.some(({ value }) => value === style) ? style : styleOptions[0].value} options={styleOptions} onChange={setStyle} />
+          </div>
+        )}
+
         <fieldset className="ai-dialog-group">
           <legend>Options</legend>
           <label className="ai-checkbox">
@@ -356,7 +406,7 @@ export function ExportView({ standalone = false }: ExportViewProps) {
             <input
               type="checkbox"
               checked={isFolder}
-              disabled={format === "bundle" || isSource(format)}
+              disabled={format === "bundle" || isAll || isSource(format)}
               onChange={(e) => setInFolder(e.target.checked)}
             />
             Release Folder with Metadata, License and Specimen
@@ -371,7 +421,7 @@ export function ExportView({ standalone = false }: ExportViewProps) {
       <footer className="ai-dialog-footer">
         <span className="ai-dialog-status" title={statusMsg ?? undefined}>
           {statusMsg ??
-            `${project.familyName} ${project.styleName} · ${glyphCount} glyphs${
+            `${project.familyName}${hasMultipleMasters ? "" : ` ${project.styleName}`} · ${glyphCount} glyphs${
               problemCount > 0 ? ` · ${problemCount} ${problemCount === 1 ? "error" : "errors"}` : ""
             }`}
         </span>

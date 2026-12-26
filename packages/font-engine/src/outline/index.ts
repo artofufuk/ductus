@@ -13,3 +13,4 @@ export {
   transformContours,
 } from "./contour.js";
 export type { BoundingBox, Matrix } from "./contour.js";
+export { growContours, keepHeights, slantContours } from "./restyle.js";

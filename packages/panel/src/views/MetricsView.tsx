@@ -188,7 +188,7 @@ export function MetricsView() {
       touched.push(name);
     }
 
-    const cascaded = applyMetricsKeys(next);
+    const cascaded = applyMetricsKeys(next, undefined, project.activeMasterId);
     const allChanged = Array.from(new Set([...touched, ...cascaded.changed]));
     dispatch({
       type: "COMMIT_PROJECT",
@@ -214,7 +214,7 @@ export function MetricsView() {
         }
       }
     };
-    const cascaded = applyMetricsKeys(withKey);
+    const cascaded = applyMetricsKeys(withKey, undefined, project.activeMasterId);
     dispatch({ type: "COMMIT_PROJECT", project: cascaded.project });
     syncArtboards(cascaded.project, cascaded.changed);
   };
@@ -274,7 +274,7 @@ export function MetricsView() {
   };
 
   const handleApplyKeysOnly = () => {
-    const res = applyMetricsKeys(project);
+    const res = applyMetricsKeys(project, undefined, project.activeMasterId);
     if (res.changed.length > 0) {
       dispatch({ type: "COMMIT_PROJECT", project: res.project });
       syncArtboards(res.project, res.changed);
@@ -282,7 +282,7 @@ export function MetricsView() {
   };
 
   const handleAutoSpaceAll = () => {
-    const res = autoSpaceProject(project);
+    const res = autoSpaceProject(project, { masterId: project.activeMasterId });
     if (res.spaced.length > 0) {
       dispatch({ type: "COMMIT_PROJECT", project: res.project });
       syncArtboards(res.project, res.spaced);

@@ -69,13 +69,14 @@ export function StepperField({
       return;
     }
     const next = clamp(parsed);
-    onChange(next);
+    // What was not changed is no edit, and no step to undo
+    if (next !== Math.round(value)) onChange(next);
     setDraft(`${next}${suffix}`);
   };
 
   const nudge = (delta: number) => {
     const next = clamp(value + delta);
-    onChange(next);
+    if (next !== value) onChange(next);
   };
 
   return (
@@ -126,7 +127,7 @@ export function StepperField({
           }}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
-              commit(draft);
+              // Leaving the field commits it
               (e.target as HTMLInputElement).blur();
             } else if (e.key === "ArrowUp") {
               e.preventDefault();

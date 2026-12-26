@@ -1,7 +1,11 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   addExtremes,
+  artboardMasterId,
   type BoundingBox,
+  defaultMasterId,
+  masterLayer,
+  removeMaster,
   contoursBounds,
   codepointForGlyphName,
   correctDirection,
@@ -23,7 +27,11 @@ import {
   prepareDocumentInIllustrator,
   pullArtboardsFromIllustrator,
   readAutoFitSetting,
+  reloadHost,
+  removeMasterLayerInIllustrator,
   setAutoFitInIllustrator,
+  showMasterInIllustrator,
+  syncGuidesInIllustrator,
   TRUSTED_KEY,
   writeAutoFitSetting,
   readFontDataFromIllustrator,
@@ -39,6 +47,7 @@ import { handOver } from "./lib/handover";
 import { decodeFontData, encodeFontData, encodeProject } from "./lib/font-data";
 import { askUser, reasonOf, showAlert } from "./lib/alert";
 import { keepBackup, readBackup } from "./lib/backup";
+import { layerNameOf, layersFor, layersToRead, withLayerNames } from "./lib/master-layers";
 import { pickFont } from "./lib/open-font";
 import { onPanelMenu, setPanelMenu, type MenuItem } from "./lib/panel-menu";
 import { changedOutlines, isWritingBack, writeOutlinesBack } from "./lib/write-back";
@@ -52,6 +61,7 @@ import { UNICODE_BLOCKS } from "./data/unicode-blocks";
 import {
   createBlankProject,
   getActiveGlyphLayer,
+  isDrawn,
   StudioProvider,
   updateActiveGlyphLayer,
   useStudio
@@ -197,6 +207,7 @@ function StudioShell() {
   projectRef.current = project;
   const backupTimeRef = useRef(0);
   const openingRef = useRef(false);
+  const switchingRef = useRef(false);
   const [autoFit, setAutoFit] = useState(readAutoFitSetting);
 
   const report = (message: string) => dispatch({ type: "SET_STATUS", message });
@@ -245,7 +256,8 @@ function StudioShell() {
     const { data, artboards } = await readFontDataFromIllustrator();
     const hasOurGlyphs = artboards.some((name) => projectRef.current.glyphs[name]);
     if (!(mayBeRenamed && hasOurGlyphs)) {
-      const loaded = (await recovered(document, data, artboards)) ?? decodeFontData(data) ?? createBlankProject();
+      const stored = (await recovered(document, data, artboards)) ?? decodeFontData(data) ?? createBlankProject();
+      const loaded = { ...stored, activeMasterId: artboardMasterId(stored) };
       projectRef.current = loaded;
       savedDataRef.current = encodeFontData(loaded);
       dispatch({ type: "LOAD_PROJECT", project: loaded });
@@ -257,7 +269,9 @@ function StudioShell() {
   };
 
   /** Takes over a font from an MCP client and draws it, a few glyphs at a time so that Illustrator stays responsive. */
-  const drawFont = async (next: typeof project, names?: string[], newDocument = false) => {
+  const drawFont = async (font: typeof project, names?: string[], newDocument = false) => {
+    // It begins with the default master on the artboards
+    const next = { ...withLayerNames(font), activeMasterId: defaultMasterId(font), artboardMasterId: undefined };
     if (!isRunningInIllustrator()) {
       dispatch({ type: "COMMIT_PROJECT", project: next, message: `Received '${next.familyName}'` });
       return { drawn: 0, note: "The panel runs outside Illustrator; the project was taken over." };
@@ -270,8 +284,9 @@ function StudioShell() {
         await saveFontNow();
         await newDocumentInIllustrator({ title: next.familyName });
       }
-      const layerName = next.masters.find((m) => m.id === next.activeMasterId)?.illustratorLayerName;
+      const layerName = layerNameOf(next, next.activeMasterId);
       await prepareDocumentInIllustrator({ familyName: next.familyName, layerName });
+      if (next.masters.length > 1) await showMasterInIllustrator(layersFor(next, next.activeMasterId));
       documentRef.current = (await readFontDataFromIllustrator()).document;
       projectRef.current = next;
       dispatch({ type: "COMMIT_PROJECT", project: next });
@@ -328,6 +343,83 @@ function StudioShell() {
     } finally {
       syncingRef.current = false;
     }
+  };
+
+  const deleteMaster = async (masterId: string) => {
+    const { project: before } = { project: projectRef.current };
+    const gone = before.masters.find(({ id }) => id === masterId);
+    if (!gone || masterId === defaultMasterId(before)) return;
+    if (before.activeMasterId === masterId) await showMaster(defaultMasterId(before));
+    const next = removeMaster(isRunningInIllustrator() ? projectRef.current : { ...before, activeMasterId: defaultMasterId(before) }, masterId);
+    dispatch({ type: "COMMIT_PROJECT", project: next, message: `Deleted ${gone.name}` });
+    if (isRunningInIllustrator()) await removeMasterLayerInIllustrator(layerNameOf(before, masterId)).catch(() => {});
+  };
+
+  /**
+   * Puts the letters of a master on the artboards, each master on a layer of its
+   * own. After an edit in the panel, `isRedrawn`, the artboards are not read before.
+   */
+  const showMaster = async (masterId: string, isRedrawn = false) => {
+    if (!isRunningInIllustrator()) {
+      dispatch({ type: "SET_ACTIVE_MASTER", masterId });
+      chooseKernMaster(masterId);
+      return;
+    }
+    if (switchingRef.current) return;
+    switchingRef.current = true;
+    try {
+      // The last strokes of the master that is in front belong to it
+      const settle = async () => {
+        while (syncingRef.current || isWritingBack() || partlyReadRef.current) await new Promise((resolve) => window.setTimeout(resolve, 50));
+      };
+      await settle();
+      if (!isRedrawn) {
+        await syncFromIllustrator(true);
+        await settle();
+      }
+      syncingRef.current = true;
+      const from = withLayerNames(projectRef.current);
+      const target = from.masters.find(({ id }) => id === masterId);
+      if (!target) return;
+      const leaving = artboardMasterId(from);
+      const { hidden } = await showMasterInIllustrator(layersFor(from, masterId));
+      const next = {
+        ...from,
+        activeMasterId: masterId,
+        artboardMasterId: masterId === defaultMasterId(from) ? undefined : masterId,
+        masters: from.masters.map((master) => (master.id === leaving && leaving !== masterId ? { ...master, moreLayers: hidden } : master))
+      };
+      const onBoards = Object.values(next.glyphs).filter(({ sourceDrawing }) => sourceDrawing);
+      for (let i = 0; i < onBoards.length; i += DRAW_BATCH) {
+        const batch = onBoards.slice(i, i + DRAW_BATCH).map((glyph) => {
+          const layer = masterLayer(next, glyph.name, masterId);
+          const contours = layer && layer.contours.length > 0 ? layer.contours : undefined;
+          const { xMin, xMax, yMin, yMax } = contoursBounds(contours ?? []) ?? { xMin: 0, xMax: 0, yMin: 0, yMax: 0 };
+          const room = { above: yMax, below: -yMin, left: xMin, right: xMax, top: yMax, bottom: -yMin };
+          return { glyphName: glyph.name, advanceWidth: layer?.advanceWidth ?? glyph.advanceWidth, contours, room };
+        });
+        await drawGlyphsInIllustrator({ glyphs: batch, metrics: target.metrics, layerName: layerNameOf(from, masterId), isLast: false });
+        if (onBoards.length > DRAW_BATCH) report(`Drawing ${Math.min(i + DRAW_BATCH, onBoards.length)} of ${onBoards.length}`);
+      }
+      const isSameHeight = (["ascender", "descender", "capHeight", "xHeight"] as const).every((key) => target.metrics[key] === from.masters.find(({ id }) => id === leaving)?.metrics[key]);
+      if (!isSameHeight) await syncGuidesInIllustrator(target.metrics);
+      const placed = { ...next, glyphs: { ...next.glyphs, ...Object.fromEntries(onBoards.map((glyph) => [glyph.name, onArtboard(glyph)])) } };
+      // The others are read: what is on the layer belongs to the font
+      for (const { name } of onBoards) if (masterLayer(placed, name, masterId)?.contours.length) artboardKeysRef.current.set(placed.glyphs[name], TRUSTED_KEY);
+      projectRef.current = placed;
+      dispatch({ type: "REPLACE_PROJECT_TRANSIENT", project: placed });
+      chooseKernMaster(masterId);
+      report(target.name);
+    } catch (error) {
+      // The font still has the last one on the artboards
+      const font = projectRef.current;
+      await showMasterInIllustrator(layersFor(font, artboardMasterId(font))).catch(() => {});
+      await showAlert("The Master Could Not Be Shown", reasonOf(error));
+    } finally {
+      syncingRef.current = false;
+      switchingRef.current = false;
+    }
+    void syncFromIllustrator(true);
   };
 
   /** File > Open for fonts: into a new document, with every letter on an artboard. */
@@ -421,7 +513,12 @@ function StudioShell() {
   useEffect(() => {
     if (lastHistoryStepsRef.current !== state.historySteps) {
       lastHistoryStepsRef.current = state.historySteps;
-      writeOutlinesBack(project, changedOutlines(beforeHistoryRef.current, project));
+      const before = beforeHistoryRef.current;
+      const widthOf = (font: typeof project, name: string) => font.glyphs[name] && getActiveGlyphLayer(font, font.glyphs[name]).advanceWidth;
+      // Artboards that become wider or narrower make room for each other
+      const isRespaced = Object.keys(project.glyphs).some((name) => before.glyphs[name] !== project.glyphs[name] && widthOf(before, name) !== widthOf(project, name));
+      if (isRespaced && isRunningInIllustrator()) void showMaster(project.activeMasterId, true);
+      else writeOutlinesBack(project, changedOutlines(before, project));
     }
     beforeHistoryRef.current = project;
   }, [project, state.historySteps]);
@@ -429,13 +526,13 @@ function StudioShell() {
   useEffect(() => {
     if (!isRunningInIllustrator()) return;
 
-    const activeMaster = projectRef.current.masters.find(
-      (m) => m.id === projectRef.current.activeMasterId
-    );
-    prepareDocumentInIllustrator({
-      familyName: projectRef.current.familyName,
-      layerName: activeMaster?.illustratorLayerName
-    })
+    reloadHost()
+      .then(() =>
+        prepareDocumentInIllustrator({
+          familyName: projectRef.current.familyName,
+          layerName: layerNameOf(projectRef.current, projectRef.current.activeMasterId)
+        })
+      )
       .then(async () => {
         const { document } = await readFontDataFromIllustrator();
         await loadFontOf(document, false);
@@ -622,7 +719,6 @@ function StudioShell() {
     if (stage.chosenNames.length > 0) stage.setChosenNames([]);
     setSelectedSlot(slot);
     const existing = project.glyphs[slot.name];
-    const activeMaster = project.masters.find((m) => m.id === project.activeMasterId);
     const activeLayer = existing ? getActiveGlyphLayer(project, existing) : null;
     const contours = activeLayer ? activeLayer.contours : [];
     const advanceWidth =
@@ -663,7 +759,7 @@ function StudioShell() {
         glyphName: slot.name,
         glyphChar: slot.char,
         metrics: project.metrics,
-        layerName: activeMaster?.illustratorLayerName,
+        layerName: layerNameOf(project, project.activeMasterId),
         cellHeightPt: 180,
         advanceWidth,
         contours,
@@ -718,7 +814,7 @@ function StudioShell() {
       name,
       unicode,
       char,
-      drawn: Boolean(existing && existing.contours.length > 0)
+      drawn: Boolean(existing && isDrawn(project, existing))
     });
   };
 
@@ -746,6 +842,7 @@ function StudioShell() {
       const { artboards, pending } = await pullArtboardsFromIllustrator({
         unitsPerEm: curr.metrics.unitsPerEm,
         descender: curr.metrics.descender,
+        ...layersToRead(curr),
         known
       });
 
@@ -914,6 +1011,8 @@ function StudioShell() {
       // The stage may be a panel of its own
       tellPanels({ type: "selectPair", left, right });
     },
+    // After the edit that may have made it
+    master: (action, masterId) => void window.setTimeout(() => void (action === "delete" ? deleteMaster(masterId) : showMaster(masterId, action === "redraw")), 60),
     chosenNames: stage.chosenNames
   };
 
@@ -921,6 +1020,7 @@ function StudioShell() {
   const onMessage = useStableCallback((message: PanelMessage) => {
     if (message.type === "openGlyph") panelActions.openGlyph(message.name, message.character, message.unicode);
     else if (message.type === "selectPair") stage.showPair(message.left, message.right);
+    else if (message.type === "master") panelActions.master(message.action, message.masterId);
     else if (message.type === "opened") {
       tellPanels({ type: "choose", names: stage.chosenNames });
       const [left, right] = stage.sequence.slice(stage.pairIndex);

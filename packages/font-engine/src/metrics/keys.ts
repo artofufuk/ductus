@@ -35,10 +35,10 @@ function parseMetricsKey(raw: string): MetricsKey | null {
 }
 
 /** The value a key gives, in whole units, or a message that says why it gives none. */
-function evaluate(project: FontProject, key: MetricsKey, side: Side): number | string {
+function evaluate(project: FontProject, key: MetricsKey, side: Side, masterId?: string): number | string {
   if ("literal" in key) return Math.round(key.literal);
   if (!project.glyphs[key.glyph]) return `Referenced glyph '${key.glyph}' does not exist.`;
-  const { lsb, rsb, advanceWidth } = getSidebearings(project, key.glyph);
+  const { lsb, rsb, advanceWidth } = getSidebearings(project, key.glyph, masterId);
   const value = side === "width" ? advanceWidth : (side === "left") !== key.opposite ? lsb : rsb;
   switch (key.operator) {
     case "+":
@@ -115,7 +115,8 @@ function dependencyOrder(parsed: Map<string, GlyphKeys>, errors: MetricsKeyError
  */
 export function applyMetricsKeys(
   project: FontProject,
-  glyphNames = Object.keys(project.glyphs)
+  glyphNames = Object.keys(project.glyphs),
+  masterId?: string
 ): { project: FontProject; changed: string[]; errors: MetricsKeyError[] } {
   const errors: MetricsKeyError[] = [];
   const parsed = parseKeys(project, glyphNames, errors);
@@ -124,14 +125,14 @@ export function applyMetricsKeys(
   for (const name of dependencyOrder(parsed, errors)) {
     const values: Partial<Record<Side, number>> = {};
     for (const [side, key] of parsed.get(name)!) {
-      const value = evaluate(current, key, side);
+      const value = evaluate(current, key, side, masterId);
       if (typeof value === "number") values[side] = value;
       else errors.push({ glyph: name, message: value });
     }
-    const before = getSidebearings(current, name);
-    current = setSidebearings(current, name, { lsb: values.left, rsb: values.right });
-    if (values.width !== undefined) current = setAdvanceWidth(current, name, values.width);
-    const after = getSidebearings(current, name);
+    const before = getSidebearings(current, name, masterId);
+    current = setSidebearings(current, name, { lsb: values.left, rsb: values.right }, masterId);
+    if (values.width !== undefined) current = setAdvanceWidth(current, name, values.width, masterId);
+    const after = getSidebearings(current, name, masterId);
     if ((["lsb", "rsb", "advanceWidth"] as const).some((field) => Math.abs(after[field] - before[field]) > 1e-6)) changed.push(name);
   }
   return { project: current, changed, errors };

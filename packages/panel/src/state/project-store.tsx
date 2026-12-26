@@ -168,7 +168,8 @@ function reducer(state: StudioState, action: StudioAction): StudioState {
       };
     case "UNDO": {
       if (state.past.length === 0) return state;
-      const previous = state.past[state.past.length - 1];
+      const previous = withShownMaster(state.past[state.past.length - 1], state.project);
+      if (!previous) return { ...state, statusMessage: OTHER_MASTER_FIRST };
       return {
         ...state,
         project: previous,
@@ -181,7 +182,8 @@ function reducer(state: StudioState, action: StudioAction): StudioState {
     }
     case "REDO": {
       if (state.future.length === 0) return state;
-      const next = state.future[0];
+      const next = withShownMaster(state.future[0], state.project);
+      if (!next) return { ...state, statusMessage: OTHER_MASTER_FIRST };
       return {
         ...state,
         project: next,
@@ -208,7 +210,7 @@ function reducer(state: StudioState, action: StudioAction): StudioState {
         ...state,
         project: { ...state.project, activeMasterId: action.masterId },
         selectedNodes: [],
-        statusMessage: `Active master: ${action.masterId}`
+        statusMessage: state.project.masters.find(({ id }) => id === action.masterId)?.name ?? ""
       };
     case "SET_STATUS":
       return {
@@ -218,6 +220,23 @@ function reducer(state: StudioState, action: StudioAction): StudioState {
     default:
       return state;
   }
+}
+
+/** Which master is shown is no edit, so undo and redo leave it alone. Null when `project` does not have that master. */
+function withShownMaster(project: FontProject, { activeMasterId, artboardMasterId, masters }: FontProject): FontProject | null {
+  if (project.activeMasterId === activeMasterId && project.artboardMasterId === artboardMasterId) return project;
+  if (!project.masters.some(({ id }) => id === activeMasterId)) return null;
+  // Nor are the layers of the document that its letters are on
+  const layersOf = new Map(masters.map((master) => [master.id, master.moreLayers]));
+  return { ...project, activeMasterId, artboardMasterId, masters: project.masters.map((master) => ({ ...master, moreLayers: layersOf.get(master.id) ?? master.moreLayers })) };
+}
+
+const OTHER_MASTER_FIRST = "Choose another master first";
+
+/** Whether the glyph has an outline or parts in the master that is worked on. */
+export function isDrawn(project: FontProject, glyph: GlyphData): boolean {
+  const layer = project.activeMasterId === defaultMasterId(project) ? glyph : glyph.layers?.[project.activeMasterId];
+  return Boolean(layer && (layer.contours.length > 0 || (layer.components?.length ?? 0) > 0));
 }
 
 export function getActiveGlyphLayer(

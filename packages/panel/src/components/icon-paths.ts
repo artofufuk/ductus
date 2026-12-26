@@ -152,6 +152,7 @@ export const TOOL_ICONS = {
 
   // masters
   metricLines: { line: "M0 8.5h13", dash: "M1 1.5h11M1 4.5h11M1 11.5h11" },
+  slantLetters: { line: "M5 1.5h7M1 11.5h7", fill: "M7.5 2h2.2L5.9 11H3.7z" },
   instance: { line: "M0 10.5h4M9 10.5h4M6.5 0v3", fill: `M6.5 6.5L3.5 3h6z${ring(6.5, 10.5, 2, 1)}` },
 
   // lists and forms
