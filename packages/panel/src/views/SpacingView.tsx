@@ -456,27 +456,27 @@ export function SpacingView() {
       : "OK";
     const preflightTone = firstIssue
       ? firstIssue.severity === "error"
-        ? "#ffffff"
-        : "#d8d8d8"
-      : "#9e9e9e";
+        ? "var(--ink-ff)"
+        : "var(--ink-d8)"
+      : "var(--ink-9e)";
 
     return [
-      { key: "glyph", val: activeGlyphName || "—", tone: "#ffffff" },
-      { key: "unicode", val: uHex, tone: "#d8d8d8" },
+      { key: "glyph", val: activeGlyphName || "—", tone: "var(--ink-ff)" },
+      { key: "unicode", val: uHex, tone: "var(--ink-d8)" },
       {
         key: "bbox.x",
         val: fullBounds ? `${Math.round(fullBounds.xMin)}..${Math.round(fullBounds.xMax)}` : "—",
-        tone: "#bdbdbd"
+        tone: "var(--ink-bd)"
       },
       {
         key: "bbox.y",
         val: fullBounds ? `${Math.round(fullBounds.yMin)}..${Math.round(fullBounds.yMax)}` : "—",
-        tone: "#bdbdbd"
+        tone: "var(--ink-bd)"
       },
-      { key: "size", val: `${bboxW}×${bboxH}`, tone: "#bdbdbd" },
-      { key: "topology", val: `${contoursCount}c · ${nodesCount}n`, tone: "#bdbdbd" },
-      { key: "keys", val: keysStr, tone: "#bdbdbd" },
-      { key: "anchors", val: anchorStr, tone: "#bdbdbd" },
+      { key: "size", val: `${bboxW}×${bboxH}`, tone: "var(--ink-bd)" },
+      { key: "topology", val: `${contoursCount}c · ${nodesCount}n`, tone: "var(--ink-bd)" },
+      { key: "keys", val: keysStr, tone: "var(--ink-bd)" },
+      { key: "anchors", val: anchorStr, tone: "var(--ink-bd)" },
       { key: "preflight", val: preflightVal, tone: preflightTone }
     ];
   }, [
@@ -521,7 +521,7 @@ export function SpacingView() {
             style={{ gridTemplateColumns: "25px minmax(0, 1fr) 119px", paddingRight: 0, cursor: "default" }}
           >
             <span className="ai-term-ln">1</span>
-            <span className="ai-term-label" style={{ color: "#808080" }}>
+            <span className="ai-term-label" style={{ color: "var(--ink-80)" }}>
               no open glyphs
             </span>
             <span className="ai-term-rg" />
@@ -544,7 +544,7 @@ export function SpacingView() {
                 <span
                   className="ai-term-label"
                   style={{
-                    color: isSelected ? "#ffffff" : "#dcdcdc",
+                    color: isSelected ? "var(--ink-ff)" : "var(--ink-dc)",
                     fontWeight: isSelected ? 600 : 400
                   }}
                 >
@@ -553,7 +553,7 @@ export function SpacingView() {
                 <span
                   style={{
                     fontSize: 9.5,
-                    color: isSelected ? "#d0d0d0" : "#7e7e7e",
+                    color: isSelected ? "var(--ink-d0)" : "var(--ink-7e)",
                     textAlign: "right",
                     paddingRight: 6
                   }}
@@ -570,13 +570,13 @@ export function SpacingView() {
                     fontSize: 10
                   }}
                 >
-                  <span style={{ textAlign: "right", color: isSelected ? "#ffffff" : "#9e9e9e" }} title="LSB">
+                  <span style={{ textAlign: "right", color: isSelected ? "var(--ink-ff)" : "var(--ink-9e)" }} title="LSB">
                     {row.lsb}
                   </span>
-                  <span style={{ textAlign: "right", color: isSelected ? "#ffffff" : "#9e9e9e" }} title="RSB">
+                  <span style={{ textAlign: "right", color: isSelected ? "var(--ink-ff)" : "var(--ink-9e)" }} title="RSB">
                     {row.rsb}
                   </span>
-                  <span style={{ textAlign: "right", color: isSelected ? "#ffffff" : "#d0d0d0", fontWeight: 600 }} title="Width">
+                  <span style={{ textAlign: "right", color: isSelected ? "var(--ink-ff)" : "var(--ink-d0)", fontWeight: 600 }} title="Width">
                     {row.width}
                   </span>
                 </span>
@@ -617,7 +617,7 @@ export function SpacingView() {
             style={{ gridTemplateColumns: "25px minmax(0, 1fr) 55px", paddingRight: 0, cursor: "default" }}
           >
             <span className="ai-term-ln">1</span>
-            <span className="ai-term-label" style={{ color: "#808080" }}>
+            <span className="ai-term-label" style={{ color: "var(--ink-80)" }}>
               no pairs for {activeGlyphName || "glyph"}
             </span>
             <span className="ai-term-rg" />
@@ -635,7 +635,7 @@ export function SpacingView() {
                 <span className="ai-term-ln">{idx + 1}</span>
                 <span
                   className="ai-term-label"
-                  style={{ color: nonZero ? "#ffffff" : "#bdbdbd" }}
+                  style={{ color: nonZero ? "var(--ink-ff)" : "var(--ink-bd)" }}
                 >
                   {highlightText(`${pair.left}  ${pair.right}`, activeQuery)}
                 </span>
@@ -647,7 +647,7 @@ export function SpacingView() {
                       width: "100%",
                       fontSize: 10,
                       textAlign: "right",
-                      color: nonZero ? "#ffffff" : "#909090",
+                      color: nonZero ? "var(--ink-ff)" : "var(--ink-90)",
                       fontWeight: nonZero ? 600 : 400
                     }}
                     value={pair.value}
@@ -727,7 +727,7 @@ export function SpacingView() {
           }}
         >
           <span className="ai-term-ln">{idx + 1}</span>
-          <span className="ai-term-label" style={{ color: "#a8a8a8" }}>
+          <span className="ai-term-label" style={{ color: "var(--ink-a8)" }}>
             {row.key}
           </span>
           <span className="ai-term-rg" style={{ color: row.tone, fontSize: 10 }}>
@@ -938,7 +938,7 @@ export function SpacingView() {
                 overflow: "hidden"
               }}
             >
-              <div style={{ display: "flex", minHeight: 0, minWidth: 0, borderRight: "1px solid #2b2b2b" }}>
+              <div style={{ display: "flex", minHeight: 0, minWidth: 0, borderRight: "1px solid var(--line-2b)" }}>
                 {renderGlyphsMatrix()}
               </div>
               <div
@@ -946,7 +946,7 @@ export function SpacingView() {
                   display: "flex",
                   minHeight: 0,
                   minWidth: 0,
-                  borderRight: showTelemetry ? "1px solid #2b2b2b" : "none"
+                  borderRight: showTelemetry ? "1px solid var(--line-2b)" : "none"
                 }}
               >
                 {renderKerningInspector()}

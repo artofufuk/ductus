@@ -39,10 +39,10 @@ function highlightText(text: string, query: string): React.ReactNode {
 function SeverityTriangle({ severity }: { severity: "error" | "warning" | "info" }) {
   const fill =
     severity === "error"
-      ? "#ffffff"
+      ? "var(--ink-ff)"
       : severity === "warning"
-        ? "#b4b4b4"
-        : "#7e7e7e";
+        ? "var(--ink-b4)"
+        : "var(--ink-7e)";
   const fg = "#2b2b2b";
   return (
     <SeverityIcon fill={fill} mark={fg} width={12} height={11} label={severity} />
@@ -184,7 +184,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
               }}
             >
               <span className="ai-term-ln">1</span>
-              <span className="ai-term-label" style={{ color: "#888888" }}>
+              <span className="ai-term-label" style={{ color: "var(--ink-88)" }}>
                 0 problems detected
               </span>
             </div>
@@ -194,10 +194,10 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
               const isSelected = selectedIdx === idx;
               const codeColor =
                 issue.severity === "error"
-                  ? "#ffffff"
+                  ? "var(--ink-ff)"
                   : issue.severity === "warning"
-                    ? "#cfcfcf"
-                    : "#9a9a9a";
+                    ? "var(--ink-cf)"
+                    : "var(--ink-9a)";
               return (
                 <div
                   key={`${issue.code}-${issue.glyphName ?? idx}-${idx}`}
@@ -230,7 +230,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
                     style={{
                       paddingLeft: 3,
                       paddingRight: 3,
-                      color: isSelected ? "#ffffff" : codeColor,
+                      color: isSelected ? "var(--ink-ff)" : codeColor,
                       fontWeight: 600,
                       fontSize: 10
                     }}
@@ -241,7 +241,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
                     className="ai-term-label"
                     style={{
                       paddingLeft: 2,
-                      color: isSelected ? "#ffffff" : "#d0d0d0"
+                      color: isSelected ? "var(--ink-ff)" : "var(--ink-d0)"
                     }}
                   >
                     {highlightText(issue.message, activeQuery)}

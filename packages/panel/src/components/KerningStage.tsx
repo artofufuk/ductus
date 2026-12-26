@@ -433,8 +433,8 @@ export function KerningStage({
             display: "flex",
             alignItems: "center",
             height: 24,
-            background: "#353535",
-            borderBottom: "1px solid #2b2b2b",
+            background: "var(--face-35)",
+            borderBottom: "1px solid var(--line-2b)",
             flexShrink: 0
           }}
         >
@@ -457,7 +457,7 @@ export function KerningStage({
               border: "none",
               outline: "none",
               background: "transparent",
-              color: "#f0f0f0",
+              color: "var(--ink-f0)",
               fontSize: 11,
               fontFamily: "inherit",
               boxSizing: "border-box"

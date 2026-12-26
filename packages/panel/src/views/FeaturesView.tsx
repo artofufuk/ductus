@@ -180,9 +180,9 @@ export function FeaturesView() {
               alignItems: "center",
               justifyContent: "space-between",
               gap: 4,
-              background: "#383838",
-              borderColor: "#575757",
-              color: project.aiAssisted ? "#f0f0f0" : "#bdbdbd",
+              background: "var(--face-38)",
+              borderColor: "var(--line-57)",
+              color: project.aiAssisted ? "var(--ink-f0)" : "var(--ink-bd)",
               cursor: "default",
               userSelect: "none"
             }}

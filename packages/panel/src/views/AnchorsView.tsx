@@ -184,7 +184,7 @@ export function AnchorsView() {
               style={{ gridTemplateColumns: "25px minmax(0, 1fr) 83px", paddingRight: 0, cursor: "default" }}
             >
               <span className="ai-term-ln">1</span>
-              <span className="ai-term-label" style={{ color: "#808080" }}>
+              <span className="ai-term-label" style={{ color: "var(--ink-80)" }}>
                 select glyph
               </span>
               <span className="ai-term-rg" />
@@ -195,7 +195,7 @@ export function AnchorsView() {
               style={{ gridTemplateColumns: "25px minmax(0, 1fr) 83px", paddingRight: 0, cursor: "default" }}
             >
               <span className="ai-term-ln">1</span>
-              <span className="ai-term-label" style={{ color: "#808080" }}>
+              <span className="ai-term-label" style={{ color: "var(--ink-80)" }}>
                 no anchors on {activeGlyph.name}
               </span>
               <span className="ai-term-rg" />
@@ -220,7 +220,7 @@ export function AnchorsView() {
                         style={{
                           width: "100%",
                           fontSize: 11,
-                          color: isSelected ? "#ffffff" : "#dcdcdc"
+                          color: isSelected ? "var(--ink-ff)" : "var(--ink-dc)"
                         }}
                         value={anchor.name}
                         onFocus={() => setSelectedIdx(idx)}
@@ -244,14 +244,14 @@ export function AnchorsView() {
                         width: "100%",
                         fontSize: 10,
                         textAlign: "right",
-                        color: isSelected ? "#ffffff" : "#c8c8c8"
+                        color: isSelected ? "var(--ink-ff)" : "var(--ink-c8)"
                       }}
                       title="X (UPM)"
                       value={Math.round(anchor.x)}
                       onFocus={() => setSelectedIdx(idx)}
                       onChange={(e) => handleUpdateAnchor(origIdx, { x: Number(e.target.value) || 0 })}
                     />
-                    <span style={{ fontSize: 9.5, color: "#686868", textAlign: "center" }}>,</span>
+                    <span style={{ fontSize: 9.5, color: "var(--ink-68)", textAlign: "center" }}>,</span>
                     <input
                       type="number"
                       className="ai-inline-plain ai-mono"
@@ -259,7 +259,7 @@ export function AnchorsView() {
                         width: "100%",
                         fontSize: 10,
                         textAlign: "right",
-                        color: isSelected ? "#ffffff" : "#c8c8c8"
+                        color: isSelected ? "var(--ink-ff)" : "var(--ink-c8)"
                       }}
                       title="Y (UPM)"
                       value={Math.round(anchor.y)}

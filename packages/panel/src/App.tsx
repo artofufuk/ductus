@@ -1127,7 +1127,7 @@ function StudioShell() {
         <>
           <aside ref={leftDrawerRef} className="ai-side-drawer" style={{ width: leftWidth }}>
             <div className="ai-native-topbar ai-drawer-topbar">
-              <span style={{ fontSize: 11, fontWeight: 600, color: "#e6e6e6" }}>
+              <span style={{ fontSize: 11, fontWeight: 600, color: "var(--ink-e6)" }}>
                 Unicode
               </span>
               <button
@@ -1178,7 +1178,7 @@ function StudioShell() {
 
           {warnings.length > 0 && (() => {
             const hasErrors = warnings.some((w) => w.severity === "error");
-            const triFill = hasErrors ? "#ffffff" : "#b4b4b4";
+            const triFill = hasErrors ? "var(--ink-ff)" : "var(--ink-b4)";
             const triFg = "#2b2b2b";
             return (
             <div ref={warningsRef} className="ai-warning-wrap">
@@ -1189,7 +1189,7 @@ function StudioShell() {
                 title={hasErrors ? "View font errors & warnings" : "View font preflight warnings"}
               >
                 <SeverityIcon fill={triFill} mark={triFg} width={13} height={12} />
-                <span className="ai-warning-text" style={hasErrors ? { color: "#ffffff" } : undefined}>
+                <span className="ai-warning-text" style={hasErrors ? { color: "var(--ink-ff)" } : undefined}>
                   {warnings.length} {hasErrors ? (warnings.length === 1 ? "Error" : "Issues") : (warnings.length === 1 ? "Warning" : "Warnings")}
                 </span>
               </button>
@@ -1216,7 +1216,7 @@ function StudioShell() {
                         <span
                           className="ai-warning-glyph ai-mono"
                           style={{
-                            color: w.severity === "error" ? "#ffffff" : "#cfcfcf",
+                            color: w.severity === "error" ? "var(--ink-ff)" : "var(--ink-cf)",
                             minWidth: 32
                           }}
                         >
@@ -1439,7 +1439,7 @@ function StudioShell() {
             data-overflow={3}
             style={{
               marginLeft: "auto",
-              ...(warnings.some((w) => w.severity === "error") && { color: "#ffffff" })
+              ...(warnings.some((w) => w.severity === "error") && { color: "var(--ink-ff)" })
             }}
           >
             <Icon name="problems" />
@@ -1478,7 +1478,7 @@ function StudioShell() {
           />
           <aside ref={drawerRef} className="ai-side-drawer" style={{ width: drawerWidth }}>
           <div className="ai-native-topbar ai-drawer-topbar">
-            <span style={{ fontSize: 11, fontWeight: 600, color: "#e6e6e6" }}>
+            <span style={{ fontSize: 11, fontWeight: 600, color: "var(--ink-e6)" }}>
               {drawerTab === "outline" && "Outline"}
               {drawerTab === "anchors" && "Anchors"}
               {drawerTab === "metrics" && "Metrics"}

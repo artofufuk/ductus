@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { FieldIcon, Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import { compileTTF } from "@ductus/compiler";
-import { generateFeatures } from "@ductus/font-engine";
+import { generateFeatures, isColorFont } from "@ductus/font-engine";
 import { useStudio } from "../state/project-store";
 import { glyphOutline } from "../lib/outlines";
 import { StepperField, type StepperPreset } from "../components/StepperField";
@@ -71,7 +71,7 @@ export function ProofView() {
     const t = window.setTimeout(() => {
       try {
         const { bytes } = compileTTF(project, {
-          features: generateFeatures(project),
+          features: generateFeatures(project), includeColor: isColorFont(project),
           format: "ttf",
           quadraticTolerance: 1,
           includeKerning: true,
@@ -169,7 +169,7 @@ export function ProofView() {
             flex: 1,
             minHeight: 190,
             borderRadius: 4,
-            border: "1px solid #575757",
+            border: "1px solid var(--line-57)",
             background: inverted ? "#1b1b1b" : "#ffffff",
             color: inverted ? "#f2f2f2" : "#111111",
             padding: 10,
