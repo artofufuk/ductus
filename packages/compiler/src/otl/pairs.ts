@@ -2,16 +2,17 @@
 import { BinaryWriter, concatBytes } from "../binary.js";
 import { encodeClassDef, encodeCoverage, type CoverageEncoder } from "./coverage.js";
 import { offsetsFrom, splitBySize, u16 } from "./layout.js";
-import { valueBytes, valueFormat, writeValue, X_ADVANCE, type ValueRecord } from "./values.js";
+import { valueBytes, valueFormat, writeValue, X_ADVANCE, X_ADVANCE_DEVICE, type ValueRecord } from "./values.js";
 
 /**
  * A value of a pair as feaLib makes it: null when none is given or it is
  * <NULL>; otherwise the fields that are not zero, or the x advance alone when
  * all are zero. A subtable's value format is the union of its values' formats,
  * and a second value format other than 0 makes the shaper skip the second
- * glyph.
+ * glyph. `vary` is the VariationIndex of an x advance that differs between
+ * masters; its format has X_ADVANCE_DEVICE.
  */
-export type PairValue = { format: number; v: ValueRecord } | null;
+export type PairValue = { format: number; v: ValueRecord; vary?: number | undefined } | null;
 
 export function pairValue(v: ValueRecord): PairValue {
   return { format: valueFormat(v) || X_ADVANCE, v };
@@ -42,8 +43,33 @@ interface Formats {
 
 const pairBytes = ({ f1, f2 }: Formats) => valueBytes(f1) + valueBytes(f2);
 
-function writePairValues(w: BinaryWriter, { f1, f2 }: Formats, values: PairValues | undefined): void {
+/** VariationIndex tables behind a table that points at them; equal ones are stored once. */
+class DeviceTables {
+  private readonly offsets = new Map<number, number>();
+  private readonly w = new BinaryWriter(64);
+
+  /** `start` is where these tables begin, from the start of the table that points at them. */
+  constructor(private readonly start: number) {}
+
+  offset(index: number): number {
+    const known = this.offsets.get(index);
+    if (known !== undefined) return known;
+    const at = u16(this.start + this.w.length, "VariationIndex offset");
+    this.w.uint16(index >>> 16).uint16(index & 0xffff).uint16(0x8000);
+    this.offsets.set(index, at);
+    return at;
+  }
+
+  get bytes(): Uint8Array {
+    return this.w.toUint8Array();
+  }
+}
+/** Bytes of a VariationIndex table. */
+const DEVICE_BYTES = 6;
+
+function writePairValues(w: BinaryWriter, { f1, f2 }: Formats, values: PairValues | undefined, devices: DeviceTables): void {
   writeValue(w, f1, values?.v1?.v);
+  if (f1 & X_ADVANCE_DEVICE) w.uint16(values?.v1?.vary === undefined ? 0 : devices.offset(values.v1.vary));
   writeValue(w, f2, values?.v2?.v);
 }
 
@@ -85,13 +111,15 @@ function encodePairSets(pairs: GlyphPair[], formats: Formats, coverage: Coverage
   const sets = [...groupBy(pairs, (p) => p.first)]
     .sort((a, b) => a[0] - b[0])
     .map(([first, set]) => {
-      const w = new BinaryWriter(2 + set.length * (2 + pairBytes(formats)));
+      const size = 2 + set.length * (2 + pairBytes(formats));
+      const devices = new DeviceTables(size);
+      const w = new BinaryWriter(size);
       w.uint16(u16(set.length, "PairSet pair count"));
       for (const pair of set.sort((a, b) => a.second - b.second)) {
         w.uint16(pair.second);
-        writePairValues(w, formats, pair);
+        writePairValues(w, formats, pair, devices);
       }
-      return { first, table: w.toUint8Array() };
+      return { first, table: concatBytes([w.toUint8Array(), devices.bytes]) };
     });
   // Per first glyph: an offset, a coverage entry and its PairSet.
   return splitBySize(sets, ({ table }) => 4 + table.length, 14).map((group) => {
@@ -128,21 +156,24 @@ export function encodeClassMatrix(matrix: ClassMatrix, coverage: CoverageEncoder
   const rowBytes = class2Count * pairBytes(matrix);
   // Per left class: its matrix row, and a coverage entry plus a ClassDef range
   // for each of its glyphs. ClassDef2 goes last, so only its start must fit.
-  return splitBySize(rows, ({ glyphs }) => rowBytes + glyphs.length * 8, 16 + 8 + rowBytes).map((group) => {
+  const deviceBytes = matrix.f1 & X_ADVANCE_DEVICE ? class2Count * DEVICE_BYTES : 0;
+  return splitBySize(rows, ({ glyphs }) => rowBytes + deviceBytes + glyphs.length * 8, 16 + 8 + rowBytes).map((group) => {
     const local = new Map(group.flatMap(({ glyphs }, i) => glyphs.map((gid) => [gid, i + 1] as const)));
     const parts = [coverage([...local.keys()]), encodeClassDef(local), classDef2];
     const class1Count = group.length + 1;
     const headerSize = 16 + class1Count * rowBytes;
-    const [coverageAt, classDef1At, classDef2At] = offsetsFrom(headerSize, parts, "PairPos class table offset");
-    const w = new BinaryWriter(headerSize);
+    const devices = new DeviceTables(headerSize);
+    const cells = new BinaryWriter(headerSize);
+    // Row 0, for covered glyphs in no left class, does not occur: all zeros.
+    cells.zeros(rowBytes);
+    for (const { cls } of group) {
+      for (let c2 = 0; c2 < class2Count; c2++) writePairValues(cells, matrix, matrix.cell(cls, c2), devices);
+    }
+    const [coverageAt, classDef1At, classDef2At] = offsetsFrom(headerSize + devices.bytes.length, parts, "PairPos class table offset");
+    const w = new BinaryWriter(16);
     w.uint16(2).uint16(coverageAt).uint16(matrix.f1).uint16(matrix.f2).uint16(classDef1At).uint16(classDef2At);
     w.uint16(u16(class1Count, "class1Count")).uint16(u16(class2Count, "class2Count"));
-    // Row 0, for covered glyphs in no left class, does not occur: all zeros.
-    w.zeros(rowBytes);
-    for (const { cls } of group) {
-      for (let c2 = 0; c2 < class2Count; c2++) writePairValues(w, matrix, matrix.cell(cls, c2));
-    }
-    return concatBytes([w.toUint8Array(), ...parts]);
+    return concatBytes([w.toUint8Array(), cells.toUint8Array(), devices.bytes, ...parts]);
   });
 }
 

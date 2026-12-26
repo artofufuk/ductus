@@ -7,6 +7,7 @@ export {
   contoursBounds,
   flattenContour,
   reverseContour,
+  isColorFont,
   roundContours,
   signedContourArea,
   transformContours,

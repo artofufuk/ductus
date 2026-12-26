@@ -43,7 +43,8 @@ const bounds = (project: FontProject, name: string, master?: string) => {
 describe("Glyphs files", () => {
   it("reads version 1 with its axes, groups, intermediate layers and features", () => {
     const { project, warnings } = parseGlyphs(VERSION_1);
-    assert.deepEqual(warnings, ["Every master has its own kerning; that of 'Regular' was read"]);
+    assert.deepEqual(warnings, []);
+    assert.deepEqual(project.masters.map(({ kerning }) => kerning?.map(({ value }) => value)), [undefined, [-40], undefined]);
     assert.deepEqual([project.familyName, project.versionMajor, project.versionMinor], ['Old "Sans"', 3, 7]);
     assert.deepEqual(project.axes.map(({ tag, min, default: def, max }) => [tag, min, def, max]), [["wght", 400, 400, 900]]);
     assert.deepEqual(project.masters.map(({ name, location }) => [name, location.wght]), [["Regular", 400], ["Black", 900], ["{140}", 650]]);
@@ -71,7 +72,7 @@ describe("Glyphs files", () => {
     assert.deepEqual(layerless(again), layerless(project));
     for (const name of ["A", "Aacute", "B"]) assert.deepEqual(bounds(again, name), bounds(project, name));
     assert.deepEqual(bounds(again, "A", again.masters[2].id), [70, 0, 540, 700]);
-    assert.deepEqual(again.masters.map(({ location }) => location), project.masters.map(({ location }) => location));
+    assert.deepEqual(again.masters.map(({ location, kerning }) => [location, kerning]), project.masters.map(({ location, kerning }) => [location, kerning]));
     const { axes, kerning, kerningClasses, features, instances, metrics } = again;
     assert.deepEqual({ axes, kerning, kerningClasses, features, instances, metrics }, Object.fromEntries((["axes", "kerning", "kerningClasses", "features", "instances", "metrics"] as const).map((key) => [key, project[key]])));
   });

@@ -91,7 +91,8 @@ function transformContour(contour: GlyphContour, m: Affine): GlyphContour {
     return { x, y, inX, inY, outX, outY, degree: node.degree, smooth: node.smooth };
   });
   const transformed: GlyphContour = { closed: contour.closed, nodes };
-  return m.xx * m.yy - m.xy * m.yx < 0 ? reverseContour(transformed) : transformed;
+  const drawn = m.xx * m.yy - m.xy * m.yx < 0 ? reverseContour(transformed) : transformed;
+  return contour.fill === undefined ? drawn : { ...drawn, fill: contour.fill };
 }
 
 /**

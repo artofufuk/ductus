@@ -88,9 +88,9 @@ function groups({ kerningClasses: { left, right } }: FontProject): PlistDict {
   return Object.fromEntries(all.map(([name, members]) => [ufoGroupName(name), members]));
 }
 
-function kerning(project: FontProject): PlistDict {
+function kerning(pairs: readonly KerningPair[]): PlistDict {
   const byLeft: Record<string, Record<string, number>> = {};
-  for (const pair of project.kerning) {
+  for (const pair of pairs) {
     const value = Math.round(pair.value);
     if (value === 0) continue;
     (byLeft[isLeftClass(pair.left) ? ufoGroupName(pair.left) : pair.left] ??= {})[
@@ -116,7 +116,7 @@ export function serializeMasterUfo(project: FontProject, master: FontMaster, isD
     ["layercontents.plist", serializePlist([["public.default", "glyphs"]])],
     ["lib.plist", serializePlist(lib(project, glyphOrder))],
     ["groups.plist", serializePlist(groups(project))],
-    ["kerning.plist", serializePlist(kerning(project))],
+    ["kerning.plist", serializePlist(kerning(isDefault ? project.kerning : (master.kerning ?? project.kerning)))],
     ["features.fea", generateFeatures(project)],
   ]);
   for (const [name, file] of fileNames) {

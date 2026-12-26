@@ -1,7 +1,7 @@
 /** Adding, removing and reordering the nodes of a contour. */
 import type { GlyphContour, GlyphNode } from "@ductus/shared";
 import { pointAt, segmentExtrema, segmentPoints, splitAt, type Point } from "./bezier.js";
-import { cloneContour, cloneNode } from "./contour.js";
+import { cloneContour, fillOf, cloneNode } from "./contour.js";
 
 function setIn(node: GlyphNode, [x, y]: Point): void {
   node.inX = x;
@@ -45,7 +45,7 @@ function turningPoints(points: readonly Point[]): number[] {
 export function addExtremes(contours: GlyphContour[]): GlyphContour[] {
   return contours.map((contour) => {
     const { closed, nodes } = cloneContour(contour);
-    if (nodes.length < 2) return { closed, nodes };
+    if (nodes.length < 2) return { closed, nodes, ...fillOf(contour) };
     const withExtremes = nodes.flatMap((node, i) => {
       if (!closed && i === nodes.length - 1) return [node];
       const next = nodes[(i + 1) % nodes.length];
@@ -57,7 +57,7 @@ export function addExtremes(contours: GlyphContour[]): GlyphContour[] {
       }
       return segment;
     });
-    return { closed, nodes: withExtremes };
+    return { closed, nodes: withExtremes, ...fillOf(contour) };
   });
 }
 
@@ -70,7 +70,7 @@ export function splitSegment(contour: GlyphContour, nodeIndex: number, t: number
     const inserted = insertNode(nodes[nodeIndex], nodes[(nodeIndex + 1) % n], Math.max(1e-6, Math.min(1 - 1e-6, t)));
     nodes.splice(nodeIndex + 1, 0, inserted);
   }
-  return { closed, nodes };
+  return { closed, nodes, ...fillOf(contour) };
 }
 
 /** Joins the segments `a`-`b` and `b`-`c` into one cubic that follows them closely. */
@@ -102,8 +102,8 @@ function joinSegments(a: GlyphNode, b: GlyphNode, c: GlyphNode): void {
 export function deleteNode(contour: GlyphContour, nodeIndex: number): GlyphContour {
   const { closed, nodes } = cloneContour(contour);
   const n = nodes.length;
-  if (nodeIndex < 0 || nodeIndex >= n) return { closed, nodes };
-  if (n === 1) return { closed, nodes: [] };
+  if (nodeIndex < 0 || nodeIndex >= n) return { closed, nodes, ...fillOf(contour) };
+  if (n === 1) return { closed, nodes: [], ...fillOf(contour) };
 
   const isEnd = !closed && (nodeIndex === 0 || nodeIndex === n - 1);
   if (!isEnd) joinSegments(nodes[(nodeIndex - 1 + n) % n], nodes[nodeIndex], nodes[(nodeIndex + 1) % n]);
@@ -114,7 +114,7 @@ export function deleteNode(contour: GlyphContour, nodeIndex: number): GlyphConto
     setOut(last, [last.x, last.y]);
     last.degree = 1;
   }
-  return { closed, nodes };
+  return { closed, nodes, ...fillOf(contour) };
 }
 
 /** Rotates a contour's node array so that nodeIndex becomes index 0. */
@@ -122,5 +122,5 @@ export function setStartNode(contour: GlyphContour, nodeIndex: number): GlyphCon
   const { closed, nodes } = contour;
   if (nodes.length <= 1) return cloneContour(contour);
   const start = ((nodeIndex % nodes.length) + nodes.length) % nodes.length;
-  return { closed, nodes: [...nodes.slice(start), ...nodes.slice(0, start)].map(cloneNode) };
+  return { closed, nodes: [...nodes.slice(start), ...nodes.slice(0, start)].map(cloneNode), ...fillOf(contour) };
 }

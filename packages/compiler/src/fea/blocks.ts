@@ -99,9 +99,9 @@ export class BlockCompiler {
   private scriptRule(scope: Scope, { tokens }: Statement): Outcome {
     if (tokens.length !== 2) return "unsupported";
     const script = tag4(tokens[1].text);
-    if (scope.langsys.length === 1 && scope.langsys[0] === `${script}/dflt`) return "done";
+    // Said again, it starts a new lookup too, but leaves the lookup flag alone
+    if (scope.script !== script || scope.language !== "dflt") scope.flags = NO_FLAGS;
     scope.script = script;
-    scope.flags = NO_FLAGS;
     this.ctx.builder.setLanguage(scope, "dflt", true);
     return "done";
   }
