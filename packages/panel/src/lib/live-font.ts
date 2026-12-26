@@ -1,6 +1,6 @@
 import type { FontProject } from "@ductus/shared";
 import { compileTTF } from "@ductus/compiler";
-import { generateFeatures, isColorFont } from "@ductus/font-engine";
+import { artboardMasterId, generateFeatures, isColorFont, masterProject } from "@ductus/font-engine";
 import { isRunningInIllustrator } from "./cep";
 import { nodeModule } from "./node";
 
@@ -9,7 +9,7 @@ import { nodeModule } from "./node";
  * into ~/Library/Application Support/Adobe/Fonts so Adobe Illustrator hot-loads
  * it immediately into the Type Tool (T) font menu without exporting or restarting.
  */
-export function hotInstallLiveFont(project: FontProject): {
+export function hotInstallLiveFont(font: FontProject): {
   ok: boolean;
   path?: string;
   postscriptName: string;
@@ -17,6 +17,8 @@ export function hotInstallLiveFont(project: FontProject): {
   byteLength?: number;
   error?: string;
 } {
+  // The master that is drawn right now; each is a style of the family
+  const project = masterProject(font, artboardMasterId(font));
   const liveFamily = `${project.familyName} Live`;
   const livePs = `${project.postscriptName.replace(/[^A-Za-z0-9-]/g, "")}Live`;
 

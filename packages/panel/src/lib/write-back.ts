@@ -1,6 +1,7 @@
 import type { FontProject } from "@ductus/shared";
 import { getActiveGlyphLayer } from "../state/project-store";
 import { isRunningInIllustrator, replaceOutlinesInIllustrator } from "./cep";
+import { shownLayerName } from "./master-layers";
 
 const DELAY_MS = 120;
 const RETRY_MS = 700;
@@ -32,7 +33,7 @@ async function flush(): Promise<void> {
       glyphs,
       unitsPerEm: project.metrics.unitsPerEm,
       descender: project.metrics.descender,
-      layerName: project.masters.find((m) => m.id === project.activeMasterId)?.illustratorLayerName
+      layerName: shownLayerName(project)
     });
     failures = 0;
   } catch {

@@ -91,6 +91,19 @@ function drawable({ artboards, items }) {
   return document;
 }
 
+/** A document with the artboards A and B, and a hidden master that has a B. */
+function twoMasters() {
+  const rows = [{ name: "A", artboardRect: [0, 0, 120, -180] }, { name: "B", artboardRect: [150, 0, 270, -180] }];
+  const document = drawable({ artboards: rows, items: [] });
+  const host = hostWith(document, { RGBColor: class {}, GrayColor: class {}, CMYKColor: class {}, DocumentColorSpace: { RGB: "rgb", CMYK: "cmyk" }, ElementPlacement: {} });
+  const layer = document.layers.add();
+  layer.name = "Master_Bold";
+  const bold = layer.pageItems.add();
+  bold.setEntirePath([[160, -20], [250, -20], [250, -140]]);
+  layer.visible = false;
+  return { document, host, bold };
+}
+
 describe("host script", () => {
   it("uses only syntax that ExtendScript parses", () => {
     const file = ts.createSourceFile("index.jsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
@@ -442,5 +455,53 @@ describe("host script", () => {
     const { ok, error } = JSON.parse(hostWith({ selection: [] }).pullSelection({}));
     assert.equal(ok, false);
     assert.match(error, /Select one or more/);
+  });
+
+  it("shows one master at a time, with the layers that it is drawn on", () => {
+    const { document, host } = twoMasters();
+    const call = (method, opts) => JSON.parse(host[method](opts));
+    const visible = () => document.layers.filter((layer) => layer.visible).map(({ name }) => name).sort();
+    const sketch = document.layers.add();
+    Object.assign(sketch, { name: "Sketch" });
+    const own = document.layers.add();
+    Object.assign(own, { name: "Layer 1" });
+    own.pageItems.add().setEntirePath([[10, -10], [60, -10], [60, -90]]);
+    const masterLayers = ["Master_Regular", "Master_Bold"];
+    const { ok, result } = call("showMaster", { layerName: "Master_Bold", more: [], masterLayers });
+    assert.deepEqual([ok, result.hidden], [true, ["Layer 1"]]);
+    assert.deepEqual(visible(), ["Master_Bold", "Sketch"]);
+    assert.equal(document.activeLayer.name, "Master_Bold");
+    assert.deepEqual(call("showMaster", { layerName: "Master_Regular", more: result.hidden, masterLayers }).result.hidden, []);
+    assert.deepEqual(visible(), ["Layer 1", "Master_Regular", "Sketch"]);
+  });
+
+  it("moves the letters of hidden masters with their artboards", () => {
+    const { document, host, bold } = twoMasters();
+    const xOf = (path) => Math.min(...path.pathPoints.map(({ anchor }) => anchor[0]));
+    const before = xOf(bold) - document.artboards[1].artboardRect[0];
+    const { ok } = JSON.parse(host.updateGlyphArtboardMetrics({ glyphName: "A", advanceWidth: 900, deltaLsb: 0, unitsPerEm: 1000 }));
+    assert.equal(ok, true);
+    assert.ok(document.artboards[1].artboardRect[0] > 160);
+    assert.ok(Math.abs(xOf(bold) - document.artboards[1].artboardRect[0] - before) < 0.01);
+    assert.equal(document.layers.find(({ name }) => name === "Master_Bold").visible, false);
+  });
+
+  it("does not lose letters when a layer is hidden or locked, or another master is shown", () => {
+    const { document, host } = twoMasters();
+    const [boldLayer] = document.layers;
+    const layerName = "Master_Bold";
+    boldLayer.visible = true;
+    const pull = (opts) => JSON.parse(host.pullArtboards({ unitsPerEm: 1000, descender: -200, ...opts })).result.artboards.find(({ glyphName }) => glyphName === "B");
+    assert.equal(pull({ layerName }).drawing.paths.length, 1);
+    boldLayer.locked = true;
+    assert.equal(pull({ layerName }).drawing.paths.length, 1);
+    Object.assign(boldLayer, { locked: false, visible: false });
+    assert.equal(pull({ layerName }).unchanged, true);
+    boldLayer.visible = true;
+    assert.equal(pull({ layerName: "Master_Regular", otherLayers: [layerName] }).drawing.paths.length, 0);
+    // Nor when the panel has no outline for what is there
+    const { ok } = JSON.parse(host.drawGlyphs({ glyphs: [{ glyphName: "B", advanceWidth: 700 }], metrics: { unitsPerEm: 1000, ascender: 800, descender: -200, capHeight: 700, xHeight: 500 }, layerName, isLast: false }));
+    assert.equal(ok, true);
+    assert.equal(boldLayer.pageItems.length, 1);
   });
 });

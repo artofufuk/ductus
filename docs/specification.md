@@ -11,7 +11,7 @@ What Ductus does today, where it does it, and what is not built yet. The interfa
 | Spacing panel | Detachable `Spacing` CEP panel (`LSB`, `RSB`, `W`) synced live with the active glyph, supporting Glyphs-style metrics keys (`=H`, `=O*0.95`, `=\|n`), one-click optical auto-spacing, and artboard width locking. |
 | Sync & Live type | Paths on visible, unlocked layers are read back every time the document changes, with the width that its baseline guide gives. The font is compiled to Adobe's fonts folder after each sync, so the type tool can set it at once. |
 | Kerning panel | Detachable `Kerning` CEP panel with `Pairs`, functional `Groups` (`@Name` class kerning), one-click optical `Auto Kern`, and live kerning preview in its own Illustrator document. |
-| Masters & Variable | In-panel `Masters & Variable` drawer with native Illustrator sliders (`wght`, `wdth`), adding/switching masters synced to Illustrator layers, live interpolation preview, and compatibility checks. |
+| Masters | Masters from Thin to Black, condensed, expanded and italic, drafted from the letters that are drawn, each on an Illustrator layer of its own; weight, width, italic angle, stem thickness and vertical metrics of each; axes with their ends; named styles with a preview. |
 | Outline panel | Stem weight, scale, slant, rotation, alignment, direction and extremes, written to the artboard at once and undone with it. Overlap removal, `Outline Stroke` and `Simplify` are Illustrator's own commands. Stem widths of the glyph beside those usual in the font. |
 | Saving | Kerning, groups, features, names, metrics keys, anchors, composites and other masters are kept in the metadata of the `.ai` file, and are back when it is opened. |
 | Font info & FEA | Names, vertical metrics, editable custom OpenType FEA, and live compiled FEA preview. |
@@ -26,7 +26,7 @@ What Ductus does today, where it does it, and what is not built yet. The interfa
 | Glyphs | Several code points per glyph, unencoded glyphs, AGL and `uniXXXX` names, glyphs kept out of the font |
 | Spacing | Sidebearings, metrics keys (`=H`, `=O*0.95`, `=\|n`), kerning pairs and classes, for every master |
 | Composites | Components with any affine transform, accented letters of Latin-1 and Latin Extended-A built from anchors |
-| Design space | Axes, masters and instances, compatibility checks, interpolation as in the compiled font |
+| Design space | Axes, masters and instances, compatibility checks, interpolation as in the compiled font, drafts in another weight, width or slant with the same points |
 | Features | Generated `locl`, `liga`, `dlig`, `smcp`, `c2sc`, `ss01` to `ss20`, `frac`, `case`, `tnum`, `onum`, `sups`, `subs`, `ordn`, `zero`, `kern`, `mark` and `mkmk`, with hand-written feature code beside them |
 | Fonts | TTF, OTF with CFF outlines, WOFF2, and variable TTF and WOFF2 (`fvar`, `avar`, `gvar`, `HVAR`, `MVAR`, `STAT`) with kerning and marks that vary, whole or as a subset, each checked by the built-in validator |
 | Sources | UFO 3, `.designspace` and `.glyphs` (version 3), read and written; `.glyphspackage` and `.glyphs` versions 1 and 2, read |
@@ -36,7 +36,7 @@ What Ductus does today, where it does it, and what is not built yet. The interfa
 
 ## not built yet
 
-- Drawing several masters in the panel: the artboards hold the default master. Its kerning can be edited for every master, and the engine and the MCP server handle design spaces.
+- Drawing two masters side by side: the artboards show one at a time.
 - Variable fonts with CFF2 outlines.
 - Hinting instructions, gradients in color fonts (`COLR` version 1), `SVG ` glyphs and vertical metrics.
 - Boolean operations outside Illustrator: the panel removes overlaps with Pathfinder, the engine and the MCP server cannot.

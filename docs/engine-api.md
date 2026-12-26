@@ -60,6 +60,15 @@ export function checkCompatibility(project: FontProject, glyphName: string): QAD
 export function normalizeLocation(location: Record<string, number>, axes: DesignAxis[]): Record<string, number>;
 export function interpolateGlyph(project: FontProject, glyphName: string, location: Record<string, number>): GlyphLayer | null; // with the compiler's VariationModel, so a preview looks like the font
 export function instantiateProject(project: FontProject, location: Record<string, number>, styleName?: string): FontProject;   // static single-master project
+export function addMaster(project: FontProject, options: { location: Record<string, number>; name?: string; from?: string; isCopy?: boolean }): { project: FontProject; masterId: string }; // a draft of every letter with the points of `from`
+export function removeMaster(project: FontProject, masterId: string): FontProject;
+export function setMaster(project: FontProject, masterId: string, change: { name?: string; location?: Record<string, number>; metrics?: Partial<FontVerticalMetrics> }): FontProject;
+export function restyleMaster(project: FontProject, masterId: string, change: { stem?: number; width?: number; slant?: number }, glyphNames?: string[]): FontProject; // thicker, wider or slanted, point for point
+export function draftGlyphs(project: FontProject, masterId: string, glyphNames?: string[]): FontProject; // letters that only other masters have
+export function addAxis(project: FontProject, tag: string): FontProject; // also setAxis, removeAxis
+export function missingStyles(project: FontProject): FontInstance[]; // Thin to Black, widths and italics, as far as the masters reach
+export function styleProject(project: FontProject, style: FontInstance): FontProject; // static, with its weight and width class
+export function masterProject(project: FontProject, masterId: string): FontProject; // one master as it is drawn
 
 // features/
 export function generateFeatures(project: FontProject): string; // complete Adobe FEA: classes, kern, mark, mkmk, liga, dlig, smcp, c2sc, ssXX, locl TRK/AZE, frac, case, tnum, onum, sups, subs, ordn, zero, plus manual features (autoGenerate=false)

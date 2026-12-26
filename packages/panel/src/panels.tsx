@@ -1,5 +1,6 @@
 /** The panels beside the letters. Each can stand in a drawer of the main panel, or be a panel of its own in Illustrator. */
 import React, { lazy, Suspense } from "react";
+import type { MasterAction } from "./lib/panel-messages";
 
 const loaders: (() => Promise<unknown>)[] = [];
 const lazyView = <Name extends string, Props>(load: () => Promise<Record<Name, React.ComponentType<Props>>>, name: Name) => {
@@ -26,6 +27,8 @@ export interface PanelActions {
   openGlyph: (name: string, character: string, unicode: number | null) => void;
   showGlyph: (name: string) => void;
   selectPair: (left: string, right: string) => void;
+  /** Puts the letters of a master on the artboards, draws them again, or deletes it. */
+  master: (action: MasterAction, masterId: string) => void;
   /** Letters chosen in the sheet, whose pairs the kerning list shows. */
   chosenNames?: string[];
 }
@@ -48,7 +51,7 @@ export const PANELS = {
   metrics: { title: "Metrics", render: () => <MetricsView /> },
   kerning: { title: "Kerning", render: ({ chosenNames, selectPair }) => <KerningView selectedSequence={chosenNames} onSelectPair={selectPair} /> },
   proof: { title: "Proof", render: () => <ProofView /> },
-  masters: { title: "Masters", render: () => <MastersView />, worksWithoutGlyphs: true },
+  masters: { title: "Masters", render: ({ master }) => <MastersView onMaster={master} />, worksWithoutGlyphs: true },
   features: { title: "OpenType Features", render: () => <OpenTypeView />, worksWithoutGlyphs: true },
   info: { title: "Metadata", render: () => <FeaturesView />, worksWithoutGlyphs: true },
   problems: { title: "Problems", render: ({ showGlyph }) => <DiagnosticsView onSelectGlyph={showGlyph} />, worksWithoutGlyphs: true }

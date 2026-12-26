@@ -3,6 +3,7 @@ import type { FontProject } from "@ductus/shared";
 import { BinaryWriter, encodeUtf16BE } from "../binary.js";
 import { fontVersion } from "./metrics.js";
 import { vendorTag } from "./os2.js";
+import { styleFlags } from "./style.js";
 
 export interface NameRecord {
   nameID: number;
@@ -21,11 +22,14 @@ function projectNames(project: FontProject): NameRecord[] {
   const style = project.styleName || "Regular";
   const { major, minor } = fontVersion(project);
   const version = `${major}.${String(minor).padStart(3, "0")}`;
+  const { linkedFamily, linkedStyle } = styleFlags(project);
+  // Programs that know more than four styles read them here
+  const isGrouped = linkedFamily !== family || linkedStyle !== style;
   const psName = postScriptName(project.postscriptName || `${family}-${style}`);
   const names: [nameID: number, value: string | undefined][] = [
     [0, project.copyright],
-    [1, family],
-    [2, style],
+    [1, linkedFamily],
+    [2, linkedStyle],
     [3, `${version};${vendorTag(project).trim()};${psName}`],
     [4, style.toLowerCase() === "regular" ? family : `${family} ${style}`],
     [5, `Version ${version}`],
@@ -37,6 +41,8 @@ function projectNames(project: FontProject): NameRecord[] {
     [12, project.designerURL],
     [13, project.license],
     [14, project.licenseURL],
+    [16, isGrouped ? family : undefined],
+    [17, isGrouped ? style : undefined],
   ];
   return names.flatMap(([nameID, value]) => (value ? { nameID, value } : []));
 }

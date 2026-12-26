@@ -253,8 +253,19 @@ export function subscribeThemeChanges(
     );
 }
 
+/** Loads the host script of this version; Illustrator keeps the one it started with when Ductus is updated. */
+export function reloadHost(): Promise<void> {
+  const cep = window.__adobe_cep__ as { getSystemPath?: (type: string) => string } | undefined;
+  const folder = decodeURI(cep?.getSystemPath?.("extension") ?? "").replace(/^file:\/\/(?=\/)/, "").replace(/^\/(?=[A-Za-z]:)/, "");
+  return new Promise((resolve) => {
+    if (!folder) resolve();
+    else window.__adobe_cep__!.evalScript(`$.evalFile(${JSON.stringify(`${folder}/host/index.jsx`)});"loaded"`, () => resolve());
+  });
+}
+
 export function evalIllustratorScript<T = unknown>(
-  expression: string
+  expression: string,
+  isAgain = false
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     if (!isRunningInIllustrator()) {
@@ -264,6 +275,10 @@ export function evalIllustratorScript<T = unknown>(
     window.__adobe_cep__!.evalScript(expression, (raw) => {
       if (!raw || raw === "EvalScript error.") {
         reject(new Error("Illustrator is busy or did not answer. Finish what is open there and try again"));
+        return;
+      }
+      if (!isAgain && /DuctusHost\.\w+ is not a function/.test(raw)) {
+        void reloadHost().then(() => evalIllustratorScript<T>(expression, true).then(resolve, reject));
         return;
       }
       try {
@@ -349,7 +364,8 @@ export interface GlyphRoom {
 }
 
 export async function drawGlyphsInIllustrator(opts: {
-  glyphs: { glyphName: string; advanceWidth: number; contours: GlyphContour[]; room: GlyphRoom }[];
+  /** Without contours only the artboard changes, and what is drawn on it stays. */
+  glyphs: { glyphName: string; advanceWidth: number; contours?: GlyphContour[]; room: GlyphRoom }[];
   metrics: FontVerticalMetrics;
   layerName?: string;
   /** The document was made for this font and has nothing else in it. */
@@ -360,6 +376,15 @@ export async function drawGlyphsInIllustrator(opts: {
   return evalIllustratorScript<{ drawn: number; artboards: number }>(
     `DuctusHost.drawGlyphs(${JSON.stringify(opts)})`
   );
+}
+
+/** Shows the layer of one master and hides those of the others, see the host. */
+export async function showMasterInIllustrator(opts: { layerName: string; more: string[]; masterLayers: string[] }): Promise<{ hidden: string[] }> {
+  return evalIllustratorScript<{ hidden: string[] }>(`DuctusHost.showMaster(${JSON.stringify(opts)})`);
+}
+
+export async function removeMasterLayerInIllustrator(layerName: string): Promise<{ removed: boolean }> {
+  return evalIllustratorScript<{ removed: boolean }>(`DuctusHost.removeMasterLayer(${JSON.stringify({ layerName })})`);
 }
 
 /** Pathfinder > Add, Object > Path > Outline Stroke and Object > Path > Simplify. */
@@ -466,7 +491,9 @@ function unpackPath({ closed, fill, points }: FlatPath): IllustratorPath {
 export async function pullArtboardsFromIllustrator(opts: {
   unitsPerEm: number;
   descender?: number;
+  /** The layer of the master on the artboards, and those of the others. */
   layerName?: string;
+  otherLayers?: string[];
   known?: Record<string, string>;
 }): Promise<{ artboards: PulledArtboard[]; pending: number }> {
   const { artboards, pending } = await evalIllustratorScript<{ artboards: PulledArtboard[]; pending?: number }>(

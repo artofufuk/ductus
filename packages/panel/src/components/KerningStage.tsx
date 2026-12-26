@@ -4,6 +4,7 @@ import { KernMasterSelect } from "./KernMasterSelect";
 import { ToolbarFooter } from "./ToolbarFooter";
 import {
   applyMetricsKeys,
+  artboardMasterId,
   autoKernProject,
   getKerningValue,
   rightToLeftGlyphs,
@@ -64,7 +65,8 @@ export function KerningStage({
 }: KerningStageProps) {
   const { state, dispatch } = useStudio();
   const { project } = state;
-  const { masterId, isDefault, view } = useKernMaster(project);
+  const { masterId, view } = useKernMaster(project);
+  const isOnArtboards = masterId === artboardMasterId(project);
 
   const [darkStage, setDarkStage] = useState(false);
   const [showGuides, setShowGuides] = useState(true);
@@ -203,10 +205,9 @@ export function KerningStage({
         contours: deltaLsb !== 0 ? shiftContoursX(layer.contours, deltaLsb) : layer.contours
       }));
       const spaced = { ...updated, activeMasterId: project.activeMasterId };
-      // Metrics keys are those of the default master
-      dispatch({ type: "COMMIT_PROJECT", project: isDefault ? applyMetricsKeys(spaced).project : spaced });
+      dispatch({ type: "COMMIT_PROJECT", project: applyMetricsKeys(spaced, undefined, masterId).project });
     }
-    if (isDefault && isRunningInIllustrator()) {
+    if (isOnArtboards && isRunningInIllustrator()) {
       updateGlyphArtboardMetricsInIllustrator({
         glyphName: inspectedInfo.name,
         advanceWidth: nextWidth,
@@ -701,7 +702,7 @@ export function KerningStage({
             }}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
-                commitInspectedUnicode(uniDraft);
+                // Leaving the field commits it
                 (e.target as HTMLInputElement).blur();
               }
             }}
@@ -724,7 +725,7 @@ export function KerningStage({
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
-                  commitInspectedSpacing("lsb", lsbDraft);
+                  // Leaving the field commits it
                   (e.target as HTMLInputElement).blur();
                 } else if (e.key === "ArrowUp") {
                   e.preventDefault();
@@ -753,7 +754,7 @@ export function KerningStage({
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
-                  commitInspectedSpacing("width", widthDraft);
+                  // Leaving the field commits it
                   (e.target as HTMLInputElement).blur();
                 } else if (e.key === "ArrowUp") {
                   e.preventDefault();
@@ -782,7 +783,7 @@ export function KerningStage({
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
-                  commitInspectedSpacing("rsb", rsbDraft);
+                  // Leaving the field commits it
                   (e.target as HTMLInputElement).blur();
                 } else if (e.key === "ArrowUp") {
                   e.preventDefault();

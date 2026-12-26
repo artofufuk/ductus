@@ -1,3 +1,4 @@
+import { sortedStyles } from "@ductus/font-engine";
 import React from "react";
 import { chooseKernMaster, useKernMaster } from "../lib/kern-master";
 import { useStudio } from "../state/project-store";
@@ -15,7 +16,7 @@ export function KernMasterSelect({ className, direction, width }: { className?: 
         width={width ?? "100%"}
         direction={direction}
         value={masterId}
-        options={project.masters.map(({ id, name }) => ({ value: id, label: name || id }))}
+        options={sortedStyles(project.masters).map(({ id, name }) => ({ value: id, label: name || id }))}
         onChange={chooseKernMaster}
       />
     </div>

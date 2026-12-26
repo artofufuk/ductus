@@ -2,6 +2,7 @@
 import type { FontProject, GlyphContour, GlyphData, IllustratorDrawing } from "@ductus/shared";
 import { illustratorDrawingToContours } from "./convert.js";
 import { codepointForGlyphName } from "./glyph-names.js";
+import { defaultLayer, defaultMasterId } from "./interpolation/masters.js";
 
 /** A glyph artboard as the host script reads it. */
 export interface DrawnArtboard {
@@ -75,7 +76,8 @@ function emptySpace(): GlyphData {
 /** Illustrator's artboards are not narrower than this, in points; marks without a width have one all the same. */
 const NARROWEST = 8;
 
-function drawnGlyph({ glyphName, advanceWidthPt, drawing }: DrawnArtboard, existing: GlyphData | undefined): GlyphData {
+function drawnGlyph({ glyphName, advanceWidthPt, drawing }: DrawnArtboard, existing: GlyphData | undefined, masterId: string | null): GlyphData {
+  if (masterId !== null) return drawnInMaster({ glyphName, advanceWidthPt, drawing }, existing, masterId);
   const contours = drawing.paths.length > 0 ? illustratorDrawingToContours(drawing, true) : [];
   const unicode = existing?.unicode ?? codepointForGlyphName(glyphName);
   const character = unicode !== null ? String.fromCodePoint(unicode) : existing?.character;
@@ -97,6 +99,29 @@ function drawnGlyph({ glyphName, advanceWidthPt, drawing }: DrawnArtboard, exist
   return existing && sameGlyph(existing, next) ? existing : next;
 }
 
+/** An artboard of a master other than the default one. A letter that is new begins in this master, and is empty in the others. */
+function drawnInMaster(artboard: DrawnArtboard, existing: GlyphData | undefined, masterId: string): GlyphData {
+  const layer = existing?.layers?.[masterId];
+  const known: GlyphData | undefined = existing && { ...existing, ...(layer ?? { ...defaultLayer(existing), contours: [] }), layers: undefined };
+  const { advanceWidth, contours, status, sourceDrawing, ...drawn } = drawnGlyph(artboard, known, null);
+  if (existing && !layer && contours.length === 0) return existing.sourceDrawing ? existing : { ...existing, ...(sourceDrawing && { sourceDrawing }) };
+  const next: GlyphData = {
+    ...drawn,
+    ...(existing ? defaultLayer(existing) : { advanceWidth, contours: [], anchors: [], components: [] }),
+    status: existing?.status ?? status,
+    ...(sourceDrawing && { sourceDrawing }),
+    layers: { ...existing?.layers, [masterId]: { advanceWidth, contours, anchors: layer?.anchors ?? existing?.anchors ?? [], components: layer?.components ?? [] } },
+  };
+  const isSame = existing && layer && layer.advanceWidth === advanceWidth && sameContours(layer.contours, contours) && JSON.stringify(existing.sourceDrawing) === JSON.stringify(sourceDrawing);
+  return isSame ? existing : next;
+}
+
+/** The master whose letters are on the artboards. */
+export function artboardMasterId(project: FontProject): string {
+  const { artboardMasterId: id, masters } = project;
+  return id !== undefined && masters.some((master) => master.id === id) ? id : defaultMasterId(project);
+}
+
 /** Whether a glyph is built from others and was never on an artboard, so that a missing artboard says nothing about it. */
 function isComposite({ components, contours, sourceDrawing }: GlyphData): boolean {
   return components.length > 0 && contours.length === 0 && !sourceDrawing;
@@ -108,10 +133,12 @@ function isComposite({ components, contours, sourceDrawing }: GlyphData): boolea
  * and composites. Glyphs that did not change stay the same objects.
  */
 export function mergeArtboards(project: FontProject, artboards: readonly (DrawnArtboard | UnchangedArtboard | PendingArtboard)[]): SyncResult {
+  const onArtboards = artboardMasterId(project);
+  const other = onArtboards === defaultMasterId(project) ? null : onArtboards;
   const glyphs: Record<string, GlyphData> = { space: project.glyphs.space ?? emptySpace() };
   for (const artboard of artboards) {
     const existing = project.glyphs[artboard.glyphName];
-    if (!("unchanged" in artboard) && !("pending" in artboard)) glyphs[artboard.glyphName] = drawnGlyph(artboard, existing);
+    if (!("unchanged" in artboard) && !("pending" in artboard)) glyphs[artboard.glyphName] = drawnGlyph(artboard, existing, other);
     else if (existing) glyphs[artboard.glyphName] = existing;
   }
   for (const [name, glyph] of Object.entries(project.glyphs)) {
@@ -122,7 +149,7 @@ export function mergeArtboards(project: FontProject, artboards: readonly (DrawnA
   const changed = names.length !== Object.keys(project.glyphs).length || names.some((name) => glyphs[name] !== project.glyphs[name]);
   return {
     project: changed ? { ...project, glyphs } : project,
-    drawnCount: artboards.filter(({ glyphName }) => (glyphs[glyphName]?.contours.length ?? 0) > 0).length,
+    drawnCount: artboards.filter(({ glyphName }) => ((other === null ? glyphs[glyphName] : glyphs[glyphName]?.layers?.[other])?.contours.length ?? 0) > 0).length,
     changed,
   };
 }
@@ -140,9 +167,11 @@ export function onArtboard(glyph: GlyphData): GlyphData {
  * that come from them. With the artboards, mergeArtboards() makes it whole.
  */
 export function withoutDrawings(project: FontProject): FontProject {
+  const isDefault = artboardMasterId(project) === defaultMasterId(project);
   const glyphs = Object.entries(project.glyphs).map(([name, glyph]): [string, GlyphData] => {
     if (!glyph.sourceDrawing) return [name, glyph];
-    return [name, { ...glyph, contours: [], sourceDrawing: ON_ARTBOARD }];
+    // The artboards have one master only, and the others are nowhere else than here
+    return [name, { ...glyph, ...(isDefault && { contours: [] }), sourceDrawing: ON_ARTBOARD }];
   });
   return { ...project, glyphs: Object.fromEntries(glyphs) };
 }

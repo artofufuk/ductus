@@ -26,3 +26,4 @@ export { mapValue, normalizeValue, VariationModel } from "./variable/model.js";
 
 // Start loading the C++ kernels (wasm) early; the compilers use them once ready.
 preloadNativeCore();
+export { styleFlags, type StyleFlags } from "./tables/style.js";
