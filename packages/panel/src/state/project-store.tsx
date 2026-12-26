@@ -1,3 +1,4 @@
+import { shareGlyphs } from "../lib/share-glyphs";
 import React, { createContext, useContext, useEffect, useReducer, useRef } from "react";
 import type { FontProject, GlyphData, GlyphLayer } from "@ductus/shared";
 import { correctDirection, defaultMasterId } from "@ductus/font-engine";
@@ -15,7 +16,9 @@ import { takeOver } from "../lib/handover";
 
 const STORAGE_KEY = "ductus.project.v1";
 const MAX_HISTORY = 100;
-const BROADCAST_INTERVAL_MS = 100;
+export const BROADCAST_INTERVAL_MS = 100;
+/** Requests for the font, half a second apart, before the main panel is opened. */
+const ASKED_IN_VAIN = 6;
 
 export interface SelectedNodeRef {
   contourIndex: number;
@@ -88,10 +91,10 @@ export function createBlankProject(): FontProject {
   };
 }
 
-/** The Spacing panel and the export dialog show the font of the main panel. */
+/** All panels but the main one show its font. */
 function isSecondaryPanel(): boolean {
   const view = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("view") : null;
-  return view === "kerning" || view === "spacing" || view === "export";
+  return view !== null;
 }
 
 function loadInitialProject(): { project: FontProject; selectedGlyphName?: string } {
@@ -365,7 +368,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         if (parsed && parsed.schemaVersion === "1.0" && parsed.glyphs) {
           lastAppliedSigRef.current = sig;
           hasProjectRef.current = true;
-          dispatch({ type: "REPLACE_PROJECT_TRANSIENT", project: parsed });
+          dispatch({ type: "REPLACE_PROJECT_TRANSIENT", project: shareGlyphs(stateRef.current.project, parsed) });
           if (envelope.selectedGlyphName) {
             dispatch({ type: "SELECT_GLYPH", name: envelope.selectedGlyphName });
           }
@@ -387,9 +390,12 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     }
     // The main panel may be busy with Illustrator, so it is asked until it answers
     requestProjectSync(sourceIdRef.current);
+    let asked = 0;
     const id = window.setInterval(() => {
       if (hasProjectRef.current) window.clearInterval(id);
       else requestProjectSync(sourceIdRef.current);
+      // It has the font, so it has to be open
+      if (!hasProjectRef.current && ++asked === ASKED_IN_VAIN) window.__adobe_cep__?.requestOpenExtension?.("com.artofufuk.ductus.panel", "");
     }, 500);
     return () => window.clearInterval(id);
   }, []);

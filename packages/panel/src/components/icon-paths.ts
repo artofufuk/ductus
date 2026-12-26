@@ -164,6 +164,7 @@ export const TOOL_ICONS = {
   lock: { line: "M4.5 6V4.5a2 2 0 0 1 4 0V6", fill: PADLOCK },
   unlock: { line: "M4.5 6V3.5a2 2 0 0 1 4 0V4", fill: PADLOCK },
   clear: { line: "M2.7 2.7l7.6 7.6M10.3 2.7l-7.6 7.6" },
+  detach: { line: "M7 2.5H2q-.5 0-.5.5v7.5q0 .5.5.5h7.5q.5 0 .5-.5V6.5M5.5 7.5l5-5", fill: "M7.7.8h4.5v4.5z" },
   close: { line: "M3.2 3.2l6.6 6.6M9.8 3.2L3.2 9.8" }
 } satisfies Record<string, IconDrawing>;
 

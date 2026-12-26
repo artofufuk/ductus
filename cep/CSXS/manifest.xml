@@ -9,6 +9,19 @@
     <Extension Id="com.artofufuk.ductus.panel" Version="0.2.0"/>
     <Extension Id="com.artofufuk.ductus.spacing" Version="0.2.0"/>
     <Extension Id="com.artofufuk.ductus.export" Version="0.2.0"/>
+    <Extension Id="com.artofufuk.ductus.kerning" Version="0.2.0"/>
+    <Extension Id="com.artofufuk.ductus.stage" Version="0.2.0"/>
+    <Extension Id="com.artofufuk.ductus.metrics" Version="0.2.0"/>
+    <Extension Id="com.artofufuk.ductus.outline" Version="0.2.0"/>
+    <Extension Id="com.artofufuk.ductus.anchors" Version="0.2.0"/>
+    <Extension Id="com.artofufuk.ductus.accents" Version="0.2.0"/>
+    <Extension Id="com.artofufuk.ductus.alternates" Version="0.2.0"/>
+    <Extension Id="com.artofufuk.ductus.unicode" Version="0.2.0"/>
+    <Extension Id="com.artofufuk.ductus.masters" Version="0.2.0"/>
+    <Extension Id="com.artofufuk.ductus.features" Version="0.2.0"/>
+    <Extension Id="com.artofufuk.ductus.info" Version="0.2.0"/>
+    <Extension Id="com.artofufuk.ductus.proof" Version="0.2.0"/>
+    <Extension Id="com.artofufuk.ductus.problems" Version="0.2.0"/>
   </ExtensionList>
 
   <ExecutionEnvironment>
@@ -145,6 +158,551 @@
             </MaxSize>
           </Geometry>
           <Icons/>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+    <Extension Id="com.artofufuk.ductus.kerning">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/index.html?view=kerning</MainPath>
+          <ScriptPath>./host/index.jsx</ScriptPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+            <Parameter>--allow-file-access-from-files</Parameter>
+            <Parameter>--disable-site-isolation-trials</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>false</AutoVisible>
+        </Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Kerning</Menu>
+          <Geometry>
+            <Size>
+              <Height>420</Height>
+              <Width>280</Width>
+            </Size>
+            <MinSize>
+              <Height>200</Height>
+              <Width>236</Width>
+            </MinSize>
+            <MaxSize>
+              <Height>2000</Height>
+              <Width>1400</Width>
+            </MaxSize>
+          </Geometry>
+          <Icons>
+            <Icon Type="Normal">./icons/kerning-light.png</Icon>
+            <Icon Type="RollOver">./icons/kerning-light.png</Icon>
+            <Icon Type="DarkNormal">./icons/kerning-dark.png</Icon>
+            <Icon Type="DarkRollOver">./icons/kerning-dark.png</Icon>
+          </Icons>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+
+    <Extension Id="com.artofufuk.ductus.stage">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/index.html?view=stage</MainPath>
+          <ScriptPath>./host/index.jsx</ScriptPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+            <Parameter>--allow-file-access-from-files</Parameter>
+            <Parameter>--disable-site-isolation-trials</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>false</AutoVisible>
+        </Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Kerning Stage</Menu>
+          <Geometry>
+            <Size>
+              <Height>220</Height>
+              <Width>520</Width>
+            </Size>
+            <MinSize>
+              <Height>180</Height>
+              <Width>320</Width>
+            </MinSize>
+            <MaxSize>
+              <Height>2000</Height>
+              <Width>1400</Width>
+            </MaxSize>
+          </Geometry>
+          <Icons>
+            <Icon Type="Normal">./icons/stage-light.png</Icon>
+            <Icon Type="RollOver">./icons/stage-light.png</Icon>
+            <Icon Type="DarkNormal">./icons/stage-dark.png</Icon>
+            <Icon Type="DarkRollOver">./icons/stage-dark.png</Icon>
+          </Icons>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+
+    <Extension Id="com.artofufuk.ductus.metrics">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/index.html?view=metrics</MainPath>
+          <ScriptPath>./host/index.jsx</ScriptPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+            <Parameter>--allow-file-access-from-files</Parameter>
+            <Parameter>--disable-site-isolation-trials</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>false</AutoVisible>
+        </Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Metrics</Menu>
+          <Geometry>
+            <Size>
+              <Height>460</Height>
+              <Width>280</Width>
+            </Size>
+            <MinSize>
+              <Height>200</Height>
+              <Width>236</Width>
+            </MinSize>
+            <MaxSize>
+              <Height>2000</Height>
+              <Width>1400</Width>
+            </MaxSize>
+          </Geometry>
+          <Icons>
+            <Icon Type="Normal">./icons/metrics-light.png</Icon>
+            <Icon Type="RollOver">./icons/metrics-light.png</Icon>
+            <Icon Type="DarkNormal">./icons/metrics-dark.png</Icon>
+            <Icon Type="DarkRollOver">./icons/metrics-dark.png</Icon>
+          </Icons>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+
+    <Extension Id="com.artofufuk.ductus.outline">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/index.html?view=outline</MainPath>
+          <ScriptPath>./host/index.jsx</ScriptPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+            <Parameter>--allow-file-access-from-files</Parameter>
+            <Parameter>--disable-site-isolation-trials</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>false</AutoVisible>
+        </Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Outline</Menu>
+          <Geometry>
+            <Size>
+              <Height>460</Height>
+              <Width>280</Width>
+            </Size>
+            <MinSize>
+              <Height>200</Height>
+              <Width>236</Width>
+            </MinSize>
+            <MaxSize>
+              <Height>2000</Height>
+              <Width>1400</Width>
+            </MaxSize>
+          </Geometry>
+          <Icons>
+            <Icon Type="Normal">./icons/outline-light.png</Icon>
+            <Icon Type="RollOver">./icons/outline-light.png</Icon>
+            <Icon Type="DarkNormal">./icons/outline-dark.png</Icon>
+            <Icon Type="DarkRollOver">./icons/outline-dark.png</Icon>
+          </Icons>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+
+    <Extension Id="com.artofufuk.ductus.anchors">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/index.html?view=anchors</MainPath>
+          <ScriptPath>./host/index.jsx</ScriptPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+            <Parameter>--allow-file-access-from-files</Parameter>
+            <Parameter>--disable-site-isolation-trials</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>false</AutoVisible>
+        </Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Anchors</Menu>
+          <Geometry>
+            <Size>
+              <Height>360</Height>
+              <Width>280</Width>
+            </Size>
+            <MinSize>
+              <Height>200</Height>
+              <Width>236</Width>
+            </MinSize>
+            <MaxSize>
+              <Height>2000</Height>
+              <Width>1400</Width>
+            </MaxSize>
+          </Geometry>
+          <Icons>
+            <Icon Type="Normal">./icons/anchors-light.png</Icon>
+            <Icon Type="RollOver">./icons/anchors-light.png</Icon>
+            <Icon Type="DarkNormal">./icons/anchors-dark.png</Icon>
+            <Icon Type="DarkRollOver">./icons/anchors-dark.png</Icon>
+          </Icons>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+
+    <Extension Id="com.artofufuk.ductus.accents">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/index.html?view=accents</MainPath>
+          <ScriptPath>./host/index.jsx</ScriptPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+            <Parameter>--allow-file-access-from-files</Parameter>
+            <Parameter>--disable-site-isolation-trials</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>false</AutoVisible>
+        </Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Diacritics</Menu>
+          <Geometry>
+            <Size>
+              <Height>460</Height>
+              <Width>280</Width>
+            </Size>
+            <MinSize>
+              <Height>200</Height>
+              <Width>236</Width>
+            </MinSize>
+            <MaxSize>
+              <Height>2000</Height>
+              <Width>1400</Width>
+            </MaxSize>
+          </Geometry>
+          <Icons>
+            <Icon Type="Normal">./icons/accents-light.png</Icon>
+            <Icon Type="RollOver">./icons/accents-light.png</Icon>
+            <Icon Type="DarkNormal">./icons/accents-dark.png</Icon>
+            <Icon Type="DarkRollOver">./icons/accents-dark.png</Icon>
+          </Icons>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+
+    <Extension Id="com.artofufuk.ductus.alternates">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/index.html?view=alternates</MainPath>
+          <ScriptPath>./host/index.jsx</ScriptPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+            <Parameter>--allow-file-access-from-files</Parameter>
+            <Parameter>--disable-site-isolation-trials</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>false</AutoVisible>
+        </Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Ligatures</Menu>
+          <Geometry>
+            <Size>
+              <Height>420</Height>
+              <Width>280</Width>
+            </Size>
+            <MinSize>
+              <Height>200</Height>
+              <Width>236</Width>
+            </MinSize>
+            <MaxSize>
+              <Height>2000</Height>
+              <Width>1400</Width>
+            </MaxSize>
+          </Geometry>
+          <Icons>
+            <Icon Type="Normal">./icons/alternates-light.png</Icon>
+            <Icon Type="RollOver">./icons/alternates-light.png</Icon>
+            <Icon Type="DarkNormal">./icons/alternates-dark.png</Icon>
+            <Icon Type="DarkRollOver">./icons/alternates-dark.png</Icon>
+          </Icons>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+
+    <Extension Id="com.artofufuk.ductus.unicode">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/index.html?view=unicode</MainPath>
+          <ScriptPath>./host/index.jsx</ScriptPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+            <Parameter>--allow-file-access-from-files</Parameter>
+            <Parameter>--disable-site-isolation-trials</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>false</AutoVisible>
+        </Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Unicode</Menu>
+          <Geometry>
+            <Size>
+              <Height>460</Height>
+              <Width>260</Width>
+            </Size>
+            <MinSize>
+              <Height>200</Height>
+              <Width>236</Width>
+            </MinSize>
+            <MaxSize>
+              <Height>2000</Height>
+              <Width>1400</Width>
+            </MaxSize>
+          </Geometry>
+          <Icons>
+            <Icon Type="Normal">./icons/unicode-light.png</Icon>
+            <Icon Type="RollOver">./icons/unicode-light.png</Icon>
+            <Icon Type="DarkNormal">./icons/unicode-dark.png</Icon>
+            <Icon Type="DarkRollOver">./icons/unicode-dark.png</Icon>
+          </Icons>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+
+    <Extension Id="com.artofufuk.ductus.masters">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/index.html?view=masters</MainPath>
+          <ScriptPath>./host/index.jsx</ScriptPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+            <Parameter>--allow-file-access-from-files</Parameter>
+            <Parameter>--disable-site-isolation-trials</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>false</AutoVisible>
+        </Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Masters</Menu>
+          <Geometry>
+            <Size>
+              <Height>480</Height>
+              <Width>290</Width>
+            </Size>
+            <MinSize>
+              <Height>200</Height>
+              <Width>236</Width>
+            </MinSize>
+            <MaxSize>
+              <Height>2000</Height>
+              <Width>1400</Width>
+            </MaxSize>
+          </Geometry>
+          <Icons>
+            <Icon Type="Normal">./icons/masters-light.png</Icon>
+            <Icon Type="RollOver">./icons/masters-light.png</Icon>
+            <Icon Type="DarkNormal">./icons/masters-dark.png</Icon>
+            <Icon Type="DarkRollOver">./icons/masters-dark.png</Icon>
+          </Icons>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+
+    <Extension Id="com.artofufuk.ductus.features">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/index.html?view=features</MainPath>
+          <ScriptPath>./host/index.jsx</ScriptPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+            <Parameter>--allow-file-access-from-files</Parameter>
+            <Parameter>--disable-site-isolation-trials</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>false</AutoVisible>
+        </Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>OpenType Features</Menu>
+          <Geometry>
+            <Size>
+              <Height>460</Height>
+              <Width>300</Width>
+            </Size>
+            <MinSize>
+              <Height>200</Height>
+              <Width>236</Width>
+            </MinSize>
+            <MaxSize>
+              <Height>2000</Height>
+              <Width>1400</Width>
+            </MaxSize>
+          </Geometry>
+          <Icons>
+            <Icon Type="Normal">./icons/features-light.png</Icon>
+            <Icon Type="RollOver">./icons/features-light.png</Icon>
+            <Icon Type="DarkNormal">./icons/features-dark.png</Icon>
+            <Icon Type="DarkRollOver">./icons/features-dark.png</Icon>
+          </Icons>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+
+    <Extension Id="com.artofufuk.ductus.info">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/index.html?view=info</MainPath>
+          <ScriptPath>./host/index.jsx</ScriptPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+            <Parameter>--allow-file-access-from-files</Parameter>
+            <Parameter>--disable-site-isolation-trials</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>false</AutoVisible>
+        </Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Metadata</Menu>
+          <Geometry>
+            <Size>
+              <Height>480</Height>
+              <Width>290</Width>
+            </Size>
+            <MinSize>
+              <Height>200</Height>
+              <Width>236</Width>
+            </MinSize>
+            <MaxSize>
+              <Height>2000</Height>
+              <Width>1400</Width>
+            </MaxSize>
+          </Geometry>
+          <Icons>
+            <Icon Type="Normal">./icons/info-light.png</Icon>
+            <Icon Type="RollOver">./icons/info-light.png</Icon>
+            <Icon Type="DarkNormal">./icons/info-dark.png</Icon>
+            <Icon Type="DarkRollOver">./icons/info-dark.png</Icon>
+          </Icons>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+
+    <Extension Id="com.artofufuk.ductus.proof">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/index.html?view=proof</MainPath>
+          <ScriptPath>./host/index.jsx</ScriptPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+            <Parameter>--allow-file-access-from-files</Parameter>
+            <Parameter>--disable-site-isolation-trials</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>false</AutoVisible>
+        </Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Proof</Menu>
+          <Geometry>
+            <Size>
+              <Height>420</Height>
+              <Width>360</Width>
+            </Size>
+            <MinSize>
+              <Height>200</Height>
+              <Width>236</Width>
+            </MinSize>
+            <MaxSize>
+              <Height>2000</Height>
+              <Width>1400</Width>
+            </MaxSize>
+          </Geometry>
+          <Icons>
+            <Icon Type="Normal">./icons/proof-light.png</Icon>
+            <Icon Type="RollOver">./icons/proof-light.png</Icon>
+            <Icon Type="DarkNormal">./icons/proof-dark.png</Icon>
+            <Icon Type="DarkRollOver">./icons/proof-dark.png</Icon>
+          </Icons>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+
+    <Extension Id="com.artofufuk.ductus.problems">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/index.html?view=problems</MainPath>
+          <ScriptPath>./host/index.jsx</ScriptPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+            <Parameter>--allow-file-access-from-files</Parameter>
+            <Parameter>--disable-site-isolation-trials</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>false</AutoVisible>
+        </Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Problems</Menu>
+          <Geometry>
+            <Size>
+              <Height>380</Height>
+              <Width>300</Width>
+            </Size>
+            <MinSize>
+              <Height>200</Height>
+              <Width>236</Width>
+            </MinSize>
+            <MaxSize>
+              <Height>2000</Height>
+              <Width>1400</Width>
+            </MaxSize>
+          </Geometry>
+          <Icons>
+            <Icon Type="Normal">./icons/problems-light.png</Icon>
+            <Icon Type="RollOver">./icons/problems-light.png</Icon>
+            <Icon Type="DarkNormal">./icons/problems-dark.png</Icon>
+            <Icon Type="DarkRollOver">./icons/problems-dark.png</Icon>
+          </Icons>
         </UI>
       </DispatchInfo>
     </Extension>
