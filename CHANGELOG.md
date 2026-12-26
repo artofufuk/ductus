@@ -10,6 +10,9 @@
 - Feature code: single, multiple, alternate, ligature, contextual and reverse chaining substitution, `aalt`, named lookups; single, pair, contextual, cursive and mark positioning; mark filtering sets, attachment types and `GlyphClassDef`; glyph ranges and CIDs. Lookups past 64 KB are split.
 - `subset: { codepoints, glyphs, keepFeatures }` compiles only what a text needs, with the components and every glyph that GSUB can reach.
 - `readFont(bytes)` reads a finished font back into a project: TrueType, CFF and CFF2 outlines, WOFF and WOFF2, components, kerning, anchors, substitutions as feature code, and every master of a variable font.
+- Color fonts: contours with a `fill` become `COLR` and `CPAL` layers, and are read back from them. `includeColor: false` leaves them out.
+- Kerning of its own for every master (`FontMaster.kerning`) varies in the font, and is read from and written to variable fonts, UFO and Glyphs files.
+- TrueType fonts have `gasp` and `prep` tables for even rendering without hints.
 - Axes may have a map (`avar`), and kerning passes over marks, as ufo2ft and Glyphs write it.
 - `validateFont(bytes)` checks the structure of a font without throwing on hostile input. Every compile runs it and reports in `report.validation`; `validate: false` leaves it out.
 
@@ -18,6 +21,8 @@
 - `Open Font…` opens OTF, TTF, WOFF, WOFF2, Glyphs, UFO and designspace files into a new document, with a list of what could not be read.
 - The export dialog writes `.glyphs` files and variable web fonts, too.
 - Messages that need an answer, or that say why something did not work, are windows of Illustrator. A panel that cannot be drawn says so instead of staying empty.
+- Letters with parts in different fill colors are exported as a color font, if wanted.
+- The panel follows all four brightness settings of Illustrator; parts of it were dark in the light ones.
 - The menu in the corner of the panel has the commands. The footer is always a single row.
 - A copy of the font is kept beside the document and offered after a crash.
 - `Aa` and the other letters in icons are solid, as in Illustrator's Character panel.
@@ -48,6 +53,10 @@ Features:
 - Fonts from the panel had no OpenType substitutions at all, neither in the export dialog nor in live type and the proof.
 - Turning a feature on in the OpenType list added an empty one, and generated features could not be turned off.
 - `features.fea` was not read when a UFO was opened.
+
+Feature code:
+
+- A `script` statement that names the current script again starts a new lookup, and a language system named twice keeps its earlier lookups, as in feaLib.
 
 Between documents:
 

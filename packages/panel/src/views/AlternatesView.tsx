@@ -220,7 +220,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
             style={{
               fontSize: 10,
               cursor: derivedTarget ? "pointer" : "default",
-              color: derivedTarget ? "#ffffff" : "#8e8e8e"
+              color: derivedTarget ? "var(--ink-ff)" : "var(--ink-8e)"
             }}
             onClick={handleAddRule}
             title="Click or press Enter to create artboard & rule"
@@ -249,14 +249,14 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
                   style={{
                     paddingLeft: 7,
                     fontSize: 10,
-                    color: active ? "#ffffff" : "#969696"
+                    color: active ? "var(--ink-ff)" : "var(--ink-96)"
                   }}
                 >
                   {highlightText(row.tag, activeQuery)}
                 </span>
                 <span
                   className="ai-term-label"
-                  style={{ color: active ? "#ffffff" : "#c8c8c8" }}
+                  style={{ color: active ? "var(--ink-ff)" : "var(--ink-c8)" }}
                 >
                   {highlightText(row.input, activeQuery)}
                 </span>

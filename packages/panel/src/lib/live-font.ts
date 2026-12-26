@@ -1,6 +1,6 @@
 import type { FontProject } from "@ductus/shared";
 import { compileTTF } from "@ductus/compiler";
-import { generateFeatures } from "@ductus/font-engine";
+import { generateFeatures, isColorFont } from "@ductus/font-engine";
 import { isRunningInIllustrator } from "./cep";
 import { nodeModule } from "./node";
 
@@ -52,7 +52,7 @@ export function hotInstallLiveFont(project: FontProject): {
 
   try {
     const { bytes } = compileTTF(liveProject, {
-      features: generateFeatures(liveProject),
+      features: generateFeatures(liveProject), includeColor: isColorFont(liveProject),
       format: "ttf",
       quadraticTolerance: 1,
       includeKerning: true,

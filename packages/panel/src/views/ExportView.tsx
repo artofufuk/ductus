@@ -10,6 +10,7 @@ import {
   correctDirection,
   generateFeatures,
   hasFeature,
+  isColorFont,
   roundContours,
   serializeGlyphs,
   serializeUfoSources
@@ -70,6 +71,8 @@ export function ExportView({ standalone = false }: ExportViewProps) {
   }, []);
   const [format, setFormat] = useState<ExportFormat>("otf");
   const [includeKerningAndMarks, setIncludeKerningAndMarks] = useState(true);
+  const isInColor = useMemo(() => isColorFont(project), [project]);
+  const [includeColor, setIncludeColor] = useState(true);
   const [inFolder, setInFolder] = useState(false);
   const [showWhenDone, setShowWhenDone] = useState(true);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -211,6 +214,7 @@ export function ExportView({ standalone = false }: ExportViewProps) {
     const options = {
       quadraticTolerance: 1,
       features: code,
+      includeColor: isInColor && includeColor,
       includeKerning: includeKerningAndMarks && hasFeature(p, "kern", code),
       includeMarks: includeKerningAndMarks && hasFeature(p, "mark", code)
     };
@@ -317,6 +321,7 @@ export function ExportView({ standalone = false }: ExportViewProps) {
       window.localStorage.setItem(LAST_DIRECTORY_KEY, node.path.dirname(target));
       const written = exportTo(target);
       setStatusMsg(`Exported ${written}`);
+      if (isInColor && isSource(format)) notesRef.current.push("The colors of the letters: this format has the outlines only");
       const notes = [...new Set(notesRef.current)];
       if (notes.length > 0) {
         const more = notes.length > MAX_NOTES ? `\n…and ${notes.length - MAX_NOTES} more` : "";
@@ -356,6 +361,17 @@ export function ExportView({ standalone = false }: ExportViewProps) {
             />
             Include Kerning and Marks
           </label>
+          {isInColor && (
+            <label className="ai-checkbox" title="Colors of the fills as layers (COLR). Programs without color fonts show the letters in one color.">
+              <input
+                type="checkbox"
+                checked={includeColor && !isSource(format)}
+                disabled={isSource(format)}
+                onChange={(e) => setIncludeColor(e.target.checked)}
+              />
+              Include Fill Colors (Color Font)
+            </label>
+          )}
           <label className="ai-checkbox">
             <input
               type="checkbox"

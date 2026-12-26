@@ -450,10 +450,11 @@ const READING_MS = 800;
 /** A path as the host script writes it: anchor, left and right handle and 1 for a smooth point, seven numbers each. */
 interface FlatPath {
   closed: boolean;
+  fill?: string;
   points: number[];
 }
 
-function unpackPath({ closed, points }: FlatPath): IllustratorPath {
+function unpackPath({ closed, fill, points }: FlatPath): IllustratorPath {
   const pathPoints: IllustratorPathPoint[] = [];
   for (let i = 0; i + 7 <= points.length; i += 7) {
     pathPoints.push({
@@ -463,7 +464,7 @@ function unpackPath({ closed, points }: FlatPath): IllustratorPath {
       pointType: points[i + 6] ? "smooth" : "corner"
     });
   }
-  return { closed, pathPoints };
+  return { closed, ...(fill && { fill }), pathPoints };
 }
 
 export async function pullArtboardsFromIllustrator(opts: {

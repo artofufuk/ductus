@@ -211,7 +211,7 @@ export function OpenTypeView() {
                   position: "absolute",
                   right: 6,
                   fontSize: 9.5,
-                  color: matchCount > 0 ? "#ffffff" : "#8e8e8e",
+                  color: matchCount > 0 ? "var(--ink-ff)" : "var(--ink-8e)",
                   pointerEvents: "none"
                 }}
               >
@@ -276,7 +276,7 @@ export function OpenTypeView() {
                       paddingLeft: 8,
                       paddingRight: 4,
                       fontSize: 10.5,
-                      color: active ? "#ffffff" : "#9c9c9c",
+                      color: active ? "var(--ink-ff)" : "var(--ink-9c)",
                       fontWeight: active ? 600 : 400,
                       whiteSpace: "nowrap"
                     }}
@@ -287,7 +287,7 @@ export function OpenTypeView() {
                     className="ai-term-label"
                     style={{
                       paddingLeft: 4,
-                      color: active ? "#ffffff" : "#bdbdbd"
+                      color: active ? "var(--ink-ff)" : "var(--ink-bd)"
                     }}
                   >
                     {highlightText(feat.name, q)}

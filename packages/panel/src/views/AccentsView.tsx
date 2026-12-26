@@ -144,7 +144,7 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
                 <span className="ai-term-ln">{idx + 1}</span>
                 <span
                   className="ai-term-label"
-                  style={{ color: drawn || isSelected ? "#ffffff" : "#d0d0d0" }}
+                  style={{ color: drawn || isSelected ? "var(--ink-ff)" : "var(--ink-d0)" }}
                 >
                   {highlightText(row.name, activeQuery)}
                 </span>

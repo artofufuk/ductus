@@ -46,3 +46,7 @@ Controls have 2 px corners, scroll bars are 15 px wide with arrows, and text is 
 ## messages
 
 What only informs goes to the status line. A window is for what stopped the work, what would be lost, and what the user has to decide, and it is Illustrator's own (`showAlert`, `askUser` in `lib/alert.ts`). Its title says what happened, in title case and without a full stop. The text says why and what to do, without error codes. A question says what happens with Yes and with No.
+
+## brightness
+
+Illustrator has four brightness settings, and the panel follows them. No style names a grey: `styles/themes.css` has a variable for each, called after its use and its value in the medium dark setting (`--ink-e4`, `--face-3e`, `--press-33`, `--line-66`), with a value for every setting. White sheets with black letters stay the same in all of them.
