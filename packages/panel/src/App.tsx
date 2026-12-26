@@ -131,7 +131,7 @@ const SIDES = ["left", "right"] as const;
 
 interface PanelButtonExtra {
   isGroupStart?: boolean;
-  /** Buttons with a higher number leave the bar first when it is narrow. */
+  /** Buttons with a number leave the bar when it is narrow, the lowest first. */
   overflow?: number;
   style?: React.CSSProperties;
 }
@@ -397,6 +397,7 @@ function StudioShell() {
     sync: () => void handleSyncFromIllustrator(),
     spacing: () => void openSpacingExtension(),
     autofit: toggleAutoFit,
+    languages: () => drawers.toggle("languages"),
     problems: () => drawers.toggle("problems"),
     info: () => drawers.toggle("info")
   };
@@ -511,6 +512,7 @@ function StudioShell() {
       null,
       { id: "spacing", label: "Spacing…", disabled: !hasOpenGlyphs },
       { id: "stageType", label: "Type in the Kerning Stage", disabled: !hasOpenGlyphs, checked: bottomKernOpen && stage.isTyping },
+      { id: "languages", label: "Languages", checked: drawers.sideOf("languages") !== null },
       { id: "problems", label: "Problems", checked: drawers.sideOf("problems") !== null },
       { id: "info", label: "Font Info", checked: drawers.sideOf("info") !== null }
     ];
@@ -1101,6 +1103,7 @@ function StudioShell() {
           </button>
           {panelButton("accents", "accents", "Diacritics: Accented Letters from Anchors", "Accents")}
           {panelButton("alternates", "alternates", "Ligatures and Alternates", "Ligatures & Alternates")}
+          {panelButton("languages", "languages", "Languages and Countries the Font Supports", "Languages", { overflow: 3 })}
           {panelButton("outline", "outline", "Outline: Weight, Cleanup and Transform", "Outline", { isGroupStart: true })}
           {panelButton("anchors", "anchors", "Anchors for Marks (top / bottom)", "Anchors")}
           <button
@@ -1129,7 +1132,7 @@ function StudioShell() {
             onClick={toggleStageType}
             title="Type in the Kerning Stage"
             aria-label="Live Type in Stage"
-            data-overflow={5}
+            data-overflow={6}
           >
             <Icon name="stageType" />
           </button>
@@ -1145,10 +1148,10 @@ function StudioShell() {
           {panelButton("proof", "proof", "Proof: Text in Your Font", "Type Tester")}
           {panelButton("masters", "masters", "Masters and Variable Font", "Masters", { isGroupStart: true })}
           {panelButton("features", "openType", "OpenType Features", "OpenType")}
-          {panelButton("info", "info", "Metadata: Names, Credits and License", "Metadata", { overflow: 4 })}
+          {panelButton("info", "info", "Metadata: Names, Credits and License", "Metadata", { overflow: 5 })}
           {panelButton("problems", "problems", warnings.length > 0 ? `Problems Log (${warnings.length})` : "Problems & Warnings Log", "Problems Log", {
             isGroupStart: true,
-            overflow: 3,
+            overflow: 4,
             style: { marginLeft: "auto", ...(warnings.some((w) => w.severity === "error") && { color: "var(--ink-ff)" }) }
           })}
           <button

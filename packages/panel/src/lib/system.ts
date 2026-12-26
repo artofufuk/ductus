@@ -23,7 +23,7 @@ export interface NodeSystem {
   };
   os: { homedir(): string; platform(): string; tmpdir(): string };
   zlib: {
-    brotliCompressSync(data: Uint8Array): Uint8Array;
+    brotliCompressSync(data: Uint8Array, options?: { params: Record<number, number> }): Uint8Array;
     brotliDecompressSync(data: Uint8Array): Uint8Array;
     inflateSync(data: Uint8Array): Uint8Array;
   } | null;

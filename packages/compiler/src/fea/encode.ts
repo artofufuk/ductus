@@ -8,29 +8,29 @@ import {
   type LigatureRow,
   type MarkAnchor,
 } from "../otl/attachment.js";
-import { encodeChainRule } from "../otl/chain.js";
+import { encodeChainRules, type LookupIndex } from "../otl/chain.js";
 import type { LayoutLookup } from "../otl/layout.js";
 import { encodePairs } from "../otl/pairs.js";
 import { encodeLigatures, encodeReverseChain, encodeSequences, encodeSingle } from "../otl/substitution.js";
 import { encodeSinglePositions } from "../otl/values.js";
 import type { AnchorsByClass, Lookup, MarkRecords, SubstLookup } from "./lookups.js";
 
-/** The lookup for a list that puts these lookups from index `base` on. */
-export function encodeLookup(lookup: Lookup, base = 0): LayoutLookup {
+/** The lookup for a list that has the lookups where `indexOf` says. */
+export function encodeLookup(lookup: Lookup, indexOf?: LookupIndex): LayoutLookup {
   const { bits, markFilterSet } = lookup.flags;
   const flags = markFilterSet === undefined ? { flag: bits } : { flag: bits, markFilteringSet: markFilterSet };
-  return { ...encodeSubtables(lookup, base), ...flags };
+  return { ...encodeSubtables(lookup, indexOf), ...flags };
 }
 
 /** The lookup type and subtables. */
-function encodeSubtables(lookup: Lookup, base: number): Pick<LayoutLookup, "type" | "subtables"> {
+function encodeSubtables(lookup: Lookup, indexOf: LookupIndex | undefined): Pick<LayoutLookup, "type" | "subtables"> {
   switch (lookup.kind) {
     case "subst":
       return encodeSubstitutions(lookup);
     case "alternate":
       return { type: 3, subtables: encodeSequences([...lookup.alternates]) };
     case "chainsubst":
-      return { type: 6, subtables: lookup.rules.map((rule) => encodeChainRule(rule, base)) };
+      return { type: 6, subtables: encodeChainRules(lookup.rules, indexOf) };
     case "reverse":
       return { type: 8, subtables: lookup.rules.map(encodeReverseChain) };
     case "singlepos":
@@ -49,7 +49,7 @@ function encodeSubtables(lookup: Lookup, base: number): Pick<LayoutLookup, "type
     case "markmark":
       return { type: 6, subtables: encodeAttachments(lookup) };
     case "chainpos":
-      return { type: 8, subtables: lookup.rules.map((rule) => encodeChainRule(rule, base)) };
+      return { type: 8, subtables: encodeChainRules(lookup.rules, indexOf) };
   }
 }
 

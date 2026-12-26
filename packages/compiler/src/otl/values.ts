@@ -6,8 +6,10 @@ import { splitBySize, u16 } from "./layout.js";
 /** x placement, y placement, x advance, y advance: bits 0 to 3 of a value format. */
 export type ValueRecord = [number, number, number, number];
 
+export const X_PLACEMENT = 0x1;
 export const X_ADVANCE = 0x4;
-/** The x advance has a device table: a VariationIndex, which moves it between masters. */
+/** The field has a device table: a VariationIndex, which moves it between masters. */
+export const X_PLACEMENT_DEVICE = 0x10;
 export const X_ADVANCE_DEVICE = 0x40;
 
 /** The value format with a bit for each field that is not zero. */
@@ -22,7 +24,7 @@ const FIELDS = Array.from({ length: 16 }, (_, format) => [0, 1, 2, 3].filter((i)
 
 /** Bytes a value record of `format` takes. */
 export function valueBytes(format: number): number {
-  return (FIELDS[format & 0xf].length + (format & X_ADVANCE_DEVICE ? 1 : 0)) * 2;
+  return (FIELDS[format & 0xf].length + (format & X_PLACEMENT_DEVICE ? 1 : 0) + (format & X_ADVANCE_DEVICE ? 1 : 0)) * 2;
 }
 
 export function writeValue(w: BinaryWriter, format: number, value: ValueRecord | undefined): void {

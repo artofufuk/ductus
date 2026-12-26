@@ -1,4 +1,5 @@
 /** Sources of the Glyphs app, as versions 1 to 3 of its file format have them, as a multi-master FontProject. */
+import { rightToLeftGlyphs } from "@ductus/compiler";
 import type {
   DesignAxis,
   FontInstance,
@@ -332,6 +333,16 @@ function readGlyphsFont(font: Dict): OpenedFont {
   const glyphs: Record<string, GlyphData> = {};
   const leftClass: Record<string, string[]> = {};
   const rightClass: Record<string, string[]> = {};
+  const runsBackwards = new Set<string>();
+  if (font.kerningRTL !== undefined) {
+    const named = Object.fromEntries(
+      dictsOf(font.glyphs).map((source) => {
+        const [unicode = null, ...unicodes] = parseUnicodes(source.unicode, !isVersion3);
+        return [textOf(source.glyphname) ?? "", { name: textOf(source.glyphname) ?? "", unicode, unicodes } as GlyphData];
+      })
+    );
+    for (const name of rightToLeftGlyphs({ glyphs: named, features: [] })) runsBackwards.add(name);
+  }
   for (const source of dictsOf(font.glyphs)) {
     const name = textOf(source.glyphname);
     if (!name) continue;
@@ -374,8 +385,9 @@ function readGlyphsFont(font: Dict): OpenedFont {
       ...(note && { note }),
       ...(Object.keys(others).length > 0 && { layers: others }),
     };
-    // The right side of a letter is what stands left in a pair
-    const [first, second] = [text("kernRight", "rightKerningGroup"), text("kernLeft", "leftKerningGroup")];
+    // The right side of a letter is what stands first in a pair, or its left side from right to left
+    const sides = [text("kernRight", "rightKerningGroup"), text("kernLeft", "leftKerningGroup")];
+    const [first, second] = runsBackwards.has(name) ? sides.reverse() : sides;
     if (first) (leftClass[`@MMK_L_${first}`] ??= []).push(name);
     if (second) (rightClass[`@MMK_R_${second}`] ??= []).push(name);
   }
@@ -383,19 +395,24 @@ function readGlyphsFont(font: Dict): OpenedFont {
   propagateAnchors(glyphs, allMasters.map(({ id }) => (id === base.id ? null : id)));
 
   const kerningByMaster = dictOf(font.kerningLTR ?? font.kerning);
-  const pairsOf = (id: string) =>
-    Object.entries(dictOf(kerningByMaster[id])).flatMap(([left, rights]) =>
+  const pairsIn = (source: Dict, nameOf: (side: string) => string) =>
+    Object.entries(source).flatMap(([left, rights]) =>
       Object.entries(dictOf(rights)).flatMap(([right, value]): KerningPair[] => {
         if (typeof value === "object" || numberOf(value) === 0) return [];
-        return [{ left, right, value: numberOf(value), exception: !left.startsWith("@") || !right.startsWith("@") }];
+        return [{ left: nameOf(left), right: nameOf(right), value: numberOf(value), exception: !left.startsWith("@") || !right.startsWith("@") }];
       })
     );
+  // From right to left the first letter of a pair meets the second with its left side, whose class it is named by
+  const flipped = (side: string) => side.replace(/^@MMK_([LR])_/, (_, own: string) => `@MMK_${own === "L" ? "R" : "L"}_`);
+  const pairsOf = (id: string) => [
+    ...pairsIn(dictOf(kerningByMaster[id]), (side) => side),
+    ...pairsIn(dictOf(dictOf(font.kerningRTL)[id]), flipped),
+  ];
   const kerning = pairsOf(base.id);
   for (const master of masters) {
     const own = pairsOf(master.id);
     if (master !== base && JSON.stringify(own) !== JSON.stringify(kerning)) master.kerning = own;
   }
-  if (Object.keys(dictOf(font.kerningRTL)).length > 0) warnings.push("Right-to-left kerning was not read");
   for (const what of skipped) warnings.push(`Not read: ${what}`);
 
   const instances = dictsOf(font.instances)

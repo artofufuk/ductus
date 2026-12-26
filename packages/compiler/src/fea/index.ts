@@ -47,6 +47,7 @@
  * flag stay the same, and a new lookup starts after `script`, `language` or a
  * `lookup` reference. A named lookup holds rules of one type and flag only.
  */
+import type { LookupIndex } from "../otl/chain.js";
 import { encodeLayoutTable } from "../otl/features.js";
 import type { LayoutLookup } from "../otl/layout.js";
 import { BlockCompiler } from "./blocks.js";
@@ -91,7 +92,7 @@ export interface FeaLayout {
      * The lookups, encoded for a GPOS whose lookup list puts them from index
      * `base` on (contextual positioning refers to other lookups by index).
      */
-    encode(base: number): LayoutLookup[];
+    encode(indexOf: LookupIndex): LayoutLookup[];
     /** Feature tag -> language system -> indices into the lookups. */
     features: Map<string, Registrations>;
   };
@@ -181,7 +182,7 @@ export function compileFeaLayout(fea: string, glyphIds: ReadonlyMap<string, numb
     gsub: GSUB.length > 0 ? encodeLayoutTable(GSUB.map((lookup) => encodeLookup(lookup)), builder.features.GSUB, "GSUB") : null,
     gpos: {
       count: GPOS.length,
-      encode: (base) => GPOS.map((lookup) => encodeLookup(lookup, base)),
+      encode: (indexOf) => GPOS.map((lookup) => encodeLookup(lookup, indexOf)),
       features: builder.features.GPOS,
     },
     languageSystems,

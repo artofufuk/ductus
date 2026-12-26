@@ -25,10 +25,6 @@ export function FeaturesView() {
     });
   };
 
-  const provenanceLabel = project.aiAssisted
-    ? `AI-Assisted · ${project.aiTool || "Ductus MCP"}${project.aiTimestamp ? ` (${project.aiTimestamp})` : ""}`
-    : "Human-Crafted · Native Illustrator";
-
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", minWidth: 0 }}>
       <div className="ai-char-panel" style={{ flex: 1, overflowY: "auto" }}>
@@ -169,29 +165,6 @@ export function FeaturesView() {
             value={project.sampleText ?? ""}
             onChange={(e) => updateFontInfo({ sampleText: e.target.value })}
           />
-        </div>
-        {/* Immutable Provenance Stamp (automatically records MCP / AI edits; locked & non-deletable) */}
-        <div className="ai-form-row" title="Immutable provenance record — automatically stamped when AI/MCP tools modify this font">
-          <span className="ai-form-label">Origin</span>
-          <div
-            className="ai-form-input"
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 4,
-              background: "var(--face-38)",
-              borderColor: "var(--line-57)",
-              color: project.aiAssisted ? "var(--ink-f0)" : "var(--ink-bd)",
-              cursor: "default",
-              userSelect: "none"
-            }}
-          >
-            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {provenanceLabel}
-            </span>
-            <Icon name="lock" width={10} style={{ flexShrink: 0, opacity: 0.75 }} />
-          </div>
         </div>
         <div className="ai-form-row ai-form-row--top">
           <span className="ai-form-label" style={{ paddingTop: 5 }}>Notes</span>

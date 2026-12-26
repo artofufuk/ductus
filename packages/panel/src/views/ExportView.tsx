@@ -1,3 +1,4 @@
+import { buildWebTest } from "@ductus/font-engine/web-test";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   compileOTF,
@@ -165,9 +166,6 @@ export function ExportView({ standalone = false }: ExportViewProps) {
         description: p.description ?? "",
         sampleText: p.sampleText ?? "",
         note: p.note ?? "",
-        origin: p.aiAssisted
-          ? `AI-Assisted (${p.aiTool || "Ductus MCP"}, ${p.aiTimestamp || "verified"})`
-          : "Human-Crafted in Ductus",
         metrics: p.metrics,
         glyphCount: Object.keys(p.glyphs).length,
         kerningPairCount: p.kerning.length,
@@ -176,35 +174,6 @@ export function ExportView({ standalone = false }: ExportViewProps) {
       null,
       2
     );
-
-  const buildSpecimenHtml = (p: typeof project, primaryFontFile: string) => {
-    const sample =
-      p.sampleText && p.sampleText.trim().length > 0
-        ? p.sampleText
-        : "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789";
-    return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<title>${p.familyName} ${p.styleName} — Specimen</title>
-<style>
-  @font-face { font-family: "${p.familyName}"; src: url("./fonts/${primaryFontFile}"); }
-  body { font-family: "${p.familyName}", sans-serif; background: #1c1c1c; color: #f0f0f0; padding: 48px; margin: 0; }
-  h1 { font-size: 56px; font-weight: 400; margin: 0 0 12px; }
-  .meta { font-family: ui-monospace, monospace; font-size: 12px; color: #9a9a9a; margin-bottom: 36px; }
-  .line { margin: 14px 0; line-height: 1.25; }
-</style>
-</head>
-<body>
-  <h1>${p.familyName} ${p.styleName}</h1>
-  <div class="meta">v${versionStr} · ${p.designer || "Ductus"} · ${Object.keys(p.glyphs).length} glyphs · ${p.kerning.length} kerning pairs</div>
-  <div class="line" style="font-size: 72px">${sample}</div>
-  <div class="line" style="font-size: 42px">${sample}</div>
-  <div class="line" style="font-size: 24px">${sample}</div>
-  <div class="line" style="font-size: 16px">${sample}</div>
-</body>
-</html>`;
-  };
 
   /** What the compiler left out, for the person who exports. */
   const notesRef = useRef<string[]>([]);
@@ -254,7 +223,18 @@ export function ExportView({ standalone = false }: ExportViewProps) {
     const { fs, path } = node;
     fs.writeFileSync(path.join(root, "metadata.json"), buildMetadataJson(p));
     fs.writeFileSync(path.join(root, "features.fea"), generateFeatures(p));
-    if (fonts.length > 0) fs.writeFileSync(path.join(root, "specimen.html"), buildSpecimenHtml(p, fonts[0]));
+    // The smallest that a browser can read
+    const shown = fonts.find((name) => name.endsWith(".woff2")) ?? fonts[0];
+    if (shown) {
+      const formats = { woff2: "woff2", ttf: "truetype", otf: "opentype" } as const;
+      const page = buildWebTest(p, {
+        source: `./fonts/${encodeURIComponent(shown)}`,
+        format: formats[shown.split(".").pop() as keyof typeof formats],
+        features: generateFeatures(p),
+        isVariable: isVariableFormat(format)
+      });
+      fs.writeFileSync(path.join(root, "specimen.html"), page);
+    }
     if (p.license) {
       fs.writeFileSync(path.join(root, "LICENSE.txt"), `${p.license}\n${p.licenseURL || ""}\n${p.copyright || ""}\n`);
     }

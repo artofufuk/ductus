@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Mühür, a typeface that an AI client designed through the MCP server. Its
+// Mühür, a typeface that was designed through the MCP server. Its
 // letters are solid blocks with slits cut into them, like carved seals, and the
 // room between two letters is as wide as a slit. The weight axis changes the
 // width of the slits, and nothing else.
@@ -189,7 +189,7 @@ await call("studio_new_font", {
     styleName: "Regular",
     versionMajor: 1,
     versionMinor: 0,
-    designer: "Ductus · Claude",
+    designer: "Ductus",
     description: "Solid blocks with incised slits, after carved seals. The weight axis changes the width of the slits only.",
     sampleText: "MÜHÜR TAŞI ĞÜŞİÖÇ 1453",
   },

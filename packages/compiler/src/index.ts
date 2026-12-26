@@ -11,6 +11,7 @@ export { buildGsubFromFea, compileFeaLayout, glyphRange } from "./fea/index.js";
 export type { FeaLayout, FeaLayoutOptions, GsubBuildResult } from "./fea/index.js";
 export { colorLayers } from "./color.js";
 export { kernsMarks } from "./positioning/index.js";
+export { pairDirection, rightToLeftGlyphs } from "./positioning/direction.js";
 export { readSfntTables } from "./sfnt.js";
 export { readFont } from "./read/index.js";
 export type { FontDecoders, ReadFontOptions, ReadFontResult } from "./read/index.js";

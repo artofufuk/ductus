@@ -32,6 +32,8 @@ export { tail };
 export function readLayout(t: View | undefined, kind: "GSUB" | "GPOS"): LayoutTable {
   if (!t) return { lookups: [], uses: [] };
   const [scriptsAt, featuresAt, lookupsAt] = [4, 6, 8].map((at) => t.u16(at));
+  // Some fonts have the table and nothing in it
+  if (lookupsAt === 0 || featuresAt === 0) return { lookups: [], uses: [] };
   const lookups = list16(t, lookupsAt + 2, t.u16(lookupsAt)).map((offset): Lookup => {
     const at = lookupsAt + offset;
     const flag = t.u16(at + 2);
@@ -55,10 +57,16 @@ export function readLayout(t: View | undefined, kind: "GSUB" | "GPOS"): LayoutTa
   const addSystem = (script: string, language: string, at: number) => {
     const required = t.u16(at + 2);
     const own = list16(t, at + 6, t.u16(at + 4));
+    // Some fonts give a language more than one record of a feature: all of their lookups apply
+    const byTag = new Map<string, Set<number>>();
     for (const index of required === 0xffff ? own : [required, ...own]) {
       const feature = features[index];
-      if (feature) uses.push({ ...feature, script, language });
+      if (!feature) continue;
+      const all = byTag.get(feature.tag) ?? new Set();
+      for (const lookup of feature.lookups) all.add(lookup);
+      byTag.set(feature.tag, all);
     }
+    for (const [tag, all] of byTag) uses.push({ tag, script, language, lookups: [...all].sort((a, b) => a - b) });
   };
   if (scriptsAt === 0) return { lookups, uses };
   for (let i = 0; i < t.u16(scriptsAt); i++) {
