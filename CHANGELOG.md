@@ -4,13 +4,20 @@
 
 ### compiler
 
+- `compileVariableOTF` writes variable fonts with cubic PostScript outlines (`CFF2`). At every master they are the font that this one alone makes, to the unit, in HarfBuzz.
+- `autohint` hints variable fonts, too: the hints of the default master hold for all, and zones and strokes follow them (`cvar`, and `blend` in `CFF2`). Between and at the masters of Arial and Georgia the ends of letters are 88 to 98 percent of full black in FreeType at 9 to 24 pixels, and 58 to 63 percent without.
+- `verticalText` gives a font the metrics for text from top to bottom (`vhea`, `vmtx`, `VORG`, `VVAR`), with an `advanceHeight` and a `verticalOrigin` for single letters and masters. They are read back, and are in UFO and Glyphs files. Glyphs that end in `.vert` make the `vert` feature.
+- Sweeping gradients and the 15 blend modes of Illustrator are written to `COLR` and read back.
+- Smart parts: a glyph such as `_part.arch` goes towards its extremes, `_part.arch.Width` and `_part.arch.Height`, by the `smart` settings of the component that uses it. In Glyphs files they are smart components. In a UFO, letters that use them or glyphs that are not exported are drawn out.
+- `hintPreview` runs the instructions of TrueType hints and gives the points where FreeType puts them. `nudges` move a height of a letter at one size. `blueScale`, `blueShift`, `blueFuzz`, `largestSize` and `roundUpBelow` of a master change the hints.
+- Fonts with `CFF2` outlines keep their glyph names when they are opened.
 - `autoKerningClasses` puts letters whose edges look the same into kerning classes, and accented letters with their base. `kernPair` kerns the classes of two letters, `setKerningException` sets two letters apart from them, also with no kerning at all, which feature code and UFO files now keep.
 - The sidebearings of an italic are measured along its slope, so that they are those of the upright. This changes what `getSidebearings` and automatic spacing give for masters with an italic angle.
 - The audit finds smooth points that are bent (`KINK`), handles that reach past each other (`LONG_HANDLE`), and kinks that come only between two masters (`MASTER_KINK`).
 - `embedding` and `panose` of a project are written to `OS/2` and UFO files and read back. Every font said that it may be installed without limits before.
 - `drawOutComponents` and `moveComponent` change the parts of a letter.
-- `autohint: true` hints static fonts. CFF fonts get stem hints with hint replacement, alignment zones and standard stems; TrueType fonts get instructions that set heads, feet and level strokes on whole pixels and move nothing sideways. In Arial and Georgia at 9 to 24 pixels the ends of letters are 72 to 99 percent of full black with hints, and 36 to 74 percent without. Variable fonts are not hinted.
-- Gradients are written as `COLR` version 1, with plain colors beside them for programs that know version 0 only, and are read back with the transforms that other tools use. Sweeping gradients and blending are not read. In a variable font a gradient stays where the default master has it.
+- `autohint: true` hints static fonts. CFF fonts get stem hints with hint replacement, alignment zones and standard stems; TrueType fonts get instructions that set heads, feet and level strokes on whole pixels and move nothing sideways. In Arial and Georgia at 9 to 24 pixels the ends of letters are 72 to 99 percent of full black with hints, and 36 to 74 percent without.
+- Gradients are written as `COLR` version 1, with plain colors beside them for programs that know version 0 only, and are read back with the transforms that other tools use. In a variable font a gradient stays where the default master has it.
 - Fonts are named for the menus of all programs: Regular, Italic, Bold and Bold Italic are linked, and every other weight and width has a family of its own beside the typographic names. Weight and width classes follow the style name or `weightClass` and `widthClass` of the project; the width was always normal before.
 - Positioning of every script is read: marks of Indic scripts, cursive joining, marks on ligatures and rules with a context come back as feature code, and glyph classes with them. Of 119 fonts of macOS for scripts of the whole world, 93 set random text exactly as before; the others differ in unusual piles of marks.
 - Letters that change at a weight or width: `conditionset` and `variation` blocks compile to `FeatureVariations` and are read back. A glyph named `dollar.wght600` takes the place of `dollar` from 600 upwards, and alternate layers of Glyphs files open as such glyphs.
@@ -35,6 +42,13 @@
 
 ### panel
 
+- The guides of ascender, capitals and small letters lay on the baseline in Illustrator, and are at their heights now. ExtendScript reads a condition within a condition from the left; a test looks for them. Documents from before are put right when they are opened.
+- `Hinting` in `Masters` shows letters in pixels at any size, with hints and without. In the large one every height can be moved by a pixel at that size. Below are the finer settings of both kinds of outlines.
+- Parts of letters: glyphs whose names begin with `_part.` are put into others in `Outline`, moved, and set along their axes. They are shown faintly on the artboard.
+- `Outline` makes a radial gradient go around its center. How colors mix is what Illustrator's `Transparency` panel says.
+- `Metadata` has the direction of text, `Metrics` the vertical advance and origin of a letter, and `Proof` sets text from top to bottom.
+- `Variable OpenType (.otf)` in the export dialog, and `Autohint` for variable fonts.
+- The largest files of the panel are split: the style sheet into eight parts, the kerning stage, the spacing table, the outline panel and the main window into components of their own.
 - Drawing letters right after a document was made could crash Illustrator: the host drew on a layer that Illustrator no longer knew. It is looked up again before every letter.
 - Opening the artboard of a letter while another program is in front no longer holds up the panel until Illustrator comes to the front.
 - `Build All` in `Diacritics` also builds letters whose artboard was opened but is still empty.

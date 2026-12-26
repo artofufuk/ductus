@@ -1,5 +1,5 @@
 /** Glyphs and whole projects at a location between the masters. */
-import { masterKerning, resolvedKerning } from "@ductus/compiler";
+import { masterKerning, resolvedKerning, verticalFields } from "@ductus/compiler";
 import type { FontMaster, FontProject, FontVerticalMetrics, Gradient, GlyphData, GlyphLayer, KerningPair } from "@ductus/shared";
 import { defaultLayer, defaultMasterId, masterLayer, normalizeLocation } from "./masters.js";
 import { masterWeights } from "./weights.js";
@@ -29,9 +29,12 @@ function mixLayers(base: GlyphLayer, layers: GlyphLayer[], weights: number[]): G
   const mix = (valueOf: (layer: GlyphLayer) => number) => layers.reduce((sum, layer, i) => sum + weights[i] * valueOf(layer), 0);
   return {
     advanceWidth: mix((layer) => layer.advanceWidth),
-    contours: base.contours.map(({ closed, nodes, fill, gradient }, c) => ({
+    ...(base.advanceHeight !== undefined && { advanceHeight: Math.round(mix((layer) => layer.advanceHeight ?? base.advanceHeight!)) }),
+    ...(base.verticalOrigin !== undefined && { verticalOrigin: Math.round(mix((layer) => layer.verticalOrigin ?? base.verticalOrigin!)) }),
+    contours: base.contours.map(({ closed, nodes, fill, gradient, blend }, c) => ({
       closed,
       ...(fill !== undefined && { fill }),
+      ...(blend && { blend }),
       ...(gradient && { gradient: mixGradients(gradient, layers.map((layer) => layer.contours[c].gradient ?? gradient), weights) }),
       nodes: nodes.map(({ degree, smooth }, n) => {
         const coordinate = (field: "x" | "y" | "inX" | "inY" | "outX" | "outY") => mix((layer) => layer.contours[c].nodes[n][field]);
@@ -57,6 +60,7 @@ function mixLayers(base: GlyphLayer, layers: GlyphLayer[], weights: number[]): G
         const other = layer.components?.[i];
         return other?.baseGlyph === component.baseGlyph ? other : component;
       };
+      const axes = [...new Set(layers.flatMap((layer) => Object.keys(inLayer(layer).smart ?? {})))];
       const isTransformed = layers.some((layer) => TRANSFORM_FIELDS.some(([field]) => inLayer(layer)[field] !== undefined));
       const transform = TRANSFORM_FIELDS.map(([field, standard]) => [field, mix((layer) => inLayer(layer)[field] ?? standard)]);
       return {
@@ -64,6 +68,7 @@ function mixLayers(base: GlyphLayer, layers: GlyphLayer[], weights: number[]): G
         xOffset: mix((layer) => inLayer(layer).xOffset),
         yOffset: mix((layer) => inLayer(layer).yOffset),
         ...(isTransformed && Object.fromEntries(transform)),
+        ...(axes.length > 0 && { smart: Object.fromEntries(axes.map((axis) => [axis, mix((layer) => inLayer(layer).smart?.[axis] ?? 0)])) }),
       };
     }),
   };
@@ -145,8 +150,9 @@ export function instantiateProject(project: FontProject, location: Location, sty
   const metrics = interpolateMetrics(project, location);
   const master: FontMaster = { id: "static", name: styleName, location: { ...location }, metrics };
   const glyphs = Object.entries(project.glyphs).map(([name, glyph]): [string, GlyphData] => {
-    const { advanceWidth, contours, anchors, components = [] } = interpolateGlyph(project, name, location) ?? glyph;
-    return [name, { ...glyph, advanceWidth: Math.round(advanceWidth), contours, anchors, components, layers: undefined }];
+    const layer = interpolateGlyph(project, name, location) ?? glyph;
+    const { advanceWidth, contours, anchors, components = [] } = layer;
+    return [name, { ...glyph, ...verticalFields(layer), advanceWidth: Math.round(advanceWidth), contours, anchors, components, layers: undefined }];
   });
   const lettersAndDigits = (name: string) => name.replace(/[^A-Za-z0-9]/g, "");
   return {

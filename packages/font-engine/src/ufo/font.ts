@@ -1,8 +1,10 @@
 /** UFO v3 directories, as maps from file path to text. */
+import { verticalFields } from "@ductus/compiler";
 import type { FontMaster, FontProject, FontVerticalMetrics, GlyphData, KerningPair, MasterHinting } from "@ductus/shared";
 import { generateFeatures } from "../features/index.js";
 import { parseFeatureCode } from "../features/parse.js";
 import { asOpened } from "../import/opened.js";
+import { decomposeGlyph } from "../components.js";
 import { kerningOfMaster, masterLayer } from "../interpolation/index.js";
 import { blueValuesOf, zonesOfBlues } from "../hinting.js";
 import { isLeftClass, isRightClass } from "../kerning.js";
@@ -89,6 +91,7 @@ function fontInfo(project: FontProject, master: FontMaster, isDefault: boolean):
     ...hintInfo(master),
     // Bits of fsType by their numbers
     ...(project.embedding !== undefined && { openTypeOS2Type: Array.from({ length: 16 }, (_, bit) => bit).filter((bit) => (project.embedding! >> bit) & 1) }),
+    ...(project.verticalText && { openTypeVheaVertTypoAscender: Math.round(master.metrics.unitsPerEm / 2), openTypeVheaVertTypoDescender: -Math.round(master.metrics.unitsPerEm / 2), openTypeVheaVertTypoLineGap: master.metrics.lineGap || 0 }),
     ...(project.panose && { openTypeOS2Panose: project.panose }),
   };
 }
@@ -147,8 +150,12 @@ export function serializeMasterUfo(project: FontProject, master: FontMaster, isD
   ]);
   for (const [name, file] of fileNames) {
     const glyph = project.glyphs[name];
-    const { advanceWidth, contours, anchors, components = [] } = masterLayer(project, name, master.id) ?? glyph;
-    files.set(`glyphs/${file}`, renderGlifXml({ ...glyph, advanceWidth, contours, anchors, components }));
+    const layer = masterLayer(project, name, master.id) ?? glyph;
+    const { advanceWidth, anchors } = layer;
+    // A UFO has no parts with settings, nor those that are no glyphs of the font: such a letter is drawn out in every master
+    const isDrawnOut = [glyph, ...Object.values(glyph.layers ?? {})].some((own) => own.components?.some(({ baseGlyph, smart }) => smart || project.glyphs[baseGlyph]?.export === false));
+    const [contours, components] = isDrawnOut ? [decomposeGlyph(project, name, glyph.layers?.[master.id] ? master.id : undefined), []] : [layer.contours, layer.components ?? []];
+    files.set(`glyphs/${file}`, renderGlifXml({ ...glyph, ...verticalFields(masterLayer(project, name, master.id) ?? glyph), advanceWidth, contours, anchors, components }));
   }
   files.set("glyphs/contents.plist", serializePlist(Object.fromEntries(fileNames)));
   return files;
@@ -232,6 +239,7 @@ export function parseUfo(files: ReadonlyMap<string, string>): FontProject {
     versionMinor: numberOr(info.versionMinor, 0),
     ...Object.fromEntries(INFO_STRINGS.flatMap(([field, key]) => (typeof info[key] === "string" ? [[field, info[key]]] : []))),
     ...readLicense(info),
+    ...(info.openTypeVheaVertTypoAscender !== undefined && { verticalText: true }),
     ...(Array.isArray(order) && { glyphOrder: strings(order) }),
     metrics,
     axes: [],

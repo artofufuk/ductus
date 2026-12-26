@@ -1,5 +1,5 @@
 /** A project as a source of the Glyphs app, in version 3 of its file format. */
-import { pairDirection, rightToLeftGlyphs } from "@ductus/compiler";
+import { pairDirection, rightToLeftGlyphs, smartAxes } from "@ductus/compiler";
 import type { FontMaster, FontProject, GlyphComponent, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
 import { decomposeGlyph } from "../components.js";
 import { featureSources } from "../features/index.js";
@@ -46,9 +46,14 @@ function writePath({ closed, nodes }: GlyphContour): Writable {
   return { closed: closed ? 1 : 0, nodes: written };
 }
 
+/** The settings of a smart part go from 0 to this in Glyphs. */
+const SMART_TOP = 100;
+
 /** Position, scale, angle and slant; null for a matrix that these cannot make. */
-function writeComponent({ baseGlyph, xOffset, yOffset, xScale: a = 1, xyScale: b = 0, yxScale: c = 0, yScale: d = 1 }: GlyphComponent): Writable | null {
-  const place = { ref: baseGlyph, ...((xOffset || yOffset) && { pos: new Tuple([round(xOffset), round(yOffset)]) }) };
+function writeComponent({ baseGlyph, xOffset, yOffset, xScale: a = 1, xyScale: b = 0, yxScale: c = 0, yScale: d = 1, smart }: GlyphComponent): Writable | null {
+  const place = {
+    ...(smart && { piece: Object.fromEntries(Object.entries(smart).map(([axis, amount]) => [axis, round(amount * SMART_TOP)])) }),
+    ref: baseGlyph, ...((xOffset || yOffset) && { pos: new Tuple([round(xOffset), round(yOffset)]) }) };
   const make = (angle: number, sx: number, sy: number, slant: number): Writable => {
     const degrees = (radians: number) => round((radians * 180) / Math.PI);
     return {
@@ -136,7 +141,7 @@ export function serializeGlyphs(project: FontProject): string {
     return kerning;
   };
 
-  const writeLayer = (glyph: GlyphData, layer: GlyphLayer, masterId: string, place?: Tuple): Writable => {
+  const writeLayer = (glyph: GlyphData, layer: GlyphLayer, masterId: string, place?: Tuple): Record<string, Writable> => {
     const components = (layer.components ?? []).map(writeComponent);
     const drawn = components.includes(null) ? { contours: decomposeGlyph(project, glyph.name, masterId), components: [] } : { contours: layer.contours, components };
     return {
@@ -145,11 +150,15 @@ export function serializeGlyphs(project: FontProject): string {
         ? { associatedMasterId: uuids.get(defaultId)!, attr: { coordinates: place.items }, layerId: masterUuid(`${masterId} ${glyph.name}`, 0), name: `{${place.items.join(", ")}}` }
         : { layerId: uuids.get(masterId)! }),
       shapes: [...(drawn.components as Writable[]), ...drawn.contours.filter(({ nodes }) => nodes.length > 1).map(writePath)],
+      ...(layer.verticalOrigin !== undefined && { vertOrigin: round((all.find(({ id }) => id === masterId)?.metrics ?? project.metrics).ascender - layer.verticalOrigin) }),
+      ...(layer.advanceHeight !== undefined && { vertWidth: round(layer.advanceHeight) }),
       width: round(layer.advanceWidth),
     };
   };
   const order = [...new Set([...(project.glyphOrder ?? []), ...Object.keys(project.glyphs)])].filter((name) => project.glyphs[name]);
-  const glyphs = order.map((name): Writable => {
+  const axesOf = (name: string) => smartAxes(project.glyphs, name);
+  const extremes = new Set(order.flatMap((name) => axesOf(name).map((axis) => `${name}.${axis}`)));
+  const glyphs = order.filter((name) => !extremes.has(name)).map((name): Writable => {
     const glyph = project.glyphs[name];
     const cps = [glyph.unicode, ...(glyph.unicodes ?? [])].filter((cp) => cp !== null && cp !== undefined);
     const key = (value: string | undefined) => value || undefined;
@@ -158,13 +167,27 @@ export function serializeGlyphs(project: FontProject): string {
       glyphname: name,
       ...groupOf.get(name),
       layers: [
-        ...masters.map(({ id }) => writeLayer(glyph, masterLayer(project, name, id) ?? glyph, id)),
+        ...masters.map(({ id }) => ({ ...writeLayer(glyph, masterLayer(project, name, id) ?? glyph, id), ...(axesOf(name).length > 0 && { partSelection: Object.fromEntries(axesOf(name).map((axis) => [axis, 1])) }) })),
+        // The extremes of a smart part are further layers of it
+        ...axesOf(name).flatMap((extreme) =>
+          masters.map(({ id }): Writable => {
+            const own = project.glyphs[`${name}.${extreme}`];
+            return {
+              ...writeLayer(own, masterLayer(project, own.name, id) ?? own, id),
+              associatedMasterId: uuids.get(id)!,
+              layerId: masterUuid(`${id} ${own.name}`, 0),
+              name: extreme,
+              partSelection: Object.fromEntries(axesOf(name).map((axis) => [axis, axis === extreme ? 2 : 1])),
+            };
+          })
+        ),
         ...between.flatMap(({ id, location }) => (glyph.layers?.[id] ? [writeLayer(glyph, glyph.layers[id], id, placeOf(location))] : [])),
       ],
       metricLeft: key(glyph.leftMetricsKey),
       metricRight: key(glyph.rightMetricsKey),
       metricWidth: key(glyph.widthMetricsKey),
       note: key(glyph.note),
+      ...(axesOf(name).length > 0 && { partsSettings: axesOf(name).map((axis) => ({ bottomValue: 0, name: axis, topValue: SMART_TOP })) }),
       ...(cps.length === 1 ? { unicode: cps[0] } : cps.length > 1 ? { unicode: new Tuple(cps) } : {}),
     };
   });

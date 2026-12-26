@@ -1,0 +1,243 @@
+/* Measured strokes below the fields of the Outline panel */
+.ai-measure {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  column-gap: 14px;
+  row-gap: 5px;
+  padding: 1px 4px 0 2px;
+  font-size: 10.5px;
+  color: var(--ink-a4);
+}
+
+.ai-measure > :nth-child(3n + 2),
+.ai-measure > :nth-child(3n) {
+  min-width: 34px;
+  text-align: right;
+}
+
+.ai-measure b {
+  font-weight: 500;
+  color: var(--ink-e6);
+}
+
+/* Dialogs, measured on Illustrator's own (Document Setup): a plain surface, a
+   thin frame around options, square check boxes and round buttons */
+.ai-dialog {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--ai-bg-panel);
+  color: var(--ink-dc);
+  font-size: 12px;
+}
+
+.ai-dialog-body {
+  flex: 1;
+  min-height: 0;
+  padding: 18px 20px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  /* The list of formats is longer than the options and lies over the buttons */
+  overflow: visible;
+}
+
+.ai-dialog-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ai-dialog-label {
+  min-width: 44px;
+  color: var(--ink-c8);
+  white-space: nowrap;
+}
+
+.ai-menu-select--dialog .ai-menu-trigger {
+  height: 21px;
+  padding: 0 7px;
+  border: 1px solid var(--line-7b);
+  border-radius: 2px;
+  background: var(--face-45);
+  color: var(--ink-f0);
+  font-size: 12px;
+}
+
+.ai-menu-select--dialog .ai-menu-popover {
+  max-height: min(210px, calc(100vh - 86px));
+}
+
+.ai-menu-select--dialog .ai-menu-item {
+  font-size: 12px;
+}
+
+.ai-dialog-group {
+  margin: 0;
+  padding: 8px 12px 12px;
+  border: 1px solid var(--line-47);
+  border-radius: 2px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.ai-dialog-group legend {
+  padding: 0 5px;
+  margin-left: -5px;
+  color: var(--ink-c8);
+}
+
+.ai-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 14px;
+  color: var(--ink-ec);
+  cursor: default;
+}
+
+.ai-checkbox input {
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  flex-shrink: 0;
+  border: 1px solid var(--line-a8);
+  border-radius: 2px;
+  background: var(--face-47);
+}
+
+.ai-checkbox input:checked {
+  border-color: var(--line-c8);
+  background: #c8c8c8
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 11' fill='none'%3E%3Cpath d='M2 5.7L4.5 8.2L9.2 2.7' stroke='%23303030' stroke-width='1.8'/%3E%3C/svg%3E")
+    center / 11px 11px no-repeat;
+}
+
+.ai-checkbox input:disabled {
+  opacity: 0.45;
+}
+
+.ai-checkbox input:focus-visible,
+.ai-dialog-button:focus-visible {
+  outline: 1px solid var(--line-ff);
+  outline-offset: 1px;
+}
+
+.ai-dialog-footer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 20px 16px;
+}
+
+.ai-dialog-status {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-b4);
+  font-size: 11px;
+}
+
+.ai-dialog-button {
+  min-width: 90px;
+  height: 25px;
+  padding: 0 16px;
+  flex-shrink: 0;
+  border: 1px solid var(--line-d8);
+  border-radius: 13px;
+  background: transparent;
+  color: var(--ink-ff);
+  font-family: inherit;
+  font-size: 12px;
+}
+
+.ai-dialog-button.is-default {
+  border-width: 2px;
+  border-color: var(--line-ff);
+}
+
+.ai-dialog-button:hover {
+  background: rgba(var(--shine), 0.1);
+}
+
+.ai-dialog-button:active {
+  background: rgba(var(--shine), 0.2);
+}
+
+.ai-dialog-button:disabled {
+  opacity: 0.4;
+}
+
+/* Buttons of a footer in groups that belong together */
+.ai-native-footer .ai-flat-icon-btn.is-group-start {
+  margin-left: 4px;
+}
+
+/* A panel that could not be drawn */
+.ai-crash {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 16px;
+  color: var(--ai-text);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.ai-crash p {
+  margin: 0;
+}
+
+.ai-crash-title {
+  font-weight: 600;
+}
+
+/* Languages: what is missing, as letters to click */
+.ai-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--ai-border);
+}
+
+.ai-language-detail {
+  padding: 4px 8px 8px 33px;
+  font-family: var(--ai-font, inherit);
+  font-size: 11px;
+  color: var(--ink-c4);
+}
+
+.ai-language-detail p {
+  margin: 3px 0;
+  line-height: 1.45;
+}
+
+.ai-language-letters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.ai-language-letters button {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 3px;
+  border: 1px solid var(--line-5e);
+  border-radius: 2px;
+  background: var(--face-47);
+  color: var(--ink-f0);
+  font: 13px system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.ai-language-letters button:hover {
+  background: var(--face-5c);
+}

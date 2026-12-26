@@ -1,3 +1,6 @@
+import { PanelBar } from "./components/PanelBar";
+import type { HoverListener } from "./components/CodepointReadout";
+import { TopBar } from "./components/TopBar";
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   addExtremes,
@@ -39,7 +42,6 @@ import {
   writeFontDataToIllustrator
 } from "./lib/cep";
 import { defaultAdvanceForGlyph } from "./lib/glyph-metrics";
-import { diagnosticErrorCode } from "./lib/diagnostic-codes";
 import { useIllustratorTheme } from "./lib/use-illustrator-theme";
 import { auditOnce, glyphOutline } from "./lib/outlines";
 import { useStableCallback } from "./lib/use-stable-callback";
@@ -68,13 +70,10 @@ import {
   updateActiveGlyphLayer,
   useStudio
 } from "./state/project-store";
-import { MenuSelect, type MenuOption } from "./components/MenuSelect";
-import { Icon, SeverityIcon } from "./components/Icons";
-import type { ToolIconName } from "./components/icon-paths";
+import { type MenuOption } from "./components/MenuSelect";
+import { Icon } from "./components/Icons";
 import { DrawerHeader } from "./components/DrawerHeader";
-import { LettersMenu } from "./components/LettersMenu";
-import { ToolbarFooter } from "./components/ToolbarFooter";
-import { isPanelView, loadPanels, PanelContent, panelOf, type PanelActions, type PanelView } from "./panels";
+import { isPanelView, loadPanels, PanelContent, panelOf, type PanelActions } from "./panels";
 import { GlyphsView, type GlyphSlot } from "./views/GlyphsView";
 
 const ExportView = lazy(() => import("./views/ExportView").then((m) => ({ default: m.ExportView })));
@@ -85,69 +84,9 @@ const KerningStage = lazy(() => import("./components/KerningStage").then((m) => 
 /** The font compiler, loaded when the first live font is made. */
 const loadLiveFont = () => import("./lib/live-font");
 
-function slotLabel(slot: GlyphSlot | null): string {
-  if (slot?.unicode !== null && slot?.unicode !== undefined) {
-    return `U+${slot.unicode.toString(16).toUpperCase().padStart(4, "0")}`;
-  }
-  return slot?.name ?? "";
-}
 
-const MESSAGE_MS = 4000;
-
-type HoverListener = (slot: GlyphSlot | null) => void;
-
-/** The code point under the pointer. It holds the hover itself, so that moving over the sheet redraws only this. */
-function CodepointReadout({
-  selectedSlot,
-  message,
-  hoverListener
-}: {
-  selectedSlot: GlyphSlot | null;
-  /** Shown in place of the code point for a few seconds after it changed. */
-  message: string;
-  hoverListener: React.RefObject<HoverListener | null>;
-}) {
-  const [hoveredSlot, setHoveredSlot] = useState<GlyphSlot | null>(null);
-  useEffect(() => {
-    hoverListener.current = setHoveredSlot;
-    return () => {
-      hoverListener.current = null;
-    };
-  }, [hoverListener]);
-  const [shownMessage, setShownMessage] = useState("");
-  useEffect(() => {
-    if (!message) return;
-    setShownMessage(message);
-    const id = window.setTimeout(() => setShownMessage(""), MESSAGE_MS);
-    return () => window.clearTimeout(id);
-  }, [message]);
-  return (
-    <span
-      className="ai-mono"
-      style={{
-        fontSize: 11,
-        color: "var(--ai-text-muted)",
-        flex: "1 1 0",
-        minWidth: 0,
-        overflow: "hidden",
-        textOverflow: "ellipsis",
-        whiteSpace: "nowrap"
-      }}
-      title={shownMessage || undefined}
-    >
-      {shownMessage || slotLabel(hoveredSlot ?? selectedSlot)}
-    </span>
-  );
-}
 
 const SIDES = ["left", "right"] as const;
-
-interface PanelButtonExtra {
-  isGroupStart?: boolean;
-  /** Buttons with a number leave the bar when it is narrow, the lowest first. */
-  overflow?: number;
-  style?: React.CSSProperties;
-}
 
 const BOTTOM_KERN_HEIGHT = 192;
 /** An em on the artboards, in points. */
@@ -271,6 +210,9 @@ function StudioShell() {
       savedDataRef.current = "";
     }
     documentRef.current = document;
+    const font = projectRef.current;
+    const metrics = font.masters.find(({ id }) => id === artboardMasterId(font))?.metrics ?? font.metrics;
+    if (artboards.length > 0) await syncGuidesInIllustrator(metrics, true).catch(() => {});
   };
 
   /** Takes over a font from an MCP client and draws it, a few glyphs at a time so that Illustrator stays responsive. */
@@ -1080,21 +1022,6 @@ function StudioShell() {
     );
   };
 
-  /** A button of the bar at the bottom that opens a panel. */
-  const panelButton = (view: PanelView, icon: ToolIconName, title: string, label: string, extra: PanelButtonExtra = {}) => (
-    <button
-      className={`ai-flat-icon-btn ${extra.isGroupStart ? "is-group-start" : ""} ${drawers.sideOf(view) ? "is-active" : ""}`}
-      disabled={!hasOpenGlyphs && !panelOf(view).worksWithoutGlyphs}
-      onClick={() => drawers.toggle(view)}
-      title={title}
-      aria-label={label}
-      data-overflow={extra.overflow}
-      style={extra.style}
-    >
-      <Icon name={icon} />
-    </button>
-  );
-
   return (
     <div className="ai-root-col">
     <div className={`ai-split-shell ${drawers.resizing ? "is-dragging" : ""}`}>
@@ -1102,95 +1029,23 @@ function StudioShell() {
 
       {/* MAIN PANEL: Pure Native Illustrator Glyphs Panel (No inner tab bar) */}
       <div className="ai-main-col">
-        <header className="ai-native-topbar">
-          <div className="ai-row" style={{ flex: 1, minWidth: 0 }}>
-            <span style={{ color: "var(--ai-text-muted)", fontSize: 11 }}>Show:</span>
-            <MenuSelect
-              value={blockId}
-              options={showOptions}
-              onChange={setBlockId}
-              width={148}
-            />
-            <CodepointReadout selectedSlot={selectedSlot} message={state.statusMessage} hoverListener={hoverListener} />
-          </div>
-          <LettersMenu names={stage.chosenNames.length > 0 ? stage.chosenNames : selectedSlot ? [selectedSlot.name] : []} onDeleted={() => stage.setChosenNames([])} />
-
-          {warnings.length > 0 && (() => {
-            const hasErrors = warnings.some((w) => w.severity === "error");
-            const triFill = hasErrors ? "var(--ink-ff)" : "var(--ink-b4)";
-            const triFg = "#2b2b2b";
-            return (
-            <div ref={warningsRef} className="ai-warning-wrap">
-              <button
-                type="button"
-                className="ai-warning-trigger"
-                onClick={() => setWarningsOpen((v) => !v)}
-                title={hasErrors ? "View font errors & warnings" : "View font preflight warnings"}
-              >
-                <SeverityIcon fill={triFill} mark={triFg} width={13} height={12} />
-                <span className="ai-warning-text" style={hasErrors ? { color: "var(--ink-ff)" } : undefined}>
-                  {warnings.length} {hasErrors ? (warnings.length === 1 ? "Error" : "Issues") : (warnings.length === 1 ? "Warning" : "Warnings")}
-                </span>
-              </button>
-
-              {warningsOpen && (
-                <div className="ai-warning-popover">
-                  <div className="ai-warning-list">
-                    {warnings.slice(0, 12).map((w, idx) => {
-                      const errCode = diagnosticErrorCode(w.code, w.severity);
-                      return (
-                      <button
-                        key={`${w.code}-${w.glyphName ?? idx}-${idx}`}
-                        type="button"
-                        className="ai-warning-item"
-                        onClick={() => {
-                          setWarningsOpen(false);
-                          if (w.glyphName && project.glyphs[w.glyphName]) {
-                            dispatch({ type: "SELECT_GLYPH", name: w.glyphName });
-                            focusExistingGlyphArtboardInIllustrator(w.glyphName);
-                          }
-                          drawers.show("problems");
-                        }}
-                      >
-                        <span
-                          className="ai-warning-glyph ai-mono"
-                          style={{
-                            color: w.severity === "error" ? "var(--ink-ff)" : "var(--ink-cf)",
-                            minWidth: 32
-                          }}
-                        >
-                          {errCode}
-                        </span>
-                        <span className="ai-warning-msg">{w.message}</span>
-                      </button>
-                      );
-                    })}
-                  </div>
-                  <div className="ai-warning-foot" style={{ justifyContent: "space-between" }}>
-                    <button
-                      type="button"
-                      className="ai-warning-link"
-                      onClick={handleAutoFixWarnings}
-                    >
-                      Fix All
-                    </button>
-                    <button
-                      type="button"
-                      className="ai-warning-link"
-                      onClick={() => {
-                        setWarningsOpen(false);
-                        drawers.show("problems");
-                      }}
-                    >
-                      Problems Log…
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-            );
-          })()}
-        </header>
+        <TopBar
+          blockId={blockId}
+          dispatch={dispatch}
+          drawers={drawers}
+          handleAutoFixWarnings={handleAutoFixWarnings}
+          hoverListener={hoverListener}
+          project={project}
+          selectedSlot={selectedSlot}
+          setBlockId={setBlockId}
+          setWarningsOpen={setWarningsOpen}
+          showOptions={showOptions}
+          stage={stage}
+          state={state}
+          warnings={warnings}
+          warningsOpen={warningsOpen}
+          warningsRef={warningsRef}
+        />
 
         {showAddBar && (
           <div className="ai-inline-add-bar">
@@ -1228,92 +1083,22 @@ function StudioShell() {
         />
 
         {/* Clean Native Illustrator Borderless Footer (Uniform 14px Vector Icons) */}
-        <ToolbarFooter>
-          {/* In the order of the work: which letters, their shapes, the room between them, trying them, the font as a whole, out */}
-          {panelButton("unicode", "unicode", "Unicode List (Added Glyphs)", "Unicode List")}
-          <button
-            className={`ai-flat-icon-btn ${showAddBar ? "is-active" : ""}`}
-            onClick={() => setShowAddBar((v) => !v)}
-            title="Add a Character (letter, name or U+XXXX)"
-            aria-label="Add Character"
-          >
-            <Icon name="plus" />
-          </button>
-          {panelButton("accents", "accents", "Diacritics: Accented Letters from Anchors", "Accents")}
-          {panelButton("alternates", "alternates", "Ligatures and Alternates", "Ligatures & Alternates")}
-          {panelButton("languages", "languages", "Languages and Countries the Font Supports", "Languages", { overflow: 3 })}
-          {panelButton("outline", "outline", "Outline: Weight, Cleanup and Transform", "Outline", { isGroupStart: true })}
-          {panelButton("anchors", "anchors", "Anchors for Marks (top / bottom)", "Anchors")}
-          <button
-            className="ai-flat-icon-btn is-group-start"
-            disabled={!hasOpenGlyphs}
-            onClick={() => openPanel("spacing")}
-            title="Spacing Panel (LSB / RSB / Width)"
-            aria-label="Spacing"
-          >
-            <Icon name="spacing" />
-          </button>
-          {panelButton("metrics", "metrics", "Metrics: Optical Spacing and Metrics Keys", "Metrics")}
-          {panelButton("kerning", "kerning", "Kerning Pairs List", "Kerning")}
-          <button
-            className={`ai-flat-icon-btn ${bottomKernOpen ? "is-active" : ""}`}
-            disabled={!hasOpenGlyphs}
-            onClick={toggleBottomKern}
-            title={hasOpenGlyphs ? "Toggle Bottom Kerning Panel" : "Kerning Panel (open a glyph first)"}
-            aria-label="Kerning Stage"
-          >
-            <Icon name={bottomKernOpen ? "kernStageOpen" : "kernStage"} />
-          </button>
-          <button
-            className={`ai-flat-icon-btn is-group-start ${bottomKernOpen && stage.isTyping ? "is-active" : ""}`}
-            disabled={!hasOpenGlyphs}
-            onClick={toggleStageType}
-            title="Type in the Kerning Stage"
-            aria-label="Live Type in Stage"
-            data-overflow={6}
-          >
-            <Icon name="stageType" />
-          </button>
-          <button
-            className="ai-flat-icon-btn"
-            disabled={!hasOpenGlyphs}
-            onClick={handleLiveTypeOnArtboard}
-            title="Live Type on the Artboard"
-            aria-label="Live Type"
-          >
-            <Icon name="typeTool" />
-          </button>
-          {panelButton("proof", "proof", "Proof: Text in Your Font", "Type Tester")}
-          {panelButton("masters", "masters", "Masters and Variable Font", "Masters", { isGroupStart: true })}
-          {panelButton("features", "openType", "OpenType Features", "OpenType")}
-          {panelButton("info", "info", "Metadata: Names, Credits and License", "Metadata", { overflow: 5 })}
-          {panelButton("problems", "problems", warnings.length > 0 ? `Problems Log (${warnings.length})` : "Problems & Warnings Log", "Problems Log", {
-            isGroupStart: true,
-            overflow: 4,
-            style: { marginLeft: "auto", ...(warnings.some((w) => w.severity === "error") && { color: "var(--ink-ff)" }) }
-          })}
-          <button
-            className="ai-flat-icon-btn"
-            disabled={!hasOpenGlyphs}
-            onClick={handleSyncFromIllustrator}
-            title="Read the Artboards Again"
-            aria-label="Sync"
-            data-overflow={1}
-          >
-            <Icon name="sync" />
-          </button>
-          <button className="ai-flat-icon-btn" onClick={() => void handleOpenFont()} title="Open Font…" aria-label="Open Font" data-overflow={2}>
-            <Icon name="open" />
-          </button>
-          <button
-            className={`ai-flat-icon-btn ${exportOpen ? "is-active" : ""}`}
-            onClick={handleExport}
-            title="Export Font…"
-            aria-label="Export"
-          >
-            <Icon name="export" />
-          </button>
-        </ToolbarFooter>
+        <PanelBar
+          bottomKernOpen={bottomKernOpen}
+          exportOpen={exportOpen}
+          handleExport={handleExport}
+          handleLiveTypeOnArtboard={handleLiveTypeOnArtboard}
+          handleOpenFont={handleOpenFont}
+          handleSyncFromIllustrator={handleSyncFromIllustrator}
+          hasOpenGlyphs={hasOpenGlyphs}
+          drawers={drawers}
+          setShowAddBar={setShowAddBar}
+          showAddBar={showAddBar}
+          stage={stage}
+          toggleBottomKern={toggleBottomKern}
+          toggleStageType={toggleStageType}
+          warnings={warnings}
+        />
       </div>
 
       {exportOpen ? (

@@ -77,5 +77,5 @@ To disk:
 
 - `studio_export_ufo`: UFO 3 and `.designspace` sources.
 - `studio_compile_ttf`: a TTF with the built-in compiler, and its report.
-- `studio_compile_all`: TTF, OTF, WOFF2, variable TTF and WOFF2, UFO, and `.glyphs`.
+- `studio_compile_all`: TTF, OTF, WOFF2, variable TTF, OTF and WOFF2, UFO, and `.glyphs`.
 - `studio_compile_fontc`: the UFO sources compiled with an installed `fontc`.

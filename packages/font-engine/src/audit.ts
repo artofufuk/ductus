@@ -1,4 +1,5 @@
 /** Checks of glyph outlines and of whole projects. */
+import { sameNodes, smartAxes } from "@ductus/compiler";
 import type { FontProject, GlyphContour, GlyphData, GlyphNode, QADiagnostic } from "@ductus/shared";
 import { checkCompatibility, defaultMasterId } from "./interpolation/index.js";
 import { findSelfIntersections } from "./intersections.js";
@@ -105,6 +106,16 @@ function handlesCross(a: GlyphNode, b: GlyphNode): boolean {
   return alongA > 0 && alongB > 0 && (alongA < 0.97 || alongB < 0.97) && 1 / Math.min(alongA, alongB) > 1.05;
 }
 
+/** Extremes of a smart part whose nodes are others than its own, so that nothing lies between them. */
+function smartMismatches(project: FontProject, glyphName: string): QADiagnostic[] {
+  const glyph = project.glyphs[glyphName];
+  return smartAxes(project.glyphs, glyphName).flatMap((axis): QADiagnostic[] => {
+    const extreme = project.glyphs[`${glyphName}.${axis}`];
+    if (extreme.contours.length === 0 || sameNodes(glyph.contours, extreme.contours)) return [];
+    return [{ code: "SMART_MISMATCH", severity: "error", glyphName: extreme.name, message: `'${extreme.name}' does not have the nodes of '${glyphName}', so the part cannot go towards it.` }];
+  });
+}
+
 /** Points that are smooth in two masters and not halfway between them: their handles have other lengths and another angle. */
 function masterKinks(project: FontProject, glyphName: string): QADiagnostic[] {
   const defaultId = defaultMasterId(project);
@@ -194,6 +205,7 @@ function projectFindings(project: FontProject, audit: (glyph: GlyphData) => QADi
       }),
     ...checkCompatibility(project, glyphName),
     ...masterKinks(project, glyphName),
+    ...smartMismatches(project, glyphName),
   ]);
 }
 

@@ -1,3 +1,4 @@
+import { VerticalPlaceFields } from "../components/VerticalPlaceFields";
 import { sideBounds } from "../lib/outlines";
 import React, { useMemo, useState } from "react";
 import { FieldIcon, Icon } from "../components/Icons";
@@ -7,7 +8,7 @@ import {
   isRunningInIllustrator,
   updateGlyphArtboardMetricsInIllustrator
 } from "../lib/cep";
-import { getContoursHorizontalBounds, shiftContoursX } from "../lib/glyph-metrics";
+import { shiftContoursX } from "../lib/glyph-metrics";
 import {
   getActiveGlyphLayer,
   updateActiveGlyphLayer,
@@ -463,6 +464,7 @@ export function MetricsView() {
             }}
           />
         </div>
+        <VerticalPlaceFields project={project} glyphName={activeGlyph?.name ?? ""} onChange={(next, message) => dispatch({ type: "COMMIT_PROJECT", project: next, message })} />
       </div>
 
       {/* Uniform 26px Engineering Footer (Reset, Snap Grid, Symmetrize, Apply Keys, Auto-Space) */}

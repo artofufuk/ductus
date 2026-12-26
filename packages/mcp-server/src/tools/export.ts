@@ -41,11 +41,11 @@ export function registerExportTools(server: McpServer, workspace: Workspace): vo
   server.registerTool(
     "studio_compile_all",
     {
-      description: "Export all requested font formats (ttf, otf, woff2, variable-ttf, variable-woff2, ufo, and glyphs for the Glyphs app) into outputDir. All of them come from the built-in compiler; feature code it cannot compile is listed in the warnings of a format, and masters it cannot merge give an error that says why.",
+      description: "Export all requested font formats (ttf, otf, woff2, variable-ttf, variable-otf, variable-woff2, ufo, and glyphs for the Glyphs app) into outputDir. All of them come from the built-in compiler; feature code it cannot compile is listed in the warnings of a format, and masters it cannot merge give an error that says why.",
       inputSchema: {
         outputDir: z.string().min(1),
         formats: z
-          .array(z.enum(["ttf", "otf", "woff2", "variable-ttf", "variable-woff2", "ufo", "glyphs"]))
+          .array(z.enum(["ttf", "otf", "woff2", "variable-ttf", "variable-otf", "variable-woff2", "ufo", "glyphs"]))
           .default(["ttf", "otf", "woff2", "variable-ttf", "ufo"]),
         autohint,
       },

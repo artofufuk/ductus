@@ -3,11 +3,12 @@
  * glyph, one for each run of the same color. Every layer is a glyph of its own;
  * programs without color fonts show the glyph itself. Glyphs with gradients are
  * written twice: with them (version 1), and in plain colors for older programs.
+ * So are glyphs whose layers mix with those behind them.
  */
 import { encodePaints } from "./colr-paint.js";
 import { componentTransform, apply } from "./glyphs/components.js";
 import { moveGradient, paintKey, plainColor, rgba } from "./gradient.js";
-import type { FontProject, Gradient, GlyphComponent, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
+import type { BlendMode, FontProject, Gradient, GlyphComponent, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
 import { BinaryWriter } from "./binary.js";
 import type { TableEntry } from "./sfnt.js";
 
@@ -21,6 +22,7 @@ interface ColorLayer {
   /** Undefined for the color of the text. */
   fill: string | undefined;
   gradient?: Gradient | undefined;
+  blend?: BlendMode | undefined;
 }
 
 export interface ColorLayers {
@@ -38,6 +40,7 @@ interface Run {
   to: number;
   fill: string | undefined;
   gradient: Gradient | undefined;
+  blend: BlendMode | undefined;
 }
 
 function runsOf(contours: readonly GlyphContour[]): Run[] {
@@ -45,7 +48,7 @@ function runsOf(contours: readonly GlyphContour[]): Run[] {
   contours.forEach((contour, i) => {
     const last = runs[runs.length - 1];
     if (last && paintKey(contours[last.from]) === paintKey(contour)) last.to = i + 1;
-    else runs.push({ from: i, to: i + 1, fill: byFill(contour), gradient: contour.gradient });
+    else runs.push({ from: i, to: i + 1, fill: byFill(contour), gradient: contour.gradient, blend: contour.blend });
   });
   return runs;
 }
@@ -82,12 +85,12 @@ export function colorLayers(project: FontProject): ColorLayers | null {
     visiting.add(name);
     const parts = glyph.components.map((component, i) => ({ i, component, layers: layersOf(component.baseGlyph) }));
     visiting.delete(name);
-    if (!glyph.contours.some(byFill) && !parts.some((part) => part.layers)) return undefined;
+    if (!glyph.contours.some((contour) => byFill(contour) || contour.blend) && !parts.some((part) => part.layers)) return undefined;
 
     const own: ColorLayer[] = [];
     // The first contour lies in front, as the first path does in Illustrator
-    for (const { from, to, fill, gradient } of runsOf(glyph.contours).reverse()) {
-      own.push({ fill, gradient, glyph: add(glyph, (layer) => ({ contours: layer.contours.slice(from, to), components: [] })) });
+    for (const { from, to, fill, gradient, blend } of runsOf(glyph.contours).reverse()) {
+      own.push({ fill, gradient, blend, glyph: add(glyph, (layer) => ({ contours: layer.contours.slice(from, to), components: [] })) });
     }
     /** The i-th component of a layer, drawing `base` instead of its own glyph. */
     const placed = (i: number, component: GlyphComponent, base: string) => (layer: GlyphLayer) => ({
@@ -97,8 +100,8 @@ export function colorLayers(project: FontProject): ColorLayers | null {
     for (const { i, component, layers: theirs } of parts) {
       const transform = componentTransform(component);
       const plain: ColorLayer[] = [{ glyph: component.baseGlyph, fill: undefined }];
-      for (const { glyph: base, fill, gradient } of theirs ?? plain) {
-        own.push({ fill, gradient: gradient && moveGradient(gradient, (x, y) => apply(transform, x, y)), glyph: add(glyph, placed(i, component, base)) });
+      for (const { glyph: base, fill, gradient, blend } of theirs ?? plain) {
+        own.push({ fill, blend, gradient: gradient && moveGradient(gradient, (x, y) => apply(transform, x, y)), glyph: add(glyph, placed(i, component, base)) });
       }
     }
     layers.set(name, own);
@@ -142,18 +145,18 @@ export function colorTables({ layers }: ColorLayers, glyphIds: ReadonlyMap<strin
     .sort((a, b) => a.gid - b.gid);
   const records = bases.map(({ gid, own }) => ({
     gid,
-    layers: own.flatMap(({ glyph, fill, gradient }) => (glyphIds.has(glyph) ? [{ gid: glyphIds.get(glyph)!, color: paletteIndex(fill), gradient }] : [])),
+    layers: own.flatMap(({ glyph, fill, gradient, blend }) => (glyphIds.has(glyph) ? [{ gid: glyphIds.get(glyph)!, color: paletteIndex(fill), gradient, blend }] : [])),
   }));
   const layerCount = records.reduce((n, record) => n + record.layers.length, 0);
   if (layerCount > 0xffff) throw new Error(`The font has ${layerCount} color layers; a font can have ${0xffff}`);
 
-  const painted = records.filter(({ layers: own }) => own.some(({ gradient }) => gradient));
+  const painted = records.filter(({ layers: own }) => own.some(({ gradient, blend }) => gradient || blend));
   const paints = painted.length > 0 ? encodePaints(painted, (color) => paletteIndex(color.toLowerCase())) : null;
   const header = paints ? 34 : 14;
   const plainEnd = header + records.length * 6 + layerCount * 4;
   const colr = new BinaryWriter(plainEnd + (paints ? paints.baseGlyphs.length + paints.layers.length : 0));
   colr.uint16(paints ? 1 : 0).uint16(records.length).uint32(header).uint32(header + records.length * 6).uint16(layerCount);
-  // Glyphs and layers with gradients; no clip boxes, index maps or variations
+  // Glyphs and layers with gradients or blending; no clip boxes, index maps or variations
   if (paints) colr.uint32(plainEnd).uint32(plainEnd + paints.baseGlyphs.length).zeros(12);
   let first = 0;
   for (const { gid, layers: own } of records) {

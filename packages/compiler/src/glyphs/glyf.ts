@@ -9,6 +9,7 @@ import { Cursor, readSimplePoints, viewOf } from "./records.js";
 import { STACK_DEPTH, trueTypeHinter } from "../hinting/truetype.js";
 import type { Hinting } from "../hinting/zones.js";
 import { unitsPerEmOf } from "../tables/metrics.js";
+import type { TTPoint } from "./quadratic.js";
 import { buildSimpleGlyph, type Instruct, type SimpleGlyph } from "./simple.js";
 
 const COMPONENT_FLAG = {
@@ -212,11 +213,13 @@ export function compileTrueTypeOutlines(
   warnings: string[],
   keepAll: ReadonlySet<string> = new Set(),
   hinting: Hinting | null = null,
-  unhinted: ReadonlySet<string> = new Set()
+  unhinted: ReadonlySet<string> = new Set(),
+  others: { zones: Hinting["zones"][]; rings: (glyphName: string) => (TTPoint[][] | null)[] } | null = null
 ): TrueTypeOutlines {
   const order = orderGlyphs(project, warnings);
-  const hinter = hinting && trueTypeHinter(hinting, { unitsPerEm: unitsPerEmOf(project.metrics), xHeight: project.metrics.xHeight });
-  const records = order.glyphs.map((glyph) => glyphRecord(glyph, order, tolerance, warnings, keepAll.has(glyph.name), hinter && !unhinted.has(glyph.name) ? hinter.instruct : null));
+  const hinter = hinting && trueTypeHinter(hinting, { unitsPerEm: unitsPerEmOf(project.metrics), xHeight: project.metrics.xHeight }, others?.zones);
+  const instructFor = (name: string): Instruct | null => (!hinter || unhinted.has(name) ? null : (rings) => hinter.instruct(rings, others?.rings(name).map((own) => own ?? rings), project.glyphs[name]?.nudges));
+  const records = order.glyphs.map((glyph) => glyphRecord(glyph, order, tolerance, warnings, keepAll.has(glyph.name), instructFor(glyph.name)));
   const stats = resolveStats(records);
 
   const metrics = new MetricsBuilder(order);

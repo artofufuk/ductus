@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import type { FontProject } from "@ductus/shared";
-import { contourArea, parseDesignspace, parseUfo, serializeUfoSources } from "../index.js";
+import { contourArea, generateFeatures, parseDesignspace, parseGlyphs, parseUfo, serializeGlyphs, serializeUfoSources } from "../index.js";
 import { compileAllFormats, readDesignspace, writeUfoSources } from "../node/index.js";
 import { makeBaseProject, makeGlyph, needsFontTools, python, randomNumbers, rectCCW } from "./helpers.js";
 
@@ -219,5 +219,18 @@ describe("license and exceptions in sources", () => {
     assert.deepEqual([back.embedding, back.panose], [8, project.panose]);
     assert.match(files.find(([name]) => name === "features.fea")![1], /pos A V 0;/);
     assert.deepEqual(back.kerning.map(({ left, right, value }) => [left, right, value]).sort(), [["A", "V", 0], ["public.kern1.A", "public.kern2.V", -40]]);
+  });
+});
+
+describe("vertical text in sources", () => {
+  it("keeps heights and origins in UFO and Glyphs files", () => {
+    const layer = { advanceWidth: 1000, contours: [rectCCW(50, 0, 950, 700)], anchors: [], components: [] };
+    const base = makeBaseProject({ uni4E00: makeGlyph("uni4E00", 0x4e00, 1000, layer.contours, { advanceHeight: 900, verticalOrigin: 820 }), "uni4E00.vert": makeGlyph("uni4E00.vert", null, 1000, layer.contours) });
+    const project: FontProject = { ...base, verticalText: true };
+    const files = [...serializeUfoSources(project)].filter(([name]) => name.includes(".ufo/")).map(([name, text]) => [name.slice(name.indexOf(".ufo/") + 5), text] as const);
+    const back = parseUfo(new Map(files));
+    const app = parseGlyphs(serializeGlyphs(project)).project;
+    for (const own of [back, app]) assert.deepEqual([own.verticalText, own.glyphs.uni4E00.advanceHeight, own.glyphs.uni4E00.verticalOrigin, own.glyphs["uni4E00.vert"].advanceHeight], [true, 900, 820, undefined]);
+    assert.match(generateFeatures(project), /feature vert \{[^}]*sub uni4E00 by uni4E00\.vert;/);
   });
 });

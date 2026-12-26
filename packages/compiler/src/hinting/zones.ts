@@ -3,13 +3,16 @@ import type { AlignmentZone, FontProject, GlyphContour, MasterHinting } from "@d
 import { decomposedContours } from "../glyphs/components.js";
 import { findEdges, findStems, type RingPoint } from "./edges.js";
 
-export interface Hinting {
+export interface Hinting extends Pick<MasterHinting, "largestSize" | "roundUpBelow" | "blueScale" | "blueShift" | "blueFuzz"> {
   /** By position; those with a negative overshoot catch the feet of letters, the others their heads. */
   zones: AlignmentZone[];
   /** The usual thickness of level strokes first, then others that are frequent. */
   horizontalStems: number[];
   verticalStems: number[];
 }
+
+/** Whether a zone catches the feet of letters. */
+export const isFootZone = ({ position, overshoot }: AlignmentZone) => overshoot < 0 || (overshoot === 0 && position <= 0);
 
 /** As a part of the em. */
 const SHORTEST_EDGE = 0.018;
@@ -124,7 +127,10 @@ function apart(zones: readonly AlignmentZone[]): AlignmentZone[] {
 export function resolveHinting(project: FontProject, own: MasterHinting | undefined = defaultHinting(project)): Hinting {
   const measured = own?.zones && own.horizontalStems && own.verticalStems ? null : automaticHinting(project);
   const numbers = (values: number[] | undefined, other: number[] | undefined) => (values ?? other ?? []).filter((value) => Number.isFinite(value) && value > 0).map(Math.round);
+  const { largestSize, roundUpBelow, blueScale, blueShift, blueFuzz } = own ?? {};
+  const given = Object.fromEntries(Object.entries({ largestSize, roundUpBelow, blueScale, blueShift, blueFuzz }).filter(([, value]) => typeof value === "number" && Number.isFinite(value) && value >= 0));
   return {
+    ...given,
     zones: apart((own?.zones ?? measured?.zones ?? []).filter(({ position, overshoot }) => Number.isFinite(position) && Number.isFinite(overshoot))),
     horizontalStems: numbers(own?.horizontalStems, measured?.horizontalStems),
     verticalStems: numbers(own?.verticalStems, measured?.verticalStems),

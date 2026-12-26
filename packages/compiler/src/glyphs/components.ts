@@ -96,6 +96,7 @@ export function transformContour(contour: GlyphContour, m: Affine): GlyphContour
   return {
     ...drawn,
     ...(contour.fill !== undefined && { fill: contour.fill }),
+    ...(contour.blend && { blend: contour.blend }),
     ...(contour.gradient && { gradient: moveGradient(contour.gradient, (x, y) => apply(m, x, y)) }),
   };
 }

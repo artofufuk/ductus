@@ -10,6 +10,8 @@ export interface TupleVariation {
   deltas: number[];
   /** Points that carry deltas, or null for all points. */
   points: number[] | null;
+  /** One value for each point in place of two, as cvar has them. */
+  isSingle?: true;
 }
 
 const MAX_SHARED_TUPLES = 4095;
@@ -79,7 +81,12 @@ function packPoints(points: number[] | null): number[] {
 }
 
 /** Packed x and then y deltas of the points a tuple carries. */
-function packTuple({ deltas, points }: TupleVariation): number[] {
+function packTuple({ deltas, points, isSingle }: TupleVariation): number[] {
+  if (isSingle) {
+    const values: number[] = [];
+    packDeltas(values, points ? points.map((p) => deltas[p]) : deltas);
+    return values;
+  }
   const carried = points ?? Array.from({ length: deltas.length / 2 }, (_, i) => i);
   const out: number[] = [];
   packDeltas(out, carried.map((p) => deltas[p * 2]));
@@ -135,8 +142,8 @@ function pointNumbers(tuples: TupleVariation[]): { own: number[][]; shared: numb
   return { own, shared: best.bytes };
 }
 
-function encodeGlyphVariations(tuples: TupleVariation[], axes: string[], sharedIndex: ReadonlyMap<string, number>): Uint8Array {
-  if (tuples.length === 0) return new Uint8Array(0);
+/** The headers of the variations and their data, for gvar and cvar. */
+function encodeTuples(tuples: TupleVariation[], axes: string[], sharedIndex: ReadonlyMap<string, number>): { headers: Uint8Array; data: Uint8Array } {
   if (tuples.length > MAX_GLYPH_TUPLES) throw new RangeError(`a glyph has ${tuples.length} variations, more than gvar allows`);
   const { own, shared } = pointNumbers(tuples);
   const headers = new BinaryWriter(64);
@@ -155,11 +162,22 @@ function encodeGlyphVariations(tuples: TupleVariation[], axes: string[], sharedI
     if (sharedPeak === undefined) for (const p of peak) headers.f2dot14(p);
     if (intermediate) for (const end of [0, 2]) for (const axis of axes) headers.f2dot14(support[axis]?.[end] ?? 0);
   });
+  return { headers: headers.toUint8Array(), data: concatBytes(data) };
+}
+
+function encodeGlyphVariations(tuples: TupleVariation[], axes: string[], sharedIndex: ReadonlyMap<string, number>): Uint8Array {
+  if (tuples.length === 0) return new Uint8Array(0);
+  const { headers, data } = encodeTuples(tuples, axes, sharedIndex);
   const w = new BinaryWriter(4);
-  w.uint16(SHARED_POINTS | tuples.length).uint16(4 + headers.length);
-  w.bytes(headers.toUint8Array()).bytes(concatBytes(data));
+  w.uint16(SHARED_POINTS | tuples.length).uint16(4 + headers.length).bytes(headers).bytes(data);
   if (w.length % 2) w.uint8(0);
   return w.toUint8Array();
+}
+
+/** The cvar table: how the control values of the hints change, one list of deltas for each region. */
+export function encodeCvar(variations: { support: Support; deltas: number[] }[], axes: string[]): Uint8Array {
+  const { headers, data } = encodeTuples(variations.map((own) => ({ ...own, points: null, isSingle: true })), axes, new Map());
+  return new BinaryWriter(8 + headers.length + data.length).uint16(1).uint16(0).uint16(SHARED_POINTS | variations.length).uint16(8 + headers.length).bytes(headers).bytes(data).toUint8Array();
 }
 
 /** `variations` lists the tuples of each glyph, in glyph ID order. */

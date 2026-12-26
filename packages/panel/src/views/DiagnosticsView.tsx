@@ -1,3 +1,4 @@
+import { highlightText } from "../lib/highlight";
 import React, { useMemo, useState } from "react";
 import { Icon, SeverityIcon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
@@ -16,25 +17,6 @@ interface DiagnosticsViewProps {
 }
 
 const MIN_IDE_LINES = 26;
-
-function escapeRegExp(str: string): string {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function highlightText(text: string, query: string): React.ReactNode {
-  const q = query.trim();
-  if (!q) return text;
-  const parts = text.split(new RegExp(`(${escapeRegExp(q)})`, "gi"));
-  return parts.map((p, i) =>
-    i % 2 === 1 ? (
-      <mark key={i} className="ai-fea-match">
-        {p}
-      </mark>
-    ) : (
-      <React.Fragment key={i}>{p}</React.Fragment>
-    )
-  );
-}
 
 function SeverityTriangle({ severity }: { severity: "error" | "warning" | "info" }) {
   const fill =

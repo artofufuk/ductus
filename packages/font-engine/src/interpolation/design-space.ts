@@ -1,5 +1,5 @@
 /** Axes, masters and styles of a family: Thin to Black, Condensed to Expanded, upright and italic. */
-import { styleFlags } from "@ductus/compiler";
+import { styleFlags, verticalFields } from "@ductus/compiler";
 import type { DesignAxis, FontInstance, FontMaster, FontProject, FontVerticalMetrics, GlyphData, GlyphLayer } from "@ductus/shared";
 import { contoursBounds, roundContours, transformContours } from "../outline/contour.js";
 import { growContours, keepHeights, slantContours } from "../outline/restyle.js";
@@ -201,6 +201,7 @@ export function restyleLayer(layer: GlyphLayer, metrics: FontVerticalMetrics, st
   const round = (value: number) => Math.round(value) + 0;
   return {
     advanceWidth: Math.max(0, round(advanceWidth)),
+    ...verticalFields(layer),
     contours: roundContours(contours),
     anchors: anchors.map((anchor) => ({ ...anchor, x: round(anchor.x), y: round(anchor.y) })),
     components: components.map((component) => ({ ...component, xOffset: round(component.xOffset), yOffset: round(component.yOffset) })),

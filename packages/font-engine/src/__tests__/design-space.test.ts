@@ -1,11 +1,10 @@
 /** Masters, axes and styles of a family. */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { compileTTF, compileVariableTTF, readFont, styleFlags } from "@ductus/compiler";
+import { compileTTF, compileVariableTTF, readFont, styleFlags, compileOTF } from "@ductus/compiler";
 import type { FontProject, GlyphContour } from "@ductus/shared";
 import {
-  addAxis, addMaster, artboardMasterId, auditGlyph, auditProject, autoKerningClasses, buildAllComposites, drawOutComponents, getKerningValue, getSidebearings, kernedPair, kernPair, moveComponent, removeKerningClass, setKerningException, setKerningPair, setSidebearings, hintingOf, illustratorDrawingToContours, isColorFont, parseDesignspace, serializeUfoSources, setHinting, checkCompatibility, contoursBounds, masterLayer, masterProject, masterStem, mergeArtboards,
-  missingStyles, onArtboard, removeAxis, removeMaster, restyleMaster, setAxis, setMaster, setMasterPlace, undrawnGlyphs, draftGlyphs, sortedStyles, styleNameAt, styleProject, withoutDrawings
+  addAxis, addMaster, artboardMasterId, auditGlyph, auditProject, autoKerningClasses, buildAllComposites, drawOutComponents, getKerningValue, getSidebearings, kernedPair, kernPair, moveComponent, removeKerningClass, setKerningException, setKerningPair, setSidebearings, hintingOf, illustratorDrawingToContours, isColorFont, parseDesignspace, serializeUfoSources, setHinting, checkCompatibility, contoursBounds, masterLayer, masterProject, masterStem, mergeArtboards, missingStyles, onArtboard, removeAxis, removeMaster, restyleMaster, setAxis, setMaster, setMasterPlace, undrawnGlyphs, draftGlyphs, sortedStyles, styleNameAt, styleProject, withoutDrawings, addComponent, removeComponent, decomposeGlyph, interpolateGlyph, serializeGlyphs, parseGlyphs,
 } from "../index.js";
 import { makeBaseProject, makeGlyph, rectCCW, rectCW } from "./helpers.js";
 
@@ -329,5 +328,65 @@ describe("italics, parts and curves", () => {
     const [master] = base.masters;
     const font = { ...base, axes: [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }], masters: [{ ...master, location: { wght: 400 } }, { ...master, id: "b", name: "Bold", location: { wght: 700 } }] };
     assert.ok(auditProject(font).some(({ code, message }) => code === "MASTER_KINK" && message.includes("Bold")));
+  });
+});
+
+describe("smart parts", () => {
+  /** An arch that can be wider and higher, in two masters, and an n made of it. */
+  function arches(): FontProject {
+    const box = (x: number, y: number) => [rectCCW(60, 0, x, y)];
+    const part = (name: string, x: number, y: number, bold: number) => makeGlyph(name, null, 400, box(x, y), { export: false, layers: { b: { advanceWidth: 440, contours: box(x + bold, y), anchors: [], components: [] } } });
+    const use = (Width: number, xOffset: number) => ({ baseGlyph: "_part.arch", xOffset, yOffset: 0, smart: { Width, Height: 0.5 } });
+    const base = makeBaseProject({
+      "_part.arch": part("_part.arch", 300, 500, 40),
+      "_part.arch.Width": part("_part.arch.Width", 500, 500, 60),
+      "_part.arch.Height": part("_part.arch.Height", 300, 700, 40),
+      n: makeGlyph("n", 0x6e, 600, [], { components: [use(0.25, 0)], layers: { b: { advanceWidth: 640, contours: [], anchors: [], components: [use(0.5, 10)] } } }),
+    });
+    const [master] = base.masters;
+    return { ...base, axes: [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }], masters: [{ ...master, location: { wght: 400 } }, { ...master, id: "b", name: "Bold", location: { wght: 700 } }] };
+  }
+  const corner = (contours: GlyphContour[]) => [Math.max(...contours[0].nodes.map(({ x }) => x)), Math.max(...contours[0].nodes.map(({ y }) => y))];
+
+  it("go towards their extremes in every master, in the panel and in the font", () => {
+    const project = arches();
+    // 300 and a quarter of 200 more; in bold 340 and half of 220 more, moved by 10
+    assert.deepEqual([corner(decomposeGlyph(project, "n")), corner(decomposeGlyph(project, "n", "b"))], [[350, 600], [460, 600]]);
+    const glyph = (own: FontProject, master?: string) => (master ? own.glyphs.n.layers![master].contours : own.glyphs.n.contours);
+    assert.deepEqual(corner(glyph(readFont(compileOTF(project).bytes).project)), [350, 600]);
+    const { bytes, report } = compileVariableTTF(project);
+    const { project: back } = readFont(bytes);
+    assert.deepEqual([report.warnings, Object.keys(back.glyphs).sort(), corner(glyph(back)), corner(glyph(back, back.masters[1].id))], [[], [".notdef", "n", "space"], [350, 600], [460, 600]]);
+    const between = interpolateGlyph(project, "n", { wght: 550 })!.components![0];
+    assert.deepEqual([between.smart, between.xOffset], [{ Width: 0.375, Height: 0.5 }, 5]);
+  });
+
+  it("are written to Glyphs files as smart components and come back, and are drawn out in a UFO", () => {
+    const project = arches();
+    const text = serializeGlyphs(project);
+    assert.match(text, /partsSettings/);
+    assert.match(text, /piece = \{/);
+    const { project: back, warnings } = parseGlyphs(text);
+    const bold = back.masters[1].id;
+    assert.deepEqual([warnings, Object.keys(back.glyphs).sort(), back.glyphs.n.components[0].smart], [[], Object.keys(project.glyphs).sort(), { Width: 0.25, Height: 0.5 }]);
+    assert.deepEqual([corner(decomposeGlyph(back, "n")), corner(decomposeGlyph(back, "n", bold))], [[350, 600], [460, 600]]);
+    const glif = [...serializeUfoSources(project)].find(([name]) => name.endsWith("/n.glif"))![1];
+    assert.ok(glif.includes("<contour>") && !glif.includes("<component"));
+  });
+
+  it("are added, removed and checked", () => {
+    const project = arches();
+    const more = addComponent(project, "n", "_part.arch");
+    assert.deepEqual([more.glyphs.n.components.length, more.glyphs.n.layers!.b.components!.length], [2, 2]);
+    assert.deepEqual(removeComponent(more, "n", 1).glyphs.n.components, project.glyphs.n.components);
+    // Nothing contains itself
+    assert.equal(addComponent(project, "_part.arch", "n"), project);
+    const broken = { ...project, glyphs: { ...project.glyphs, "_part.arch.Width": { ...project.glyphs["_part.arch.Width"], contours: [] , layers: {} } } };
+    assert.ok(!auditProject(broken).some(({ code }) => code === "SMART_MISMATCH"));
+    const other = { ...project, glyphs: { ...project.glyphs, "_part.arch.Width": { ...project.glyphs["_part.arch.Width"], contours: [rectCCW(0, 0, 9, 9), rectCCW(0, 0, 9, 9)] } } };
+    assert.ok(auditProject(other).some(({ code }) => code === "SMART_MISMATCH"));
+    const drawing = { origin: [0, 0] as [number, number], unitsPerPoint: 1, yDown: false, paths: [] };
+    const { project: read } = mergeArtboards(makeBaseProject({}), [{ glyphName: "_part.leg", advanceWidthPt: 300, drawing }]);
+    assert.equal(read.glyphs["_part.leg"].export, false);
   });
 });

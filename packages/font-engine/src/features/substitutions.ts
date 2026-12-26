@@ -106,6 +106,7 @@ export const SUBSTITUTIONS: readonly (readonly [tag: string, rules: Rules])[] = 
   ["smcp", (glyphs) => bySuffix(glyphs, ".smcp", ".sc").filter((rule) => /^sub [a-z]/.test(rule))],
   ["c2sc", capitalsToSmallCapitals],
   ["case", (glyphs) => bySuffix(glyphs, ".case")],
+  ["vert", (glyphs) => bySuffix(glyphs, ".vert")],
   ["tnum", digitForms(".tnum", ".tf")],
   ["onum", digitForms(".onum", ".osf")],
   ["zero", (glyphs) => single(glyphs, "zero", "zero.zero", "zero.slash")],

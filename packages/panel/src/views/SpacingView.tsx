@@ -1,9 +1,11 @@
+import { LetterTable } from "./spacing/LetterTable";
+import { PairTable } from "./spacing/PairTable";
+import { FactTable } from "./spacing/FactTable";
+import { SpacingStrip } from "./spacing/SpacingStrip";
+import { SpacingTools } from "./spacing/SpacingTools";
 import { sideBounds } from "../lib/outlines";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { settlePanel } from "../lib/panel-window";
-import { Icon } from "../components/Icons";
-import { KernMasterSelect } from "../components/KernMasterSelect";
-import { ToolbarFooter } from "../components/ToolbarFooter";
 import { useKernMaster } from "../lib/kern-master";
 import {
   applyMetricsKeys,
@@ -11,11 +13,9 @@ import {
   autoSpaceProject,
   codepointForGlyphName,
   contoursBounds,
-  getKerningValue,
-  kernPair
+  getKerningValue
 } from "@ductus/font-engine";
 import {
-  focusExistingGlyphArtboardInIllustrator,
   getActiveGlyphFromIllustrator,
   isRunningInIllustrator,
   readAutoFitSetting,
@@ -39,25 +39,6 @@ import {
 } from "../state/project-store";
 
 const MIN_IDE_LINES = 20;
-
-function escapeRegExp(str: string): string {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function highlightText(text: string, query: string): React.ReactNode {
-  const q = query.trim();
-  if (!q) return text;
-  const parts = text.split(new RegExp(`(${escapeRegExp(q)})`, "gi"));
-  return parts.map((p, i) =>
-    i % 2 === 1 ? (
-      <mark key={i} className="ai-fea-match">
-        {p}
-      </mark>
-    ) : (
-      <React.Fragment key={i}>{p}</React.Fragment>
-    )
-  );
-}
 
 export function SpacingView() {
   const { state, dispatch } = useStudio();
@@ -518,96 +499,13 @@ export function SpacingView() {
   const renderGlyphsMatrix = () => {
     const emptyCount = Math.max(0, MIN_IDE_LINES - Math.max(1, allGlyphRows.length));
     return (
-      <div
-        className="ai-term-box ai-term-box--right-gutter ai-mono"
-        style={{ ["--rg-w" as string]: "118px" }}
-      >
-        {allGlyphRows.length === 0 ? (
-          <div
-            className="ai-term-row"
-            style={{ gridTemplateColumns: "25px minmax(0, 1fr) 119px", paddingRight: 0, cursor: "default" }}
-          >
-            <span className="ai-term-ln">1</span>
-            <span className="ai-term-label" style={{ color: "var(--ink-80)" }}>
-              no open glyphs
-            </span>
-            <span className="ai-term-rg" />
-          </div>
-        ) : (
-          allGlyphRows.map((row, idx) => {
-            const isSelected = row.name === activeGlyphName;
-            return (
-              <div
-                key={row.name}
-                className={`ai-term-row ${isSelected ? "is-selected" : ""}`}
-                style={{ gridTemplateColumns: "25px minmax(0, 1fr) 54px 119px", paddingRight: 0 }}
-                onClick={() => {
-                  dispatch({ type: "SELECT_GLYPH", name: row.name });
-                  focusExistingGlyphArtboardInIllustrator(row.name);
-                }}
-                title={`${row.name} (${row.uHex}) — LSB ${row.lsb} / RSB ${row.rsb} / W ${row.width}`}
-              >
-                <span className="ai-term-ln">{idx + 1}</span>
-                <span
-                  className="ai-term-label"
-                  style={{
-                    color: isSelected ? "var(--ink-ff)" : "var(--ink-dc)",
-                    fontWeight: isSelected ? 600 : 400
-                  }}
-                >
-                  {highlightText(row.char, activeQuery)}
-                </span>
-                <span
-                  style={{
-                    fontSize: 9.5,
-                    color: isSelected ? "var(--ink-d0)" : "var(--ink-7e)",
-                    textAlign: "right",
-                    paddingRight: 6
-                  }}
-                >
-                  {row.uHex}
-                </span>
-                <span
-                  className="ai-term-rg"
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "1fr 1fr 1fr",
-                    gap: 2,
-                    padding: "0 5px",
-                    fontSize: 10
-                  }}
-                >
-                  <span style={{ textAlign: "right", color: isSelected ? "var(--ink-ff)" : "var(--ink-9e)" }} title="LSB">
-                    {row.lsb}
-                  </span>
-                  <span style={{ textAlign: "right", color: isSelected ? "var(--ink-ff)" : "var(--ink-9e)" }} title="RSB">
-                    {row.rsb}
-                  </span>
-                  <span style={{ textAlign: "right", color: isSelected ? "var(--ink-ff)" : "var(--ink-d0)", fontWeight: 600 }} title="Width">
-                    {row.width}
-                  </span>
-                </span>
-              </div>
-            );
-          })
-        )}
-        {Array.from({ length: emptyCount }, (_, i) => (
-          <div
-            key={`gm-empty-${i}`}
-            className="ai-term-row"
-            style={{
-              gridTemplateColumns: "25px minmax(0, 1fr) 119px",
-              paddingRight: 0,
-              cursor: "default",
-              pointerEvents: "none"
-            }}
-          >
-            <span className="ai-term-ln">{Math.max(1, allGlyphRows.length) + i + 1}</span>
-            <span className="ai-term-label" />
-            <span className="ai-term-rg" />
-          </div>
-        ))}
-      </div>
+      <LetterTable
+        activeGlyphName={activeGlyphName}
+        activeQuery={activeQuery}
+        allGlyphRows={allGlyphRows}
+        dispatch={dispatch}
+        emptyCount={emptyCount}
+      />
     );
   };
 
@@ -617,140 +515,23 @@ export function SpacingView() {
   const renderKerningInspector = () => {
     const emptyCount = Math.max(0, MIN_IDE_LINES - Math.max(1, activeGlyphPairs.length));
     return (
-      <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-      <KernMasterSelect className="ai-kern-master" />
-      <div
-        className="ai-term-box ai-term-box--right-gutter ai-mono"
-        style={{ ["--rg-w" as string]: "54px" }}
-      >
-        {activeGlyphPairs.length === 0 ? (
-          <div
-            className="ai-term-row"
-            style={{ gridTemplateColumns: "25px minmax(0, 1fr) 55px", paddingRight: 0, cursor: "default" }}
-          >
-            <span className="ai-term-ln">1</span>
-            <span className="ai-term-label" style={{ color: "var(--ink-80)" }}>
-              no pairs for {activeGlyphName || "glyph"}
-            </span>
-            <span className="ai-term-rg" />
-          </div>
-        ) : (
-          activeGlyphPairs.map((pair, idx) => {
-            const nonZero = pair.value !== 0;
-            return (
-              <div
-                key={`${pair.left}/${pair.right}`}
-                className={`ai-term-row ${nonZero ? "is-selected" : ""}`}
-                style={{ gridTemplateColumns: "25px minmax(0, 1fr) 55px", paddingRight: 0 }}
-                title={`${pair.left} / ${pair.right} kerning (↑/↓ ±1, Shift ±10)`}
-              >
-                <span className="ai-term-ln">{idx + 1}</span>
-                <span
-                  className="ai-term-label"
-                  style={{ color: nonZero ? "var(--ink-ff)" : "var(--ink-bd)" }}
-                >
-                  {highlightText(`${labelOf(pair.left)}  ${labelOf(pair.right)}`, activeQuery)}
-                </span>
-                <span className="ai-term-rg" style={{ padding: "0 4px" }}>
-                  <input
-                    type="number"
-                    className="ai-inline-plain ai-mono"
-                    style={{
-                      width: "100%",
-                      fontSize: 10,
-                      textAlign: "right",
-                      color: nonZero ? "var(--ink-ff)" : "var(--ink-90)",
-                      fontWeight: nonZero ? 600 : 400
-                    }}
-                    value={pair.value}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      if (!Number.isNaN(v)) {
-                        dispatch({
-                          type: "COMMIT_PROJECT",
-                          project: kernPair(project, pair.left, pair.right, Math.round(v), masterId)
-                        });
-                      }
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "ArrowUp") {
-                        e.preventDefault();
-                        dispatch({
-                          type: "COMMIT_PROJECT",
-                          project: kernPair(
-                            project,
-                            pair.left,
-                            pair.right,
-                            pair.value + (e.shiftKey ? 10 : 1),
-                            masterId
-                          )
-                        });
-                      } else if (e.key === "ArrowDown") {
-                        e.preventDefault();
-                        dispatch({
-                          type: "COMMIT_PROJECT",
-                          project: kernPair(
-                            project,
-                            pair.left,
-                            pair.right,
-                            pair.value - (e.shiftKey ? 10 : 1),
-                            masterId
-                          )
-                        });
-                      }
-                    }}
-                  />
-                </span>
-              </div>
-            );
-          })
-        )}
-        {Array.from({ length: emptyCount }, (_, i) => (
-          <div
-            key={`kp-empty-${i}`}
-            className="ai-term-row"
-            style={{
-              gridTemplateColumns: "25px minmax(0, 1fr) 55px",
-              paddingRight: 0,
-              cursor: "default",
-              pointerEvents: "none"
-            }}
-          >
-            <span className="ai-term-ln">{Math.max(1, activeGlyphPairs.length) + i + 1}</span>
-            <span className="ai-term-label" />
-            <span className="ai-term-rg" />
-          </div>
-        ))}
-      </div>
-      </div>
+      <PairTable
+        activeGlyphName={activeGlyphName}
+        activeGlyphPairs={activeGlyphPairs}
+        activeQuery={activeQuery}
+        dispatch={dispatch}
+        emptyCount={emptyCount}
+        labelOf={labelOf}
+        masterId={masterId}
+        project={project}
+      />
     );
   };
 
   const renderTelemetry = () => (
-    <div
-      className="ai-term-box ai-term-box--right-gutter ai-mono"
-      style={{ ["--rg-w" as string]: "86px" }}
-    >
-      {techRows.map((row, idx) => (
-        <div
-          key={row.key}
-          className="ai-term-row"
-          style={{
-            gridTemplateColumns: "25px minmax(0, 1fr) 87px",
-            paddingRight: 0,
-            cursor: "default"
-          }}
-        >
-          <span className="ai-term-ln">{idx + 1}</span>
-          <span className="ai-term-label" style={{ color: "var(--ink-a8)" }}>
-            {row.key}
-          </span>
-          <span className="ai-term-rg" style={{ color: row.tone, fontSize: 10 }}>
-            {row.val}
-          </span>
-        </div>
-      ))}
-    </div>
+    <FactTable
+      techRows={techRows}
+    />
   );
 
   return (
@@ -763,149 +544,29 @@ export function SpacingView() {
         justifyContent: "flex-start"
       }}
     >
-      <div
-        className="ai-metrics-strip"
-        style={{
-          borderTop: "none",
-          borderBottom: isExpanded ? "1px solid var(--ai-border)" : "none",
-          height: isExpanded ? 34 : (panelSize.h - 1) | 1,
-          flexShrink: 0
-        }}
-        aria-label="Glyph Spacing"
-      >
-        <label
-          className="ai-metric-cell"
-          title={`${activeGlyphName || "Glyph"} — Left Sidebearing (number or =H, =O*0.95, =|n)`}
-        >
-          <span>LSB</span>
-          <input
-            type="text"
-            className="ai-metric-input ai-mono"
-            disabled={currentLsb === null && !activeGlyph?.leftMetricsKey}
-            value={lsbDraft}
-            placeholder="–"
-            onFocus={() => {
-              focusedFieldRef.current = "lsb";
-            }}
-            onChange={(e) => setLsbDraft(e.target.value)}
-            onBlur={() => {
-              focusedFieldRef.current = null;
-              commitMetricsKeyOrNumber("leftMetricsKey", lsbDraft);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                commitMetricsKeyOrNumber("leftMetricsKey", lsbDraft);
-                return;
-              }
-              if (currentLsb === null || lsbDraft.trim().startsWith("=")) return;
-              if (e.key === "ArrowUp") {
-                e.preventDefault();
-                handleChangeLsb(currentLsb + (e.shiftKey ? 10 : 1));
-              } else if (e.key === "ArrowDown") {
-                e.preventDefault();
-                handleChangeLsb(currentLsb - (e.shiftKey ? 10 : 1));
-              }
-            }}
-          />
-        </label>
-
-        <label
-          className="ai-metric-cell"
-          title={`${activeGlyphName || "Glyph"} — Right Sidebearing (number or =H, =O, =|n)`}
-        >
-          <span>RSB</span>
-          <input
-            type="text"
-            className="ai-metric-input ai-mono"
-            disabled={currentRsb === null && !activeGlyph?.rightMetricsKey}
-            value={rsbDraft}
-            placeholder="–"
-            onFocus={() => {
-              focusedFieldRef.current = "rsb";
-            }}
-            onChange={(e) => setRsbDraft(e.target.value)}
-            onBlur={() => {
-              focusedFieldRef.current = null;
-              commitMetricsKeyOrNumber("rightMetricsKey", rsbDraft);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                commitMetricsKeyOrNumber("rightMetricsKey", rsbDraft);
-                return;
-              }
-              if (currentRsb === null || rsbDraft.trim().startsWith("=")) return;
-              if (e.key === "ArrowUp") {
-                e.preventDefault();
-                handleChangeRsb(currentRsb + (e.shiftKey ? 10 : 1));
-              } else if (e.key === "ArrowDown") {
-                e.preventDefault();
-                handleChangeRsb(currentRsb - (e.shiftKey ? 10 : 1));
-              }
-            }}
-          />
-        </label>
-
-        <label
-          className="ai-metric-cell"
-          title={`${activeGlyphName || "Glyph"} — Advance Width (number or =H)`}
-        >
-          <span>W</span>
-          <input
-            type="text"
-            className="ai-metric-input ai-mono"
-            disabled={!activeGlyphName}
-            value={widthDraft}
-            onFocus={() => {
-              focusedFieldRef.current = "width";
-            }}
-            onChange={(e) => setWidthDraft(e.target.value)}
-            onBlur={() => {
-              focusedFieldRef.current = null;
-              commitMetricsKeyOrNumber("widthMetricsKey", widthDraft);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                commitMetricsKeyOrNumber("widthMetricsKey", widthDraft);
-                return;
-              }
-              if (widthDraft.trim().startsWith("=")) return;
-              if (e.key === "ArrowUp") {
-                e.preventDefault();
-                handleChangeWidth(currentWidth + (e.shiftKey ? 10 : 1));
-              } else if (e.key === "ArrowDown") {
-                e.preventDefault();
-                handleChangeWidth(currentWidth - (e.shiftKey ? 10 : 1));
-              }
-            }}
-          />
-        </label>
-
-        <button
-          className="ai-flat-icon-btn"
-          onClick={handleAutoSpaceAll}
-          title="Smart Optical Auto-Space all drawn glyphs"
-          aria-label="Auto-Space"
-        >
-          <Icon name="autoSpace" width={12} />
-        </button>
-
-        <button
-          className={`ai-flat-icon-btn ${autoFitArtboard ? "is-active" : ""}`}
-          onClick={toggleAutoFit}
-          title={
-            autoFitArtboard
-              ? "Auto-fit artboard ON (expands with glyph, click to lock)"
-              : "Artboard width LOCKED (click to enable auto-fit)"
-          }
-          aria-label={autoFitArtboard ? "Lock Artboard Width" : "Enable Auto-Fit Artboard"}
-        >
-          {autoFitArtboard ? (
-            <Icon name="unlock" width={12} />
-          ) : (
-            <Icon name="lock" width={12} />
-          )}
-        </button>
-      </div>
+      <SpacingStrip
+        activeGlyph={activeGlyph}
+        activeGlyphName={activeGlyphName}
+        autoFitArtboard={autoFitArtboard}
+        commitMetricsKeyOrNumber={commitMetricsKeyOrNumber}
+        currentLsb={currentLsb}
+        currentRsb={currentRsb}
+        currentWidth={currentWidth}
+        focusedFieldRef={focusedFieldRef}
+        handleAutoSpaceAll={handleAutoSpaceAll}
+        handleChangeLsb={handleChangeLsb}
+        handleChangeRsb={handleChangeRsb}
+        handleChangeWidth={handleChangeWidth}
+        isExpanded={isExpanded}
+        lsbDraft={lsbDraft}
+        panelSize={panelSize}
+        rsbDraft={rsbDraft}
+        setLsbDraft={setLsbDraft}
+        setRsbDraft={setRsbDraft}
+        setWidthDraft={setWidthDraft}
+        toggleAutoFit={toggleAutoFit}
+        widthDraft={widthDraft}
+      />
 
       {/* Expanded Multi-Column IDE Technical Metrics & Per-Glyph Kerning Workspace */}
       {isExpanded && (
@@ -978,96 +639,21 @@ export function SpacingView() {
             </div>
           )}
 
-          <ToolbarFooter style={{ justifyContent: "space-between" }}>
-            <div className="ai-row" style={{ gap: 2 }}>
-              <button
-                type="button"
-                className={`ai-flat-icon-btn ${showFilter ? "is-active" : ""}`}
-                title="Filter Glyphs & Kerning Pairs"
-                aria-label="Filter"
-                onClick={() =>
-                  setShowFilter((v) => {
-                    if (v) setFilter("");
-                    return !v;
-                  })
-                }
-              >
-                <Icon name="search" />
-              </button>
-              {!isWide ? (
-                <>
-                  <button
-                    type="button"
-                    className={`ai-flat-icon-btn ${narrowTab === "glyphs" ? "is-active" : ""}`}
-                    title="All Glyphs Metrics Matrix"
-                    aria-label="Glyphs Matrix"
-                    onClick={() => setNarrowTab("glyphs")}
-                  >
-                    <Icon name="rows" />
-                  </button>
-                  <button
-                    type="button"
-                    className={`ai-flat-icon-btn ${narrowTab === "kerning" ? "is-active" : ""}`}
-                    title="Active Glyph Kerning Pairs"
-                    aria-label="Kerning Pairs"
-                    onClick={() => setNarrowTab("kerning")}
-                  >
-                    <Icon name="kerning" />
-                  </button>
-                  <button
-                    type="button"
-                    className={`ai-flat-icon-btn ${narrowTab === "telemetry" ? "is-active" : ""}`}
-                    title="Active Glyph Technical Telemetry"
-                    aria-label="Telemetry"
-                    onClick={() => setNarrowTab("telemetry")}
-                  >
-                    <Icon name="info" />
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  className={`ai-flat-icon-btn ${showTelemetry ? "is-active" : ""}`}
-                  title="Toggle 3rd Telemetry Column"
-                  aria-label="Toggle Telemetry Column"
-                  onClick={() => setShowTelemetry((v) => !v)}
-                >
-                  <Icon name="columns" />
-                </button>
-              )}
-            </div>
-
-            <div className="ai-row" style={{ gap: 2 }}>
-              <button
-                type="button"
-                className="ai-flat-icon-btn"
-                title="Equalize LSB & RSB (Center Glyph)"
-                aria-label="Equalize Sidebearings"
-                disabled={currentLsb === null || currentRsb === null}
-                onClick={handleEqualizeSb}
-              >
-                <Icon name="equalize" />
-              </button>
-              <button
-                type="button"
-                className="ai-flat-icon-btn"
-                title="Optical Auto-Kern All Open Glyphs"
-                aria-label="Auto-Kern"
-                onClick={handleAutoKernAll}
-              >
-                <Icon name="autoKern" />
-              </button>
-              <button
-                type="button"
-                className="ai-flat-icon-btn"
-                title="Copy Metrics & Kerning Table"
-                aria-label="Copy Report"
-                onClick={handleCopyReport}
-              >
-                <Icon name="copy" />
-              </button>
-            </div>
-          </ToolbarFooter>
+          <SpacingTools
+            currentLsb={currentLsb}
+            currentRsb={currentRsb}
+            handleAutoKernAll={handleAutoKernAll}
+            handleCopyReport={handleCopyReport}
+            handleEqualizeSb={handleEqualizeSb}
+            isWide={isWide}
+            narrowTab={narrowTab}
+            setFilter={setFilter}
+            setNarrowTab={setNarrowTab}
+            setShowFilter={setShowFilter}
+            setShowTelemetry={setShowTelemetry}
+            showFilter={showFilter}
+            showTelemetry={showTelemetry}
+          />
         </>
       )}
     </div>

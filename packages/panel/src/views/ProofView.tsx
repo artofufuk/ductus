@@ -119,6 +119,8 @@ export function ProofView() {
   };
 
   const isWaterfall = presetId === "wf";
+  const [isVertical, setVertical] = useState(false);
+  const runsDown = isVertical && project.verticalText === true && !isWaterfall;
 
   // Features that a person may switch; the others are always at work
   const tags = useMemo(() => [...new Set([...generateFeatures(project).matchAll(/^feature (\w{4}) /gm)].map(([, tag]) => tag))].filter((tag) => !ALWAYS_ON.has(tag)), [project]);
@@ -151,6 +153,7 @@ export function ProofView() {
     letterSpacing: `${tracking / 1000}em`,
     fontFeatureSettings: featureSettings,
     lineHeight: 1.2,
+    ...(runsDown && { writingMode: "vertical-rl" as const, textOrientation: "upright" as const, height: "100%" }),
     whiteSpace: "pre-wrap",
     overflowWrap: "break-word"
   };
@@ -281,6 +284,11 @@ export function ProofView() {
             {PRESET_KEYS[p.id]}
           </button>
         ))}
+        {project.verticalText && (
+          <button type="button" className={`ai-flat-icon-btn ${runsDown ? "is-active" : ""}`} disabled={isWaterfall} title="Text from Top to Bottom" aria-label="Vertical Text" aria-pressed={runsDown} onClick={() => setVertical((own) => !own)}>
+            <Icon name="textDown" />
+          </button>
+        )}
         <button
           type="button"
           className={`ai-flat-icon-btn ${inverted ? "is-active" : ""}`}

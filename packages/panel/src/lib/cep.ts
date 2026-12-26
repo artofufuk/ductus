@@ -1,6 +1,6 @@
 import type {
   FontVerticalMetrics,
-  Gradient,
+  BlendMode, Gradient,
   GlyphContour,
   IllustratorDocumentStatus,
   IllustratorDrawing,
@@ -479,10 +479,11 @@ interface FlatPath {
   closed: boolean;
   fill?: string;
   gradient?: Gradient;
+  blend?: BlendMode;
   points: number[];
 }
 
-function unpackPath({ closed, fill, gradient, points }: FlatPath): IllustratorPath {
+function unpackPath({ closed, fill, gradient, blend, points }: FlatPath): IllustratorPath {
   const pathPoints: IllustratorPathPoint[] = [];
   for (let i = 0; i + 7 <= points.length; i += 7) {
     pathPoints.push({
@@ -492,7 +493,7 @@ function unpackPath({ closed, fill, gradient, points }: FlatPath): IllustratorPa
       pointType: points[i + 6] ? "smooth" : "corner"
     });
   }
-  return { closed, ...(fill && { fill }), ...(gradient && { gradient }), pathPoints };
+  return { closed, ...(fill && { fill }), ...(gradient && { gradient }), ...(blend && { blend }), pathPoints };
 }
 
 export async function pullArtboardsFromIllustrator(opts: {
@@ -596,9 +597,9 @@ export async function syncGuidesInIllustrator(metrics: {
   xHeight: number;
   baseline: number;
   descender: number;
-}): Promise<Record<string, number>> {
+}, onlyStacked = false): Promise<Record<string, number>> {
   return evalIllustratorScript<Record<string, number>>(
-    `DuctusHost.syncGuides(${JSON.stringify(metrics)})`
+    `DuctusHost.syncGuides(${JSON.stringify({ ...metrics, onlyStacked })})`
   );
 }
 

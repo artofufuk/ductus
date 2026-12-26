@@ -28,7 +28,7 @@ Each package uses only the ones above it in this list, through their entry point
 | `native-core` | `cpp/src` | The C++ kernels; `outline.hpp` describes a contour for all of them |
 | | `loader`, `memory`, `exports` | Loading the WebAssembly module, its buffers and its typed interface |
 | | `glyphs`, `geometry` | The kernels as TypeScript functions |
-| `compiler` | `compile`, `variable/` | Entry points: static TTF and OTF, variable TTF |
+| `compiler` | `compile`, `variable/` | Entry points: static and variable TTF and OTF |
 | | `static-font` | The pipeline that both formats and every master go through: subset, glyph order, features, tables, validation |
 | | `glyphs/` | Glyph order, outlines, components, `glyf` records and CFF charstrings |
 | | `tables/` | The tables besides outlines and layout: `cmap`, `name`, `OS/2`, `post`, `CFF `, metrics |

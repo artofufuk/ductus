@@ -1,5 +1,5 @@
 /**
- * Variable TrueType fonts (fvar, gvar, HVAR, MVAR, STAT) from a project's
+ * Variable fonts (fvar, gvar or CFF2, HVAR, MVAR, STAT) from a project's
  * masters, without fontc or fontTools.
  *
  * The approach is the one fontmake takes with fontTools varLib: every master
@@ -21,26 +21,38 @@
  * into an ItemVariationStore in GDEF, as varLib's GPOS merger writes them, so
  * marks follow their bases across the design space.
  *
- * Out of scope for now: cvar and hinting.
+ * With `autohint` the instructions of the default master serve all others: their
+ * points move with gvar, and the heights and strokes they refer to with cvar.
+ * Fonts with PostScript outlines keep their cubic curves and blend them in CFF2.
  */
-import type { FontProject } from "@ductus/shared";
-import { compileTrueTypeOutlines } from "../glyphs/glyf.js";
+import type { FontProject, GlyphData } from "@ductus/shared";
+import { compileCffOutlines } from "../glyphs/cff.js";
+import { decomposedContours } from "../glyphs/components.js";
+import { compileTrueTypeOutlines, type TrueTypeOutlines } from "../glyphs/glyf.js";
+import { hasValidCoordinates } from "../glyphs/outline.js";
+import { withSmartParts } from "../glyphs/smart.js";
+import { matchedHinting } from "../hinting/masters.js";
+import { controlValues } from "../hinting/truetype.js";
+import { resolveHinting, type Hinting } from "../hinting/zones.js";
+import { unitsPerEmOf } from "../tables/metrics.js";
+import { buildVariableCff } from "./postscript.js";
 import { colorLayers } from "../color.js";
-import { contourToTrueTypePoints } from "../glyphs/quadratic.js";
+import { contourToTrueTypePoints, type TTPoint } from "../glyphs/quadratic.js";
 import { withinLimits } from "../limits.js";
 import { compileResult, curveTolerance, type CompileOptions, type CompileReport, type CompileResult } from "../options.js";
-import { assembleSfnt } from "../sfnt.js";
+import { assembleSfnt, SFNT_VERSION, type TableEntry } from "../sfnt.js";
 import { buildStaticFont, requestedSubset } from "../static-font.js";
 import { buildNameTable } from "../tables/name.js";
+import { verticalPlace, type VerticalPlace } from "../tables/vertical.js";
 import { anchorVariations } from "./anchors.js";
 import { varyingKerning } from "./kerning.js";
 import { VariationRows } from "./variation-rows.js";
 import { advanceOf, readGlyphPoints, type GlyphPoints } from "./glyph-points.js";
-import { encodeGvar, optimizeTuple, type TupleVariation } from "./gvar.js";
-import { encodeHvar, encodeMvar } from "./item-variations.js";
+import { encodeCvar, encodeGvar, optimizeTuple, type TupleVariation } from "./gvar.js";
+import { encodeHvar, encodeMvar, encodeVvar } from "./item-variations.js";
 import { IncompatibleMastersError, masterProjects, resolveDesignSpace, throwIfAny, type DesignSpace } from "./masters.js";
 import { metricVariations } from "./metrics.js";
-import { mapValue, normalizeValue, quantize, VariationModel, type RegionDelta } from "./model.js";
+import { mapValue, normalizeValue, quantize, VariationModel, type RegionDelta, type Support } from "./model.js";
 import { buildAxisTables } from "./names.js";
 
 export interface VariableCompileOptions extends Omit<CompileOptions, "format"> {
@@ -65,9 +77,18 @@ export interface VariableCompileReport extends CompileReport {
  * IncompatibleMastersError when the masters cannot be interpolated.
  */
 export function compileVariableTTF(source: FontProject, options: VariableCompileOptions = {}): CompileResult<VariableCompileReport> {
+  return compileVariable(source, options, false);
+}
+
+/** Compiles the project's masters into a variable font with cubic PostScript outlines (CFF2). */
+export function compileVariableOTF(source: FontProject, options: Omit<VariableCompileOptions, "quadraticTolerance" | "optimizeDeltas"> = {}): CompileResult<VariableCompileReport> {
+  return compileVariable(source, options, true);
+}
+
+function compileVariable(source: FontProject, options: VariableCompileOptions, isPostScript: boolean): CompileResult<VariableCompileReport> {
   const subset = requestedSubset(source, options);
   const inputWarnings: string[] = [];
-  const plain = withinLimits(subset?.project ?? source, inputWarnings);
+  const plain = withinLimits(withSmartParts(subset?.project ?? source), inputWarnings);
   const colors = options.includeColor === false ? null : colorLayers(plain);
   const project = colors?.project ?? plain;
   const space = resolveDesignSpace(project);
@@ -75,7 +96,7 @@ export function compileVariableTTF(source: FontProject, options: VariableCompile
   const model = variationModel(space);
   const tolerance = curveTolerance(options, inputWarnings);
   const problems: string[] = [];
-  const mastered = masterProjects(project, space, tolerance, problems);
+  const mastered = masterProjects(project, space, isPostScript ? null : tolerance, problems);
   throwIfAny(problems);
 
   // The default master is the font; the others contribute outlines, metrics
@@ -85,7 +106,11 @@ export function compileVariableTTF(source: FontProject, options: VariableCompile
   const anchorIndices = anchorVariations(mastered, space, model, rows, anchorWarnings);
   const kerning = varyingKerning(project, defaultIndex, model, rows);
   const variations = rows.isEmpty ? undefined : { anchorIndices, kerningIndex: kerning?.indexOf, varStore: rows.encode() };
-  const keepAll = glyphsToKeepWhole(mastered.projects, tolerance);
+  const isHinted = options.autohint === true;
+  const keepAll = isPostScript ? new Set<string>() : isHinted ? new Set(Object.keys(project.glyphs)) : glyphsToKeepWhole(mastered.projects, tolerance);
+  /** The zones and stems of every master, in the order of those of the default one. */
+  const hinting = isHinted ? hintingOfMasters(isPostScript ? mastered.projects : masterProjects(project, space, null, []).projects, space, project) : null;
+  let unhinted: ReadonlySet<string> = new Set();
   const defaultProject = kerning ? { ...mastered.projects[defaultIndex], kerning: kerning.kerning } : mastered.projects[defaultIndex];
   const base = buildStaticFont(
     defaultProject,
@@ -96,51 +121,106 @@ export function compileVariableTTF(source: FontProject, options: VariableCompile
       axes: space.axes.map(({ tag, min, max, default: initial, map }) => ({ tag, min, max, normalize: (value) => quantize(mapValue(map, normalizeValue(value, min, initial, max))) })),
       colors,
     },
-    (project, warnings) => compileTrueTypeOutlines(project, tolerance, warnings, keepAll)
+    (own, warnings, _, layers) => {
+      unhinted = layers;
+      if (isPostScript) return compileCffOutlines(own, warnings);
+      const others = hinting && {
+        zones: hinting.filter((__, i) => i !== defaultIndex).map(({ zones }) => zones),
+        rings: (name: string) => mastered.projects.flatMap(({ glyphs }, i) => (i === defaultIndex ? [] : [glyphs[name] ? pointsOf(glyphs[name], new Map(Object.entries(glyphs)), tolerance) : null])),
+      };
+      return compileTrueTypeOutlines(own, tolerance, warnings, keepAll, hinting?.[defaultIndex] ?? null, layers, others);
+    }
   );
   const { warnings } = base.report;
   warnings.push(...inputWarnings, ...anchorWarnings);
   const compiled = mastered.projects.map((project, i) => {
     if (i === defaultIndex) return { project, outlines: base.outlines };
     const own: string[] = [];
-    const outlines = compileTrueTypeOutlines(project, tolerance, own, keepAll);
+    const outlines = isPostScript ? compileCffOutlines(project, own) : compileTrueTypeOutlines(project, tolerance, own, keepAll);
     // What holds for the default master too has been said already.
     const news = own.filter((warning) => !base.report.warnings.includes(warning));
     warnings.push(...news.map((warning) => `master '${masters[i].name}': ${warning}`));
     return { project, outlines };
   });
 
-  const points = compiled.map(({ outlines }) => readGlyphPoints(outlines));
+  const { axisOrder } = model;
+  const drawnOnly = <T>(name: string, items: T[]) => items.map((item, i) => (mastered.present.get(name)?.[i] === false ? null : item));
+  if (isPostScript) {
+    const { table, varied } = buildVariableCff({ projects: mastered.projects, defaultIndex, model, present: mastered.present, outlines: base.outlines, glyphIn: (master, gid) => compiled[master].outlines.glyphs[gid].glyph, hinting, unhinted }, problems);
+    throwIfAny(problems);
+    const advances = base.outlines.glyphs.map(({ gid, name }) => {
+      const { model: sub, items } = model.subModel(drawnOnly(name, compiled.map(({ outlines }) => outlines.glyphs[gid].advanceWidth)));
+      return sub.regionDeltas(items);
+    });
+    return finish([{ tag: "CFF2", data: table }], advances, varied);
+  }
+
+  const points = compiled.map(({ project: own, outlines }) => readGlyphPoints(outlines as TrueTypeOutlines, project.verticalText ? (glyph) => verticalPlace(own, glyph) : undefined));
   const glyphs = base.outlines.glyphs.map(({ gid, name }) => {
-    const drawn = mastered.present.get(name); // undefined for a synthesized .notdef or space
-    const items = points.map((master, i) => (drawn?.[i] === false ? null : master[gid]));
-    return glyphVariation(name, items, model, options.optimizeDeltas ?? true, problems);
+    return glyphVariation(name, drawnOnly(name, points.map((master) => master[gid])), model, options.optimizeDeltas ?? true, problems);
   });
   throwIfAny(problems);
+  const cvar = hinting ? controlVariations(hinting, model) : [];
+  return finish(
+    [{ tag: "gvar", data: encodeGvar(glyphs.map(({ tuples }) => tuples), axisOrder) }, ...(cvar.length > 0 ? [{ tag: "cvar", data: encodeCvar(cvar, axisOrder) }] : [])],
+    glyphs.map(({ advance }) => advance),
+    glyphs.filter(({ tuples }) => tuples.length > 0).length
+  );
 
-  const { axisOrder } = model;
-  const metrics = metricVariations(compiled, model);
-  const axes = buildAxisTables(space.axes, defaultProject.instances ?? [], warnings);
-  const nameWarnings: string[] = [];
-  const tables = [
-    ...base.tables.filter(({ tag }) => tag !== "name"),
-    { tag: "name", data: buildNameTable(defaultProject, nameWarnings, axes.names) },
-    { tag: "fvar", data: axes.fvar },
-    { tag: "gvar", data: encodeGvar(glyphs.map(({ tuples }) => tuples), axisOrder) },
-    { tag: "HVAR", data: encodeHvar(glyphs.map(({ advance }) => advance), axisOrder) },
-    ...(metrics.length > 0 ? [{ tag: "MVAR", data: encodeMvar(metrics, axisOrder) }] : []),
-    { tag: "STAT", data: axes.stat },
-    ...(axes.avar ? [{ tag: "avar", data: axes.avar }] : []),
-  ];
-  warnings.push(...nameWarnings.filter((warning) => !warnings.includes(warning)));
-  const report: VariableCompileReport = {
-    ...base.report,
-    axes: space.axes.length,
-    masters: masters.length,
-    instances: axes.instanceCount,
-    variedGlyphs: glyphs.filter(({ tuples }) => tuples.length > 0).length,
-  };
-  return compileResult(assembleSfnt(tables), report, options.validate);
+  function verticalVariations(): Uint8Array {
+    const deltasOf = (valueOf: (place: VerticalPlace) => number) =>
+      base.outlines.glyphs.map(({ gid, name }) => {
+        const { model: sub, items } = model.subModel(drawnOnly(name, compiled.map(({ project: own, outlines }) => valueOf(verticalPlace(own, outlines.glyphs[gid].glyph)))));
+        return sub.regionDeltas(items);
+      });
+    return encodeVvar(deltasOf(({ height }) => height), isPostScript ? deltasOf(({ origin }) => origin) : null, axisOrder);
+  }
+
+  /** The tables that every variable font has, with those of its outlines. */
+  function finish(outlineTables: TableEntry[], advances: RegionDelta[][], variedGlyphs: number): CompileResult<VariableCompileReport> {
+    const metrics = metricVariations(compiled, model);
+    const axes = buildAxisTables(space.axes, defaultProject.instances ?? [], warnings);
+    const nameWarnings: string[] = [];
+    const tables = [
+      ...base.tables.filter(({ tag }) => tag !== "name" && tag !== "CFF "),
+      ...outlineTables,
+      { tag: "name", data: buildNameTable(defaultProject, nameWarnings, axes.names) },
+      { tag: "fvar", data: axes.fvar },
+      { tag: "HVAR", data: encodeHvar(advances, axisOrder) },
+      ...(project.verticalText ? [{ tag: "VVAR", data: verticalVariations() }] : []),
+      ...(metrics.length > 0 ? [{ tag: "MVAR", data: encodeMvar(metrics, axisOrder) }] : []),
+      { tag: "STAT", data: axes.stat },
+      ...(axes.avar ? [{ tag: "avar", data: axes.avar }] : []),
+    ];
+    warnings.push(...nameWarnings.filter((warning) => !warnings.includes(warning)));
+    const report: VariableCompileReport = {
+      ...base.report,
+      axes: space.axes.length,
+      masters: masters.length,
+      instances: axes.instanceCount,
+      variedGlyphs,
+    };
+    return compileResult(assembleSfnt(tables, isPostScript ? SFNT_VERSION.cff : SFNT_VERSION.trueType), report, options.validate);
+  }
+}
+
+/** The points of a glyph as they are written, by contour. */
+function pointsOf(glyph: GlyphData, byName: ReadonlyMap<string, GlyphData>, tolerance: number): TTPoint[][] {
+  const contours = glyph.components.length > 0 ? decomposedContours(glyph, byName, []) : glyph.contours;
+  return contours.filter(hasValidCoordinates).map((contour) => contourToTrueTypePoints(contour, tolerance, true)).filter((ring) => ring.length >= 2);
+}
+
+/** `projects` have the curves as they were drawn, whose handles say where they are level. */
+function hintingOfMasters(projects: FontProject[], { masters, defaultIndex }: DesignSpace, source: FontProject): Hinting[] {
+  const own = projects.map((project, i) => resolveHinting({ ...source, metrics: project.metrics, glyphs: project.glyphs }, masters[i].master.hinting ?? {}));
+  const unitsPerEm = unitsPerEmOf(projects[defaultIndex].metrics);
+  return own.map((hinting, i) => (i === defaultIndex ? hinting : matchedHinting(own[defaultIndex], hinting, unitsPerEm)));
+}
+
+/** How the control values move, by region. */
+function controlVariations(hinting: Hinting[], model: VariationModel): { support: Support; deltas: number[] }[] {
+  const [, ...deltas] = model.getDeltas(hinting.map(controlValues));
+  return deltas.flatMap((moves, i) => (moves.some((move) => move !== 0) ? [{ support: model.supports[i + 1], deltas: moves }] : []));
 }
 
 /**

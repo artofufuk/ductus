@@ -8,7 +8,7 @@ import { describe, it } from "node:test";
 import type { FontProject, GlyphContour, GlyphNode } from "@ductus/shared";
 import { charstringHints, nodeKey, privateHints } from "../hinting/postscript.js";
 import { trueTypeHinter } from "../hinting/truetype.js";
-import { automaticHinting, compileOTF, compileTTF, compileVariableTTF, encodeWoff2, readFont, readSfntTables, resolveHinting } from "../index.js";
+import { automaticHinting, compileOTF, compileTTF, compileVariableTTF, encodeWoff2, hintPreview, readFont, readSfntTables, resolveHinting } from "../index.js";
 import { ellipse, glyph, needsFontTools, project, rect } from "./helpers.js";
 
 const line = (points: [number, number][]): GlyphContour => ({ closed: true, nodes: points.map(([x, y]): GlyphNode => ({ x, y, inX: x, inY: y, outX: x, outY: y, degree: 1 })) });
@@ -86,7 +86,8 @@ describe("hints", () => {
     font.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }];
     font.masters = [400, 700].map((wght) => ({ id: `w${wght}`, name: `W${wght}`, location: { wght }, metrics: font.metrics }));
     for (const own of Object.values(font.glyphs)) own.layers = { w700: { advanceWidth: own.advanceWidth, contours: own.contours, anchors: [], components: own.components } };
-    assert.ok(!tags(compileVariableTTF(font, { autohint: true }).bytes).includes("cvt "));
+    assert.ok(tags(compileVariableTTF(font, { autohint: true }).bytes).includes("cvt "));
+    assert.ok(!tags(compileVariableTTF(font).bytes).includes("cvt "));
   });
 
   it("move edges that meet together", () => {
@@ -121,5 +122,65 @@ print(json.dumps([top.Private.BlueValues,"hstem" in ops("E"),"hintmask" in ops("
     const found = JSON.parse(execFileSync("python3", ["-c", script, ...files], { encoding: "utf8" }));
     for (const file of files) rmSync(file);
     assert.deepEqual(found, [[-12, 0, 500, 510, 700, 712], true, true, "SVTCA[0]\t/* SetFPVectorToAxis */", "IUP[0]\t/* InterpolateUntPts */", true, 7, true]);
+  });
+
+  const needsFreeType = (() => {
+    try {
+      execFileSync("python3", ["-c", "import freetype"], { stdio: "ignore" });
+      return {};
+    } catch {
+      return { skip: "python3 with freetype-py is not installed" };
+    }
+  })();
+
+  it("are shown in the preview at the very places where FreeType puts them", needsFreeType, () => {
+    const font = sample();
+    font.glyphs.H.nudges = [{ size: 13, at: 0, by: 1 }];
+    const sizes = [9, 11, 13, 14, 16, 21, 40, 210];
+    const hinting = resolveHinting(font);
+    const names = ["H", "E", "O", "x", "o", "eight"];
+    const shown = sizes.map((size) => {
+      const letter = hintPreview(font, hinting, size);
+      return names.map((name) => letter(name)!.hinted.flat().map(({ y }) => Math.round(y * 64)));
+    });
+    const file = join(tmpdir(), `ductus-preview-${process.pid}.ttf`);
+    writeFileSync(file, compileTTF(font, { autohint: true }).bytes);
+    const script = `import sys,json,freetype as ft
+f=ft.Face(sys.argv[1]);out=[]
+for s in json.loads(sys.argv[2]):
+  f.set_pixel_sizes(0,s);row=[]
+  for c in "HEOxo8":
+    f.load_char(c,ft.FT_LOAD_DEFAULT);row.append([p[1] for p in f.glyph.outline.points])
+  out.append(row)
+print(json.dumps(out))`;
+    const drawn = JSON.parse(execFileSync("python3", ["-c", script, file, JSON.stringify(sizes)], { encoding: "utf8" }));
+    rmSync(file);
+    assert.deepEqual(shown, drawn);
+  });
+
+  it("set heights on whole pixels, and move one where somebody says so", () => {
+    const font = sample();
+    const at = (size: number) => hintPreview(font, resolveHinting(font), size)("H")!;
+    const { lines, plain } = at(13);
+    assert.ok(lines.length === 4 && lines.every(({ y }) => Number.isInteger(y)), JSON.stringify(lines));
+    assert.ok(plain.flat().some(({ y }) => !Number.isInteger(y)));
+    font.glyphs.H.nudges = [{ size: 13, at: 700, by: -1 }];
+    assert.deepEqual([at(13).lines[3].y - lines[3].y, at(14).lines[3].y], [-1, (font.glyphs.H.nudges = [], at(14).lines[3].y)]);
+    // Above the largest size nothing is set
+    const small = { ...resolveHinting(font), largestSize: 12 };
+    assert.deepEqual(hintPreview(font, small, 13)("H")!.hinted, plain);
+  });
+
+  it("have the values for PostScript that somebody set", needsFontTools, () => {
+    const font = sample();
+    font.masters = [{ id: "r", name: "Regular", location: {}, metrics: font.metrics, hinting: { blueScale: 0.02, blueShift: 5, blueFuzz: 1 } }];
+    const file = join(tmpdir(), `ductus-blue-${process.pid}.otf`);
+    writeFileSync(file, compileOTF(font, { autohint: true }).bytes);
+    const script = `import sys,json
+from fontTools.ttLib import TTFont
+p=TTFont(sys.argv[1])["CFF "].cff.topDictIndex[0].Private;print(json.dumps([p.BlueScale,p.BlueShift,p.BlueFuzz]))`;
+    const found = JSON.parse(execFileSync("python3", ["-c", script, file], { encoding: "utf8" }));
+    rmSync(file);
+    assert.deepEqual(found, [0.02, 5, 1]);
   });
 });

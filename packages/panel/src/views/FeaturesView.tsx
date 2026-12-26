@@ -12,6 +12,12 @@ const EMBEDDING = [
   { value: "2", label: "No Embedding" }
 ];
 
+/** Chinese, Japanese and Korean are also set from top to bottom. */
+const DIRECTIONS = [
+  { value: "", label: "Lines of Text" },
+  { value: "vertical", label: "Lines and Vertical Text" }
+];
+
 export function FeaturesView() {
   const { state, dispatch } = useStudio();
   const { project } = state;
@@ -142,6 +148,10 @@ export function FeaturesView() {
         <div className="ai-form-row">
           <span className="ai-form-label">Embedding</span>
           <MenuSelect className="ai-menu-select--char" width="100%" value={String(project.embedding ?? 0)} options={EMBEDDING} onChange={(value) => updateFontInfo({ embedding: Number(value) || undefined })} />
+        </div>
+        <div className="ai-form-row">
+          <span className="ai-form-label">Direction</span>
+          <MenuSelect className="ai-menu-select--char" width="100%" value={project.verticalText ? "vertical" : ""} options={DIRECTIONS} onChange={(value) => updateFontInfo({ verticalText: value === "vertical" || undefined })} />
         </div>
         <div className="ai-form-row">
           <span className="ai-form-label">PANOSE</span>

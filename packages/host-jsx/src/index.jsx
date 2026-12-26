@@ -192,6 +192,31 @@ var DuctusHost = (function () {
     return [at(origin[0], origin[1]), at(origin[0] + x, origin[1] + y), at(origin[0] - y, origin[1] + x)];
   }
 
+  // Illustrator's modes of the Transparency panel by the names that fonts and CSS have
+  var BLEND_MODES = {
+    MULTIPLY: "multiply", SCREEN: "screen", OVERLAY: "overlay", DARKEN: "darken", LIGHTEN: "lighten", COLORDODGE: "color-dodge", COLORBURN: "color-burn", HARDLIGHT: "hard-light",
+    SOFTLIGHT: "soft-light", DIFFERENCE: "difference", EXCLUSION: "exclusion", HUE: "hue", SATURATIONBLEND: "saturation", COLORBLEND: "color", LUMINOSITY: "luminosity"
+  };
+
+  // A path, or the compound path that it is a part of
+  function wholeOf(item) {
+    var parent = item.parent;
+    return parent && parent.typename === "CompoundPathItem" ? parent : item;
+  }
+
+  function blendOf(item) {
+    var mode = String(wholeOf(item).blendingMode || "").toUpperCase();
+    return BLEND_MODES[mode.substr(mode.lastIndexOf(".") + 1)] || "";
+  }
+
+  function setBlend(item, blend) {
+    for (var name in BLEND_MODES) if (BLEND_MODES.hasOwnProperty(name) && BLEND_MODES[name] === blend) item.blendingMode = BlendModes[name];
+  }
+
+  // Illustrator has no gradient that goes around a point. A radial one with this
+  // word in the note of its path (Attributes) is one in the font.
+  var SWEEP = "sweep";
+
   // The gradient of a path as JSON, or "" when it has none that a font can hold
   function gradientOf(part) {
     var item = painted(part);
@@ -228,12 +253,13 @@ var DuctusHost = (function () {
       }
       var ends = gradientEnds(color);
       var focus = "";
-      if (isRadial && color.hiliteLength > 0 && color.length > 0) {
+      var isSweep = isRadial && String(wholeOf(part).note || "").toLowerCase().indexOf(SWEEP) >= 0;
+      if (isRadial && !isSweep && color.hiliteLength > 0 && color.length > 0) {
         var turn = ((color.hiliteAngle - color.angle) * Math.PI) / 180;
         var far = Math.min(0.98, color.hiliteLength / color.length);
         focus = ',"focus":[' + Math.cos(turn) * far + "," + Math.sin(turn) * far + "]";
       }
-      return '{"type":"' + (isRadial ? "radial" : "linear") + '","stops":[' + stops.join(",") + '],"start":[' + ends[0].join(",") + '],"end":[' + ends[1].join(",") + '],"side":[' + ends[2].join(",") + "]" + focus + "}";
+      return '{"type":"' + (isSweep ? "sweep" : (isRadial ? "radial" : "linear")) + '","stops":[' + stops.join(",") + '],"start":[' + ends[0].join(",") + '],"end":[' + ends[1].join(",") + '],"side":[' + ends[2].join(",") + "]" + focus + "}";
     } catch (_unknown) {
       return "";
     }
@@ -268,7 +294,8 @@ var DuctusHost = (function () {
     }
     var gradient = gradientOf(item);
     var fill = gradient ? "" : fillOf(item);
-    return '{"closed":' + (item.closed ? "true" : "false") + (fill ? ',"fill":"' + fill + '"' : "") + (gradient ? ',"gradient":' + gradient : "") + ',"points":[' + values.join(",") + "]}";
+    var blend = blendOf(item);
+    return '{"closed":' + (item.closed ? "true" : "false") + (fill ? ',"fill":"' + fill + '"' : "") + (gradient ? ',"gradient":' + gradient : "") + (blend ? ',"blend":"' + blend + '"' : "") + ',"points":[' + values.join(",") + "]}";
   }
 
   function rectsIntersect(a, b) {
@@ -437,6 +464,20 @@ var DuctusHost = (function () {
 
   // Puts the guides of an artboard in place, which are `own`; those that are
   // missing are added. `heights` is left out when the metrics stay.
+  // Earlier versions laid all guides of a glyph on its baseline
+  function areStacked(byBoard) {
+    for (var i in byBoard) {
+      if (!byBoard.hasOwnProperty(i)) continue;
+      var ys = {};
+      for (var k = 0; k < byBoard[i].length; k++) {
+        measureGuide(byBoard[i][k]);
+        ys[byBoard[i][k].name] = byBoard[i][k].y;
+      }
+      if (ys.baseline !== undefined && ys.xheight !== undefined) return Math.abs(ys.baseline - ys.xheight) < 0.01;
+    }
+    return false;
+  }
+
   function layGuides(layer, own, rect, frame, heights) {
     var byName = {};
     for (var i = 0; i < own.length; i++) byName[own[i].name] = own[i];
@@ -447,7 +488,7 @@ var DuctusHost = (function () {
       var known = byName[names[n].toLowerCase()];
       // Without its baseline guide the artboard would not say where the glyph is
       if (!known && !heights && names[n] !== "baseline") continue;
-      var y = heights ? frame.y + heights[names[n]] : names[n] === "baseline" ? frame.y : measureGuide(known) && known.y;
+      var y = heights ? frame.y + heights[names[n]] : (names[n] === "baseline" ? frame.y : measureGuide(known) && known.y);
       var guide = placeGuide(layer, own, known, names[n], rect[0], y, rect[2], y);
       if (names[n] === "baseline") {
         guide.em = frame.em;
@@ -499,6 +540,11 @@ var DuctusHost = (function () {
       rects.push([r[0], r[1], r[2], r[3]]);
     }
     return rects;
+  }
+
+  // Artboards that are no letters begin with "_", apart from parts that letters are made of
+  function isHelperName(name) {
+    return name.charAt(0) === "_" && !/^_(part|smart)\./.test(name);
   }
 
   function boardName(artboard) {
@@ -823,14 +869,16 @@ var DuctusHost = (function () {
       var start = end - 1;
       while (start > 0 && paintOf(contours[start - 1]) === paint) start--;
       var run = contours.slice(start, end);
-      front = (gradient && drawWithGradient(layer, run, frame, gradient)) || drawCompound(layer, run, frame, fill ? colorOf(fill) : fillColor) || front;
+      var drawn = (gradient && drawWithGradient(layer, run, frame, gradient)) || drawCompound(layer, run, frame, fill ? colorOf(fill) : fillColor);
+      if (drawn && contours[end - 1].blend) setBlend(drawn, contours[end - 1].blend);
+      front = drawn || front;
       end = start;
     }
     return front;
   }
 
   function paintOf(contour) {
-    return contour.gradient ? stringify(contour.gradient) : contour.fill || "";
+    return (contour.blend || "") + (contour.gradient ? stringify(contour.gradient) : contour.fill || "");
   }
 
   // The colors of a gradient from `from` on, over `length` of its line
@@ -927,7 +975,7 @@ var DuctusHost = (function () {
     var compound = drawCompound(layer, turned, { x: 0, y: 0, scale: 1 }, null);
     if (!compound) return null;
     var doc = fontDocument();
-    var isRadial = gradient.type === "radial";
+    var isRadial = gradient.type !== "linear";
     if (isRadial && (Math.abs(box[0] + box[2]) > 0.1 * (box[2] - box[0]) || Math.abs(box[1] + box[3]) > 0.1 * (box[3] - box[1]))) {
       // A radial one is in the middle of the box, which two single points put where the center is
       reach = [Math.max(-box[0], box[2]), Math.max(-box[1], box[3])];
@@ -942,6 +990,8 @@ var DuctusHost = (function () {
     var given = gradientEnds(drawn.fillColor);
     var length = Math.sqrt(Math.pow(given[1][0] - given[0][0], 2) + Math.pow(given[1][1] - given[0][1], 2)) / LEVEL_LENGTH;
     color = new GradientColor();
+    // The colors of a sweeping gradient go once around, however large the circle is
+    if (gradient.type === "sweep") length = 1;
     color.gradient = gradientSwatch(doc, isRadial, stopsWithin(gradient.stops, isRadial ? 0 : given[0][0] / LEVEL_LENGTH, Math.max(1e-3, length)));
     drawn.fillColor = color;
     var move = new Matrix();
@@ -951,6 +1001,7 @@ var DuctusHost = (function () {
     move.mValueD = d / LEVEL_LENGTH;
     move.mValueTX = start[0];
     move.mValueTY = start[1];
+    if (gradient.type === "sweep") compound.note = SWEEP;
     compound.transform(move, true, false, true, false, 1, Transformation.DOCUMENTORIGIN);
     return compound;
   }
@@ -1445,8 +1496,8 @@ var DuctusHost = (function () {
               var bestDist = 160;
               for (var j = 0; j < count; j++) {
                 var r2 = doc.artboards[j].artboardRect;
-                var dx = cx < r2[0] ? r2[0] - cx : cx > r2[2] ? cx - r2[2] : 0;
-                var dy = cy > r2[1] ? cy - r2[1] : cy < r2[3] ? r2[3] - cy : 0;
+                var dx = cx < r2[0] ? r2[0] - cx : (cx > r2[2] ? cx - r2[2] : 0);
+                var dy = cy > r2[1] ? cy - r2[1] : (cy < r2[3] ? r2[3] - cy : 0);
                 var d = Math.sqrt(dx * dx + dy * dy);
                 if (d < bestDist) {
                   bestDist = d;
@@ -1470,7 +1521,7 @@ var DuctusHost = (function () {
                 var bestViewDist = 1e9;
                 for (var vi = 0; vi < count; vi++) {
                   var vn = String(doc.artboards[vi].name || "").replace(/^\s+|\s+$/g, "");
-                  if (!vn || vn.indexOf("Artboard ") === 0 || vn.charAt(0) === "_") continue;
+                  if (!vn || vn.indexOf("Artboard ") === 0 || isHelperName(vn)) continue;
                   var vr = doc.artboards[vi].artboardRect;
                   if (overlapArea(vr, vBounds) > 0) {
                     var vcx = (vr[0] + vr[2]) / 2;
@@ -1491,7 +1542,7 @@ var DuctusHost = (function () {
 
         var ab = doc.artboards[targetIdx];
         var abName = String(ab.name || "").replace(/^\s+|\s+$/g, "");
-        if (!abName || abName.indexOf("Artboard ") === 0 || abName.charAt(0) === "_") {
+        if (!abName || abName.indexOf("Artboard ") === 0 || isHelperName(abName)) {
           return ok({ glyphName: null });
         }
 
@@ -1611,7 +1662,7 @@ var DuctusHost = (function () {
             for (var gi = 0; gi < 4; gi++) mix(gb[gi]);
             mix(it.pathPoints.length);
             // Other colors change a color font. Asking for them takes time, which a large font has not
-            if (items.length < 400) mix(numberOf(fillOf(it) + gradientOf(it)) % 1e6);
+            if (items.length < 400) mix(numberOf(fillOf(it) + gradientOf(it) + blendOf(it)) % 1e6);
             // A point or handle can move without changing the bounds
             mix(Number(it.length) || 0);
             mix(Number(it.area) || 0);
@@ -1922,7 +1973,7 @@ var DuctusHost = (function () {
           var bounds = candidate.geometricBounds;
           candidateBounds.push(bounds);
           candidateKeys.push(
-            keyOf([bounds[0], bounds[1], bounds[2], bounds[3], candidate.pathPoints.length, candidate.length, candidate.area, candidate.closed ? 1 : 0, parseInt(fillOf(candidate).substr(1) || "0", 16), numberOf(gradientOf(candidate))])
+            keyOf([bounds[0], bounds[1], bounds[2], bounds[3], candidate.pathPoints.length, candidate.length, candidate.area, candidate.closed ? 1 : 0, parseInt(fillOf(candidate).substr(1) || "0", 16), numberOf(gradientOf(candidate) + blendOf(candidate))])
           );
         }
         var artboardRects = [];
@@ -1946,7 +1997,7 @@ var DuctusHost = (function () {
         for (var ai = 0, artboardCount = doc.artboards.length; ai < artboardCount; ai++) {
           var ab = doc.artboards[ai];
           var name = String(ab.name || "").replace(/^\s+|\s+$/g, "");
-          if (!name || name.indexOf("Artboard ") === 0 || name.charAt(0) === "_") continue;
+          if (!name || name.indexOf("Artboard ") === 0 || isHelperName(name)) continue;
 
           var abRect = artboardRects[ai]; // [left, top, right, bottom]
           var frame = frames[ai];
@@ -2278,6 +2329,7 @@ var DuctusHost = (function () {
         var rects = boardRects(doc);
         var frames = allFrames(doc, rects, metrics.unitsPerEm, metrics.descender);
         var guides = guidesByBoard(doc, rects);
+        if (metrics.onlyStacked && !areStacked(guides)) return ok({});
         var heights = {};
         var isTaller = false;
         withGuideLayer(doc, function (layer) {

@@ -136,19 +136,25 @@ function withMatrix(component: GlyphComponent, matrix: number[]): GlyphComponent
   return { ...component, xScale, yScale, ...((xyScale !== 0 || yxScale !== 0) && { xyScale, yxScale }) };
 }
 
-function parseLayer(layer: Dict): GlyphLayer {
+/** The origin of vertical text is given from the ascender down. */
+function parseLayer(layer: Dict, { ascender }: { ascender: number }): GlyphLayer {
   const shapes = dictsOf(layer.shapes);
   const paths = [...dictsOf(layer.paths), ...shapes.filter((shape) => shape.nodes !== undefined)];
   const components = [...dictsOf(layer.components), ...shapes.filter((shape) => shape.ref !== undefined)];
   return {
     advanceWidth: numberOf(layer.width, 600),
+    ...(layer.vertWidth !== undefined && { advanceHeight: numberOf(layer.vertWidth) }),
+    ...(layer.vertOrigin !== undefined && { verticalOrigin: ascender - numberOf(layer.vertOrigin) }),
     contours: paths.flatMap((path) => parsePath(path) ?? []),
     anchors: dictsOf(layer.anchors).flatMap((anchor): GlyphAnchor[] => {
       const name = textOf(anchor.name);
       const [x, y] = pairOf(anchor.pos ?? anchor.position, 0);
       return name ? [{ name, x, y }] : [];
     }),
-    components: components.map(parseComponent),
+    components: components.map((component) => {
+      const settings = Object.entries(dictOf(component.piece)).map(([axis, value]) => [axis.replace(/[^A-Za-z0-9-]/g, ""), numberOf(value)] as const);
+      return { ...parseComponent(component), ...(settings.length > 0 && { smart: Object.fromEntries(settings) }) };
+    }),
   };
 }
 
@@ -341,6 +347,8 @@ function readGlyphsFont(font: Dict): OpenedFont {
   const between = new Map<string, FontMaster>();
   const skipped = new Set<string>();
   const glyphs: Record<string, GlyphData> = {};
+  /** Where the axes of smart parts begin and end, by the name of the extreme. */
+  const smartRanges = new Map<string, [bottom: number, top: number]>();
   const leftClass: Record<string, string[]> = {};
   const rightClass: Record<string, string[]> = {};
   const runsBackwards = new Set<string>();
@@ -358,12 +366,20 @@ function readGlyphsFont(font: Dict): OpenedFont {
     if (!name) continue;
     const layers: Record<string, GlyphLayer> = {};
     const alternates: Record<string, Record<string, GlyphLayer>> = {};
+    const extremes: typeof alternates = {};
     for (const layer of dictsOf(source.layers)) {
       const id = textOf(layer.layerId) ?? "";
       if (dictsOf(layer.hints).some((hint) => /Corner|Cap|Segment|Brush/.test(textOf(hint.type) ?? ""))) skipped.add("corner and cap components");
-      if ([...dictsOf(layer.components), ...dictsOf(layer.shapes)].some((shape) => isDict(shape.piece))) skipped.add("settings of smart components");
       if (masters.some((master) => master.id === id)) {
-        layers[id] = parseLayer(layer);
+        layers[id] = parseLayer(layer, masters.find((master) => master.id === id)!.metrics);
+        continue;
+      }
+      // An extreme of a smart part, with the other axes at their beginning
+      const selection = Object.entries(dictOf(layer.partSelection)).filter(([, side]) => numberOf(side) === 2);
+      const master = textOf(layer.associatedMasterId) ?? "";
+      if (dictsOf(source.partsSettings).length > 0 && selection.length > 0) {
+        if (selection.length > 1 || !name.startsWith("_")) skipped.add("smart parts with corners, or whose name does not begin with _");
+        else if (masters.some((own) => own.id === master)) (extremes[`${name}.${selection[0][0].replace(/[^A-Za-z0-9-]/g, "")}`] ??= {})[master] ??= parseLayer(layer, masters.find((own) => own.id === master)!.metrics);
         continue;
       }
       const place = braceLocation(layer);
@@ -373,7 +389,7 @@ function readGlyphsFont(font: Dict): OpenedFont {
         const known = masters.find((master) => axes.every(({ tag }) => master.location[tag] === location[tag])) ?? between.get(key);
         const master = known ?? { id: `layer-${place.join("-")}`, name: key, location, metrics: base.metrics };
         if (!known) between.set(key, master);
-        layers[master.id] ??= parseLayer(layer);
+        layers[master.id] ??= parseLayer(layer, base.metrics);
         continue;
       }
       const alternate = alternateFrom(layer);
@@ -382,8 +398,7 @@ function readGlyphsFont(font: Dict): OpenedFont {
       const moved = changed ? locationOf(changed) : base.location;
       const tag = Object.keys(moved).find((own) => moved[own] !== base.location[own]);
       if (tag) {
-        const master = textOf(layer.associatedMasterId) ?? "";
-        if (masters.some((own) => own.id === master)) (alternates[`${name}.${tag}${Math.round(moved[tag])}`] ??= {})[master] = parseLayer(layer);
+        if (masters.some((own) => own.id === master)) (alternates[`${name}.${tag}${Math.round(moved[tag])}`] ??= {})[master] = parseLayer(layer, masters.find((own) => own.id === master)!.metrics);
       } else if (listOf(dictOf(layer.attr).axisRules).length > 0 || /\[[^\]]+\]/.test(textOf(layer.name) ?? "")) skipped.add("alternate layers ([...]) that end somewhere or are about two axes");
       else if (dictOf(layer.attr).color !== undefined || dictOf(layer.attr).colorPalette !== undefined || /^Color \d|^svg$|^iColor/i.test(textOf(layer.name) ?? "")) skipped.add("color layers");
     }
@@ -406,6 +421,13 @@ function readGlyphsFont(font: Dict): OpenedFont {
       ...(note && { note }),
       ...(Object.keys(others).length > 0 && { layers: others }),
     };
+    for (const setting of dictsOf(source.partsSettings)) {
+      const axis = (textOf(setting.name) ?? "").replace(/[^A-Za-z0-9-]/g, "");
+      smartRanges.set(`${name}.${axis}`, [numberOf(setting.bottomValue, 0), numberOf(setting.topValue, 100)]);
+    }
+    for (const [extreme, { [base.id]: drawn, ...own }] of Object.entries(extremes)) {
+      if (drawn) glyphs[extreme] = { name: extreme, unicode: null, status: "draft", export: false, ...drawn, components: drawn.components ?? [], ...(Object.keys(own).length > 0 && { layers: own }) };
+    }
     for (const [alternate, own] of Object.entries(alternates)) {
       const { [base.id]: drawn, ...others } = own;
       // A master without an alternate layer keeps its own drawing
@@ -418,6 +440,20 @@ function readGlyphsFont(font: Dict): OpenedFont {
     const [first, second] = runsBackwards.has(name) ? sides.reverse() : sides;
     if (first) (leftClass[`@MMK_L_${first}`] ??= []).push(name);
     if (second) (rightClass[`@MMK_R_${second}`] ??= []).push(name);
+  }
+  // Settings are in the units of their axis until all parts are known
+  for (const glyph of Object.values(glyphs)) {
+    for (const { components } of [glyph, ...Object.values(glyph.layers ?? {})]) {
+      for (const component of components ?? []) {
+        if (!component.smart) continue;
+        const settings = Object.entries(component.smart).flatMap(([axis, value]) => {
+          const [bottom, top] = smartRanges.get(`${component.baseGlyph}.${axis}`) ?? [0, 0];
+          return top !== bottom && glyphs[`${component.baseGlyph}.${axis}`] ? [[axis, (value - bottom) / (top - bottom)] as const] : [];
+        });
+        if (settings.length > 0) component.smart = Object.fromEntries(settings);
+        else delete component.smart;
+      }
+    }
   }
   const allMasters = [...masters, ...between.values()];
   propagateAnchors(glyphs, allMasters.map(({ id }) => (id === base.id ? null : id)));
@@ -470,6 +506,7 @@ function readGlyphsFont(font: Dict): OpenedFont {
     versionMajor: numberOf(font.versionMajor, 1),
     versionMinor: numberOf(font.versionMinor, 0),
     ...info,
+    ...(Object.values(glyphs).some((glyph) => glyph.advanceHeight !== undefined || glyph.verticalOrigin !== undefined) && { verticalText: true }),
     ...(instances.length > 0 && axes.length > 0 && { instances }),
     glyphOrder: order.length > 0 ? order : Object.keys(glyphs),
     metrics: base.metrics,

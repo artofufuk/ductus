@@ -18,6 +18,7 @@ export interface IllustratorPath {
   fill?: string | undefined;
   /** In the coordinates of the drawing. */
   gradient?: Gradient | undefined;
+  blend?: BlendMode | undefined;
   pathPoints: IllustratorPathPoint[];
 }
 
@@ -43,6 +44,11 @@ export interface GlyphNode {
   smooth?: boolean | undefined;
 }
 
+/** How the color of a contour mixes with what lies behind it in its letter, by the names of CSS. */
+export type BlendMode =
+  | "multiply" | "screen" | "overlay" | "darken" | "lighten" | "color-dodge" | "color-burn" | "hard-light"
+  | "soft-light" | "difference" | "exclusion" | "hue" | "saturation" | "color" | "luminosity";
+
 export interface GlyphContour {
   closed: boolean;
   nodes: GlyphNode[];
@@ -53,16 +59,20 @@ export interface GlyphContour {
   fill?: string | undefined;
   /** A gradient in place of one color; `fill` then says what programs show that have none. */
   gradient?: Gradient | undefined;
+  /** Without it the contour covers what is behind it. */
+  blend?: BlendMode | undefined;
 }
 
 /**
  * Colors from `start` to `end`. In a linear gradient a color goes on in the
  * direction from `start` to `side`; in a radial one `start` is the center, and
  * `end` and `side` are where the two axes of the ellipse end. So any affine
- * change of the three points changes the gradient as it does the outline.
+ * change of the three points changes the gradient as it does the outline. In a
+ * sweeping one the colors go once around `start`, counter-clockwise from the
+ * direction of `end` over that of `side`.
  */
 export interface Gradient {
-  type: "linear" | "radial";
+  type: "linear" | "radial" | "sweep";
   /** From 0 to 1, with colors as in `fill`. */
   stops: { offset: number; color: string }[];
   start: Point2D;
@@ -86,6 +96,8 @@ export interface GlyphComponent {
   yScale?: number;
   xyScale?: number;
   yxScale?: number;
+  /** Of a smart part (`_part.arch`): how far it goes towards each of its extremes (`_part.arch.Width`), 0 to 1. */
+  smart?: Record<string, number> | undefined;
 }
 
 export type GlyphStatus = "draft" | "review" | "approved" | "issue";
@@ -100,7 +112,15 @@ export interface GlyphMetrics {
   yMax: number;
 }
 
-export interface GlyphLayer {
+/** The place of a letter in text that runs from top to bottom. */
+export interface VerticalMetrics {
+  /** How far the next letter is below; one em unless said otherwise. */
+  advanceHeight?: number | undefined;
+  /** The height at which the letter begins; what puts the em around the middle of the line unless said otherwise. */
+  verticalOrigin?: number | undefined;
+}
+
+export interface GlyphLayer extends VerticalMetrics {
   advanceWidth: number;
   contours: GlyphContour[];
   anchors: GlyphAnchor[];
@@ -118,7 +138,7 @@ export interface GlyphLayer {
  * the default master (the master located at every axis default). Other
  * masters live in `layers[masterId]`.
  */
-export interface GlyphData {
+export interface GlyphData extends VerticalMetrics {
   name: string;
   unicode: number | null;
   /** Additional code points mapped to the same glyph */
@@ -135,6 +155,8 @@ export interface GlyphData {
   widthMetricsKey?: string;
   /** Exclude from export (working or helper glyph) */
   export?: boolean;
+  /** Corrections of the hints at single sizes. */
+  nudges?: HintNudge[] | undefined;
   /** A color label to keep track of the work, 1 to 6. */
   label?: number | undefined;
   note?: string;
@@ -183,6 +205,24 @@ export interface MasterHinting {
   /** Thickness of level strokes, the usual one first. */
   horizontalStems?: number[] | undefined;
   verticalStems?: number[] | undefined;
+  /** Up to this many pixels per em letters are hinted; 200 unless said otherwise. TrueType outlines. */
+  largestSize?: number | undefined;
+  /** Below this size the height of small letters is rounded up more often; 15 unless said otherwise. TrueType outlines. */
+  roundUpBelow?: number | undefined;
+  /** What the Private DICT of PostScript outlines says about zones; made from them unless said otherwise. */
+  blueScale?: number | undefined;
+  blueShift?: number | undefined;
+  blueFuzz?: number | undefined;
+}
+
+/** A height of a letter that is set higher or lower at one size than its hints say. */
+export interface HintNudge {
+  /** In pixels per em. */
+  size: number;
+  /** The height in the default master, in units. */
+  at: number;
+  /** In pixels, up. */
+  by: number;
 }
 
 export interface FontMaster {
@@ -256,6 +296,8 @@ export interface FontProject {
   vendorID?: string;
   /** What a document may do with the font (OS/2 fsType): 0 installable, 2 none, 4 preview and print, 8 editable. */
   embedding?: number | undefined;
+  /** The font is for text from top to bottom, too, as in Chinese, Japanese and Korean: it gets `vhea` and `vmtx`. */
+  verticalText?: boolean | undefined;
   /** The ten PANOSE numbers. */
   panose?: number[] | undefined;
   description?: string;
@@ -297,7 +339,8 @@ export interface QADiagnostic {
     | "EMPTY_GLYPH"
     | "KINK"
     | "LONG_HANDLE"
-    | "MASTER_KINK";
+    | "MASTER_KINK"
+    | "SMART_MISMATCH";
   severity: QASeverity;
   glyphName: string;
   contourIndex?: number;

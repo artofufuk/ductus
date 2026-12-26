@@ -1,6 +1,8 @@
 /** Bringing what is drawn on Illustrator's artboards into a project. */
+import { verticalFields } from "@ductus/compiler";
 import type { FontProject, GlyphContour, GlyphData, IllustratorDrawing } from "@ductus/shared";
 import { illustratorDrawingToContours } from "./convert.js";
+import { isPart } from "./part-names.js";
 import { codepointForGlyphName } from "./glyph-names.js";
 import { defaultLayer, defaultMasterId } from "./interpolation/masters.js";
 
@@ -34,11 +36,12 @@ export interface SyncResult {
 function sameContours(a: GlyphContour[], b: GlyphContour[]): boolean {
   return (
     a.length === b.length &&
-    a.every(({ closed, nodes, fill, gradient }, i) => {
+    a.every(({ closed, nodes, fill, gradient, blend }, i) => {
       const other = b[i];
       return (
         closed === other.closed &&
         fill === other.fill &&
+        blend === other.blend &&
         JSON.stringify(gradient) === JSON.stringify(other.gradient) &&
         nodes.length === other.nodes.length &&
         nodes.every((node, k) => {
@@ -92,6 +95,8 @@ function drawnGlyph({ glyphName, advanceWidthPt, drawing }: DrawnArtboard, exist
     name: glyphName,
     unicode,
     ...(character !== undefined && { character }),
+    // A part of letters is none itself
+    ...(!existing && isPart(glyphName) && { export: false }),
     status: contours.length > 0 ? "review" : "draft",
     advanceWidth: isNarrower ? own : Math.round(advanceWidthPt * drawing.unitsPerPoint),
     contours,
@@ -111,7 +116,7 @@ function drawnInMaster(artboard: DrawnArtboard, existing: GlyphData | undefined,
     ...(existing ? defaultLayer(existing) : { advanceWidth, contours: [], anchors: [], components: [] }),
     status: existing?.status ?? status,
     ...(sourceDrawing && { sourceDrawing }),
-    layers: { ...existing?.layers, [masterId]: { advanceWidth, contours, anchors: layer?.anchors ?? existing?.anchors ?? [], components: layer?.components ?? [] } },
+    layers: { ...existing?.layers, [masterId]: { ...(layer && verticalFields(layer)), advanceWidth, contours, anchors: layer?.anchors ?? existing?.anchors ?? [], components: layer?.components ?? [] } },
   };
   const isSame = existing && layer && layer.advanceWidth === advanceWidth && sameContours(layer.contours, contours) && JSON.stringify(existing.sourceDrawing) === JSON.stringify(sourceDrawing);
   return isSame ? existing : next;

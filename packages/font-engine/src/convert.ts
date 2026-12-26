@@ -7,7 +7,7 @@ function near([ax, ay]: Point2D, [bx, by]: Point2D): boolean {
   return Math.abs(ax - bx) <= 1e-4 && Math.abs(ay - by) <= 1e-4;
 }
 
-function pathToContour({ closed, reverse, pathPoints, fill, gradient }: IllustratorPath, map: (point: Point2D) => Point2D, place: (x: number, y: number) => Point2D): GlyphContour {
+function pathToContour({ closed, reverse, pathPoints, fill, gradient, blend }: IllustratorPath, map: (point: Point2D) => Point2D, place: (x: number, y: number) => Point2D): GlyphContour {
   const points = pathPoints.map(({ anchor, leftDirection, rightDirection, pointType }) => ({
     anchor: map(anchor),
     // On a reversed path the two handles change places.
@@ -23,8 +23,8 @@ function pathToContour({ closed, reverse, pathPoints, fill, gradient }: Illustra
     return { x, y, inX, inY, outX, outY, degree: isLine ? 1 : 3, smooth };
   });
   // Without gradients a program shows their mean color
-  if (gradient) return { closed, nodes, fill: fill ?? plainColor(gradient), gradient: moveGradient(gradient, place) };
-  return { closed, nodes, ...(fill !== undefined && { fill }) };
+  if (gradient) return { closed, nodes, fill: fill ?? plainColor(gradient), gradient: moveGradient(gradient, place), ...(blend && { blend }) };
+  return { closed, nodes, ...(fill !== undefined && { fill }), ...(blend && { blend }) };
 }
 
 /**
@@ -66,9 +66,10 @@ export function contoursToIllustratorDrawing(
 ): IllustratorDrawing {
   const scale = unitsPerPoint !== 0 ? 1 / unitsPerPoint : 1;
   const map = ([x, y]: Point2D): Point2D => [originX + x * scale, originY + y * scale];
-  const paths = contours.map(({ closed, nodes, fill, gradient }): IllustratorPath => ({
+  const paths = contours.map(({ closed, nodes, fill, gradient, blend }): IllustratorPath => ({
     closed,
     ...(fill !== undefined && { fill }),
+    ...(blend && { blend }),
     ...(gradient && { gradient: moveGradient(gradient, (x, y) => map([x, y])) }),
     pathPoints: nodes.map((node, i): IllustratorPathPoint => {
       const { incoming, outgoing } = cubicHandles(node, nodes[(i - 1 + nodes.length) % nodes.length]);

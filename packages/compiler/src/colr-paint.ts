@@ -1,5 +1,5 @@
-/** COLR version 1: gradients as paints of layers. */
-import type { Gradient } from "@ductus/shared";
+/** COLR version 1: gradients as paints of layers, and layers that mix with those behind them. */
+import type { BlendMode, Gradient } from "@ductus/shared";
 import { BinaryWriter } from "./binary.js";
 
 export interface PaintedLayer {
@@ -7,9 +7,16 @@ export interface PaintedLayer {
   /** Index into the palette, 0xffff for the color of the text. */
   color: number;
   gradient?: Gradient | undefined;
+  blend?: BlendMode | undefined;
 }
 
-const FORMAT = { layers: 1, solid: 2, linear: 4, radial: 6, glyph: 10, transform: 12 } as const;
+/** The CompositeMode of the format. */
+export const COMPOSITE_MODE: Readonly<Record<BlendMode, number>> = {
+  screen: 13, overlay: 14, darken: 15, lighten: 16, "color-dodge": 17, "color-burn": 18, "hard-light": 19, "soft-light": 20,
+  difference: 21, exclusion: 22, multiply: 23, hue: 24, saturation: 25, color: 26, luminosity: 27,
+};
+
+const FORMAT = { layers: 1, solid: 2, linear: 4, radial: 6, sweep: 8, glyph: 10, transform: 12, composite: 32 } as const;
 /** A PaintColrLayers has room for so many. */
 const MOST_LAYERS = 255;
 
@@ -40,6 +47,27 @@ function gradientPaint(gradient: Gradient, paletteIndex: (color: string) => numb
   }
   const [ax, ay] = [end[0] - start[0], end[1] - start[1]];
   const [bx, by] = [side[0] - start[0], side[1] - start[1]];
+  /** `paint` in the plane of the two axes, whose units are `unit` long. */
+  const transformed = (paint: Uint8Array, unit: number): Uint8Array => {
+    const w = new BinaryWriter(7 + paint.length + 24);
+    w.uint8(FORMAT.transform);
+    u24(w, 7);
+    u24(w, 7 + paint.length);
+    w.bytes(paint);
+    for (const value of [ax / unit, ay / unit, bx / unit, by / unit, start[0], start[1]]) w.fixed1616(value);
+    return w.toUint8Array();
+  };
+  if (gradient.type === "sweep") {
+    const sweep = (x: number, y: number) => {
+      const w = new BinaryWriter(12 + line.length).uint8(FORMAT.sweep);
+      u24(w, 12);
+      // Once around from 0 to 360 degrees, which are -1 and 1 here
+      return w.int16(word(x)).int16(word(y)).f2dot14(-1).f2dot14(1).bytes(line).toUint8Array();
+    };
+    const length = Math.hypot(ax, ay) || 1;
+    const isUpright = ax > 0 && Math.abs(ay) < 1e-3 * length && Math.abs(bx) < 1e-3 * length && Math.abs(by - length) < 1e-3 * length;
+    return isUpright ? sweep(start[0], start[1]) : transformed(sweep(0, 0), length);
+  }
   const isCircle = Math.abs(Math.hypot(ax, ay) - Math.hypot(bx, by)) < 0.5 && Math.abs(ax * bx + ay * by) < 0.5 * Math.hypot(ax, ay);
   const radial = ([x0, y0]: readonly number[], [x1, y1]: readonly number[], radius: number) => {
     const w = new BinaryWriter(16 + line.length);
@@ -51,14 +79,7 @@ function gradientPaint(gradient: Gradient, paletteIndex: (color: string) => numb
   if (isCircle) {
     return radial([start[0] + focus[0] * ax + focus[1] * bx, start[1] + focus[0] * ay + focus[1] * by], start, Math.hypot(ax, ay));
   }
-  const paint = radial([focus[0] * CIRCLE, focus[1] * CIRCLE], [0, 0], CIRCLE);
-  const w = new BinaryWriter(7 + paint.length + 24);
-  w.uint8(FORMAT.transform);
-  u24(w, 7);
-  u24(w, 7 + paint.length);
-  w.bytes(paint);
-  for (const value of [ax / CIRCLE, ay / CIRCLE, bx / CIRCLE, by / CIRCLE, start[0], start[1]]) w.fixed1616(value);
-  return w.toUint8Array();
+  return transformed(radial([focus[0] * CIRCLE, focus[1] * CIRCLE], [0, 0], CIRCLE), CIRCLE);
 }
 
 function layerPaint({ gid, color, gradient }: PaintedLayer, paletteIndex: (color: string) => number): Uint8Array {
@@ -67,6 +88,15 @@ function layerPaint({ gid, color, gradient }: PaintedLayer, paletteIndex: (color
   w.uint8(FORMAT.glyph);
   u24(w, 6);
   return w.uint16(gid).bytes(fill).toUint8Array();
+}
+
+/** `source` mixed with all that is behind it. */
+function compositePaint(source: Uint8Array, mode: BlendMode, backdrop: Uint8Array): Uint8Array {
+  const w = new BinaryWriter(8 + source.length + backdrop.length).uint8(FORMAT.composite);
+  u24(w, 8);
+  w.uint8(COMPOSITE_MODE[mode]);
+  u24(w, 8 + source.length);
+  return w.bytes(source).bytes(backdrop).toUint8Array();
 }
 
 const layersPaint = (count: number, first: number) => new BinaryWriter(6).uint8(FORMAT.layers).uint8(count).uint32(first).toUint8Array();
@@ -85,7 +115,7 @@ function withOffsets(parts: readonly Uint8Array[], size: number): { offsets: num
   return { offsets, data: w.toUint8Array() };
 }
 
-/** The BaseGlyphList and the LayerList for the glyphs that have a gradient. */
+/** The BaseGlyphList and the LayerList for the glyphs that need paints. */
 export function encodePaints(glyphs: readonly { gid: number; layers: PaintedLayer[] }[], paletteIndex: (color: string) => number): { baseGlyphs: Uint8Array; layers: Uint8Array } {
   const all: Uint8Array[] = [];
   /** Puts paints into the list and gives one that draws them all. */
@@ -100,7 +130,13 @@ export function encodePaints(glyphs: readonly { gid: number; layers: PaintedLaye
     all.push(...paints);
     return layersPaint(paints.length, first);
   };
-  const bases = [...glyphs].sort((a, b) => a.gid - b.gid).map(({ gid, layers }) => ({ gid, paint: group(layers.map((layer) => layerPaint(layer, paletteIndex))) }));
+  /** The layers from the back to the front, where one that mixes takes those behind it along. */
+  const stacked = (layers: readonly PaintedLayer[]): Uint8Array[] =>
+    layers.reduce<Uint8Array[]>((behind, layer) => {
+      const paint = layerPaint(layer, paletteIndex);
+      return layer.blend && behind.length > 0 ? [compositePaint(paint, layer.blend, group(behind))] : [...behind, paint];
+    }, []);
+  const bases = [...glyphs].sort((a, b) => a.gid - b.gid).map(({ gid, layers }) => ({ gid, paint: group(stacked(layers)) }));
 
   const base = withOffsets(bases.map(({ paint }) => paint), 4 + bases.length * 6);
   const baseGlyphs = new BinaryWriter(4 + bases.length * 6 + base.data.length).uint32(bases.length);

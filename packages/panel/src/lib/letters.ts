@@ -1,5 +1,5 @@
 /** What is done with several letters at once: color labels, leaving them out of the font, deleting them. */
-import { withoutKerningOf } from "@ductus/font-engine";
+import { isPart, withoutKerningOf } from "@ductus/font-engine";
 import type { FontProject, GlyphData } from "@ductus/shared";
 
 /** Colors to keep track of the work, whatever they mean to somebody. */
@@ -34,5 +34,6 @@ export function deleteLetters(project: FontProject, names: readonly string[]): F
 /** Lists of the sheet beside the blocks of Unicode. */
 export const SHEET_FILTERS: readonly { id: string; label: string; has: (glyph: GlyphData) => boolean }[] = [
   ...LABELS.map(({ id, name }) => ({ id: `label:${id}`, label: `Label: ${name}`, has: (glyph: GlyphData) => glyph.label === id })),
+  { id: "parts", label: "Parts", has: ({ name }) => isPart(name) },
   { id: "unexported", label: "Not Exported", has: (glyph) => glyph.export === false }
 ];
