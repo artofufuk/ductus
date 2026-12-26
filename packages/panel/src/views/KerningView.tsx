@@ -400,10 +400,10 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
                       style={{
                         color:
                           pair.value !== 0
-                            ? "#ffffff"
+                            ? "var(--ink-ff)"
                             : isSelected
-                              ? "#d4d4d4"
-                              : "#888888"
+                              ? "var(--ink-d4)"
+                              : "var(--ink-88)"
                       }}
                       title="Click to edit kerning value (UPM)"
                       onClick={(e) => {

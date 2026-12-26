@@ -132,6 +132,43 @@ var DuctusHost = (function () {
     };
   }
 
+  function hexByte(value) {
+    var text = Math.max(0, Math.min(255, Math.round(value))).toString(16);
+    return text.length < 2 ? "0" + text : text;
+  }
+
+  // The fill of a path as "#rrggbb" for a color font, or "" for black, which is
+  // the color of the text, and for patterns and gradients
+  function fillOf(item) {
+    if (!item.filled) return "";
+    var color = item.fillColor;
+    var tint = 1;
+    if (color && color.typename === "SpotColor") {
+      tint = color.tint / 100;
+      color = color.spot.color;
+    }
+    if (!color) return "";
+    var rgb;
+    if (color.typename === "RGBColor") rgb = [color.red, color.green, color.blue];
+    else if (color.typename === "GrayColor") rgb = [255 - color.gray * 2.55, 255 - color.gray * 2.55, 255 - color.gray * 2.55];
+    else if (color.typename === "CMYKColor") {
+      var paper = 1 - color.black / 100;
+      rgb = [255 * (1 - color.cyan / 100) * paper, 255 * (1 - color.magenta / 100) * paper, 255 * (1 - color.yellow / 100) * paper];
+    } else return "";
+    for (var i = 0; i < 3; i++) rgb[i] = 255 - (255 - rgb[i]) * tint;
+    // Rich and plain black, in either color mode
+    if (rgb[0] < 45 && rgb[1] < 45 && rgb[2] < 45) return "";
+    return "#" + hexByte(rgb[0]) + hexByte(rgb[1]) + hexByte(rgb[2]);
+  }
+
+  function colorOf(hex) {
+    var color = new RGBColor();
+    color.red = parseInt(hex.substr(1, 2), 16);
+    color.green = parseInt(hex.substr(3, 2), 16);
+    color.blue = parseInt(hex.substr(5, 2), 16);
+    return color;
+  }
+
   // The same as text and as one list of numbers: anchor, left and right handle and
   // 1 for a smooth point, seven for each. A large font has ten thousands of
   // points, and as many objects bring ExtendScript to a halt.
@@ -145,7 +182,8 @@ var DuctusHost = (function () {
       var right = pt.rightDirection;
       values.push(anchor[0], anchor[1], left[0], left[1], right[0], right[1], pt.pointType === PointType.SMOOTH ? 1 : 0);
     }
-    return '{"closed":' + (item.closed ? "true" : "false") + ',"points":[' + values.join(",") + "]}";
+    var fill = fillOf(item);
+    return '{"closed":' + (item.closed ? "true" : "false") + (fill ? ',"fill":"' + fill + '"' : "") + ',"points":[' + values.join(",") + "]}";
   }
 
   function rectsIntersect(a, b) {
@@ -492,7 +530,21 @@ var DuctusHost = (function () {
   // One compound path, so that counters stay open. Calls of other panels can run
   // in the middle of this one, and Illustrator then clears a compound path that
   // is still empty; that is noticed as an error, and the path is drawn again.
+  // One compound path, or in a color font one for each run of contours with the
+  // same color. Gives back the one in front.
   function drawContours(layer, contours, frame, fillColor) {
+    var front = null;
+    for (var end = contours.length; end > 0; ) {
+      var fill = contours[end - 1].fill || "";
+      var start = end - 1;
+      while (start > 0 && (contours[start - 1].fill || "") === fill) start--;
+      front = drawCompound(layer, contours.slice(start, end), frame, fill ? colorOf(fill) : fillColor) || front;
+      end = start;
+    }
+    return front;
+  }
+
+  function drawCompound(layer, contours, frame, fillColor) {
     for (var attempt = 1; ; attempt++) {
       var compound = null;
       try {
@@ -549,7 +601,10 @@ var DuctusHost = (function () {
       return paths;
     }
     var color = null;
-    if (paths.length > 0 && paths[0].filled) color = paths[0].fillColor;
+    // What has a color of its own says so; the rest stays as the first black path is
+    for (var f = 0; !color && f < paths.length; f++) {
+      if (paths[f].filled && fillOf(paths[f]) === "") color = paths[f].fillColor;
+    }
     var layer = paths.length > 0 ? paths[0].layer : null;
     if (!layer) {
       layer = getOrCreateLayer(doc, String(opts.layerName || "Master_Regular"));
@@ -1370,7 +1425,7 @@ var DuctusHost = (function () {
           var bounds = candidate.geometricBounds;
           candidateBounds.push(bounds);
           candidateKeys.push(
-            keyOf([bounds[0], bounds[1], bounds[2], bounds[3], candidate.pathPoints.length, candidate.length, candidate.area, candidate.closed ? 1 : 0])
+            keyOf([bounds[0], bounds[1], bounds[2], bounds[3], candidate.pathPoints.length, candidate.length, candidate.area, candidate.closed ? 1 : 0, parseInt(fillOf(candidate).substr(1) || "0", 16)])
           );
         }
         var metricGuides = readMetricGuides(doc, "baseline");

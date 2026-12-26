@@ -279,6 +279,28 @@ describe("host script", () => {
     assert.equal(artboards[0].drawing.paths.length, 2);
   });
 
+  it("reads the fills of a color font, and draws each color as a path of its own", () => {
+    const shape = (x, fillColor) => pathItem([[x, -20], [x + 40, -20], [x + 40, -90]], { filled: true, fillColor });
+    const fills = [
+      { typename: "RGBColor", red: 255, green: 0, blue: 16 },
+      { typename: "CMYKColor", cyan: 100, magenta: 0, yellow: 0, black: 0 },
+      { typename: "SpotColor", tint: 50, spot: { color: { typename: "GrayColor", gray: 100 } } },
+      { typename: "CMYKColor", cyan: 0, magenta: 0, yellow: 0, black: 100 },
+      { typename: "GradientColor" },
+    ];
+    const document = {
+      name: "Font.ai",
+      artboards: [{ name: "A", artboardRect: [0, 0, 100, -180] }],
+      layers: [{ name: "Master_Regular", visible: true, locked: false, pageItems: fills.map((fill, i) => shape(i * 10, fill)) }],
+      pathItems: [],
+    };
+    const pull = () => JSON.parse(hostWith(document).pullArtboards({ unitsPerEm: 1000, descender: -200 })).result.artboards[0];
+    const { drawing, key } = pull();
+    assert.deepEqual(drawing.paths.map(({ fill }) => fill), ["#ff0010", "#00ffff", "#808080", undefined, undefined]);
+    fills[0].green = 90;
+    assert.notEqual(pull().key, key);
+  });
+
   it("asks and tells in Illustrator's own windows, with messages on again", () => {
     const shown = [];
     const host = hostWith({ name: "Font.ai", artboards: [], layers: [], pathItems: [] }, {
