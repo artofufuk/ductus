@@ -26,6 +26,11 @@
 ### panel
 
 - Every drawer can be a panel of its own in Illustrator, to float or to be docked beside Ductus: drag its title out, or use the button beside it. `Dock in Ductus` in its menu brings it back. Dragged to the other side of the panel it stays there. The kerning stage can be taken out too.
+- Icons stand exactly in the middle of their buttons, on whole pixels, in every panel and at every width. No button lies under the corner that Illustrator covers for resizing.
+- `Diacritics`, `Ligatures`, `Unicode` and `Spacing` list letters as they look, like `Kerning`: the parts at the left, the result at the right. `Diacritics` has all 162 letters that can be built. `Languages` has no line of totals above the list.
+- There is one kerning stage: taken out, it opens in its own panel and follows the letters chosen in the sheet.
+- Drawers keep their width when they are closed and opened. A drawer is drawn when the panel has grown, not cut off before. Where a docked panel cannot become wider, the drawer opened last stays, and none lies outside the panel.
+- The Unicode panel has a new icon.
 - Artboards show the whole glyph. Commas, accents on capitals and marks stood out of them; now the artboard is as large as the drawing, and guides keep the width and origin of the glyph.
 - The faint reference character stands on its own baseline: a comma, a p and a cedilla reach below it, and an accent stands high.
 - A panel that was opened for the first time could stay without a size, where nobody saw it. It is opened again by itself, and starts with a size of its own.

@@ -837,14 +837,15 @@ body,
 }
 
 .ai-drawer-close-btn {
-  width: 22px;
-  height: 22px;
+  width: 21px;
+  height: 21px;
   margin-right: 1px;
 }
 
+/* Illustrator covers the last 15 px of a panel's lower right corner, to resize it */
 .ai-native-footer {
   height: 26px;
-  padding: 0 8px 0 4px;
+  padding: 0 16px 0 4px;
   background: var(--ai-bg-panel);
   border-top: 1px solid var(--ai-border);
   display: flex;
@@ -864,15 +865,14 @@ body,
   margin-left: auto;
 }
 
+/* ToolbarFooter gives them an odd width, for the icon to stand in the middle */
 .ai-native-footer .ai-flat-icon-btn {
-  flex: 1 1 16px;
-  min-width: 16px;
-  max-width: 22px;
+  flex: none;
+  width: var(--button-width, 21px);
 }
 
 .ai-native-footer .ai-flat-icon-btn.ai-text-btn {
-  flex: none;
-  max-width: none;
+  width: auto;
 }
 
 .ai-native-footer .ai-flat-icon-btn[hidden] {
@@ -959,8 +959,8 @@ body,
 
 /* Native Illustrator borderless footer icon buttons (like Layers / Swatches / Symbols) */
 .ai-flat-icon-btn {
-  width: 22px;
-  height: 22px;
+  width: 21px;
+  height: 21px;
   border: 1px solid transparent;
   border-radius: 2px;
   background: transparent;
@@ -2003,6 +2003,13 @@ body,
   font-size: 11px;
   color: var(--ink-dc);
   cursor: pointer;
+}
+
+.ai-term-result {
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ai-term-row:hover {
@@ -3255,13 +3262,6 @@ input[type="number"] {
   align-items: center;
   gap: 6px;
   padding: 7px 8px;
-  border-bottom: 1px solid var(--ai-border);
-}
-
-.ai-language-sum {
-  padding: 6px 10px;
-  font-size: 11px;
-  color: var(--ink-b4);
   border-bottom: 1px solid var(--ai-border);
 }
 

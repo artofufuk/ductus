@@ -196,7 +196,6 @@ export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {
             addedGlyphs.map((g, idx) => {
               const ch =
                 g.character ?? (g.unicode !== null ? String.fromCodePoint(g.unicode) : g.name);
-              const label = g.name === ch ? ch : `${ch} ${g.name}`;
               const hex = formatHex(g.unicode);
               const isSelected = selectedGlyphName === g.name;
               const isEditing = editingName === g.name;
@@ -207,7 +206,7 @@ export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {
                   onClick={() => onOpenGlyph(g.name, ch, g.unicode)}
                 >
                   <span className="ai-term-ln">{idx + 1}</span>
-                  <span className="ai-term-label">{highlightText(label, activeQuery)}</span>
+                  <span className="ai-term-label">{highlightText(ch, activeQuery)}</span>
                   {isEditing ? (
                     <input
                       className="ai-term-edit ai-mono"

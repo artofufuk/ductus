@@ -823,7 +823,7 @@ export function KerningStage({
       </div>
 
       {/* Uniform 26px Pro Icon Footer */}
-      <ToolbarFooter style={{ justifyContent: "space-between", padding: "0 4px" }}>
+      <ToolbarFooter style={{ justifyContent: "space-between" }}>
         {/* Left: Live Type, Pair Navigation & Visual Proofing Modes */}
         <div className="ai-row" style={{ gap: 1 }}>
           {onToggleTypeMode && (
