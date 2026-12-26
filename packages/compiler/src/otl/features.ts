@@ -1,9 +1,16 @@
 /** ScriptList and FeatureList, and whole GSUB and GPOS tables from lookups and their features. */
 import { BinaryWriter, concatBytes } from "../binary.js";
+import { encodeFeatureVariations, type AxisRange, type FeatureVariation } from "./feature-variations.js";
 import { assembleLayoutTable, offsetsFrom, u16, type LayoutLookup } from "./layout.js";
 
 /** Lookup type of Extension lookups. */
 export const EXTENSION_TYPE = { GSUB: 7, GPOS: 9 } as const;
+
+/** Lookups that features have in addition where the design space is within `ranges`. */
+export interface ConditionalFeatures {
+  ranges: AxisRange[];
+  features: ReadonlyMap<string, ReadonlyMap<string, number[]>>;
+}
 
 const NO_REQUIRED_FEATURE = 0xffff;
 
@@ -63,18 +70,30 @@ function encodeUniformScript(featureIndices: number[], languages: string[]): Uin
 export function encodeLayoutTable(
   lookups: LayoutLookup[],
   featureMap: ReadonlyMap<string, ReadonlyMap<string, number[]>>,
-  table: keyof typeof EXTENSION_TYPE
+  table: keyof typeof EXTENSION_TYPE,
+  conditional: readonly ConditionalFeatures[] = []
 ): Uint8Array {
+  const more = (tag: string, key: string) => conditional.map(({ features }) => features.get(tag)?.get(key) ?? []);
+  const variations = conditional.map(({ ranges }): FeatureVariation => ({ ranges, features: new Map() }));
   // One FeatureRecord per tag and lookup list, sorted by tag; language systems point at them.
   const records: { tag: string; table: Uint8Array }[] = [];
   const scripts = new Map<string, Map<string, number[]>>();
-  for (const tag of [...featureMap.keys()].sort()) {
+  const inOrder = (indices: number[]) => [...new Set(indices)].sort((a, b) => a - b);
+  for (const tag of [...new Set([...featureMap.keys(), ...conditional.flatMap(({ features }) => [...features.keys()])])].sort()) {
     const recordOf = new Map<string, number>();
-    for (const [key, indices] of featureMap.get(tag)!) {
-      const used = [...new Set(indices)].sort((a, b) => a - b);
-      if (used.length === 0) continue;
-      const record = recordOf.get(used.join()) ?? records.push({ tag, table: encodeFeature(used) }) - 1;
-      recordOf.set(used.join(), record);
+    const own = featureMap.get(tag);
+    const keys = new Set([...(own?.keys() ?? []), ...conditional.flatMap(({ features }) => [...(features.get(tag)?.keys() ?? [])])]);
+    for (const key of keys) {
+      const used = inOrder(own?.get(key) ?? []);
+      const added = more(tag, key);
+      if (used.length === 0 && added.every((lookups) => lookups.length === 0)) continue;
+      const sameAs = `${used.join()}|${added.map((lookups) => lookups.join()).join("|")}`;
+      let record = recordOf.get(sameAs);
+      if (record === undefined) {
+        record = records.push({ tag, table: encodeFeature(used) }) - 1;
+        recordOf.set(sameAs, record);
+        added.forEach((lookups, i) => lookups.length > 0 && variations[i].features.set(record!, inOrder([...used, ...lookups])));
+      }
 
       const [script, language] = key.split("/");
       const languages = scripts.get(script) ?? new Map<string, number[]>();
@@ -88,7 +107,8 @@ export function encodeLayoutTable(
     encodeTaggedList(scriptRecords, "Script"),
     encodeTaggedList(records, "Feature"),
     lookups,
-    EXTENSION_TYPE[table]
+    EXTENSION_TYPE[table],
+    variations.length > 0 ? encodeFeatureVariations(variations) : undefined
   );
 }
 

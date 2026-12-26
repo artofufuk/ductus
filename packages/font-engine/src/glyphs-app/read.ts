@@ -166,6 +166,15 @@ function braceLocation(layer: Dict): number[] | null {
   return inName === undefined ? null : inName.split(",").map(Number);
 }
 
+/** An alternate layer that holds from a place on one axis to its end: `[600]`, or a rule with a least value only. */
+function alternateFrom(layer: Dict): { axis: number; from: number } | null {
+  const rules = listOf(dictOf(layer.attr).axisRules).map(dictOf);
+  const used = rules.flatMap((rule, axis) => (rule.min !== undefined || rule.max !== undefined ? [{ rule, axis }] : []));
+  if (used.length > 0) return used.length === 1 && used[0].rule.max === undefined ? { axis: used[0].axis, from: numberOf(used[0].rule.min) } : null;
+  const inName = /\[(\d+)\]\s*$/.exec(textOf(layer.name) ?? "")?.[1];
+  return inName === undefined ? null : { axis: 0, from: Number(inName) };
+}
+
 interface ParsedAxes {
   axes: DesignAxis[];
   /** Axis values, from places in the design in axis order. */
@@ -326,6 +335,7 @@ function readGlyphsFont(font: Dict): OpenedFont {
   }));
   if (masters.length === 0) throw new Error("The Glyphs file has no masters");
   const base = masters.find(({ id }) => id === originId) ?? masters[0];
+  const baseSource = sources[masters.indexOf(base)];
 
   // Glyphs, with intermediate layers as masters that only some glyphs have
   const between = new Map<string, FontMaster>();
@@ -347,6 +357,7 @@ function readGlyphsFont(font: Dict): OpenedFont {
     const name = textOf(source.glyphname);
     if (!name) continue;
     const layers: Record<string, GlyphLayer> = {};
+    const alternates: Record<string, Record<string, GlyphLayer>> = {};
     for (const layer of dictsOf(source.layers)) {
       const id = textOf(layer.layerId) ?? "";
       if (dictsOf(layer.hints).some((hint) => /Corner|Cap|Segment|Brush/.test(textOf(hint.type) ?? ""))) skipped.add("corner and cap components");
@@ -363,7 +374,17 @@ function readGlyphsFont(font: Dict): OpenedFont {
         const master = known ?? { id: `layer-${place.join("-")}`, name: key, location, metrics: base.metrics };
         if (!known) between.set(key, master);
         layers[master.id] ??= parseLayer(layer);
-      } else if (listOf(dictOf(layer.attr).axisRules).length > 0 || /\[[^\]]+\]/.test(textOf(layer.name) ?? "")) skipped.add("alternate layers ([...])");
+        continue;
+      }
+      const alternate = alternateFrom(layer);
+      // From a place on an axis upwards the glyph looks different, which is a glyph of its own here
+      const changed = alternate && placeOf(baseSource).map((value, i) => (i === alternate.axis ? alternate.from : value));
+      const moved = changed ? locationOf(changed) : base.location;
+      const tag = Object.keys(moved).find((own) => moved[own] !== base.location[own]);
+      if (tag) {
+        const master = textOf(layer.associatedMasterId) ?? "";
+        if (masters.some((own) => own.id === master)) (alternates[`${name}.${tag}${Math.round(moved[tag])}`] ??= {})[master] = parseLayer(layer);
+      } else if (listOf(dictOf(layer.attr).axisRules).length > 0 || /\[[^\]]+\]/.test(textOf(layer.name) ?? "")) skipped.add("alternate layers ([...]) that end somewhere or are about two axes");
       else if (dictOf(layer.attr).color !== undefined || dictOf(layer.attr).colorPalette !== undefined || /^Color \d|^svg$|^iColor/i.test(textOf(layer.name) ?? "")) skipped.add("color layers");
     }
     const { [base.id]: own = { advanceWidth: 600, contours: [], anchors: [], components: [] }, ...others } = layers;
@@ -385,6 +406,13 @@ function readGlyphsFont(font: Dict): OpenedFont {
       ...(note && { note }),
       ...(Object.keys(others).length > 0 && { layers: others }),
     };
+    for (const [alternate, own] of Object.entries(alternates)) {
+      const { [base.id]: drawn, ...others } = own;
+      // A master without an alternate layer keeps its own drawing
+      const { advanceWidth, contours, anchors, components, layers } = glyphs[name];
+      const missing = Object.fromEntries(Object.entries(layers ?? {}).filter(([id]) => !own[id]));
+      glyphs[alternate] = { name: alternate, unicode: null, status: "draft", ...(drawn ?? { advanceWidth, contours, anchors }), components: (drawn ? drawn.components : components) ?? [], layers: { ...missing, ...others } };
+    }
     // The right side of a letter is what stands first in a pair, or its left side from right to left
     const sides = [text("kernRight", "rightKerningGroup"), text("kernLeft", "leftKerningGroup")];
     const [first, second] = runsBackwards.has(name) ? sides.reverse() : sides;

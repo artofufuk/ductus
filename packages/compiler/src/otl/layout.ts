@@ -10,7 +10,7 @@
  * 16-bit offset is checked; anything that still cannot be addressed throws
  * instead of producing a broken table.
  */
-import { BinaryWriter } from "../binary.js";
+import { BinaryWriter, concatBytes } from "../binary.js";
 
 export const MAX_OFFSET16 = 0xffff;
 
@@ -101,20 +101,23 @@ function lookupList(tables: Uint8Array[]): Uint8Array | null {
   return w.toUint8Array();
 }
 
-function header(scriptList: Uint8Array, featureList: Uint8Array): BinaryWriter {
-  const featureListOffset = 10 + scriptList.length;
+/** With `variationsAt`, where FeatureVariations will stand, the table is version 1.1. */
+function header(scriptList: Uint8Array, featureList: Uint8Array, variationsAt?: number): BinaryWriter {
+  const scriptListOffset = variationsAt === undefined ? 10 : 14;
+  const featureListOffset = scriptListOffset + scriptList.length;
   const lookupListOffset = featureListOffset + featureList.length;
   const w = new BinaryWriter(lookupListOffset);
-  w.uint16(1).uint16(0); // version 1.0
-  w.uint16(10);
+  w.uint16(1).uint16(variationsAt === undefined ? 0 : 1);
+  w.uint16(scriptListOffset);
   w.uint16(u16(featureListOffset, "FeatureList offset"));
   w.uint16(u16(lookupListOffset, "LookupList offset"));
+  if (variationsAt !== undefined) w.uint32(variationsAt);
   w.bytes(scriptList).bytes(featureList);
   return w;
 }
 
 /**
- * Builds a GPOS or GSUB table (version 1.0) from its ScriptList, FeatureList
+ * Builds a GPOS or GSUB table (version 1.0, or 1.1 with `variations`) from its ScriptList, FeatureList
  * and lookups. `extensionType` is the lookup type of Extension lookups in this
  * table: 9 for GPOS, 7 for GSUB.
  */
@@ -122,8 +125,14 @@ export function assembleLayoutTable(
   scriptList: Uint8Array,
   featureList: Uint8Array,
   lookups: LayoutLookup[],
-  extensionType: 7 | 9
+  extensionType: 7 | 9,
+  variations?: Uint8Array
 ): Uint8Array {
+  const headerSize = variations ? 14 : 10;
+  const finish = (size: number, parts: Uint8Array[]) => {
+    const at = headerSize + scriptList.length + featureList.length + size;
+    return concatBytes([header(scriptList, featureList, variations && at).toUint8Array(), ...parts, ...(variations ? [variations] : [])]);
+  };
   const plain: Uint8Array[] = [];
   for (const lk of lookups) {
     const t = plainLookup(lk);
@@ -132,9 +141,7 @@ export function assembleLayoutTable(
   }
   const list = plain.length === lookups.length ? lookupList(plain) : null;
   if (list) {
-    const w = header(scriptList, featureList);
-    w.bytes(list);
-    return w.toUint8Array();
+    return finish(list.length, [list]);
   }
 
   // Extension lookups: each subtable becomes an 8-byte ExtensionSubtable
@@ -143,7 +150,7 @@ export function assembleLayoutTable(
   const lookupSizes = lookups.map((lk) => 6 + lk.subtables.length * 10 + filterBytes(lk));
   const listHeader = 2 + lookups.length * 2;
   const listSize = listHeader + lookupSizes.reduce((s, n) => s + n, 0);
-  const listStart = 10 + scriptList.length + featureList.length;
+  const listStart = headerSize + scriptList.length + featureList.length;
   let dataPos = listStart + listSize; // absolute position of the next real subtable
 
   const list32 = new BinaryWriter(listSize);
@@ -168,8 +175,5 @@ export function assembleLayoutTable(
     lookupOffset += head + m * 8;
   }
 
-  const w = header(scriptList, featureList);
-  w.bytes(list32.toUint8Array());
-  for (const lk of lookups) for (const st of lk.subtables) w.bytes(st);
-  return w.toUint8Array();
+  return finish(dataPos - listStart, [list32.toUint8Array(), ...lookups.flatMap(({ subtables }) => subtables)]);
 }

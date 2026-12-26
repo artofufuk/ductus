@@ -127,7 +127,7 @@ function read(bytes: Uint8Array, options: ReadFontOptions): ReadFontResult {
     markSet: (index) => (setsAt === 0 ? [] : readCoverage(gdef!.part(setsAt, gdef!.length - setsAt), gdef!.u32(setsAt + 4 + index * 4))),
   };
   const classNames = new ClassNames(nameOf);
-  const substitutions = readSubstitutions(readLayout(table("GSUB"), "GSUB"), ruleNames, classNames);
+  const substitutions = readSubstitutions(readLayout(table("GSUB"), "GSUB"), ruleNames, classNames, space ? (axis, normalized) => ({ tag: space.axes[axis].tag, value: plainValue(space.userValue(axis, normalized)) }) : undefined);
   const positions = readPositionRules(gpos, ruleNames, classNames);
   warnings.push(...substitutions.warnings, ...positions.warnings);
   let featureHeader = [substitutions.header, positions.header].filter(Boolean).join("\n\n");
@@ -272,6 +272,9 @@ function topOf(glyph: GlyphData | undefined): number | undefined {
 }
 
 /** One name per glyph: that of the font, one by the character, or a number. */
+/** The scale from -1 to 1 has steps, so that 600 comes back as 599.99. */
+const plainValue = (value: number) => (Math.abs(value - Math.round(value)) < 0.05 ? Math.round(value) : Math.round(value * 100) / 100);
+
 /** Some fonts have names that feature code cannot refer to, such as `uni0750;` in Times New Roman. */
 const plainName = (name: string) => name.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^(?=[0-9-])/, "_");
 

@@ -47,6 +47,7 @@
  * flag stay the same, and a new lookup starts after `script`, `language` or a
  * `lookup` reference. A named lookup holds rules of one type and flag only.
  */
+import type { AxisRange } from "../otl/feature-variations.js";
 import type { LookupIndex } from "../otl/chain.js";
 import { encodeLayoutTable } from "../otl/features.js";
 import type { LayoutLookup } from "../otl/layout.js";
@@ -79,6 +80,19 @@ export interface FeaLayoutOptions {
    * left with an empty position is skipped.
    */
   omitGlyphs?: Iterable<string>;
+  /**
+   * The axes of a variable font, in their order, for `variation` blocks. In a
+   * font without axes those say nothing and are left out.
+   */
+  axes?: readonly LayoutAxis[] | undefined;
+}
+
+export interface LayoutAxis {
+  tag: string;
+  min: number;
+  max: number;
+  /** From a value of the axis to the scale from -1 to 1. */
+  normalize(value: number): number;
 }
 
 export interface FeaLayout {
@@ -155,6 +169,7 @@ export function compileFeaLayout(fea: string, glyphIds: ReadonlyMap<string, numb
   const blocks = new BlockCompiler(ctx, languageSystems);
   const declaredClasses: GlyphClasses = new Map();
   let glyphClassesExplicit = false;
+  const conditionSets = new Map<string, AxisRange[]>();
   for (const statement of statements) {
     if (!statement.block) continue;
     const t = statement.tokens;
@@ -168,18 +183,29 @@ export function compileFeaLayout(fea: string, glyphIds: ReadonlyMap<string, numb
         diagnostics.record(inner, outcome);
         if (outcome === "done") glyphClassesExplicit = true;
       }
+    } else if (t[0]?.text === "conditionset") {
+      const ranges = conditionSet(statement, options.axes ?? []);
+      if (ranges) conditionSets.set(t[1].text, ranges);
+      diagnostics.record(statement, ranges ? "done" : "unsupported");
+    } else if (t[0]?.text === "variation") {
+      diagnostics.record(statement, options.axes ? blocks.variationBlock(statement, new Set(conditionSets.keys())) : "done");
     } else {
       diagnostics.record(statement, "unsupported");
     }
   }
   blocks.finish();
 
+  // In the order of the condition sets, of which the first that holds counts
+  const conditional = [...conditionSets].flatMap(([name, ranges]) => {
+    const features = builder.conditional.get(name);
+    return features ? [{ ranges, features }] : [];
+  });
   const { GSUB, GPOS } = builder.lookups;
   const all = [...GSUB, ...GPOS];
   const { attachClasses: markAttachClasses, filterSets: markFilterSets } = blocks.markSets;
   const glyphClasses = glyphClassesExplicit ? declaredClasses : inferGlyphClasses(GPOS, glyphs.markGlyphIds());
   return {
-    gsub: GSUB.length > 0 ? encodeLayoutTable(GSUB.map((lookup) => encodeLookup(lookup)), builder.features.GSUB, "GSUB") : null,
+    gsub: GSUB.length > 0 ? encodeLayoutTable(GSUB.map((lookup) => encodeLookup(lookup)), builder.features.GSUB, "GSUB", conditional) : null,
     gpos: {
       count: GPOS.length,
       encode: (indexOf) => GPOS.map((lookup) => encodeLookup(lookup, indexOf)),
@@ -198,6 +224,21 @@ export function compileFeaLayout(fea: string, glyphIds: ReadonlyMap<string, numb
     markAttachClasses,
     markFilterSets,
   };
+}
+
+/** `conditionset NAME { wght 600 900; } NAME;`; null when it is not one of these axes. Without axes nothing holds. */
+function conditionSet({ tokens, block, trailer }: Statement, axes: readonly LayoutAxis[]): AxisRange[] | null {
+  if (tokens.length !== 2 || trailer?.[0]?.text !== tokens[1].text) return null;
+  if (axes.length === 0) return [];
+  const ranges: AxisRange[] = [];
+  for (const { tokens: t } of block ?? []) {
+    const axis = axes.findIndex(({ tag }) => tag4(tag) === tag4(t[0]?.text ?? ""));
+    const [min, max] = [Number(t[1]?.text), Number(t[2]?.text)];
+    if (axis < 0 || t.length !== 3 || !(min <= max)) return null;
+    const { min: least, max: most, normalize } = axes[axis];
+    ranges.push({ axis, min: min <= least ? -1 : normalize(min), max: max >= most ? 1 : normalize(max) });
+  }
+  return ranges.sort((a, b) => a.axis - b.axis);
 }
 
 /** A statement outside any block. */

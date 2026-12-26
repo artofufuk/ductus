@@ -3,6 +3,7 @@ import type { FontProject, OpenTypeFeatureSpec } from "@ductus/shared";
 import { kerningRules } from "./kerning.js";
 import { markRules } from "./marks.js";
 import { languageSystems } from "./systems.js";
+import { conditionalForms } from "./variations.js";
 import { dottedITarget, SUBSTITUTIONS } from "./substitutions.js";
 
 /** Lines and an empty one after them, or nothing when there are no lines. */
@@ -86,6 +87,7 @@ export function generateFeatures(project: FontProject): string {
     ...generated("mkmk", marks.mkmk),
     ...generated("kern", kerning.kern),
     ...project.features.filter(({ enabled, autoGenerate }) => enabled && !autoGenerate).flatMap(manualFeature),
+    ...(isGenerated("rvrn") && !/\bvariation\s+rvrn\b/.test(project.rawFeaHeader ?? "") ? conditionalForms(exported, project.axes) : []),
   ];
   return `${lines.join("\n").trimEnd()}\n`;
 }
