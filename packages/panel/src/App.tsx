@@ -43,7 +43,7 @@ import { pickFont } from "./lib/open-font";
 import { onPanelMenu, setPanelMenu, type MenuItem } from "./lib/panel-menu";
 import { changedOutlines, isWritingBack, writeOutlinesBack } from "./lib/write-back";
 import { connectMcpBridge } from "./lib/bridge";
-import { onPanelMessage, type PanelMessage } from "./lib/panel-messages";
+import { onPanelMessage, tellPanels, type PanelMessage } from "./lib/panel-messages";
 import { openPanel, watchOpenedPanels } from "./lib/panel-window";
 import { useDrawers, type Side } from "./lib/use-drawers";
 import { useStageSequence } from "./lib/use-stage-sequence";
@@ -60,7 +60,7 @@ import { Icon, SeverityIcon } from "./components/Icons";
 import type { ToolIconName } from "./components/icon-paths";
 import { DrawerHeader } from "./components/DrawerHeader";
 import { ToolbarFooter } from "./components/ToolbarFooter";
-import { isPanelView, PanelContent, panelOf, type PanelActions, type PanelView } from "./panels";
+import { isPanelView, loadPanels, PanelContent, panelOf, type PanelActions, type PanelView } from "./panels";
 import { GlyphsView, type GlyphSlot } from "./views/GlyphsView";
 
 const ExportView = lazy(() => import("./views/ExportView").then((m) => ({ default: m.ExportView })));
@@ -549,7 +549,11 @@ function StudioShell() {
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, []);
 
-  const openBottomKern = () => {
+  const openBottomKern = (docked = false) => {
+    if (drawers.isStageOut && !docked) {
+      openPanel("stage");
+      return;
+    }
     if (bottomKernOpen) return;
     const currentH = Math.max(340, Math.round(window.innerHeight || 480));
     baseHeightRef.current = currentH;
@@ -580,7 +584,7 @@ function StudioShell() {
 
   const detachStage = () => {
     closeBottomKern();
-    openPanel("stage");
+    drawers.detach("stage");
   };
 
   const handleMultiSelectSlot = (slot: GlyphSlot, mode: "toggle" | "range") => {
@@ -910,12 +914,21 @@ function StudioShell() {
   const onMessage = useStableCallback((message: PanelMessage) => {
     if (message.type === "openGlyph") panelActions.openGlyph(message.name, message.character, message.unicode);
     else if (message.type === "selectPair") stage.showPair(message.left, message.right);
+    else if (message.type === "opened") tellPanels({ type: "choose", names: stage.chosenNames });
     else if (message.type !== "dock") return;
-    else if (message.view === "stage") openBottomKern();
+    else if (message.view === "stage") {
+      drawers.dockStage();
+      openBottomKern(true);
+    }
     else if (isPanelView(message.view)) drawers.dock(message.view);
   });
   useEffect(() => onPanelMessage(onMessage), [onMessage]);
   useEffect(() => watchOpenedPanels(), []);
+  useEffect(() => {
+    const timer = window.setTimeout(loadPanels, 1000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  useEffect(() => tellPanels({ type: "choose", names: stage.chosenNames }), [stage.chosenNames]);
 
   const drawer = (side: Side) => {
     const view = drawers.open[side];

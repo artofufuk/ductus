@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
-import { hasFeatureRule, setFeatureRule } from "@ductus/font-engine";
+import { codepointForGlyphName, hasFeatureRule, setFeatureRule } from "@ductus/font-engine";
 import { useStudio } from "../state/project-store";
 
 interface AlternatesViewProps {
@@ -62,6 +62,11 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
 
   const activeQuery = showFilter ? filter.trim() : "";
 
+  /** A letter as it looks, and only what has no character by its name. */
+  const charOf = (name: string) => {
+    const cp = project.glyphs[name]?.unicode ?? codepointForGlyphName(name);
+    return cp === null || cp === undefined ? name : String.fromCodePoint(cp);
+  };
   const ruleOf = (row: FeatureRow) => `sub ${row.input} by ${row.target};`;
   const isRuleActive = (row: FeatureRow) => hasFeatureRule(project, row.tag, ruleOf(row));
 
@@ -240,25 +245,16 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
               <div
                 key={row.target}
                 className={`ai-term-row ${isSelected || active ? "is-selected" : ""}`}
-                style={{ gridTemplateColumns: "25px 40px minmax(0, 1fr)" }}
+                style={{ gridTemplateColumns: "25px minmax(0, 1fr) 72px" }}
                 onClick={() => handleOpenRow(row)}
-                title={`sub ${row.input} by ${row.target}; — click to open artboard`}
+                title={`sub ${row.input} by ${row.target}; (${row.tag}) — click to open its artboard`}
               >
                 <span className="ai-term-ln">{idx + 1}</span>
-                <span
-                  style={{
-                    paddingLeft: 7,
-                    fontSize: 10,
-                    color: active ? "var(--ink-ff)" : "var(--ink-96)"
-                  }}
-                >
-                  {highlightText(row.tag, activeQuery)}
+                <span className="ai-term-label" style={{ color: active ? "var(--ink-ff)" : "var(--ink-d0)" }}>
+                  {highlightText(row.input.split(" ").map(charOf).join("  "), activeQuery)}
                 </span>
-                <span
-                  className="ai-term-label"
-                  style={{ color: active ? "var(--ink-ff)" : "var(--ink-c8)" }}
-                >
-                  {highlightText(row.input, activeQuery)}
+                <span className="ai-term-result" style={{ color: active ? "var(--ink-ff)" : "var(--ink-88)" }}>
+                  {row.target.includes(".") ? row.target.slice(row.target.indexOf(".", 1) + 1) : row.label}
                 </span>
               </div>
             );

@@ -352,6 +352,7 @@ export function SpacingView() {
         const pairs = pairCounts.get(g.name) ?? 0;
         return {
           name: g.name,
+          char: g.character ?? (g.unicode !== null ? String.fromCodePoint(g.unicode) : g.name),
           uHex,
           lsb,
           rsb,
@@ -365,7 +366,7 @@ export function SpacingView() {
     if (!q) return list;
     return list.filter(
       (r) =>
-        r.name.toLowerCase().includes(q) || r.uHex.toLowerCase().includes(q)
+        r.name.toLowerCase().includes(q) || r.char.toLowerCase().includes(q) || r.uHex.toLowerCase().includes(q)
     );
   }, [project, activeQuery]);
 
@@ -551,7 +552,7 @@ export function SpacingView() {
                     fontWeight: isSelected ? 600 : 400
                   }}
                 >
-                  {highlightText(row.name, activeQuery)}
+                  {highlightText(row.char, activeQuery)}
                 </span>
                 <span
                   style={{
@@ -748,7 +749,7 @@ export function SpacingView() {
         display: "flex",
         flexDirection: "column",
         height: "100%",
-        justifyContent: isExpanded ? "flex-start" : "center"
+        justifyContent: "flex-start"
       }}
     >
       <div
@@ -756,7 +757,7 @@ export function SpacingView() {
         style={{
           borderTop: "none",
           borderBottom: isExpanded ? "1px solid var(--ai-border)" : "none",
-          height: isExpanded ? 34 : "100%",
+          height: isExpanded ? 34 : (panelSize.h - 1) | 1,
           flexShrink: 0
         }}
         aria-label="Glyph Spacing"
@@ -870,7 +871,6 @@ export function SpacingView() {
 
         <button
           className="ai-flat-icon-btn"
-          style={{ width: 22, height: 20, flexShrink: 0 }}
           onClick={handleAutoSpaceAll}
           title="Smart Optical Auto-Space all drawn glyphs"
           aria-label="Auto-Space"
@@ -880,7 +880,6 @@ export function SpacingView() {
 
         <button
           className={`ai-flat-icon-btn ${autoFitArtboard ? "is-active" : ""}`}
-          style={{ width: 22, height: 20, flexShrink: 0 }}
           onClick={toggleAutoFit}
           title={
             autoFitArtboard
@@ -968,7 +967,7 @@ export function SpacingView() {
             </div>
           )}
 
-          <ToolbarFooter style={{ justifyContent: "space-between", padding: "0 4px" }}>
+          <ToolbarFooter style={{ justifyContent: "space-between" }}>
             <div className="ai-row" style={{ gap: 2 }}>
               <button
                 type="button"

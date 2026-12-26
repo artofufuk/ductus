@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
-import { buildAllComposites } from "@ductus/font-engine";
+import { buildAllComposites, DIACRITIC_RECIPES } from "@ductus/font-engine";
 import { useStudio } from "../state/project-store";
 
 interface AccentsViewProps {
@@ -11,32 +11,29 @@ interface AccentsViewProps {
 interface DiacriticRow {
   name: string;
   char: string;
-  recipe: string;
+  /** The letter and its marks, as they stand by themselves. */
+  parts: string;
   unicode: number;
 }
 
+const MARKS: Record<string, string> = {
+  gravecomb: "`", acutecomb: "´", circumflexcomb: "ˆ", tildecomb: "˜", dieresiscomb: "¨", ringcomb: "˚", cedillacomb: "¸",
+  macroncomb: "¯", brevecomb: "˘", ogonekcomb: "˛", dotaccentcomb: "˙", caroncomb: "ˇ", hungarumlautcomb: "˝", commaaccentcomb: ","
+};
+/** Letters of Turkish come first, then those of the other languages. */
+const FIRST = "ÇĞİÖŞÜçğıöşü";
+const rankOf = (char: string) => (FIRST.includes(char) ? FIRST.indexOf(char) : FIRST.length);
+const letterOf = (glyph: string) => (glyph === "dotlessi" ? "ı" : glyph === "dotlessj" ? "ȷ" : glyph);
+
 const DIACRITIC_ROWS: DiacriticRow[] = [
-  { name: "Ccedilla", char: "Ç", recipe: "C + ¸", unicode: 0x00c7 },
-  { name: "Gbreve", char: "Ğ", recipe: "G + ˘", unicode: 0x011e },
-  { name: "Idotaccent", char: "İ", recipe: "I + ˙", unicode: 0x0130 },
-  { name: "Odieresis", char: "Ö", recipe: "O + ¨", unicode: 0x00d6 },
-  { name: "Scedilla", char: "Ş", recipe: "S + ¸", unicode: 0x015e },
-  { name: "Udieresis", char: "Ü", recipe: "U + ¨", unicode: 0x00dc },
-  { name: "ccedilla", char: "ç", recipe: "c + ¸", unicode: 0x00e7 },
-  { name: "gbreve", char: "ğ", recipe: "g + ˘", unicode: 0x011f },
-  { name: "dotlessi", char: "ı", recipe: "base", unicode: 0x0131 },
-  { name: "odieresis", char: "ö", recipe: "o + ¨", unicode: 0x00f6 },
-  { name: "scedilla", char: "ş", recipe: "s + ¸", unicode: 0x015f },
-  { name: "udieresis", char: "ü", recipe: "u + ¨", unicode: 0x00fc },
-  { name: "acute", char: "´", recipe: "mark", unicode: 0x00b4 },
-  { name: "grave", char: "`", recipe: "mark", unicode: 0x0060 },
-  { name: "circumflex", char: "ˆ", recipe: "mark", unicode: 0x02c6 },
-  { name: "dieresis", char: "¨", recipe: "mark", unicode: 0x00a8 },
-  { name: "cedilla", char: "¸", recipe: "mark", unicode: 0x00b8 },
-  { name: "breve", char: "˘", recipe: "mark", unicode: 0x02d8 },
-  { name: "dotaccent", char: "˙", recipe: "mark", unicode: 0x02d9 },
-  { name: "tilde", char: "˜", recipe: "mark", unicode: 0x02dc }
-];
+  ...DIACRITIC_RECIPES.map(({ name, unicode, base, marks }) => ({
+    name,
+    unicode,
+    char: String.fromCodePoint(unicode),
+    parts: [letterOf(base), ...marks.map(({ glyph }) => MARKS[glyph] ?? glyph)].join("  ")
+  })),
+  { name: "dotlessi", char: "ı", parts: "ı", unicode: 0x0131 }
+].sort((a, b) => rankOf(a.char) - rankOf(b.char));
 
 function highlightText(text: string, query: string): React.ReactNode {
   const q = query.trim();
@@ -69,7 +66,7 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
       (r) =>
         r.char.toLowerCase().includes(q) ||
         r.name.toLowerCase().includes(q) ||
-        r.recipe.toLowerCase().includes(q)
+        r.parts.toLowerCase().includes(q)
     );
   }, [activeQuery]);
 
@@ -85,7 +82,7 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
   };
 
   const handleCopyRecipes = () => {
-    const text = DIACRITIC_ROWS.map((r) => `${r.name}\t${r.recipe}`).join("\n");
+    const text = DIACRITIC_ROWS.map((r) => `${r.name}\t${r.parts}`).join("\n");
     try {
       navigator.clipboard?.writeText(text).catch(() => {});
       dispatch({ type: "SET_STATUS", message: "Copied diacritic recipes" });
@@ -137,16 +134,19 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
               <div
                 key={row.name}
                 className={`ai-term-row ${isSelected ? "is-selected" : ""}`}
-                style={{ gridTemplateColumns: "25px minmax(0, 1fr)" }}
+                style={{ gridTemplateColumns: "25px minmax(0, 1fr) 56px" }}
                 onClick={() => onOpenGlyph(row.name, row.char, row.unicode)}
-                title={`${row.name} (${row.recipe}) — click to open artboard`}
+                title={`${row.name} — click to open its artboard`}
               >
                 <span className="ai-term-ln">{idx + 1}</span>
                 <span
                   className="ai-term-label"
                   style={{ color: drawn || isSelected ? "var(--ink-ff)" : "var(--ink-d0)" }}
                 >
-                  {highlightText(row.name, activeQuery)}
+                  {highlightText(row.parts, activeQuery)}
+                </span>
+                <span className="ai-term-result" style={{ color: drawn || isSelected ? "var(--ink-ff)" : "var(--ink-88)" }}>
+                  {row.char}
                 </span>
               </div>
             );

@@ -34,7 +34,17 @@ export function DetachedPanel({ view }: { view: PanelView | "stage" }) {
     return onPanelMenu((id) => id === "dock" && dock());
   }, [view]);
 
-  useEffect(() => onPanelMessage((message) => message.type === "selectPair" && stageRef.current.showPair(message.left, message.right)), []);
+  useEffect(
+    () =>
+      onPanelMessage((message) => {
+        if (message.type === "selectPair") stageRef.current.showPair(message.left, message.right);
+        if (message.type === "choose") {
+          stageRef.current.setChosenNames(message.names);
+          stageRef.current.setPairIndex(Math.max(0, message.names.length - 2));
+        }
+      }),
+    []
+  );
 
   if (view === "stage") {
     return (
@@ -63,6 +73,7 @@ export function DetachedPanel({ view }: { view: PanelView | "stage" }) {
     // The glyph may be new, and has to be there first
     openGlyph: (name, character, unicode) => void window.setTimeout(() => tellPanels({ type: "openGlyph", name, character, unicode }), BROADCAST_INTERVAL_MS + 100),
     selectPair: (left, right) => tellPanels({ type: "selectPair", left, right }),
+    chosenNames: stage.chosenNames,
     showGlyph: (name) => {
       dispatch({ type: "SELECT_GLYPH", name });
       void focusExistingGlyphArtboardInIllustrator(name);
