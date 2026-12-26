@@ -1,6 +1,9 @@
 /** What the panels of Ductus tell each other, beside the font itself. */
 import { dispatchToPanels, eventData, isRunningInIllustrator } from "./cep";
 
+/** Its letters go on the artboards; they are drawn again after an edit in the panel; it is deleted with its layer. */
+export type MasterAction = "show" | "redraw" | "delete";
+
 export type PanelMessage =
   | { type: "openGlyph"; name: string; character: string; unicode: number | null }
   | { type: "selectPair"; left: string; right: string }
@@ -8,6 +11,8 @@ export type PanelMessage =
   | { type: "choose"; names: string[] }
   /** The master to kern, see ./kern-master. */
   | { type: "kernMaster"; masterId: string }
+  /** What to do with a master on the artboards, see PanelActions. */
+  | { type: "master"; action: MasterAction; masterId: string }
   /** Back into a drawer of the main panel. */
   | { type: "dock"; view: string }
   /** From a panel that was opened, see ./panel-window. */

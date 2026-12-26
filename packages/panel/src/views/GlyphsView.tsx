@@ -4,8 +4,7 @@ import { expandBlockCodepoints } from "../data/unicode-blocks";
 import {
   getActiveGlyphLayer,
   updateActiveGlyphLayer,
-  useStudio
-} from "../state/project-store";
+  useStudio, isDrawn } from "../state/project-store";
 import {
   isRunningInIllustrator,
   updateGlyphArtboardMetricsInIllustrator
@@ -84,7 +83,7 @@ function MiniBearingInput({ value, isDefault, title, onCommit }: MiniBearingInpu
       onKeyDown={(e) => {
         e.stopPropagation();
         if (e.key === "Enter") {
-          commit(draft);
+          // Leaving the field commits it
           (e.target as HTMLInputElement).blur();
         } else if (e.key === "ArrowUp") {
           e.preventDefault();
@@ -258,12 +257,12 @@ export const GlyphsView = memo(function GlyphsView({
 
     if (blockId === "drawn") {
       base = Object.values(project.glyphs)
-        .filter((g) => g.contours.length > 0 || g.components.length > 0 || g.name === "space")
+        .filter((g) => isDrawn(project, g) || g.name === "space")
         .map((g) => ({
           name: g.name,
           unicode: g.unicode,
           char: g.character ?? (g.unicode !== null ? String.fromCodePoint(g.unicode) : g.name),
-          drawn: g.contours.length > 0 || g.components.length > 0
+          drawn: isDrawn(project, g)
         }));
     } else {
       const cps = expandBlockCodepoints(blockId);
@@ -273,9 +272,7 @@ export const GlyphsView = memo(function GlyphsView({
         if (seen.has(name)) continue;
         seen.add(name);
         const existing = project.glyphs[name];
-        const drawn = Boolean(
-          existing && (existing.contours.length > 0 || existing.components.length > 0)
-        );
+        const drawn = Boolean(existing && isDrawn(project, existing));
         base.push({
           name,
           unicode: cp,
@@ -292,7 +289,8 @@ export const GlyphsView = memo(function GlyphsView({
         s.char.toLowerCase().includes(q) ||
         (s.unicode !== null && s.unicode.toString(16).includes(q))
     );
-  }, [blockId, project.glyphs, search]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [blockId, project.glyphs, project.activeMasterId, search]);
 
   const upm = project.metrics.unitsPerEm;
   const asc = project.metrics.ascender;
@@ -336,7 +334,7 @@ export const GlyphsView = memo(function GlyphsView({
       }));
     }
 
-    const cascaded = applyMetricsKeys(baseProject);
+    const cascaded = applyMetricsKeys(baseProject, undefined, project.activeMasterId);
     dispatch({ type: "COMMIT_PROJECT", project: cascaded.project });
 
     if (isRunningInIllustrator()) {

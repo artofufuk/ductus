@@ -1,445 +1,507 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { FieldIcon, Icon } from "../components/Icons";
-import { ToolbarFooter } from "../components/ToolbarFooter";
 import {
+  addAxis,
+  addMaster,
   autoKernProject,
   autoSpaceProject,
-  instantiateProject,
-  interpolateGlyph
+  checkCompatibility,
+  defaultMasterId,
+  draftGlyphs,
+  interpolateGlyph,
+  ITALIC_ANGLE,
+  masterPlace,
+  masterStem,
+  missingStyles,
+  removeAxis,
+  renameMaster,
+  restyleMaster,
+  setAxis,
+  setMaster,
+  setMasterPlace,
+  sortedStyles,
+  STANDARD_AXES,
+  styleNameAt,
+  undrawnGlyphs,
+  WEIGHTS,
+  WIDTHS
 } from "@ductus/font-engine";
-import {
-  isRunningInIllustrator,
-  prepareDocumentInIllustrator,
-  previewVariableGlyphInIllustrator,
-  syncGuidesInIllustrator
-} from "../lib/cep";
-import { chooseKernMaster } from "../lib/kern-master";
-import { getActiveGlyphLayer, useStudio } from "../state/project-store";
-import { StepperField, type StepperPreset } from "../components/StepperField";
+import type { DesignAxis, FontInstance, FontProject, FontVerticalMetrics } from "@ductus/shared";
+import React, { useEffect, useMemo, useState } from "react";
+import { FieldIcon, Icon } from "../components/Icons";
+import type { FieldIconName } from "../components/icon-paths";
 import { MenuSelect, type MenuOption } from "../components/MenuSelect";
+import { StepperField, type StepperPreset } from "../components/StepperField";
+import { ToolbarFooter } from "../components/ToolbarFooter";
+import { askUser, reasonOf, showAlert } from "../lib/alert";
+import { isRunningInIllustrator, previewVariableGlyphInIllustrator, syncGuidesInIllustrator } from "../lib/cep";
+import type { PanelActions } from "../panels";
+import { contoursToSvgPath } from "../lib/svg-path";
+import { isDrawn, useStudio } from "../state/project-store";
 
-const WEIGHT_PRESETS: StepperPreset[] = [
-  { label: "100 Thin", value: 100 },
-  { label: "300 Light", value: 300 },
-  { label: "400 Regular", value: 400 },
-  { label: "500 Medium", value: 500 },
-  { label: "600 SemiBold", value: 600 },
-  { label: "700 Bold", value: 700 },
-  { label: "900 Black", value: 900 }
+type Place = { wght: number; wdth: number; slnt: number };
+type Tab = "master" | "axes" | "styles";
+
+const TABS: readonly [Tab, string][] = [["master", "Master"], ["axes", "Axes"], ["styles", "Styles"]];
+
+const WEIGHT_PRESETS: StepperPreset[] = WEIGHTS.map(({ value, name }) => ({ label: `${value} ${name}`, value }));
+const WIDTH_PRESETS: StepperPreset[] = WIDTHS.map(({ value, name }) => ({ label: `${value}% ${name}`, value }));
+const ANGLE_PRESETS: StepperPreset[] = [0, 6, 8, 10, 12, 14, 16].map((value) => ({ label: `${value}°`, value }));
+
+/** What a new master may be, beside a weight. */
+const SLOPES_AND_WIDTHS: readonly [name: string, place: Partial<Place>][] = [
+  ["Italic", { slnt: -ITALIC_ANGLE }],
+  ["Bold Italic", { wght: 700, slnt: -ITALIC_ANGLE }],
+  ["Condensed", { wdth: 75 }],
+  ["Expanded", { wdth: 125 }]
+];
+const CUSTOM = "custom";
+
+const METRIC_FIELDS: readonly [keyof FontVerticalMetrics, FieldIconName, title: string, min: number, max: number, step: number, presets: number[]][] = [
+  ["capHeight", "capHeight", "Cap Height", 0, 2000, 10, [680, 700, 720, 750]],
+  ["xHeight", "xHeight", "x-Height", 0, 2000, 10, [480, 500, 520, 540]],
+  ["ascender", "ascender", "Ascender", 0, 2000, 10, [750, 800, 850]],
+  ["descender", "descender", "Descender", -1000, 0, 10, [-150, -200, -250]]
 ];
 
-const WIDTH_PRESETS: StepperPreset[] = [
-  { label: "75%", value: 75 },
-  { label: "85%", value: 85 },
-  { label: "100%", value: 100 },
-  { label: "115%", value: 115 },
-  { label: "125%", value: 125 }
-];
+/** Letters that show weight, width and slant, as far as they are drawn. */
+const SAMPLE = "Hamburgefontsiv";
 
-const SLANT_PRESETS: StepperPreset[] = [
-  { label: "0°", value: 0 },
-  { label: "-6°", value: -6 },
-  { label: "-12°", value: -12 }
-];
+/** The values of a place that are not the default ones; the weight always. */
+function shortPlace(location: Record<string, number>, axes: readonly DesignAxis[]): string {
+  return axes
+    .filter(({ tag, default: at }) => tag === "wght" || (location[tag] ?? at) !== at)
+    .map(({ tag, default: at }) => {
+      const value = location[tag] ?? at;
+      return tag === "wdth" ? `${value}%` : tag === "slnt" ? `${-value}°` : String(value);
+    })
+    .join("  ");
+}
 
-const UPM_PRESETS: StepperPreset[] = [
-  { label: "1000", value: 1000 },
-  { label: "1024", value: 1024 },
-  { label: "2048", value: 2048 }
-];
+/** A number that counts when it is left, so that an axis does not jump while it is typed. */
+function AxisInput({ value, title, onCommit }: { value: number; title: string; onCommit: (value: number) => void }) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  const commit = () => {
+    const next = Number(draft);
+    if (draft.trim() !== "" && Number.isFinite(next) && next !== value) onCommit(next);
+    else setDraft(String(value));
+  };
+  return (
+    <input
+      type="text"
+      className="ai-kern-val ai-mono"
+      title={title}
+      aria-label={title}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        if (e.key === "Escape") setDraft(String(value));
+      }}
+    />
+  );
+}
 
-const CAP_PRESETS: StepperPreset[] = [
-  { label: "680", value: 680 },
-  { label: "700", value: 700 },
-  { label: "720", value: 720 },
-  { label: "750", value: 750 }
-];
+function NameInput({ value, title, onCommit, autoFocus = false, onLeave }: { value: string; title: string; onCommit: (name: string) => void; autoFocus?: boolean; onLeave?: () => void }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  const commit = () => {
+    if (draft.trim() && draft.trim() !== value) onCommit(draft.trim());
+    else setDraft(value);
+    onLeave?.();
+  };
+  return (
+    <div className="ai-char-select-wrap" title={title}>
+      <input
+        type="text"
+        className="ai-char-select-input"
+        style={{ cursor: "text" }}
+        aria-label={title}
+        autoFocus={autoFocus}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+          if (e.key === "Escape") {
+            setDraft(value);
+            onLeave?.();
+          }
+        }}
+      />
+    </div>
+  );
+}
 
-const XH_PRESETS: StepperPreset[] = [
-  { label: "480", value: 480 },
-  { label: "500", value: 500 },
-  { label: "520", value: 520 },
-  { label: "540", value: 540 }
-];
+/** Weight, width and slant of a master or a style. The slant reads as in Illustrator: positive to the right. */
+function PlaceFields({ place, only, onChange }: { place: Place; only?: ReadonlySet<string>; onChange: (tag: keyof Place, value: number) => void }) {
+  const has = (tag: string) => !only || only.has(tag);
+  return (
+    <>
+      {has("wght") && <StepperField icon={<FieldIcon name="weight" width={21} height={19} />} title="Weight" value={place.wght} min={1} max={1000} step={10} presets={WEIGHT_PRESETS} onChange={(v) => onChange("wght", v)} />}
+      {has("wdth") && <StepperField icon={<FieldIcon name="scaleHorizontal" width={21} height={19} />} title="Width" value={place.wdth} min={25} max={200} step={1} suffix="%" presets={WIDTH_PRESETS} onChange={(v) => onChange("wdth", v)} />}
+      {has("slnt") && <StepperField icon={<FieldIcon name="italicAngle" width={21} height={19} />} title="Italic Angle" value={-place.slnt} min={-30} max={30} step={1} suffix="°" presets={ANGLE_PRESETS} onChange={(v) => onChange("slnt", v === 0 ? 0 : -v)} />}
+    </>
+  );
+}
 
-const ASC_PRESETS: StepperPreset[] = [
-  { label: "750", value: 750 },
-  { label: "800", value: 800 },
-  { label: "850", value: 850 }
-];
-
-const DESC_PRESETS: StepperPreset[] = [
-  { label: "-150", value: -150 },
-  { label: "-200", value: -200 },
-  { label: "-250", value: -250 }
-];
-
-export function MastersView() {
+export function MastersView({ onMaster }: { onMaster: PanelActions["master"] }) {
   const { state, dispatch } = useStudio();
   const { project, selectedGlyphName } = state;
+  const { axes, masters } = project;
+  const defaultId = defaultMasterId(project);
+  const master = masters.find(({ id }) => id === project.activeMasterId) ?? masters.find(({ id }) => id === defaultId) ?? masters[0];
+  const isDefault = master.id === defaultId;
 
-  const [livePreview, setLivePreview] = useState(true);
-  const [location, setLocation] = useState<Record<string, number>>(() => {
-    const loc: Record<string, number> = {};
-    for (const a of project.axes) loc[a.tag] = a.default;
-    return loc;
-  });
+  const [tab, setTab] = useState<Tab>("master");
+  const [isAdding, setAdding] = useState(false);
+  const [slantsLetters, setSlantsLetters] = useState(true);
+  const [showsPreview, setShowsPreview] = useState(true);
 
-  const activeGlyph = selectedGlyphName ? project.glyphs[selectedGlyphName] : undefined;
-  const activeHasContours = activeGlyph
-    ? getActiveGlyphLayer(project, activeGlyph).contours.length > 0
-    : false;
-
-  const interpolated = useMemo(() => {
-    if (!selectedGlyphName || !activeHasContours || !livePreview) return null;
-    return interpolateGlyph(project, selectedGlyphName, location);
-  }, [project, selectedGlyphName, activeHasContours, livePreview, location]);
-
-  // Live vector preview directly on the Illustrator artboard (Ductus_Preview layer)
-  useEffect(() => {
-    if (!isRunningInIllustrator() || !selectedGlyphName) return;
-    if (!livePreview || !interpolated || interpolated.contours.length === 0) {
-      previewVariableGlyphInIllustrator({
-        glyphName: "",
-        unitsPerEm: project.metrics.unitsPerEm,
-        descender: project.metrics.descender,
-        contours: []
-      }).catch(() => {});
-      return;
-    }
-    const t = window.setTimeout(() => {
-      previewVariableGlyphInIllustrator({
-        glyphName: selectedGlyphName,
-        unitsPerEm: project.metrics.unitsPerEm,
-        descender: project.metrics.descender,
-        contours: interpolated.contours
-      }).catch(() => {});
-    }, 90);
-    return () => window.clearTimeout(t);
-  }, [interpolated, livePreview, project.metrics.descender, project.metrics.unitsPerEm, selectedGlyphName]);
-
-  useEffect(() => {
-    return () => {
-      if (isRunningInIllustrator()) {
-        previewVariableGlyphInIllustrator({
-          glyphName: "",
-          unitsPerEm: 1000,
-          descender: -200,
-          contours: []
-        }).catch(() => {});
-      }
-    };
-  }, []);
-
-  const ensureAndSetAxis = (tag: "wght" | "wdth" | "slnt", nextVal: number) => {
-    setLocation((prev) => ({ ...prev, [tag]: nextVal }));
-    if (project.axes.some((a) => a.tag === tag)) return;
-    const def =
-      tag === "wght"
-        ? { tag: "wght", name: "Weight", min: 100, default: 400, max: 900 }
-        : tag === "wdth"
-          ? { tag: "wdth", name: "Width", min: 75, default: 100, max: 125 }
-          : { tag: "slnt", name: "Slant", min: -15, default: 0, max: 15 };
-    const nextAxes = [...project.axes, def];
-    const nextMasters = project.masters.map((m, idx) => ({
-      ...m,
-      location: {
-        ...m.location,
-        [tag]: m.location[tag] ?? (idx === 0 ? def.default : tag === "wght" ? 700 : def.max)
-      }
-    }));
-    dispatch({
-      type: "COMMIT_PROJECT",
-      project: { ...project, axes: nextAxes, masters: nextMasters }
-    });
+  /** `isDrawnAnew`: letters changed, and the artboards have to show it. */
+  const commit = (next: FontProject, message: string, isDrawnAnew = false) => {
+    if (next === project) return;
+    dispatch({ type: "COMMIT_PROJECT", project: next, message });
+    if (isDrawnAnew) onMaster("redraw", next.activeMasterId);
   };
-
-  const handleSelectMaster = (masterId: string) => {
-    if (masterId === "__add__") {
-      handleAddMaster();
-      return;
-    }
-    dispatch({ type: "SET_ACTIVE_MASTER", masterId });
-    chooseKernMaster(masterId);
-    const picked = project.masters.find((m) => m.id === masterId);
-    if (picked) {
-      setLocation((prev) => ({ ...prev, ...picked.location }));
-      if (isRunningInIllustrator() && picked.illustratorLayerName) {
-        prepareDocumentInIllustrator({
-          familyName: project.familyName,
-          layerName: picked.illustratorLayerName
-        }).catch(() => {});
-      }
+  const attempt = (title: string, edit: () => void) => {
+    try {
+      edit();
+    } catch (error) {
+      void showAlert(title, reasonOf(error));
     }
   };
 
-  const handleAddMaster = () => {
-    const idx = project.masters.length + 1;
-    const id = `master_${idx}`;
-    const newLoc: Record<string, number> = {};
-    for (const a of project.axes) {
-      newLoc[a.tag] = location[a.tag] ?? a.max;
-    }
-    const nextMasters = [
-      ...project.masters,
-      {
-        id,
-        name: `Master ${idx}`,
-        illustratorLayerName: `Master_${idx}`,
-        location: newLoc,
-        metrics: { ...project.metrics }
-      }
-    ];
-    const nextGlyphs = { ...project.glyphs };
-    for (const [gName, g] of Object.entries(nextGlyphs)) {
-      nextGlyphs[gName] = {
-        ...g,
-        layers: {
-          ...(g.layers ?? {}),
-          [id]: {
-            advanceWidth: g.advanceWidth,
-            contours: g.contours,
-            anchors: g.anchors,
-            components: g.components
-          }
-        }
-      };
-    }
-    dispatch({
-      type: "COMMIT_PROJECT",
-      project: { ...project, activeMasterId: id, masters: nextMasters, glyphs: nextGlyphs }
-    });
-    chooseKernMaster(id);
-  };
-
-  const handleFreezeInstance = () => {
-    const wght = Math.round(location.wght ?? 400);
-    const label =
-      wght <= 250
-        ? "Thin"
-        : wght <= 350
-          ? "Light"
-          : wght <= 450
-            ? "Regular"
-            : wght <= 550
-              ? "Medium"
-              : wght <= 650
-                ? "SemiBold"
-                : wght <= 750
-                  ? "Bold"
-                  : "Black";
-    const staticProj = instantiateProject(project, location, `${label} (Static)`);
-    dispatch({ type: "COMMIT_PROJECT", project: staticProj });
-  };
-
-  const updateActiveMetrics = (patch: Partial<typeof project.metrics>) => {
-    dispatch({
-      type: "COMMIT_PROJECT",
-      project: {
-        ...project,
-        metrics: { ...project.metrics, ...patch }
-      }
-    });
-  };
-
-  const wghtVal = location.wght ?? project.axes.find((a) => a.tag === "wght")?.default ?? 400;
-  const wdthVal = location.wdth ?? project.axes.find((a) => a.tag === "wdth")?.default ?? 100;
-  const slntVal = location.slnt ?? project.axes.find((a) => a.tag === "slnt")?.default ?? 0;
-
-  const masterOptions: MenuOption[] = useMemo(
-    () => [
-      ...project.masters.map((m) => ({ value: m.id, label: m.name })),
-      { value: "__add__", label: "+ New Master…", dividerBefore: true }
-    ],
-    [project.masters]
+  const place = useMemo(() => masterPlace(project, master.id), [project, master.id]);
+  const stem = useMemo(() => masterStem(project, master.id), [project, master.id]);
+  const undrawn = useMemo(() => undrawnGlyphs(project, master.id), [project, master.id]);
+  const misfits = useMemo(
+    () => (isDefault ? [] : Object.keys(project.glyphs).filter((name) => checkCompatibility(project, name).some(({ severity, message }) => severity === "error" && message.includes(`'${master.id}'`)))),
+    [project, master.id, isDefault]
   );
+
+  const movePlace = (tag: keyof Place, value: number) =>
+    attempt("The Master Cannot Be There", () => {
+      const moved = setMasterPlace(project, master.id, tag, value);
+      const slants = tag === "slnt" && slantsLetters;
+      const next = slants ? restyleMaster(moved, master.id, { slant: place.slnt - value }) : moved;
+      commit(next, `${master.name}: ${tag === "slnt" ? `${-value}°` : value}`, slants);
+      if (tag === "slnt" && !slants && isRunningInIllustrator()) syncGuidesInIllustrator(master.metrics).catch(() => {});
+    });
+
+  const changeMetrics = (metrics: Partial<FontVerticalMetrics>) => {
+    commit(setMaster(project, master.id, { metrics }), Object.entries(metrics).map(([, value]) => String(value)).join());
+    if (isRunningInIllustrator()) syncGuidesInIllustrator({ ...master.metrics, ...metrics }).catch(() => {});
+  };
+
+  const deleteMaster = async () => {
+    if (isDefault) return;
+    if (await askUser(`Delete ${master.name}?`, "Its letters and its kerning are deleted, with the layer it has in the document.")) onMaster("delete", master.id);
+  };
+
+  // New master
+  const [wanted, setWanted] = useState<Place>({ wght: 700, wdth: 100, slnt: 0 });
+  const [source, setSource] = useState(`draft:${defaultId}`);
+  const standard = masterPlace(project, defaultId);
+  const presetOptions: MenuOption[] = [
+    ...WEIGHTS.map(({ value, name }) => ({ value: String(value), label: name })),
+    ...SLOPES_AND_WIDTHS.map(([name], i) => ({ value: name, label: name, dividerBefore: i % 2 === 0 })),
+    { value: CUSTOM, label: "Custom", dividerBefore: true }
+  ];
+  const presetPlace = (value: string): Place | null => {
+    const weight = WEIGHTS.find((own) => String(own.value) === value);
+    const other = SLOPES_AND_WIDTHS.find(([name]) => name === value);
+    return weight ? { ...standard, wght: weight.value } : other ? { ...standard, ...other[1] } : null;
+  };
+  const samePlace = (a: Place, b: Place) => a.wght === b.wght && a.wdth === b.wdth && a.slnt === b.slnt;
+  const preset = presetOptions.find(({ value }) => {
+    const own = presetPlace(value);
+    return own && samePlace(own, wanted);
+  })?.value ?? CUSTOM;
+  const sourceOptions: MenuOption[] = [
+    ...sortedStyles(masters).map(({ id, name }) => ({ value: `draft:${id}`, label: `Draft from ${name}` })),
+    ...sortedStyles(masters).map(({ id, name }, i) => ({ value: `copy:${id}`, label: `Copy of ${name}`, dividerBefore: i === 0 }))
+  ];
+
+  const createMaster = () =>
+    attempt("The Master Cannot Be Added", () => {
+      const [how, from] = [source.slice(0, source.indexOf(":")), source.slice(source.indexOf(":") + 1)];
+      const has = (tag: string) => axes.some((axis) => axis.tag === tag);
+      const location = Object.fromEntries((Object.keys(wanted) as (keyof Place)[]).filter((tag) => has(tag) || wanted[tag] !== standard[tag]).map((tag) => [tag, wanted[tag]]));
+      const added = addMaster(project, { location, from: masters.some(({ id }) => id === from) ? from : defaultId, isCopy: how === "copy" });
+      const styles = missingStyles(added.project);
+      commit({ ...added.project, instances: sortedStyles([...(added.project.instances ?? []), ...styles]) }, `Added ${added.project.masters.at(-1)!.name}`);
+      onMaster("show", added.masterId);
+      setAdding(false);
+      setTab("master");
+    });
+
+  const masterOptions: MenuOption[] = [
+    ...sortedStyles(masters).map(({ id, name }) => ({ value: id, label: name || id })),
+    { value: "__add__", label: "New Master…", dividerBefore: true }
+  ];
+
+  // Styles
+  const styles = useMemo(() => sortedStyles(project.instances ?? []), [project.instances]);
+  const [location, setLocation] = useState<Record<string, number>>({});
+  const at = useMemo(() => Object.fromEntries(axes.map(({ tag, min, max, default: usual }) => [tag, Math.max(min, Math.min(max, location[tag] ?? usual))])), [axes, location]);
+  const isAt = (style: FontInstance) => axes.every(({ tag, default: usual }) => (style.location[tag] ?? usual) === at[tag]);
+  const chosen = styles.find(isAt);
+  const [renamed, setRenamed] = useState<FontInstance | null>(null);
+  const setStyles = (instances: FontInstance[], message: string) => commit({ ...project, instances: sortedStyles(instances) }, message);
+  const absentStyles = useMemo(() => missingStyles(project), [project]);
+
+  const sample = useMemo(() => {
+    if (tab !== "styles") return null;
+    const byCharacter = new Map(Object.values(project.glyphs).map((glyph) => [glyph.character, glyph.name]));
+    const inSample = [...SAMPLE].flatMap((character) => byCharacter.get(character) ?? []);
+    const drawn = Object.values(project.glyphs).filter((glyph) => glyph.contours.length > 0).map(({ name }) => name);
+    const names = (inSample.filter((name) => project.glyphs[name].contours.length > 0).length >= 3 ? inSample.filter((name) => project.glyphs[name].contours.length > 0) : drawn).slice(0, 12);
+    let x = 0;
+    const letters = names.flatMap((name) => {
+      const layer = interpolateGlyph(project, name, at);
+      if (!layer) return [];
+      const letter = { x, path: contoursToSvgPath(layer.contours, project.metrics.ascender) };
+      x += layer.advanceWidth;
+      return [letter];
+    });
+    return { letters, width: Math.max(1, x) };
+  }, [tab, project, at]);
+
+  // The chosen style of the selected letter, over the letter on its artboard
+  const { unitsPerEm, descender, ascender } = project.metrics;
+  const glyph = selectedGlyphName ? project.glyphs[selectedGlyphName] : undefined;
+  const isPreviewed = tab === "styles" && showsPreview && axes.length > 0 && Boolean(glyph && isDrawn(project, glyph));
+  useEffect(() => {
+    if (!isRunningInIllustrator() || !isPreviewed || !selectedGlyphName) return;
+    const show = (glyphName: string, contours: FontProject["glyphs"][string]["contours"]) => previewVariableGlyphInIllustrator({ glyphName, unitsPerEm, descender, contours }).catch(() => {});
+    const timer = window.setTimeout(() => void show(selectedGlyphName, interpolateGlyph(project, selectedGlyphName, at)?.contours ?? []), 90);
+    return () => {
+      window.clearTimeout(timer);
+      void show("", []);
+    };
+  }, [isPreviewed, selectedGlyphName, project, at, unitsPerEm, descender]);
+
+  const missingAxes = STANDARD_AXES.filter(({ tag }) => !axes.some((axis) => axis.tag === tag));
+
+  const deleteAxis = async (axis: DesignAxis) => {
+    const gone = masters.filter(({ location: own }) => (own[axis.tag] ?? axis.default) !== axis.default);
+    const question = gone.length > 0 ? `The masters that it leads to are deleted with it: ${gone.map(({ name }) => name).join(", ")}.` : "No master is deleted.";
+    if (!(await askUser(`Delete the Axis ${axis.name}?`, question))) return;
+    // The artboards may have one of them
+    if (gone.some(({ id }) => id === project.activeMasterId)) {
+      void showAlert("Choose Another Master First", `${master.name} is on the artboards, and would be deleted with the axis.`, false);
+      return;
+    }
+    commit(removeAxis(project, axis.tag), `Deleted ${axis.name}`);
+  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      <div className="ai-char-panel" style={{ flex: 1, overflowY: "auto" }}>
-        {/* Top 2 Character-panel Comboboxes: Family & Active Master */}
-        <div className="ai-char-select-wrap" title="Font Family Name">
-          <input
-            type="text"
-            className="ai-char-select-input"
-            style={{ cursor: "text" }}
-            value={project.familyName}
-            onChange={(e) =>
-              dispatch({
-                type: "COMMIT_PROJECT",
-                project: { ...project, familyName: e.target.value }
-              })
-            }
-          />
-        </div>
-
+      <div className="ai-char-panel" style={{ flexShrink: 0, paddingBottom: 0 }}>
         <MenuSelect
           className="ai-menu-select--char"
           width="100%"
-          value={project.activeMasterId}
+          value={isAdding ? "__add__" : master.id}
           options={masterOptions}
-          onChange={handleSelectMaster}
+          onChange={(id) => {
+            setAdding(id === "__add__");
+            if (id !== "__add__" && id !== project.activeMasterId) onMaster("show", id);
+          }}
         />
-
-      {/* Block 1: 2×2 Variable Axes */}
-      <div className="ai-char-grid">
-        <StepperField
-          icon={<FieldIcon name="weight" width={21} height={19} />}
-          title="Weight (wght)"
-          value={wghtVal}
-          min={100}
-          max={900}
-          step={10}
-          presets={WEIGHT_PRESETS}
-          onChange={(v) => ensureAndSetAxis("wght", v)}
-        />
-        <StepperField
-          icon={<FieldIcon name="em" width={21} height={19} />}
-          title="Units Per Em"
-          value={project.metrics.unitsPerEm}
-          min={256}
-          max={4096}
-          step={100}
-          presets={UPM_PRESETS}
-          onChange={(v) => updateActiveMetrics({ unitsPerEm: v })}
-        />
-        <StepperField
-          icon={<FieldIcon name="scaleHorizontal" width={21} height={19} />}
-          title="Width (wdth)"
-          value={wdthVal}
-          min={75}
-          max={125}
-          step={1}
-          suffix="%"
-          presets={WIDTH_PRESETS}
-          onChange={(v) => ensureAndSetAxis("wdth", v)}
-        />
-        <StepperField
-          icon={<FieldIcon name="italicAngle" width={21} height={19} />}
-          title="Slant (slnt)"
-          value={slntVal}
-          min={-15}
-          max={15}
-          step={1}
-          suffix="°"
-          presets={SLANT_PRESETS}
-          onChange={(v) => ensureAndSetAxis("slnt", v)}
-        />
+        {!isAdding && (
+          <div className="ai-subtabs" role="tablist">
+            {TABS.map(([id, label]) => (
+              <button key={id} type="button" role="tab" aria-selected={tab === id} className={`ai-subtab ${tab === id ? "is-active" : ""}`} onClick={() => setTab(id)}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
-      <div className="ai-char-divider" />
+      {isAdding ? (
+        <div className="ai-char-panel" style={{ flex: 1, overflowY: "auto" }}>
+          <MenuSelect
+            className="ai-menu-select--char"
+            width="100%"
+            value={preset}
+            options={presetOptions}
+            onChange={(value) => {
+              const own = presetPlace(value);
+              if (own) setWanted(own);
+            }}
+          />
+          <div className="ai-char-grid">
+            <PlaceFields place={wanted} onChange={(tag, value) => setWanted((own) => ({ ...own, [tag]: value }))} />
+          </div>
+          <MenuSelect className="ai-menu-select--char" width="100%" value={sourceOptions.some(({ value }) => value === source) ? source : `draft:${defaultId}`} options={sourceOptions} onChange={setSource} />
+          <div className="ai-master-buttons">
+            <button type="button" className="ai-dialog-button" onClick={() => setAdding(false)}>
+              Cancel
+            </button>
+            <button type="button" className="ai-dialog-button is-default" onClick={createMaster}>
+              Add {styleNameAt(wanted)}
+            </button>
+          </div>
+        </div>
+      ) : tab === "master" ? (
+        <div className="ai-char-panel" style={{ flex: 1, overflowY: "auto" }}>
+          <NameInput title="Name of the Master" value={master.name} onCommit={(name) => commit(renameMaster(project, master.id, name), name)} />
+          <div className="ai-char-grid">
+            <PlaceFields place={place} onChange={movePlace} />
+            {stem !== null && (
+              <StepperField
+                icon={<FieldIcon name="stemsVertical" width={21} height={19} />}
+                title="Stem Thickness of All Letters"
+                value={stem}
+                min={4}
+                max={600}
+                step={2}
+                onChange={(value) => commit(restyleMaster(project, master.id, { stem: value - stem }), `Stem: ${value}`, true)}
+              />
+            )}
+          </div>
+          <div className="ai-char-divider" />
+          <div className="ai-char-grid">
+            {METRIC_FIELDS.map(([field, icon, title, min, max, step, presets]) => (
+              <StepperField
+                key={field}
+                icon={<FieldIcon name={icon} width={21} height={19} />}
+                title={title}
+                value={master.metrics[field]}
+                min={min}
+                max={max}
+                step={step}
+                presets={presets.map((value) => ({ label: String(value), value }))}
+                onChange={(value) => changeMetrics({ [field]: value })}
+              />
+            ))}
+            <StepperField icon={<FieldIcon name="em" width={21} height={19} />} title="Units per Em, of All Masters" value={unitsPerEm} min={256} max={4096} step={100} presets={[1000, 1024, 2048].map((value) => ({ label: String(value), value }))} onChange={(value) => changeMetrics({ unitsPerEm: value })} />
+          </div>
+          {undrawn.length > 0 && (
+            <button type="button" className="ai-dialog-button ai-master-wide" title={undrawn.slice(0, 40).join(" ")} onClick={() => commit(draftGlyphs(project, master.id, undrawn), `Drafted ${undrawn.length} letters`, true)}>
+              Draft {undrawn.length} Missing {undrawn.length === 1 ? "Letter" : "Letters"}
+            </button>
+          )}
+          {misfits.length > 0 && (
+            <p className="ai-master-note" title={misfits.join(" ")}>
+              {misfits.length} {misfits.length === 1 ? "letter has" : "letters have"} other points than {masters.find(({ id }) => id === defaultId)?.name}: {misfits.slice(0, 8).map((name) => project.glyphs[name].character ?? name).join(" ")}
+            </p>
+          )}
+        </div>
+      ) : tab === "axes" ? (
+        <div className="ai-char-panel" style={{ flex: 1, overflowY: "auto" }}>
+          {axes.length > 0 && (
+            <div className="ai-axis-row ai-axis-head">
+              <span />
+              <span>Min</span>
+              <span>Default</span>
+              <span>Max</span>
+              <span />
+            </div>
+          )}
+          {axes.map((axis) => (
+            <div key={axis.tag} className="ai-axis-row">
+              <span className="ai-axis-name" title={`${axis.name} (${axis.tag})`}>{axis.name}</span>
+              {(["min", "default", "max"] as const).map((end) => (
+                <AxisInput key={end} title={`${axis.name}: ${end}`} value={axis[end]} onCommit={(value) => commit(setAxis(project, axis.tag, { [end]: value }), `${axis.name}: ${value}`)} />
+              ))}
+              <button type="button" className="ai-flat-icon-btn" title={`Delete ${axis.name}`} aria-label={`Delete ${axis.name}`} onClick={() => void deleteAxis(axis)}>
+                <Icon name="trash" />
+              </button>
+            </div>
+          ))}
+          {missingAxes.length > 0 && (
+            <MenuSelect
+              className="ai-menu-select--char"
+              width="100%"
+              value=""
+              options={[{ value: "", label: "Add Axis" }, ...missingAxes.map(({ tag, name }, i) => ({ value: tag, label: name, dividerBefore: i === 0 }))]}
+              onChange={(tag) => tag && commit(addAxis(project, tag), tag)}
+            />
+          )}
+        </div>
+      ) : (
+        <>
+          <div className="ai-char-panel" style={{ flexShrink: 0 }}>
+            {sample && sample.letters.length > 0 && (
+              <svg className="ai-style-sample" viewBox={`0 0 ${sample.width} ${ascender - descender}`} preserveAspectRatio="xMidYMid meet" aria-label={chosen?.name ?? styleNameAt(at)}>
+                {sample.letters.map((letter, i) => (
+                  <path key={i} d={letter.path} transform={`translate(${letter.x} 0)`} />
+                ))}
+              </svg>
+            )}
+            {axes.length > 0 && (
+              <div className="ai-char-grid">
+                <PlaceFields only={new Set(axes.map(({ tag }) => tag))} place={{ wght: at.wght ?? 400, wdth: at.wdth ?? 100, slnt: at.slnt ?? 0 }} onChange={(tag, value) => setLocation({ ...at, [tag]: value })} />
+              </div>
+            )}
+          </div>
+          <div style={{ flex: 1, minHeight: 0, display: "flex", borderTop: "1px solid var(--ai-border)" }}>
+            <div className="ai-term-box ai-mono">
+              {styles.length === 0 && <div className="ai-empty-note" style={{ fontFamily: "inherit", paddingLeft: 28 }}>{axes.length === 0 ? "Add a master first, such as Bold." : "No styles yet."}</div>}
+              {styles.map((style, i) => (
+                <div
+                  key={`${style.name}|${JSON.stringify(style.location)}`}
+                  className={`ai-term-row ${style === chosen ? "is-selected" : ""}`}
+                  style={{ gridTemplateColumns: "25px minmax(0, 1fr) auto" }}
+                  title={`${style.name} — double-click to rename`}
+                  onClick={() => setLocation(style.location)}
+                  onDoubleClick={() => setRenamed(style)}
+                >
+                  <span className="ai-term-ln">{i + 1}</span>
+                  {renamed === style ? (
+                    <NameInput autoFocus title="Name of the Style" value={style.name} onLeave={() => setRenamed(null)} onCommit={(name) => setStyles(styles.map((own) => (own === style ? { ...own, name, postscriptName: undefined as never } : own)).map(({ postscriptName, ...own }) => (postscriptName ? { ...own, postscriptName } : own)), name)} />
+                  ) : (
+                    <span className="ai-term-label">{style.name}</span>
+                  )}
+                  <span className="ai-term-result">{shortPlace(style.location, axes)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
 
-      {/* Block 2: 2×2 Vertical Metrics */}
-      <div className="ai-char-grid">
-        <StepperField
-          icon={<FieldIcon name="capHeight" width={21} height={19} />}
-          title="Cap Height"
-          value={project.metrics.capHeight}
-          min={0}
-          max={2000}
-          step={10}
-          presets={CAP_PRESETS}
-          onChange={(v) => updateActiveMetrics({ capHeight: v })}
-        />
-        <StepperField
-          icon={<FieldIcon name="xHeight" width={21} height={19} />}
-          title="x-Height"
-          value={project.metrics.xHeight}
-          min={0}
-          max={2000}
-          step={10}
-          presets={XH_PRESETS}
-          onChange={(v) => updateActiveMetrics({ xHeight: v })}
-        />
-        <StepperField
-          icon={<FieldIcon name="ascender" width={21} height={19} />}
-          title="Ascender"
-          value={project.metrics.ascender}
-          min={0}
-          max={2000}
-          step={10}
-          presets={ASC_PRESETS}
-          onChange={(v) => updateActiveMetrics({ ascender: v })}
-        />
-        <StepperField
-          icon={<FieldIcon name="descender" width={21} height={19} />}
-          title="Descender"
-          value={project.metrics.descender}
-          min={-1000}
-          max={0}
-          step={10}
-          presets={DESC_PRESETS}
-          onChange={(v) => updateActiveMetrics({ descender: v })}
-        />
-      </div>
-
-      </div>
-
-      {/* Exact same 26px native footer height & 22x20 icon size as left panel */}
-      <ToolbarFooter>
-        <button
-          type="button"
-          className={`ai-flat-icon-btn ${livePreview ? "is-active" : ""}`}
-          title="Live Variable Preview on Artboard"
-          onClick={() => setLivePreview((v) => !v)}
-        >
-          <Icon name="eye" width={13} />
-        </button>
-        <button
-          type="button"
-          className="ai-flat-icon-btn"
-          title="Sync Metric Guides to Artboards"
-          onClick={() => {
-            if (isRunningInIllustrator()) {
-              syncGuidesInIllustrator(project.metrics).catch(() => {});
-            }
-          }}
-        >
-          <Icon name="metricLines" width={13} />
-        </button>
-        <button
-          type="button"
-          className="ai-flat-icon-btn"
-          title="Optical Auto-Space All Drawn Glyphs"
-          onClick={() => {
-            const res = autoSpaceProject(project);
-            if (res.spaced.length > 0) {
-              dispatch({ type: "COMMIT_PROJECT", project: res.project });
-            }
-          }}
-        >
-          <Icon name="autoSpace" width={13} />
-        </button>
-        <button
-          type="button"
-          className="ai-flat-icon-btn"
-          title="Optical Auto-Kern Drawn Pairs"
-          onClick={() => {
-            const res = autoKernProject(project, { masterId: project.activeMasterId });
-            if (res.pairsAdded > 0) {
-              dispatch({ type: "COMMIT_PROJECT", project: res.project });
-            }
-          }}
-        >
-          <Icon name="autoKern" width={13} />
-        </button>
-        <button
-          type="button"
-          className="ai-flat-icon-btn"
-          title="Instantiate Static Font at Current Coordinates"
-          onClick={handleFreezeInstance}
-        >
-          <Icon name="instance" width={13} />
-        </button>
-        <button
-          type="button"
-          className="ai-flat-icon-btn"
-          title="Add New Master"
-          onClick={handleAddMaster}
-        >
-          <Icon name="plus" width={13} />
-        </button>
-      </ToolbarFooter>
+      {!isAdding && (
+        <ToolbarFooter>
+          {tab === "styles" ? (
+            <>
+              <button type="button" className={`ai-flat-icon-btn ${showsPreview ? "is-active" : ""}`} title="Preview the Style on the Artboard" aria-label="Preview Style" onClick={() => setShowsPreview((v) => !v)}>
+                <Icon name="eye" />
+              </button>
+              <button type="button" className="ai-flat-icon-btn" title="Add All Usual Styles" aria-label="Add All Styles" disabled={absentStyles.length === 0} onClick={() => setStyles([...styles, ...absentStyles], `Added ${absentStyles.length} styles`)}>
+                <Icon name="checkAll" />
+              </button>
+              <button type="button" className="ai-flat-icon-btn" title="Add This Style" aria-label="Add Style" disabled={axes.length === 0 || chosen !== undefined} onClick={() => setStyles([...styles, { name: styleNameAt(at), location: at }], styleNameAt(at))}>
+                <Icon name="plus" />
+              </button>
+              <button type="button" className="ai-flat-icon-btn" title="Delete Style" aria-label="Delete Style" disabled={!chosen} onClick={() => setStyles(styles.filter((style) => style !== chosen), `Deleted ${chosen?.name}`)}>
+                <Icon name="trash" />
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className={`ai-flat-icon-btn ${slantsLetters ? "is-active" : ""}`} title="Slant the Letters with the Italic Angle" aria-label="Slant Letters" onClick={() => setSlantsLetters((v) => !v)}>
+                <Icon name="slantLetters" />
+              </button>
+              <button type="button" className="ai-flat-icon-btn" title="Space All Letters of the Master by Their Shapes" aria-label="Auto-Space Master" onClick={() => commit(autoSpaceProject(project, { masterId: master.id }).project, "Spaced", true)}>
+                <Icon name="autoSpace" />
+              </button>
+              <button type="button" className="ai-flat-icon-btn" title="Kern All Letters of the Master by Their Shapes" aria-label="Auto-Kern Master" onClick={() => commit(autoKernProject(project, { masterId: master.id }).project, "Kerned")}>
+                <Icon name="autoKern" />
+              </button>
+              <button type="button" className="ai-flat-icon-btn" title="New Master" aria-label="New Master" onClick={() => setAdding(true)}>
+                <Icon name="plus" />
+              </button>
+              <button type="button" className="ai-flat-icon-btn" title="Delete Master" aria-label="Delete Master" disabled={isDefault} onClick={() => void deleteMaster()}>
+                <Icon name="trash" />
+              </button>
+            </>
+          )}
+        </ToolbarFooter>
+      )}
     </div>
   );
 }

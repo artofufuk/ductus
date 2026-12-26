@@ -3,6 +3,7 @@
  * CFF2 outlines, WOFF and WOFF2. Of a variable font every place that its
  * outlines have deltas for becomes a master.
  */
+import { styleFlags } from "../tables/style.js";
 import type { FontMaster, FontProject, FontVerticalMetrics, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
 import { OutOfBounds, View } from "../validate/context.js";
 import { decomposedContours } from "../glyphs/components.js";
@@ -239,6 +240,7 @@ function read(bytes: Uint8Array, options: ReadFontOptions): ReadFontResult {
   }
 
   const revision = head.u32(4);
+  const os2 = table("OS/2");
   const project: FontProject = {
     schemaVersion: "1.0",
     id: `${familyName}-${styleName}`.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
@@ -248,7 +250,8 @@ function read(bytes: Uint8Array, options: ReadFontOptions): ReadFontResult {
     versionMajor: revision >>> 16,
     versionMinor: Math.round(((revision & 0xffff) / 65536) * 1000),
     ...nameFields(names),
-    ...vendorOf(table("OS/2")),
+    ...vendorOf(os2),
+    ...classesOf(os2, familyName, styleName, metrics),
     ...(space && space.instances.length > 0 && { instances: space.instances }),
     glyphOrder: glyphNames.filter((name) => glyphs[name]),
     metrics,
@@ -327,6 +330,17 @@ function readMetrics(table: (tag: string) => View | undefined, head: View): Font
     xHeight: hasHeights ? os2.i16(86) : 0,
     baseline: 0,
     italicAngle: post ? Math.round((post.i32(4) / 65536) * 100) / 100 : 0,
+  };
+}
+
+/** Weight and width where the style name does not say them. */
+function classesOf(os2: View | undefined, familyName: string, styleName: string, metrics: FontVerticalMetrics): Pick<FontProject, "weightClass" | "widthClass"> {
+  if (!os2?.has(4, 4)) return {};
+  const [weightClass, widthClass] = [os2.u16(4), os2.u16(6)];
+  const named = styleFlags({ familyName, styleName, metrics } as FontProject);
+  return {
+    ...(weightClass >= 1 && weightClass <= 1000 && weightClass !== named.weightClass && { weightClass }),
+    ...(widthClass >= 1 && widthClass <= 9 && widthClass !== named.widthClass && { widthClass }),
   };
 }
 

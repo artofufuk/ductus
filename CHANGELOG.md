@@ -4,6 +4,7 @@
 
 ### compiler
 
+- Fonts are named for the menus of all programs: Regular, Italic, Bold and Bold Italic are linked, and every other weight and width has a family of its own beside the typographic names. Weight and width classes follow the style name or `weightClass` and `widthClass` of the project; the width was always normal before.
 - Positioning of every script is read: marks of Indic scripts, cursive joining, marks on ligatures and rules with a context come back as feature code, and glyph classes with them. Of 119 fonts of macOS for scripts of the whole world, 93 set random text exactly as before; the others differ in unusual piles of marks.
 - Letters that change at a weight or width: `conditionset` and `variation` blocks compile to `FeatureVariations` and are read back. A glyph named `dollar.wght600` takes the place of `dollar` from 600 upwards, and alternate layers of Glyphs files open as such glyphs.
 - Kerning from right to left moves the letter as well as its advance. In Arabic and Hebrew the wrong gap changed.
@@ -18,6 +19,7 @@
 - `subset: { codepoints, glyphs, keepFeatures }` compiles only what a text needs, with the components and every glyph that GSUB can reach.
 - `readFont(bytes)` reads a finished font back into a project: TrueType, CFF and CFF2 outlines, WOFF and WOFF2, components, kerning, anchors, substitutions as feature code, and every master of a variable font.
 - Color fonts: contours with a `fill` become `COLR` and `CPAL` layers, and are read back from them. `includeColor: false` leaves them out.
+- `addMaster`, `restyleMaster`, `draftGlyphs`, `setAxis`, `missingStyles`, `styleProject` and others work on the design space; `growContours` and `slantContours` change outlines and keep their points. `mergeArtboards` brings the artboards into the master of `artboardMasterId`.
 - `kerningOfMaster` gives the kerning that a master has in the font, and the automatic kerning measures the shapes of the master it is for. UFO and Glyphs files get the same values, and a master that says the same as the default one no longer becomes a value in between when they are read.
 - Kerning of its own for every master (`FontMaster.kerning`) varies in the font, and is read from and written to variable fonts, UFO and Glyphs files.
 - TrueType fonts have `gasp` and `prep` tables for even rendering without hints.
@@ -26,6 +28,12 @@
 
 ### panel
 
+- `Masters` is new. A master of any weight, width or italic angle begins as a draft made from the letters that are drawn: strokes become thicker or thinner, counters stay open, heights stay, and every point stays, so that the masters fit together. It can be a copy instead.
+- The artboards show the master that is chosen, and drawing changes that one. Each master has a layer of its own in the document, with whatever else its letters are drawn on. Letters are not lost when such a layer is hidden or locked.
+- A master has a weight, a width, an italic angle that slants its letters, the thickness of its stems, and vertical metrics of its own. Letters that one master lacks are drafted from another. Axes have editable ends and defaults, also for width, slant, italic and optical size.
+- Styles from Thin to Black Italic are listed, named, previewed in the panel and on the artboard, and exported one by one or all at once.
+- An edit of a number that was confirmed with Return counted twice: undo seemed to do nothing, and a sidebearing in the kerning stage could move the letter twice.
+- After an update the panel loads its script for Illustrator again by itself.
 - Every master has its kerning in the panel. A font with several masters has a choice of them above the kerning list, in the stage and in `Spacing`; it is the same in all panels, and the letters show that master. A master starts with the values it had in the font, and its first change makes them its own. The artboards keep the default master.
 - Every drawer can be a panel of its own in Illustrator, to float or to be docked beside Ductus: drag its title out, or use the button beside it. `Dock in Ductus` in its menu brings it back. Dragged to the other side of the panel it stays there. The kerning stage can be taken out too.
 - Icons stand exactly in the middle of their buttons, on whole pixels, in every panel and at every width. No button lies under the corner that Illustrator covers for resizing.

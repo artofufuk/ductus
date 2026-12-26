@@ -442,10 +442,14 @@ var DuctusHost = (function () {
 
   /** The top-level items that the user drew, and their bounds. */
   function drawnItems(doc) {
+    return itemsOn(doc, isUserDrawLayer);
+  }
+
+  function itemsOn(doc, isWanted) {
     var found = { items: [], bounds: [] };
     for (var li = 0; li < doc.layers.length; li++) {
       var layer = doc.layers[li];
-      if (!isUserDrawLayer(layer)) continue;
+      if (!isWanted(layer)) continue;
       for (var pi = 0, count = layer.pageItems.length; pi < count; pi++) {
         var item = layer.pageItems[pi];
         found.items.push(item);
@@ -893,9 +897,17 @@ var DuctusHost = (function () {
   }
 
   function isUserDrawLayer(layer) {
-    if (!layer || !layer.visible || layer.locked) return false;
+    return Boolean(layer && layer.visible && !layer.locked) && !isOurLayer(layer);
+  }
+
+  // Hidden layers have the letters of the other masters
+  function isHiddenLayer(layer) {
+    return !layer.visible && !layer.locked && !isOurLayer(layer);
+  }
+
+  function isOurLayer(layer) {
     var n = layer.name;
-    return (
+    return !(
       n !== "Ductus_Metrics" &&
       n !== "Ductus_Ghost" &&
       n !== "Ductus_Preview" &&
@@ -987,6 +999,12 @@ var DuctusHost = (function () {
     // Who belongs where, before anything moves
     var drawn = drawnItems(doc);
     var things = [{ items: drawn.items, owners: ownersOf(drawn.bounds, rects, 160) }];
+    // What is hidden cannot be moved, so it is shown meanwhile
+    var hidden = [];
+    for (var hl = 0; hl < doc.layers.length; hl++) if (isHiddenLayer(doc.layers[hl])) hidden.push(doc.layers[hl]);
+    var others = itemsOn(doc, isHiddenLayer);
+    if (others.items.length > 0) things.push({ items: others.items, owners: ownersOf(others.bounds, rects, 160) });
+    for (var hs = 0; hs < hidden.length; hs++) hidden[hs].visible = true;
     var guides = metricGuides(doc);
     var guideItems = [];
     var guideBounds = [];
@@ -1030,6 +1048,7 @@ var DuctusHost = (function () {
       }
       if (things[t].layer) things[t].layer.locked = wasLocked;
     }
+    for (var hh = 0; hh < hidden.length; hh++) hidden[hh].visible = false;
     forgetGuides();
     return true;
   }
@@ -1387,6 +1406,64 @@ var DuctusHost = (function () {
       }
     },
 
+    // Brings the letters of one master to the front and hides those of the others.
+    // Answers with the further layers that the user drew the last one on: they are
+    // hidden with it, and have to be named again as `more` when it comes back.
+    showMaster: function (opts) {
+      try {
+        var doc = fontDocument();
+        if (!doc) return fail("No open Illustrator document.");
+        var wanted = String(opts.layerName);
+        var more = {};
+        var of = opts.more || [];
+        for (var m = 0; m < of.length; m++) more["_" + of[m]] = true;
+        var masters = {};
+        var names = opts.masterLayers || [];
+        for (var n = 0; n < names.length; n++) masters["_" + names[n]] = true;
+        var layer = getOrCreateLayer(doc, wanted);
+        layer.visible = true;
+        layer.locked = false;
+        doc.activeLayer = layer;
+        var hidden = [];
+        for (var i = 0; i < doc.layers.length; i++) {
+          var other = doc.layers[i];
+          if (other.name === wanted) continue;
+          if (more["_" + other.name]) {
+            other.visible = true;
+          } else if (masters["_" + other.name]) {
+            other.visible = false;
+          } else if (isUserDrawLayer(other)) {
+            var paths = [];
+            for (var p = 0; p < other.pageItems.length && paths.length === 0; p++) collectPathItems(other.pageItems[p], paths);
+            if (paths.length === 0) continue;
+            hidden.push(String(other.name));
+            other.visible = false;
+          }
+        }
+        doc.selection = null;
+        fittedArtwork = {};
+        return ok({ hidden: hidden });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    // The layer of a master that was deleted
+    removeMasterLayer: function (opts) {
+      try {
+        var doc = fontDocument();
+        var layer = doc ? findLayerByName(doc, String(opts.layerName)) : null;
+        // A document has at least one layer
+        if (!layer || doc.layers.length < 2) return ok({ removed: false });
+        layer.visible = true;
+        layer.locked = false;
+        layer.remove();
+        return ok({ removed: true });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
     // Glyphs of a font that was made elsewhere, each on its artboard and as wide
     // as it says. Artboards that are missing are added.
     drawGlyphs: function (opts) {
@@ -1410,7 +1487,8 @@ var DuctusHost = (function () {
             delete fittedArtwork[name];
             continue;
           }
-          replaceOutline(doc, glyphs[i], frameOpts, false, survey);
+          // A letter that the panel does not have may be on the layer all the same
+          if (glyphs[i].contours) replaceOutline(doc, glyphs[i], frameOpts, false, survey);
           var box = glyphFrame(doc, rect, metrics.unitsPerEm, metrics.descender);
           box.width = glyphs[i].advanceWidth * box.scale;
           var room = glyphs[i].room;
@@ -1530,11 +1608,17 @@ var DuctusHost = (function () {
         var unitsPerEm = opts && opts.unitsPerEm ? opts.unitsPerEm : 1000;
         var descender = opts && opts.descender !== undefined ? opts.descender : -200;
 
-        // Paths on every visible, unlocked layer except the ones Ductus draws on
+        // Paths on every visible, unlocked layer except the ones Ductus draws on. That
+        // of the master is read when it is locked, too, and hiding it deletes nothing.
+        var shown = opts && opts.layerName ? String(opts.layerName) : "";
+        var isHidden = false;
+        var skipped = {};
+        for (var oi0 = 0; opts && opts.otherLayers && oi0 < opts.otherLayers.length; oi0++) skipped["_" + opts.otherLayers[oi0]] = true;
         var candidatePaths = [];
         for (var li = 0; li < doc.layers.length; li++) {
           var layer = doc.layers[li];
-          if (!layer.visible || layer.locked) continue;
+          if (shown && layer.name === shown && !layer.visible) isHidden = true;
+          if (!layer.visible || (layer.locked && layer.name !== shown) || skipped["_" + layer.name]) continue;
           if (
             layer.name === "Ductus_Metrics" ||
             layer.name === "Ductus_Ghost" ||
@@ -1590,6 +1674,10 @@ var DuctusHost = (function () {
           var own = pathsByArtboard[ai] || [];
           var key = keyOf([frame.x, frame.y, frame.width, frame.em, unitsPerEm]);
           for (var ci = 0; ci < own.length; ci++) key += candidateKeys[own[ci]];
+          if (isHidden) {
+            results.push({ glyphName: name, key: "", unchanged: true });
+            continue;
+          }
           if (known[name] === key) {
             results.push({ glyphName: name, key: key, unchanged: true });
             continue;

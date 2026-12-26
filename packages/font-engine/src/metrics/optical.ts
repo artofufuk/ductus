@@ -139,7 +139,7 @@ export function autoSpaceProject(
     spaced.push(glyph.name);
   }
 
-  const cascaded = applyMetricsKeys(current);
+  const cascaded = applyMetricsKeys(current, undefined, masterId);
   return { project: cascaded.project, spaced };
 }
 

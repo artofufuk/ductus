@@ -34,8 +34,6 @@ const subscribe = (listener: () => void) => {
 
 export interface KernMaster {
   masterId: string;
-  /** The artboards show this master, too. */
-  isDefault: boolean;
   /** The font as this master has it, to look at only: changes are made to the project itself. */
   view: FontProject;
 }
@@ -47,6 +45,6 @@ export function useKernMaster(project: FontProject): KernMaster {
     const masterId = project.masters.some(({ id }) => id === wanted) ? wanted : defaultId;
     const kerning = kerningOfMaster(project, masterId);
     const isSame = project.activeMasterId === masterId && kerning === project.kerning;
-    return { masterId, isDefault: masterId === defaultId, view: isSame ? project : { ...project, activeMasterId: masterId, kerning } };
+    return { masterId, view: isSame ? project : { ...project, activeMasterId: masterId, kerning } };
   }, [project, wanted]);
 }

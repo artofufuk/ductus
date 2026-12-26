@@ -58,7 +58,7 @@ export function buildOS2Table(
   const m = project.metrics;
   const upm = unitsPerEmOf(m);
   const em = (fraction: number) => Math.round(upm * fraction);
-  const { isBold, isItalic, weightClass } = styleFlags(project);
+  const { isBold, isItalic, weightClass, widthClass } = styleFlags(project);
   const { yMin, yMax } = outlines.extents.bbox;
   const { first, last } = charRange(codepoints.keys());
 
@@ -71,7 +71,7 @@ export function buildOS2Table(
   w.uint16(4); // version
   w.int16(averageAdvance(outlines, em(0.5))); // xAvgCharWidth
   w.uint16(weightClass);
-  w.uint16(5); // usWidthClass: normal
+  w.uint16(widthClass);
   w.uint16(0); // fsType: installable
   w.int16(em(0.65)).int16(em(0.6)).int16(0).int16(em(0.075)); // subscript size and offset
   w.int16(em(0.65)).int16(em(0.6)).int16(0).int16(em(0.35)); // superscript size and offset

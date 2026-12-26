@@ -74,6 +74,8 @@ export function DetachedPanel({ view }: { view: PanelView | "stage" }) {
     openGlyph: (name, character, unicode) => void window.setTimeout(() => tellPanels({ type: "openGlyph", name, character, unicode }), BROADCAST_INTERVAL_MS + 100),
     selectPair: (left, right) => tellPanels({ type: "selectPair", left, right }),
     chosenNames: stage.chosenNames,
+    // The master may be new, too
+    master: (action, masterId) => void window.setTimeout(() => tellPanels({ type: "master", action, masterId }), BROADCAST_INTERVAL_MS + 100),
     showGlyph: (name) => {
       dispatch({ type: "SELECT_GLYPH", name });
       void focusExistingGlyphArtboardInIllustrator(name);

@@ -150,6 +150,8 @@ export interface FontMaster {
   id: string;
   name: string;
   illustratorLayerName?: string;
+  /** Further layers of the document that its letters are drawn on. */
+  moreLayers?: string[] | undefined;
   location: Record<string, number>; // e.g. { wght: 400 }
   metrics: FontVerticalMetrics;
   /**
@@ -197,6 +199,10 @@ export interface FontProject {
   familyName: string;
   styleName: string;
   postscriptName: string;
+  /** usWeightClass, 1 to 1000. Without it the weight follows from the style name. */
+  weightClass?: number | undefined;
+  /** usWidthClass, 1 (ultra-condensed) to 9 (ultra-expanded). Without it the width follows from the style name. */
+  widthClass?: number | undefined;
   versionMajor: number;
   versionMinor: number;
   designer?: string;
@@ -217,7 +223,10 @@ export interface FontProject {
   metrics: FontVerticalMetrics;
   axes: DesignAxis[];
   masters: FontMaster[];
+  /** The master that is worked on. */
   activeMasterId: string;
+  /** The master whose letters are on the artboards of the document; the default one unless said otherwise. */
+  artboardMasterId?: string | undefined;
   glyphs: Record<string, GlyphData>;
   kerning: KerningPair[];
   kerningClasses: KerningClasses;

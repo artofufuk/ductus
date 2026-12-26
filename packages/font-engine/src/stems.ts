@@ -12,10 +12,10 @@ export interface StemWidths {
 const SCAN_LINES = 48;
 const STEPS_PER_CURVE = 16;
 
-/** The width of the thinnest filled part on each of the lines that cross the outline along `axis`. */
-function thinnestRuns(polygons: [number, number][][], axis: 0 | 1, from: number, to: number): number[] {
+/** The widths of the filled parts on each of the lines that cross the outline along `axis`. */
+function runsAcross(polygons: [number, number][][], axis: 0 | 1, from: number, to: number): number[][] {
   const across = 1 - axis;
-  return Array.from({ length: SCAN_LINES }, (_, i) => from + ((i + 0.5) / SCAN_LINES) * (to - from)).flatMap((at) => {
+  return Array.from({ length: SCAN_LINES }, (_, i) => from + ((i + 0.5) / SCAN_LINES) * (to - from)).map((at) => {
     const crossings = polygons
       .flatMap((polygon) =>
         polygon.flatMap((start, i): { position: number; turn: number }[] => {
@@ -28,14 +28,27 @@ function thinnestRuns(polygons: [number, number][][], axis: 0 | 1, from: number,
       .sort((a, b) => a.position - b.position);
     let winding = 0;
     let entered = 0;
-    let thinnest = Infinity;
+    const runs: number[] = [];
     for (const { position, turn } of crossings) {
       if (winding === 0) entered = position;
       winding += turn;
-      if (winding === 0 && position - entered > 1) thinnest = Math.min(thinnest, position - entered);
+      if (winding === 0 && position - entered > 1) runs.push(position - entered);
     }
-    return Number.isFinite(thinnest) ? [thinnest] : [];
+    return runs;
   });
+}
+
+const thinnest = (lines: number[][]) => lines.flatMap((runs) => (runs.length > 0 ? [Math.min(...runs)] : []));
+
+/** How many strokes lie side by side and one above the other: three upright ones in an m, three bars in an e. */
+export function countStrokes(contours: GlyphContour[]): { vertical: number; horizontal: number } {
+  const closed = contours.filter((contour) => contour.closed && contour.nodes.length >= 2);
+  const box = contoursBounds(closed);
+  if (!box) return { vertical: 0, horizontal: 0 };
+  const polygons = closed.map((contour) => flattenContour(contour, STEPS_PER_CURVE));
+  // A tenth of the lines may have more, as where a corner is cut
+  const usual = (lines: number[][]) => lines.map((runs) => runs.length).sort((a, b) => b - a)[Math.floor(lines.length / 10)];
+  return { vertical: usual(runsAcross(polygons, 0, box.yMin, box.yMax)), horizontal: usual(runsAcross(polygons, 1, box.xMin, box.xMax)) };
 }
 
 /** A quarter of the lines are thinner: the stroke itself, and not where it joins or curves away. */
@@ -54,7 +67,7 @@ export function measureStems(contours: GlyphContour[]): StemWidths {
   const limit = Math.max(box.xMax - box.xMin, box.yMax - box.yMin) / 2;
   const stem = (width: number | null) => (width !== null && width < limit ? Math.round(width) : null);
   return {
-    vertical: stem(typical(thinnestRuns(polygons, 0, box.yMin, box.yMax))),
-    horizontal: stem(typical(thinnestRuns(polygons, 1, box.xMin, box.xMax))),
+    vertical: stem(typical(thinnest(runsAcross(polygons, 0, box.yMin, box.yMax)))),
+    horizontal: stem(typical(thinnest(runsAcross(polygons, 1, box.xMin, box.xMax)))),
   };
 }
