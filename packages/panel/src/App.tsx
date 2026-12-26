@@ -20,8 +20,6 @@ import {
   newDocumentInIllustrator,
   openExportExtension,
   openOrCreateGlyphArtboardInIllustrator,
-  openPanelExtension,
-  openSpacingExtension,
   prepareDocumentInIllustrator,
   pullArtboardsFromIllustrator,
   readAutoFitSetting,
@@ -46,6 +44,7 @@ import { onPanelMenu, setPanelMenu, type MenuItem } from "./lib/panel-menu";
 import { changedOutlines, isWritingBack, writeOutlinesBack } from "./lib/write-back";
 import { connectMcpBridge } from "./lib/bridge";
 import { onPanelMessage, type PanelMessage } from "./lib/panel-messages";
+import { openPanel, watchOpenedPanels } from "./lib/panel-window";
 import { useDrawers, type Side } from "./lib/use-drawers";
 import { useStageSequence } from "./lib/use-stage-sequence";
 import { UNICODE_BLOCKS } from "./data/unicode-blocks";
@@ -395,7 +394,7 @@ function StudioShell() {
     export: () => handleExport(),
     add: () => setShowAddBar(true),
     sync: () => void handleSyncFromIllustrator(),
-    spacing: () => void openSpacingExtension(),
+    spacing: () => openPanel("spacing"),
     autofit: toggleAutoFit,
     languages: () => drawers.toggle("languages"),
     problems: () => drawers.toggle("problems"),
@@ -581,7 +580,7 @@ function StudioShell() {
 
   const detachStage = () => {
     closeBottomKern();
-    openPanelExtension("stage");
+    openPanel("stage");
   };
 
   const handleMultiSelectSlot = (slot: GlyphSlot, mode: "toggle" | "range") => {
@@ -663,7 +662,7 @@ function StudioShell() {
         contours,
         ...(bounds && { room: { above: bounds.yMax, below: -bounds.yMin, left: bounds.xMin, right: bounds.xMax, top: bounds.yMax, bottom: -bounds.yMin } })
       });
-      openSpacingExtension();
+      openPanel("spacing");
       dispatch({
         type: "SET_STATUS",
         message:
@@ -911,10 +910,12 @@ function StudioShell() {
   const onMessage = useStableCallback((message: PanelMessage) => {
     if (message.type === "openGlyph") panelActions.openGlyph(message.name, message.character, message.unicode);
     else if (message.type === "selectPair") stage.showPair(message.left, message.right);
+    else if (message.type !== "dock") return;
     else if (message.view === "stage") openBottomKern();
     else if (isPanelView(message.view)) drawers.dock(message.view);
   });
   useEffect(() => onPanelMessage(onMessage), [onMessage]);
+  useEffect(() => watchOpenedPanels(), []);
 
   const drawer = (side: Side) => {
     const view = drawers.open[side];
@@ -1109,7 +1110,7 @@ function StudioShell() {
           <button
             className="ai-flat-icon-btn is-group-start"
             disabled={!hasOpenGlyphs}
-            onClick={() => openSpacingExtension()}
+            onClick={() => openPanel("spacing")}
             title="Spacing Panel (LSB / RSB / Width)"
             aria-label="Spacing"
           >
@@ -1160,11 +1161,11 @@ function StudioShell() {
             onClick={handleSyncFromIllustrator}
             title="Read the Artboards Again"
             aria-label="Sync"
-            data-overflow={2}
+            data-overflow={1}
           >
             <Icon name="sync" />
           </button>
-          <button className="ai-flat-icon-btn" onClick={() => void handleOpenFont()} title="Open Font…" aria-label="Open Font" data-overflow={1}>
+          <button className="ai-flat-icon-btn" onClick={() => void handleOpenFont()} title="Open Font…" aria-label="Open Font" data-overflow={2}>
             <Icon name="open" />
           </button>
           <button

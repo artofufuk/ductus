@@ -21,7 +21,9 @@ export function useStageSequence(project: FontProject) {
     }
     if (chosenNames.length >= 2) return chosenNames;
     if (pair) return [...pair];
-    const names = Object.keys(project.glyphs).filter(isLetter);
+    const all = Object.keys(project.glyphs).filter(isLetter);
+    const letters = all.filter((name) => /^\p{L}$/u.test(project.glyphs[name].character ?? ""));
+    const names = letters.length > 0 ? letters : all;
     return names.length > 0 ? [names[0], names[1] ?? names[0]] : ["A", "V"];
   }, [isTyping, typedText, chosenNames, pair, project.glyphs]);
 

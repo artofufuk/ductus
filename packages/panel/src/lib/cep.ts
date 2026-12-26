@@ -44,22 +44,6 @@ export function isRunningInIllustrator(): boolean {
   return typeof window !== "undefined" && Boolean(window.__adobe_cep__);
 }
 
-/** Opens a panel of Ductus as one of Illustrator's own, where it stood last. In a browser it is a window. */
-export function openPanelExtension(view: string): void {
-  if (isRunningInIllustrator()) window.__adobe_cep__?.requestOpenExtension?.(`com.artofufuk.ductus.${view}`, "");
-  else window.open(`${window.location.pathname}?view=${view}`, `ductus-${view}`, "popup,width=300,height=480");
-}
-
-export function openSpacingExtension(): boolean {
-  if (!isRunningInIllustrator()) return false;
-  try {
-    window.__adobe_cep__?.requestOpenExtension?.("com.artofufuk.ductus.spacing", "");
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export function openExportExtension(): boolean {
   if (!isRunningInIllustrator()) return false;
   try {

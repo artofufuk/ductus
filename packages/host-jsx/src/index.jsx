@@ -306,8 +306,8 @@ var DuctusHost = (function () {
     var top = rect[1];
     var bottom = rect[3];
     if (art) {
-      if (art[0] < left - 0.5) left = art[0] - MARGIN;
-      if (art[2] > right + 0.5) right = art[2] + MARGIN;
+      if (art[0] < left - 0.01) left = art[0] - MARGIN;
+      if (art[2] > right + 0.01) right = art[2] + MARGIN;
       if (art[1] > top - 1) top = art[1] + MARGIN;
       if (art[3] < bottom + 1) bottom = art[3] - MARGIN;
     }
@@ -657,7 +657,7 @@ var DuctusHost = (function () {
     var width = Math.max(0, advanceWidth) * scale;
     // Relative to the origin of the glyph
     var left = room && room.left < 0 ? room.left * scale - MARGIN : 0;
-    var right = room && room.right * scale > width + 0.5 ? room.right * scale + MARGIN : width;
+    var right = room && room.right * scale > width + 0.01 ? room.right * scale + MARGIN : width;
     if (right - left < NARROWEST) right = left + NARROWEST;
 
     var ab;
@@ -1750,7 +1750,7 @@ var DuctusHost = (function () {
         var baselineY = added.frame.y;
         var scale = added.frame.scale;
 
-        // A faint reference character to draw over, centered on the artboard and standing on the baseline
+        // A faint reference character to draw over, centered on the artboard and on its baseline
         var ghostChar = opts && opts.glyphChar && !(opts.contours && opts.contours.length > 0) ? String(opts.glyphChar) : "";
         var abCenterX = (abRect[0] + abRect[2]) / 2;
         if (ghostChar && ghostChar !== " ") {
@@ -1769,13 +1769,15 @@ var DuctusHost = (function () {
             ghostColor.blue = 140;
             tf.textRange.characterAttributes.fillColor = ghostColor;
             tf.opacity = 16;
+            // Its own baseline comes to that of the glyph: a comma and a p reach below it, an accent stands high.
             // Only outlines have the bounds of the drawn shape
+            var textBaseline = tf.anchor[1];
             var outlined = tf.createOutline();
             var gb = outlined.geometricBounds; // [left, top, right, bottom]
             var gW = gb[2] - gb[0];
             var targetLeft = abCenterX - gW / 2;
             var dx = targetLeft - gb[0];
-            var dy = baselineY - gb[3];
+            var dy = baselineY - textBaseline;
             outlined.translate(dx, dy);
             ghostLayer.locked = true;
           } catch (_gErr) {
