@@ -6,7 +6,7 @@ function near([ax, ay]: Point2D, [bx, by]: Point2D): boolean {
   return Math.abs(ax - bx) <= 1e-4 && Math.abs(ay - by) <= 1e-4;
 }
 
-function pathToContour({ closed, reverse, pathPoints }: IllustratorPath, map: (point: Point2D) => Point2D): GlyphContour {
+function pathToContour({ closed, reverse, pathPoints, fill }: IllustratorPath, map: (point: Point2D) => Point2D): GlyphContour {
   const points = pathPoints.map(({ anchor, leftDirection, rightDirection, pointType }) => ({
     anchor: map(anchor),
     // On a reversed path the two handles change places.
@@ -21,7 +21,7 @@ function pathToContour({ closed, reverse, pathPoints }: IllustratorPath, map: (p
     const [[x, y], [inX, inY], [outX, outY]] = [anchor, incoming, outgoing];
     return { x, y, inX, inY, outX, outY, degree: isLine ? 1 : 3, smooth };
   });
-  return { closed, nodes };
+  return { closed, nodes, ...(fill !== undefined && { fill }) };
 }
 
 /**
@@ -58,8 +58,9 @@ export function contoursToIllustratorDrawing(
 ): IllustratorDrawing {
   const scale = unitsPerPoint !== 0 ? 1 / unitsPerPoint : 1;
   const map = ([x, y]: Point2D): Point2D => [originX + x * scale, originY + y * scale];
-  const paths = contours.map(({ closed, nodes }): IllustratorPath => ({
+  const paths = contours.map(({ closed, nodes, fill }): IllustratorPath => ({
     closed,
+    ...(fill !== undefined && { fill }),
     pathPoints: nodes.map((node, i): IllustratorPathPoint => {
       const { incoming, outgoing } = cubicHandles(node, nodes[(i - 1 + nodes.length) % nodes.length]);
       return {

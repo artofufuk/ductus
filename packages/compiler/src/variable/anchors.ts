@@ -1,25 +1,9 @@
 /** Mark anchors that move between masters. */
 import type { AnchorVariation } from "../otl/anchors.js";
-import type { AnchorVariations } from "../positioning/index.js";
-import { encodeItemVariationStore, regionKey, variationIndex } from "./item-variations.js";
+import type { LayoutVariations } from "../positioning/index.js";
 import type { DesignSpace, MasterProjects } from "./masters.js";
-import type { RegionDelta, VariationModel } from "./model.js";
-
-/** Rows of an ItemVariationStore; equal rows are stored once. */
-class VariationRows {
-  readonly rows: RegionDelta[][] = [];
-  private readonly known = new Map<string, number>();
-
-  constructor(private readonly axes: string[]) {}
-
-  /** The VariationIndex of a row with these deltas. */
-  add(deltas: RegionDelta[]): number {
-    const key = JSON.stringify(deltas.map(({ support, delta }) => [regionKey(support, this.axes), delta]));
-    const index = this.known.get(key) ?? this.rows.push(deltas) - 1;
-    this.known.set(key, index);
-    return variationIndex(index);
-  }
-}
+import type { VariationModel } from "./model.js";
+import type { VariationRows } from "./variation-rows.js";
 
 /**
  * Device-table rows for the anchors whose position differs between masters,
@@ -32,9 +16,9 @@ export function anchorVariations(
   { projects, present }: MasterProjects,
   { masters, defaultIndex }: DesignSpace,
   model: VariationModel,
+  rows: VariationRows,
   warnings: string[]
-): AnchorVariations | undefined {
-  const rows = new VariationRows(model.axisOrder);
+): LayoutVariations["anchorIndices"] | undefined {
   const byAnchor = new Map<string, AnchorVariation>();
   const keyOf = (glyph: string, anchor: string) => `${glyph}\0${anchor}`;
   // The static compiler keeps the last anchor of a name; so does this.
@@ -61,8 +45,5 @@ export function anchorVariations(
     }
   }
   if (byAnchor.size === 0) return undefined;
-  return {
-    indices: (glyph, anchor) => byAnchor.get(keyOf(glyph, anchor)),
-    varStore: encodeItemVariationStore(rows.rows, model.axisOrder),
-  };
+  return (glyph, anchor) => byAnchor.get(keyOf(glyph, anchor));
 }

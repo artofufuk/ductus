@@ -26,12 +26,16 @@
  */
 import type { FontProject } from "@ductus/shared";
 import { compileTrueTypeOutlines } from "../glyphs/glyf.js";
+import { colorLayers } from "../color.js";
+import { contourToTrueTypePoints } from "../glyphs/quadratic.js";
 import { withinLimits } from "../limits.js";
 import { compileResult, curveTolerance, type CompileOptions, type CompileReport, type CompileResult } from "../options.js";
 import { assembleSfnt } from "../sfnt.js";
 import { buildStaticFont, requestedSubset } from "../static-font.js";
 import { buildNameTable } from "../tables/name.js";
 import { anchorVariations } from "./anchors.js";
+import { varyingKerning } from "./kerning.js";
+import { VariationRows } from "./variation-rows.js";
 import { advanceOf, readGlyphPoints, type GlyphPoints } from "./glyph-points.js";
 import { encodeGvar, optimizeTuple, type TupleVariation } from "./gvar.js";
 import { encodeHvar, encodeMvar } from "./item-variations.js";
@@ -64,7 +68,9 @@ export interface VariableCompileReport extends CompileReport {
 export function compileVariableTTF(source: FontProject, options: VariableCompileOptions = {}): CompileResult<VariableCompileReport> {
   const subset = requestedSubset(source, options);
   const inputWarnings: string[] = [];
-  const project = withinLimits(subset?.project ?? source, inputWarnings);
+  const plain = withinLimits(subset?.project ?? source, inputWarnings);
+  const colors = options.includeColor === false ? null : colorLayers(plain);
+  const project = colors?.project ?? plain;
   const space = resolveDesignSpace(project);
   const { masters, defaultIndex } = space;
   const model = variationModel(space);
@@ -75,23 +81,29 @@ export function compileVariableTTF(source: FontProject, options: VariableCompile
 
   // The default master is the font; the others contribute outlines, metrics
   // and anchor positions.
-  const defaultProject = mastered.projects[defaultIndex];
   const anchorWarnings: string[] = [];
+  const rows = new VariationRows(model.axisOrder);
+  const anchorIndices = anchorVariations(mastered, space, model, rows, anchorWarnings);
+  const kerning = varyingKerning(project, defaultIndex, model, rows);
+  const variations = rows.isEmpty ? undefined : { anchorIndices, kerningIndex: kerning?.indexOf, varStore: rows.encode() };
+  const keepAll = glyphsToKeepWhole(mastered.projects, tolerance);
+  const defaultProject = kerning ? { ...mastered.projects[defaultIndex], kerning: kerning.kerning } : mastered.projects[defaultIndex];
   const base = buildStaticFont(
     defaultProject,
     {
       ...options,
       subsetResult: subset && { ...subset, project: defaultProject },
-      anchorVariations: anchorVariations(mastered, space, model, anchorWarnings),
+      layoutVariations: variations,
+      colors,
     },
-    (project, warnings) => compileTrueTypeOutlines(project, tolerance, warnings)
+    (project, warnings) => compileTrueTypeOutlines(project, tolerance, warnings, keepAll)
   );
   const { warnings } = base.report;
   warnings.push(...inputWarnings, ...anchorWarnings);
   const compiled = mastered.projects.map((project, i) => {
     if (i === defaultIndex) return { project, outlines: base.outlines };
     const own: string[] = [];
-    const outlines = compileTrueTypeOutlines(project, tolerance, own);
+    const outlines = compileTrueTypeOutlines(project, tolerance, own, keepAll);
     // What holds for the default master too has been said already.
     const news = own.filter((warning) => !base.report.warnings.includes(warning));
     warnings.push(...news.map((warning) => `master '${masters[i].name}': ${warning}`));
@@ -118,6 +130,7 @@ export function compileVariableTTF(source: FontProject, options: VariableCompile
     { tag: "HVAR", data: encodeHvar(glyphs.map(({ advance }) => advance), axisOrder) },
     ...(metrics.length > 0 ? [{ tag: "MVAR", data: encodeMvar(metrics, axisOrder) }] : []),
     { tag: "STAT", data: axes.stat },
+    ...(axes.avar ? [{ tag: "avar", data: axes.avar }] : []),
   ];
   warnings.push(...nameWarnings.filter((warning) => !warnings.includes(warning)));
   const report: VariableCompileReport = {
@@ -128,6 +141,24 @@ export function compileVariableTTF(source: FontProject, options: VariableCompile
     variedGlyphs: glyphs.filter(({ tuples }) => tuples.length > 0).length,
   };
   return compileResult(assembleSfnt(tables), report, options.validate);
+}
+
+/**
+ * Glyphs that have a point in some masters that others leave out: one that
+ * falls exactly halfway between its neighbors, or on top of one of them. All
+ * points of these are written, in every master.
+ */
+function glyphsToKeepWhole(projects: FontProject[], tolerance: number): Set<string> {
+  const shapeOf = (project: FontProject, name: string) =>
+    project.glyphs[name]?.contours.map((contour) => contourToTrueTypePoints(contour, tolerance).map(({ onCurve }) => (onCurve ? 1 : 0)).join("")).join("|");
+  const [first, ...others] = projects;
+  return new Set(
+    Object.keys(first.glyphs).filter((name) => {
+      if (first.glyphs[name].contours.length === 0) return false;
+      const shape = shapeOf(first, name);
+      return others.some((project) => shapeOf(project, name) !== shape);
+    })
+  );
 }
 
 function variationModel({ axes, masters }: DesignSpace): VariationModel {

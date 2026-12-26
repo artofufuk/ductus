@@ -9,80 +9,49 @@ import {
   addExtremes,
   correctDirection,
   generateFeatures,
-  parseUfo,
+  hasFeature,
+  isColorFont,
   roundContours,
+  serializeGlyphs,
   serializeUfoSources
 } from "@ductus/font-engine";
+import { auditOnce } from "../lib/outlines";
 import { MenuSelect, type MenuOption } from "../components/MenuSelect";
+import { askUser, reasonOf, showAlert } from "../lib/alert";
+import { nodeModule } from "../lib/node";
+import { askWhereToSave, nodeSystem } from "../lib/system";
 import { useIllustratorTheme } from "../lib/use-illustrator-theme";
 import { updateActiveGlyphLayer, useStudio } from "../state/project-store";
 
-type ExportFormat = "ttf" | "otf" | "woff2" | "variable" | "bundle";
-type OutputMode = "folder" | "file" | "ufo";
+type ExportFormat = "ttf" | "otf" | "woff2" | "variable" | "variable-woff2" | "bundle" | "glyphs" | "ufo";
 
-interface NodeBridge {
-  fs: {
-    mkdirSync: (p: string, opts?: { recursive?: boolean }) => void;
-    writeFileSync: (p: string, data: Uint8Array | string) => void;
-  };
-  path: {
-    join: (...parts: string[]) => string;
-    dirname: (p: string) => string;
-  };
-  os: {
-    homedir: () => string;
-  };
-  zlib?: {
-    brotliCompressSync?: (buf: Uint8Array) => Uint8Array;
-  };
-  cp?: {
-    exec: (cmd: string) => void;
-  };
-}
+const LAST_DIRECTORY_KEY = "ductus.export.directory";
 
-function getNodeBridge(): NodeBridge | null {
-  try {
-    const req = (window as unknown as { require?: (id: string) => unknown }).require;
-    if (!req) return null;
-    return {
-      fs: req("fs") as NodeBridge["fs"],
-      path: req("path") as NodeBridge["path"],
-      os: req("os") as NodeBridge["os"],
-      zlib: req("zlib") as NodeBridge["zlib"],
-      cp: req("child_process") as NodeBridge["cp"]
-    };
-  } catch {
-    return null;
-  }
-}
+const EXTENSIONS: Record<ExportFormat, string | null> = {
+  ttf: "ttf",
+  otf: "otf",
+  woff2: "woff2",
+  variable: "ttf",
+  "variable-woff2": "woff2",
+  bundle: null,
+  glyphs: "glyphs",
+  ufo: null
+};
+const isVariableFormat = (format: ExportFormat) => format === "variable" || format === "variable-woff2";
+/** Formats for other font editors, which have everything whatever the options say. */
+const isSource = (format: ExportFormat) => format === "ufo" || format === "glyphs";
 
-function pickFolderNative(defaultDir: string): string | null {
-  try {
-    const cepFs = (
-      window as unknown as {
-        cep?: {
-          fs?: {
-            showOpenDialogEx?: (
-              allowMultiple: boolean,
-              chooseDirectory: boolean,
-              title: string,
-              initialPath: string,
-              fileTypes: string[] | null
-            ) => { err: number; data: string[] };
-          };
-        };
-      }
-    ).cep?.fs;
-    if (cepFs?.showOpenDialogEx) {
-      const res = cepFs.showOpenDialogEx(false, true, "Export Font To…", defaultDir, null);
-      if (res && res.err === 0 && res.data && res.data.length > 0) {
-        return res.data[0];
-      }
-    }
-  } catch {
-    // Fallback
-  }
-  return null;
+const MAX_NOTES = 6;
+
+/** Errors of the system and of the compiler in words that say what to do. */
+function exportProblem(error: unknown): string {
+  const { code } = error as { code?: string };
+  if (code === "EACCES" || code === "EPERM" || code === "EROFS") return "You do not have permission to save there. Choose another folder.";
+  if (code === "ENOSPC") return "The disk is full. Free some space or choose another disk.";
+  if (code === "ENOENT") return "The folder is gone. Choose another one.";
+  const reason = reasonOf(error);
+  if (reason.startsWith("Masters are not compatible")) return `The masters do not fit together, so no variable font can be made from them. Letters need the same contours and points in every master.\n\n${reason.split("\n").slice(1, 5).join("\n")}`;
+  return reason;
 }
 
 interface ExportViewProps {
@@ -92,58 +61,53 @@ interface ExportViewProps {
 }
 
 export function ExportView({ standalone = false }: ExportViewProps) {
-  const { state, dispatch } = useStudio();
+  const { state } = useStudio();
   const { project } = state;
   useIllustratorTheme();
 
-  const node = useMemo(() => getNodeBridge(), []);
-  const defaultBaseDir = useMemo(() => {
-    if (node) return node.path.join(node.os.homedir(), "Desktop");
-    return "~/Desktop";
-  }, [node]);
-
-  const [format, setFormat] = useState<ExportFormat>("ttf");
-  const [outputMode, setOutputMode] = useState<OutputMode>("folder");
-  const [destDir, setDestDir] = useState<string>(defaultBaseDir);
-  const [fileBase, setFileBase] = useState<string>(
-    () => project.postscriptName || project.familyName.replace(/\s+/g, "") || "MyFont-Regular"
-  );
-  const [includeMetadata, setIncludeMetadata] = useState<boolean>(true);
-  const [includeKerningAndMarks, setIncludeKerningAndMarks] = useState<boolean>(true);
-  const [openAfterExport, setOpenAfterExport] = useState<boolean>(true);
+  const node = useMemo(() => {
+    const system = nodeSystem();
+    return system && { ...system, cp: nodeModule<{ execFile: (file: string, args: string[]) => void }>("child_process") };
+  }, []);
+  const [format, setFormat] = useState<ExportFormat>("otf");
+  const [includeKerningAndMarks, setIncludeKerningAndMarks] = useState(true);
+  const isInColor = useMemo(() => isColorFont(project), [project]);
+  const [includeColor, setIncludeColor] = useState(true);
+  const [inFolder, setInFolder] = useState(false);
+  const [showWhenDone, setShowWhenDone] = useState(true);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-
-  const ufoInputRef = useRef<HTMLInputElement | null>(null);
 
   const hasMultipleMasters = project.masters.length > 1 && project.axes.length > 0;
   const glyphCount = useMemo(
     () => Object.keys(project.glyphs).filter((k) => k !== ".notdef" && k !== "space").length,
     [project.glyphs]
   );
+  const problemCount = useMemo(
+    () => auditOnce(project).filter((d) => d.severity === "error").length,
+    [project]
+  );
 
   const formatOptions: MenuOption[] = useMemo(
     () => [
+      { value: "otf", label: "OpenType (.otf)" },
       { value: "ttf", label: "TrueType (.ttf)" },
-      { value: "otf", label: "OpenType CFF (.otf)" },
       { value: "woff2", label: "Web Font (.woff2)" },
-      { value: "variable", label: "Variable (.ttf)" },
-      { value: "bundle", label: "All Formats (TTF + OTF + WOFF2)" }
+      ...(hasMultipleMasters
+        ? [
+            { value: "variable", label: "Variable TrueType (.ttf)", dividerBefore: true },
+            { value: "variable-woff2", label: "Variable Web Font (.woff2)" }
+          ]
+        : []),
+      { value: "bundle", label: "OpenType, TrueType and Web Font", dividerBefore: true },
+      { value: "glyphs", label: "Glyphs, FontLab (.glyphs)", dividerBefore: true },
+      { value: "ufo", label: "RoboFont, FontForge (.ufo)" }
     ],
-    []
+    [hasMultipleMasters]
   );
 
-  const outputOptions: MenuOption[] = useMemo(
-    () => [
-      { value: "folder", label: "Release Folder" },
-      { value: "file", label: "Font File Only" },
-      { value: "ufo", label: "UFO + Designspace" }
-    ],
-    []
-  );
-
-  const safeBase = fileBase.trim().replace(/[/\\:*?"<>|]/g, "") || "MyFont-Regular";
   const versionStr = `${project.versionMajor ?? 1}.${project.versionMinor ?? 0}`;
-  const folderName = `${safeBase}-v${versionStr}`;
+  const defaultBase = project.postscriptName || "MyFont-Regular";
+  const isFolder = format === "bundle" || format === "ufo" || (inFolder && format !== "glyphs");
 
   const closeDialog = () => {
     window.__adobe_cep__?.closeExtension?.();
@@ -153,6 +117,7 @@ export function ExportView({ standalone = false }: ExportViewProps) {
     if (!standalone) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") closeDialog();
+      if (e.key === "Enter") void exportRef.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -241,419 +206,203 @@ export function ExportView({ standalone = false }: ExportViewProps) {
 </html>`;
   };
 
-  const compileArtifacts = (p: typeof project) => {
-    const out: Array<{ name: string; bytes: Uint8Array; mime: string }> = [];
-    const brotli = node?.zlib?.brotliCompressSync
-      ? (data: Uint8Array) => new Uint8Array(node.zlib!.brotliCompressSync!(data))
-      : null;
+  /** What the compiler left out, for the person who exports. */
+  const notesRef = useRef<string[]>([]);
 
-    const addTtf = () => {
-      const { bytes } = compileTTF(p, {
-        format: "ttf",
-        quadraticTolerance: 1,
-        includeKerning: includeKerningAndMarks,
-        includeMarks: includeKerningAndMarks
-      });
-      out.push({ name: `${safeBase}.ttf`, bytes: new Uint8Array(bytes), mime: "font/ttf" });
+  const compileArtifacts = (p: typeof project, safeBase: string) => {
+    const code = generateFeatures(p);
+    const options = {
+      quadraticTolerance: 1,
+      features: code,
+      includeColor: isInColor && includeColor,
+      includeKerning: includeKerningAndMarks && hasFeature(p, "kern", code),
+      includeMarks: includeKerningAndMarks && hasFeature(p, "mark", code)
+    };
+    const make = (compile: typeof compileOTF): Uint8Array => {
+      const { bytes, report } = compile(p, options);
+      for (const statement of report.unsupportedFeatures) notesRef.current.push(`Feature code that was left out: ${statement}`);
+      for (const { table, message } of report.validation?.errors ?? []) throw new Error(`The font would be damaged (${table}: ${message})`);
       return bytes;
     };
-
-    const addOtf = () => {
-      const { bytes } = compileOTF(p, {
-        includeKerning: includeKerningAndMarks,
-        includeMarks: includeKerningAndMarks
-      });
-      out.push({ name: `${safeBase}.otf`, bytes: new Uint8Array(bytes), mime: "font/otf" });
+    const wrap = (bytes: Uint8Array) => {
+      const { zlib } = node ?? {};
+      if (!zlib) throw new Error("Web fonts can be made in Illustrator only");
+      return encodeWoff2(bytes, (data) => new Uint8Array(zlib.brotliCompressSync(data)));
     };
+    const file = (extension: string, bytes: Uint8Array, name = safeBase) => ({ name: `${name}.${extension}`, bytes, mime: `font/${extension}` });
+    switch (format) {
+      case "otf":
+        return [file("otf", make(compileOTF))];
+      case "ttf":
+        return [file("ttf", make(compileTTF))];
+      case "woff2":
+        return [file("woff2", wrap(make(compileTTF)))];
+      case "variable":
+        return [file("ttf", make(compileVariableTTF))];
+      case "variable-woff2":
+        return [file("woff2", wrap(make(compileVariableTTF)))];
+      default: {
+        const ttf = make(compileTTF);
+        return [file("ttf", ttf), file("otf", make(compileOTF)), file("woff2", wrap(ttf))];
+      }
+    }
+  };
 
-    if (format === "ttf") {
-      addTtf();
-    } else if (format === "otf") {
-      addOtf();
-    } else if (format === "woff2") {
-      if (!brotli) throw new Error("WOFF2 requires Illustrator CEP runtime.");
-      const { bytes } = compileTTF(p, {
-        format: "ttf",
-        quadraticTolerance: 1,
-        includeKerning: includeKerningAndMarks,
-        includeMarks: includeKerningAndMarks
-      });
-      out.push({
-        name: `${safeBase}.woff2`,
-        bytes: new Uint8Array(encodeWoff2(bytes, brotli)),
-        mime: "font/woff2"
-      });
-    } else if (format === "variable") {
-      if (!hasMultipleMasters) throw new Error("Add at least 2 masters & 1 axis first.");
-      const { bytes } = compileVariableTTF(p, {
-        quadraticTolerance: 1,
-        includeKerning: includeKerningAndMarks,
-        includeMarks: includeKerningAndMarks
-      });
-      out.push({ name: `${safeBase}-VF.ttf`, bytes: new Uint8Array(bytes), mime: "font/ttf" });
+  /** What a release has beside its fonts. */
+  const writeCompanions = (p: typeof project, root: string, fonts: string[]) => {
+    if (!node) return;
+    const { fs, path } = node;
+    fs.writeFileSync(path.join(root, "metadata.json"), buildMetadataJson(p));
+    fs.writeFileSync(path.join(root, "features.fea"), generateFeatures(p));
+    if (fonts.length > 0) fs.writeFileSync(path.join(root, "specimen.html"), buildSpecimenHtml(p, fonts[0]));
+    if (p.license) {
+      fs.writeFileSync(path.join(root, "LICENSE.txt"), `${p.license}\n${p.licenseURL || ""}\n${p.copyright || ""}\n`);
+    }
+  };
+
+  /** Shows a file or folder that was written, in Finder or the Explorer. */
+  const reveal = (target: string) => {
+    if (!showWhenDone || !node?.cp) return;
+    if (node.os.platform() === "darwin") node.cp.execFile("open", ["-R", target]);
+    else node.cp.execFile("explorer.exe", [`/select,${target}`]);
+  };
+
+  const exportTo = (target: string) => {
+    if (!node) return;
+    const { fs, path } = node;
+    const prepared = prepareProjectForCompile();
+    if (!isFolder) {
+      const extension = path.extname(target);
+      const file = extension ? target : `${target}.${EXTENSIONS[format]}`;
+      fs.writeFileSync(file, format === "glyphs" ? serializeGlyphs(prepared) : compileArtifacts(prepared, path.basename(target, extension))[0].bytes);
+      reveal(file);
+      return path.basename(file);
+    }
+    fs.mkdirSync(target, { recursive: true });
+    if (format === "ufo") {
+      for (const [name, content] of serializeUfoSources(prepared)) {
+        const file = path.join(target, name);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, content);
+      }
     } else {
-      const ttfBytes = addTtf();
-      addOtf();
-      if (brotli) {
-        out.push({
-          name: `${safeBase}.woff2`,
-          bytes: new Uint8Array(encodeWoff2(ttfBytes, brotli)),
-          mime: "font/woff2"
-        });
-      }
+      const fonts = compileArtifacts(prepared, defaultBase);
+      const fontsDirectory = path.join(target, "fonts");
+      fs.mkdirSync(fontsDirectory, { recursive: true });
+      for (const font of fonts) fs.writeFileSync(path.join(fontsDirectory, font.name), font.bytes);
+      writeCompanions(prepared, target, fonts.map(({ name }) => name));
     }
-    return out;
+    reveal(target);
+    return path.basename(target);
   };
 
-  const handleExport = () => {
+  const handleExport = async () => {
+    setStatusMsg(null);
+    notesRef.current = [];
     try {
-      const prepared = prepareProjectForCompile();
-
-      if (outputMode === "ufo") {
-        const files = serializeUfoSources(prepared);
-        if (node) {
-          const outRoot = node.path.join(destDir, `${folderName}-UFO`);
-          for (const [relPath, content] of files.entries()) {
-            const fullPath = node.path.join(outRoot, relPath);
-            node.fs.mkdirSync(node.path.dirname(fullPath), { recursive: true });
-            node.fs.writeFileSync(fullPath, content);
-          }
-          if (includeMetadata) {
-            node.fs.writeFileSync(
-              node.path.join(outRoot, "metadata.json"),
-              buildMetadataJson(prepared)
-            );
-          }
-          if (openAfterExport && node.cp) {
-            node.cp.exec(`open ${JSON.stringify(outRoot)}`);
-          }
-          setStatusMsg(`Saved ${folderName}-UFO/`);
-          if (standalone) window.setTimeout(closeDialog, 500);
-        } else {
-          const dsEntry = Array.from(files.entries()).find(([k]) => k.endsWith(".designspace"));
-          if (dsEntry) {
-            triggerDownload(new Blob([dsEntry[1]], { type: "application/xml" }), dsEntry[0]);
-          }
-          setStatusMsg(`Exported UFO (${files.size} files)`);
+      if (problemCount > 0) {
+        const count = `${problemCount} ${problemCount === 1 ? "Error" : "Errors"}`;
+        if (!(await askUser(`The Font Has ${count}`, "Letters with errors may look wrong or be missing in other programs. The Problems list of the panel shows which ones. Do you want to export anyway?"))) return;
+      }
+      if (!node) {
+        // In a browser there is no save dialog: the files are downloaded
+        const prepared = prepareProjectForCompile();
+        if (isSource(format)) throw new Error("Sources can be exported in Illustrator only");
+        for (const font of compileArtifacts(prepared, defaultBase)) {
+          triggerDownload(new Blob([new Uint8Array(font.bytes)], { type: font.mime }), font.name);
         }
         return;
       }
-
-      const artifacts = compileArtifacts(prepared);
-
-      if (outputMode === "folder" && node) {
-        const outRoot = node.path.join(destDir, folderName);
-        const fontsDir = node.path.join(outRoot, "fonts");
-        node.fs.mkdirSync(fontsDir, { recursive: true });
-
-        for (const art of artifacts) {
-          node.fs.writeFileSync(node.path.join(fontsDir, art.name), art.bytes);
-        }
-        if (includeMetadata) {
-          node.fs.writeFileSync(
-            node.path.join(outRoot, "metadata.json"),
-            buildMetadataJson(prepared)
-          );
-          const fea =
-            prepared.rawFeaHeader && prepared.rawFeaHeader.trim().length > 0
-              ? prepared.rawFeaHeader
-              : generateFeatures(prepared);
-          node.fs.writeFileSync(node.path.join(outRoot, "features.fea"), fea);
-          if (artifacts.length > 0) {
-            node.fs.writeFileSync(
-              node.path.join(outRoot, "specimen.html"),
-              buildSpecimenHtml(prepared, artifacts[0].name)
-            );
-          }
-          if (prepared.license) {
-            node.fs.writeFileSync(
-              node.path.join(outRoot, "LICENSE.txt"),
-              `${prepared.license}\n${prepared.licenseURL || ""}\n${prepared.copyright || ""}\n`
-            );
-          }
-        }
-        if (openAfterExport && node.cp) {
-          node.cp.exec(`open ${JSON.stringify(outRoot)}`);
-        }
-        setStatusMsg(`Saved ${folderName}/`);
-        if (standalone) window.setTimeout(closeDialog, 500);
-        return;
+      const directory = window.localStorage.getItem(LAST_DIRECTORY_KEY) || node.path.join(node.os.homedir(), "Desktop");
+      const extension = isFolder ? null : EXTENSIONS[format];
+      const name = isFolder ? `${defaultBase}-${versionStr}` : isVariableFormat(format) ? `${defaultBase.replace(/-[^-]*$/, "")}-VF.${extension}` : `${defaultBase}.${extension}`;
+      const target = askWhereToSave(directory, name, extension);
+      if (!target) return;
+      window.localStorage.setItem(LAST_DIRECTORY_KEY, node.path.dirname(target));
+      const written = exportTo(target);
+      setStatusMsg(`Exported ${written}`);
+      if (isInColor && isSource(format)) notesRef.current.push("The colors of the letters: this format has the outlines only");
+      const notes = [...new Set(notesRef.current)];
+      if (notes.length > 0) {
+        const more = notes.length > MAX_NOTES ? `\n…and ${notes.length - MAX_NOTES} more` : "";
+        await showAlert(`"${written}" Was Exported Without Some Features`, `${notes.slice(0, MAX_NOTES).join("\n")}${more}`, false);
       }
-
-      // Single file mode: write directly to chosen folder in CEP, or browser download
-      if (node) {
-        node.fs.mkdirSync(destDir, { recursive: true });
-        for (const art of artifacts) {
-          node.fs.writeFileSync(node.path.join(destDir, art.name), art.bytes);
-        }
-        if (openAfterExport && node.cp) {
-          node.cp.exec(`open ${JSON.stringify(destDir)}`);
-        }
-        setStatusMsg(`Saved ${artifacts.map((a) => a.name).join(", ")}`);
-        if (standalone) window.setTimeout(closeDialog, 500);
-      } else {
-        for (const art of artifacts) {
-          const copy = new Uint8Array(art.bytes.byteLength);
-          copy.set(art.bytes);
-          triggerDownload(new Blob([copy], { type: art.mime }), art.name);
-        }
-        setStatusMsg(`Exported ${artifacts.map((a) => a.name).join(", ")}`);
-      }
+      if (standalone) window.setTimeout(closeDialog, 400);
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : String(err));
+      setStatusMsg("Not exported");
+      await showAlert("The Font Could Not Be Exported", exportProblem(err));
     }
   };
-
-  const handleOpenUfoDirectory = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const fileList = e.target.files;
-    if (!fileList || fileList.length === 0) return;
-    const map = new Map<string, string>();
-    for (const file of Array.from(fileList)) {
-      const rel = file.webkitRelativePath;
-      const idx = rel.indexOf("/");
-      map.set(idx >= 0 ? rel.slice(idx + 1) : rel, await file.text());
-    }
-    try {
-      const imported = parseUfo(map);
-      dispatch({ type: "COMMIT_PROJECT", project: imported });
-      setStatusMsg(`Opened ${imported.familyName}`);
-    } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const rowStyle: React.CSSProperties = {
-    display: "grid",
-    gridTemplateColumns: "74px minmax(0, 1fr)",
-    alignItems: "center",
-    gap: 10
-  };
-
-  const labelStyle: React.CSSProperties = {
-    fontSize: 11,
-    color: "#c2c2c2",
-    textAlign: "right",
-    whiteSpace: "nowrap"
-  };
-
-  const togglePillStyle = (on: boolean): React.CSSProperties => ({
-    display: "inline-flex",
-    alignItems: "center",
-    gap: 6,
-    height: 22,
-    padding: "0 9px",
-    borderRadius: 2,
-    border: `1px solid ${on ? "#787878" : "#555555"}`,
-    background: on ? "#4a4a4a" : "#3a3a3a",
-    color: on ? "#f2f2f2" : "#969696",
-    fontSize: 11,
-    fontFamily: "inherit",
-    cursor: "pointer"
-  });
+  const exportRef = useRef(handleExport);
+  exportRef.current = handleExport;
 
   return (
-    <div
-      className="ai-shell"
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        height: "100%",
-        background: "#3f3f3f"
-      }}
-    >
-      <input
-        ref={ufoInputRef}
-        type="file"
-        style={{ display: "none" }}
-        webkitdirectory=""
-        multiple
-        onChange={handleOpenUfoDirectory}
-      />
-
-      {/* Spacious Adobe Illustrator Native Export Dialog Form */}
-      <div
-        style={{
-          flex: 1,
-          padding: "16px 20px 12px 20px",
-          display: "flex",
-          flexDirection: "column",
-          gap: 10,
-          justifyContent: "center"
-        }}
-      >
-        <div style={rowStyle}>
-          <span style={labelStyle}>Export to:</span>
-          <div style={{ display: "flex", gap: 6, minWidth: 0 }}>
-            <input
-              className="ai-form-input ai-mono"
-              style={{ flex: 1, minWidth: 0, fontSize: 11, color: "#dcdcdc" }}
-              value={destDir}
-              onChange={(e) => setDestDir(e.target.value)}
-              title={destDir}
-            />
-            <button
-              type="button"
-              className="ai-kern-chip"
-              style={{
-                height: 22,
-                padding: "0 10px",
-                cursor: "pointer",
-                flexShrink: 0,
-                background: "#4a4a4a",
-                borderColor: "#686868",
-                color: "#eaeaea"
-              }}
-              onClick={() => {
-                const picked = pickFolderNative(destDir);
-                if (picked) setDestDir(picked);
-              }}
-            >
-              Choose…
-            </button>
-          </div>
-        </div>
-
-        <div style={rowStyle}>
-          <span style={labelStyle}>File Name:</span>
-          <input
-            className="ai-form-input ai-mono"
-            style={{ width: "100%", fontSize: 11 }}
-            value={fileBase}
-            onChange={(e) => setFileBase(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") handleExport();
-            }}
+    <div className="ai-dialog">
+      <div className="ai-dialog-body">
+        <div className="ai-dialog-row">
+          <span className="ai-dialog-label">Format:</span>
+          <MenuSelect
+            className="ai-menu-select--dialog"
+            width={236}
+            value={format}
+            options={formatOptions}
+            onChange={(v) => setFormat(v as ExportFormat)}
           />
         </div>
 
-        <div style={rowStyle}>
-          <span style={labelStyle}>Format:</span>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-            <MenuSelect
-              className="ai-menu-select--char"
-              width="100%"
-              value={format}
-              options={formatOptions}
-              onChange={(v) => setFormat(v as ExportFormat)}
+        <fieldset className="ai-dialog-group">
+          <legend>Options</legend>
+          <label className="ai-checkbox">
+            <input
+              type="checkbox"
+              checked={includeKerningAndMarks || isSource(format)}
+              disabled={isSource(format)}
+              onChange={(e) => setIncludeKerningAndMarks(e.target.checked)}
             />
-            <MenuSelect
-              className="ai-menu-select--char"
-              width="100%"
-              value={outputMode}
-              options={outputOptions}
-              onChange={(v) => setOutputMode(v as OutputMode)}
+            Include Kerning and Marks
+          </label>
+          {isInColor && (
+            <label className="ai-checkbox" title="Colors of the fills as layers (COLR). Programs without color fonts show the letters in one color.">
+              <input
+                type="checkbox"
+                checked={includeColor && !isSource(format)}
+                disabled={isSource(format)}
+                onChange={(e) => setIncludeColor(e.target.checked)}
+              />
+              Include Fill Colors (Color Font)
+            </label>
+          )}
+          <label className="ai-checkbox">
+            <input
+              type="checkbox"
+              checked={isFolder}
+              disabled={format === "bundle" || isSource(format)}
+              onChange={(e) => setInFolder(e.target.checked)}
             />
-          </div>
-        </div>
-
-        <div style={rowStyle}>
-          <span style={labelStyle}>Options:</span>
-          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-            <button
-              type="button"
-              style={togglePillStyle(includeMetadata)}
-              onClick={() => setIncludeMetadata((v) => !v)}
-            >
-              Metadata
-            </button>
-            <button
-              type="button"
-              style={togglePillStyle(includeKerningAndMarks)}
-              onClick={() => setIncludeKerningAndMarks((v) => !v)}
-            >
-              Kerning &amp; Marks
-            </button>
-            <button
-              type="button"
-              style={togglePillStyle(openAfterExport)}
-              onClick={() => setOpenAfterExport((v) => !v)}
-            >
-              Open Folder
-            </button>
-          </div>
-        </div>
+            Release Folder with Metadata, License and Specimen
+          </label>
+          <label className="ai-checkbox">
+            <input type="checkbox" checked={showWhenDone} onChange={(e) => setShowWhenDone(e.target.checked)} />
+            Show in Finder When Done
+          </label>
+        </fieldset>
       </div>
 
-      {/* Adobe Illustrator Native Dialog Footer (Open UFO / Status | Cancel / Export) */}
-      <footer
-        style={{
-          height: 44,
-          flexShrink: 0,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          padding: "0 20px",
-          background: "#383838",
-          borderTop: "1px solid #2b2b2b"
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-          <button
-            type="button"
-            className="ai-kern-chip"
-            style={{
-              height: 22,
-              padding: "0 9px",
-              cursor: "pointer",
-              background: "#454545",
-              borderColor: "#636363",
-              color: "#d4d4d4"
-            }}
-            onClick={() => ufoInputRef.current?.click()}
-          >
-            Open UFO…
+      <footer className="ai-dialog-footer">
+        <span className="ai-dialog-status" title={statusMsg ?? undefined}>
+          {statusMsg ??
+            `${project.familyName} ${project.styleName} · ${glyphCount} glyphs${
+              problemCount > 0 ? ` · ${problemCount} ${problemCount === 1 ? "error" : "errors"}` : ""
+            }`}
+        </span>
+        {standalone && (
+          <button type="button" className="ai-dialog-button" onClick={closeDialog}>
+            Cancel
           </button>
-          <span
-            className="ai-mono"
-            style={{
-              fontSize: 10,
-              color: "#9a9a9a",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap"
-            }}
-          >
-            {statusMsg ?? `${glyphCount} glyphs · ${project.kerning.length} pairs`}
-          </span>
-        </div>
-
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-          {standalone && (
-            <button
-              type="button"
-              className="ai-kern-chip"
-              style={{
-                minWidth: 72,
-                height: 24,
-                padding: "0 12px",
-                cursor: "pointer",
-                background: "#424242",
-                borderColor: "#636363",
-                color: "#dcdcdc"
-              }}
-              onClick={closeDialog}
-            >
-              Cancel
-            </button>
-          )}
-          <button
-            type="button"
-            className="ai-kern-chip"
-            style={{
-              minWidth: 76,
-              height: 24,
-              padding: "0 14px",
-              cursor: "pointer",
-              background: "#545454",
-              borderColor: "#787878",
-              color: "#ffffff",
-              fontWeight: 600
-            }}
-            onClick={handleExport}
-          >
-            Export
-          </button>
-        </div>
+        )}
+        <button type="button" className="ai-dialog-button is-default" disabled={glyphCount === 0} onClick={() => void handleExport()}>
+          Export…
+        </button>
       </footer>
     </div>
   );

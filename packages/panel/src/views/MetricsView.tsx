@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from "react";
+import { FieldIcon, Icon } from "../components/Icons";
+import { ToolbarFooter } from "../components/ToolbarFooter";
 import { applyMetricsKeys, autoSpaceProject } from "@ductus/font-engine";
 import {
   isRunningInIllustrator,
@@ -76,58 +78,6 @@ const ROUND_LEFT = new Set(["O", "C", "G", "Q", "S", "o", "c", "e", "d", "q", "g
 const ROUND_RIGHT = new Set(["O", "D", "P", "B", "R", "Q", "S", "o", "b", "p", "e", "s", "0", "3", "6", "8", "9"]);
 const DIAG_LEFT = new Set(["A", "V", "W", "Y", "X", "T", "Z", "v", "w", "y", "x", "z", "4", "7"]);
 const DIAG_RIGHT = new Set(["A", "V", "W", "Y", "X", "K", "T", "L", "Z", "v", "w", "y", "x", "k", "z", "7"]);
-
-function IconBaseSb() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-      <line x1="2.5" y1="3.5" x2="2.5" y2="14.5" />
-      <line x1="15.5" y1="3.5" x2="15.5" y2="14.5" />
-      <path d="M5 9 H13 M6.8 7.2 L5 9 L6.8 10.8 M11.2 7.2 L13 9 L11.2 10.8" />
-    </svg>
-  );
-}
-
-function IconRoundFactor() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3">
-      <circle cx="9" cy="9" r="5.2" />
-    </svg>
-  );
-}
-
-function IconDiagFactor() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M4 14 L9 4 L14 14 M5.8 10.6 H12.2" />
-    </svg>
-  );
-}
-
-function IconDelta() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M9 4 L14.2 13.5 H3.8 Z" />
-    </svg>
-  );
-}
-
-function IconMinFloor() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-      <line x1="3.5" y1="13.5" x2="14.5" y2="13.5" />
-      <path d="M9 4 V11 M6.5 8.5 L9 11 L11.5 8.5" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function IconBias() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-      <line x1="9" y1="3.5" x2="9" y2="14.5" />
-      <path d="M4 9 H7 M11 9 H14" />
-    </svg>
-  );
-}
 
 export function MetricsView() {
   const { state, dispatch } = useStudio();
@@ -353,7 +303,7 @@ export function MetricsView() {
         {/* 2x3 Live Parametric Optical Rhythm Controls */}
         <div className="ai-char-grid">
           <StepperField
-            icon={<IconBaseSb />}
+            icon={<FieldIcon name="spacingStraight" />}
             value={baseSb}
             min={0}
             max={300}
@@ -366,7 +316,7 @@ export function MetricsView() {
             }}
           />
           <StepperField
-            icon={<IconRoundFactor />}
+            icon={<FieldIcon name="spacingRound" />}
             value={roundPct}
             min={20}
             max={120}
@@ -380,7 +330,7 @@ export function MetricsView() {
             }}
           />
           <StepperField
-            icon={<IconDiagFactor />}
+            icon={<FieldIcon name="spacingDiagonal" />}
             value={diagPct}
             min={0}
             max={120}
@@ -394,7 +344,7 @@ export function MetricsView() {
             }}
           />
           <StepperField
-            icon={<IconDelta />}
+            icon={<FieldIcon name="delta" />}
             value={delta}
             min={-150}
             max={250}
@@ -407,7 +357,7 @@ export function MetricsView() {
             }}
           />
           <StepperField
-            icon={<IconMinFloor />}
+            icon={<FieldIcon name="floor" />}
             value={minSb}
             min={-50}
             max={150}
@@ -420,7 +370,7 @@ export function MetricsView() {
             }}
           />
           <StepperField
-            icon={<IconBias />}
+            icon={<FieldIcon name="bias" />}
             value={biasPct}
             min={-40}
             max={40}
@@ -441,10 +391,7 @@ export function MetricsView() {
         <div className="ai-char-grid">
           <div className="ai-char-field" title="Left Sidebearing Metrics Key (=H, =O*0.95, =|n)">
             <span className="ai-char-icon" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-                <line x1="4" y1="3.5" x2="4" y2="14.5" />
-                <path d="M14 9 H7 M9.2 6.8 L7 9 L9.2 11.2" />
-              </svg>
+              <FieldIcon name="keyLeft" />
             </span>
             <div className="ai-char-combo">
               <input
@@ -459,10 +406,7 @@ export function MetricsView() {
 
           <div className="ai-char-field" title="Right Sidebearing Metrics Key (=H, =O, =|n)">
             <span className="ai-char-icon" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-                <line x1="14" y1="3.5" x2="14" y2="14.5" />
-                <path d="M4 9 H11 M8.8 6.8 L11 9 L8.8 11.2" />
-              </svg>
+              <FieldIcon name="keyRight" />
             </span>
             <div className="ai-char-combo">
               <input
@@ -477,12 +421,7 @@ export function MetricsView() {
 
           <div className="ai-char-field" title="Advance Width Metrics Key (=H, =O, =n)">
             <span className="ai-char-icon" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-                <line x1="3.2" y1="3.5" x2="3.2" y2="14.5" />
-                <line x1="14.8" y1="3.5" x2="14.8" y2="14.5" />
-                <line x1="6" y1="7.5" x2="12" y2="7.5" />
-                <line x1="6" y1="10.5" x2="12" y2="10.5" />
-              </svg>
+              <FieldIcon name="keyWidth" />
             </span>
             <div className="ai-char-combo">
               <input
@@ -497,9 +436,7 @@ export function MetricsView() {
 
           <StepperField
             icon={
-              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M3.2 4.5 L5.2 13.5 L9 6.5 L12.8 13.5 L14.8 4.5" />
-              </svg>
+              <FieldIcon name="advance" />
             }
             value={activeMetrics.width}
             min={0}
@@ -528,7 +465,7 @@ export function MetricsView() {
       </div>
 
       {/* Uniform 26px Engineering Footer (Reset, Snap Grid, Symmetrize, Apply Keys, Auto-Space) */}
-      <footer className="ai-native-footer">
+      <ToolbarFooter>
         <button
           type="button"
           className="ai-flat-icon-btn"
@@ -536,10 +473,7 @@ export function MetricsView() {
           aria-label="Reset Defaults"
           onClick={handleResetDefaults}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M3.2 8 A4.8 4.8 0 1 0 4.6 4.6" />
-            <path d="M3 2.5 V5.2 H5.7" />
-          </svg>
+          <Icon name="reset" />
         </button>
         <button
           type="button"
@@ -560,10 +494,7 @@ export function MetricsView() {
           disabled={targetNames.length === 0}
           onClick={handleEqualizeSidebearings}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-            <line x1="8" y1="2.5" x2="8" y2="13.5" strokeDasharray="2 2" />
-            <rect x="4.2" y="5.5" width="7.6" height="5" rx="0.5" />
-          </svg>
+          <Icon name="equalize" />
         </button>
         <button
           type="button"
@@ -572,10 +503,7 @@ export function MetricsView() {
           aria-label="Apply Metrics Keys"
           onClick={handleApplyKeysOnly}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round">
-            <line x1="3.5" y1="6.2" x2="12.5" y2="6.2" />
-            <line x1="3.5" y1="9.8" x2="12.5" y2="9.8" />
-          </svg>
+          <Icon name="applyKeys" />
         </button>
         <button
           type="button"
@@ -584,11 +512,9 @@ export function MetricsView() {
           aria-label="Auto-Space All"
           onClick={handleAutoSpaceAll}
         >
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M2 7h10M4.5 4.5L2 7l2.5 2.5M9.5 4.5L12 7l-2.5 2.5" />
-          </svg>
+          <Icon name="autoSpace" />
         </button>
-      </footer>
+      </ToolbarFooter>
     </div>
   );
 }

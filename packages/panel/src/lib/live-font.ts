@@ -1,19 +1,8 @@
 import type { FontProject } from "@ductus/shared";
 import { compileTTF } from "@ductus/compiler";
+import { generateFeatures, isColorFont } from "@ductus/font-engine";
 import { isRunningInIllustrator } from "./cep";
-
-interface CepNodeRequire {
-  (mod: string): unknown;
-}
-
-function getNodeRequire(): CepNodeRequire | null {
-  if (typeof window === "undefined") return null;
-  const w = window as unknown as {
-    cep_node?: { require?: CepNodeRequire };
-    require?: CepNodeRequire;
-  };
-  return w.cep_node?.require ?? w.require ?? null;
-}
+import { nodeModule } from "./node";
 
 /**
  * Compiles the current project to TTF in-memory (~5ms) and writes it directly
@@ -46,8 +35,13 @@ export function hotInstallLiveFont(project: FontProject): {
     };
   }
 
-  const req = getNodeRequire();
-  if (!req) {
+  const fs = nodeModule<{
+    mkdirSync: (p: string, opts?: { recursive?: boolean }) => void;
+    writeFileSync: (p: string, data: Uint8Array) => void;
+  }>("fs");
+  const path = nodeModule<{ join: (...parts: string[]) => string }>("path");
+  const os = nodeModule<{ homedir: () => string; platform: () => string }>("os");
+  if (!fs || !path || !os) {
     return {
       ok: false,
       postscriptName: livePs,
@@ -57,14 +51,8 @@ export function hotInstallLiveFont(project: FontProject): {
   }
 
   try {
-    const fs = req("fs") as {
-      mkdirSync: (p: string, opts?: { recursive?: boolean }) => void;
-      writeFileSync: (p: string, data: Uint8Array) => void;
-    };
-    const path = req("path") as { join: (...parts: string[]) => string };
-    const os = req("os") as { homedir: () => string; platform: () => string };
-
     const { bytes } = compileTTF(liveProject, {
+      features: generateFeatures(liveProject), includeColor: isColorFont(liveProject),
       format: "ttf",
       quadraticTolerance: 1,
       includeKerning: true,

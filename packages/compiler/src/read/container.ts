@@ -1,0 +1,59 @@
+/** The tables of a font file: OpenType, a TrueType collection, WOFF or WOFF2. */
+import { rebuildWoff2 } from "./woff2.js";
+
+/** Decompressors, which the caller supplies so that this module needs no Node built-ins. */
+export interface FontDecoders {
+  /** zlib, for WOFF. */
+  inflate?: ((data: Uint8Array) => Uint8Array) | undefined;
+  /** Brotli, for WOFF2. */
+  brotliDecompress?: ((data: Uint8Array) => Uint8Array) | undefined;
+}
+
+export type FontTables = Map<string, Uint8Array>;
+
+/** What a file starts with. */
+const SIGNATURE = { woff: 0x774f4646, woff2: 0x774f4632, collection: 0x74746366 } as const;
+const SFNT = new Set([0x00010000, 0x4f54544f, 0x74727565, 0x74797031]);
+
+const tagAt = (bytes: Uint8Array, at: number) => String.fromCharCode(...bytes.subarray(at, at + 4));
+
+/** Reads the directory at `start`. */
+function sfntTables(bytes: Uint8Array, view: DataView, start: number): FontTables {
+  const tables: FontTables = new Map();
+  const count = view.getUint16(start + 4);
+  for (let i = 0; i < count; i++) {
+    const at = start + 12 + i * 16;
+    const offset = view.getUint32(at + 8);
+    const length = view.getUint32(at + 12);
+    if (offset + length > bytes.length) throw new Error("The font file is incomplete. Download or export it again");
+    tables.set(tagAt(bytes, at), bytes.subarray(offset, offset + length));
+  }
+  return tables;
+}
+
+function woffTables(bytes: Uint8Array, view: DataView, inflate: FontDecoders["inflate"]): FontTables {
+  const tables: FontTables = new Map();
+  const count = view.getUint16(12);
+  for (let i = 0; i < count; i++) {
+    const at = 44 + i * 20;
+    const offset = view.getUint32(at + 4);
+    const stored = view.getUint32(at + 8);
+    const length = view.getUint32(at + 12);
+    const data = bytes.subarray(offset, offset + stored);
+    if (stored < length && !inflate) throw new Error("WOFF files need a zlib decompressor");
+    tables.set(tagAt(bytes, at), stored < length ? inflate!(data) : data);
+  }
+  return tables;
+}
+
+/** The tables by tag. Of a collection, those of its first font. */
+export function fontTables(bytes: Uint8Array, decoders: FontDecoders = {}): FontTables {
+  if (bytes.length < 12) throw new Error("This is not a font file");
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const signature = view.getUint32(0);
+  if (SFNT.has(signature)) return sfntTables(bytes, view, 0);
+  if (signature === SIGNATURE.collection) return sfntTables(bytes, view, view.getUint32(12));
+  if (signature === SIGNATURE.woff) return woffTables(bytes, view, decoders.inflate);
+  if (signature === SIGNATURE.woff2) return rebuildWoff2(bytes, decoders.brotliDecompress);
+  throw new Error("This is not a font file");
+}

@@ -1,5 +1,6 @@
 /** Glyphs and whole projects at a location between the masters. */
-import type { FontMaster, FontProject, FontVerticalMetrics, GlyphData, GlyphLayer } from "@ductus/shared";
+import { masterKerning, resolvedKerning } from "@ductus/compiler";
+import type { FontMaster, FontProject, FontVerticalMetrics, GlyphData, GlyphLayer, KerningPair } from "@ductus/shared";
 import { defaultLayer, defaultMasterId, masterLayer, normalizeLocation } from "./masters.js";
 import { masterWeights } from "./weights.js";
 
@@ -21,8 +22,9 @@ function mixLayers(base: GlyphLayer, layers: GlyphLayer[], weights: number[]): G
   const mix = (valueOf: (layer: GlyphLayer) => number) => layers.reduce((sum, layer, i) => sum + weights[i] * valueOf(layer), 0);
   return {
     advanceWidth: mix((layer) => layer.advanceWidth),
-    contours: base.contours.map(({ closed, nodes }, c) => ({
+    contours: base.contours.map(({ closed, nodes, fill }, c) => ({
       closed,
+      ...(fill !== undefined && { fill }),
       nodes: nodes.map(({ degree, smooth }, n) => {
         const coordinate = (field: "x" | "y" | "inX" | "inY" | "outX" | "outY") => mix((layer) => layer.contours[c].nodes[n][field]);
         return {
@@ -101,6 +103,23 @@ function interpolateMetrics(project: FontProject, location: Location): FontVerti
   };
 }
 
+/** The kerning at `location`: every pair of any master, with values between theirs. */
+function interpolateKerning(project: FontProject, location: Location): KerningPair[] {
+  const { axes, masters, kerning, kerningClasses } = project;
+  const defaultId = defaultMasterId(project);
+  const own = masters.flatMap((master) => {
+    const pairs = masterKerning(project, master, master.id === defaultId);
+    return pairs ? [{ pairs, isDefault: master.id === defaultId, location: normalizeLocation(master.location, axes), valueOf: resolvedKerning(pairs, kerningClasses) }] : [];
+  });
+  if (own.length < 2) return kerning;
+  const weights = masterWeights(own.map((master) => master.location), own.findIndex(({ isDefault }) => isDefault), normalizeLocation(location, axes));
+  const all = new Map([...own].reverse().flatMap(({ pairs }) => pairs.map((pair) => [`${pair.left}\0${pair.right}`, pair] as const)));
+  return [...all.values()].map((pair) => ({
+    ...pair,
+    value: Math.round(own.reduce((sum, { valueOf }, i) => sum + weights[i] * valueOf(pair.left, pair.right), 0)),
+  }));
+}
+
 /**
  * Instantiates a static single-master FontProject at the specified design-space location.
  */
@@ -121,6 +140,7 @@ export function instantiateProject(project: FontProject, location: Location, sty
     masters: [master],
     activeMasterId: master.id,
     instances: undefined,
+    kerning: interpolateKerning(project, location),
     glyphs: Object.fromEntries(glyphs),
   };
 }

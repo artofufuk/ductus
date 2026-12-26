@@ -1,4 +1,7 @@
 import React, { useMemo, useState } from "react";
+import { Icon } from "../components/Icons";
+import { ToolbarFooter } from "../components/ToolbarFooter";
+import { hasFeatureRule, setFeatureRule } from "@ductus/font-engine";
 import { useStudio } from "../state/project-store";
 
 interface AlternatesViewProps {
@@ -59,34 +62,11 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
 
   const activeQuery = showFilter ? filter.trim() : "";
 
-  const isRuleActive = (row: FeatureRow) => {
-    const rule = `sub ${row.input} by ${row.target};`;
-    return (project.rawFeaHeader ?? "").includes(rule);
-  };
+  const ruleOf = (row: FeatureRow) => `sub ${row.input} by ${row.target};`;
+  const isRuleActive = (row: FeatureRow) => hasFeatureRule(project, row.tag, ruleOf(row));
 
-  const toggleRule = (row: FeatureRow) => {
-    const current = project.rawFeaHeader ?? "";
-    const rule = `sub ${row.input} by ${row.target};`;
-    if (current.includes(rule)) {
-      const escaped = rule.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const nextFea = current
-        .replace(new RegExp(`feature ${row.tag}\\s*\\{\\s*${escaped}\\s*\\}\\s*${row.tag};\\n?`, "g"), "")
-        .trim();
-      dispatch({
-        type: "COMMIT_PROJECT",
-        project: { ...project, rawFeaHeader: nextFea }
-      });
-    } else {
-      const block = `feature ${row.tag} {\n  ${rule}\n} ${row.tag};`;
-      dispatch({
-        type: "COMMIT_PROJECT",
-        project: {
-          ...project,
-          rawFeaHeader: current ? `${current.trim()}\n\n${block}` : block
-        }
-      });
-    }
-  };
+  const toggleRule = (row: FeatureRow) =>
+    dispatch({ type: "COMMIT_PROJECT", project: setFeatureRule(project, row.tag, ruleOf(row), !isRuleActive(row)) });
 
   const rows = useMemo<FeatureRow[]>(() => {
     const map = new Map<string, FeatureRow>();
@@ -154,19 +134,8 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
   };
 
   const handleEnableStandardLiga = () => {
-    let current = project.rawFeaHeader ?? "";
-    for (const row of DEFAULT_LIGATURES.filter((r) => r.tag === "liga")) {
-      const rule = `sub ${row.input} by ${row.target};`;
-      if (!current.includes(rule)) {
-        const block = `feature ${row.tag} {\n  ${rule}\n} ${row.tag};`;
-        current = current ? `${current.trim()}\n\n${block}` : block;
-      }
-    }
-    dispatch({
-      type: "COMMIT_PROJECT",
-      project: { ...project, rawFeaHeader: current },
-      message: "Enabled standard ligatures"
-    });
+    const next = DEFAULT_LIGATURES.filter((row) => row.tag === "liga").reduce((own, row) => setFeatureRule(own, row.tag, ruleOf(row), true), project);
+    dispatch({ type: "COMMIT_PROJECT", project: next, message: "Enabled standard ligatures" });
   };
 
   const handleCopyFea = () => {
@@ -251,7 +220,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
             style={{
               fontSize: 10,
               cursor: derivedTarget ? "pointer" : "default",
-              color: derivedTarget ? "#ffffff" : "#8e8e8e"
+              color: derivedTarget ? "var(--ink-ff)" : "var(--ink-8e)"
             }}
             onClick={handleAddRule}
             title="Click or press Enter to create artboard & rule"
@@ -280,14 +249,14 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
                   style={{
                     paddingLeft: 7,
                     fontSize: 10,
-                    color: active ? "#ffffff" : "#969696"
+                    color: active ? "var(--ink-ff)" : "var(--ink-96)"
                   }}
                 >
                   {highlightText(row.tag, activeQuery)}
                 </span>
                 <span
                   className="ai-term-label"
-                  style={{ color: active ? "#ffffff" : "#c8c8c8" }}
+                  style={{ color: active ? "var(--ink-ff)" : "var(--ink-c8)" }}
                 >
                   {highlightText(row.input, activeQuery)}
                 </span>
@@ -315,7 +284,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
       </div>
 
       {/* Rich Uniform 26px Footer */}
-      <footer className="ai-native-footer">
+      <ToolbarFooter>
         <button
           type="button"
           className={`ai-flat-icon-btn ${showFilter ? "is-active" : ""}`}
@@ -328,10 +297,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
             })
           }
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="7" cy="7" r="4.3" />
-            <line x1="10.3" y1="10.3" x2="13.5" y2="13.5" />
-          </svg>
+          <Icon name="search" />
         </button>
         <button
           type="button"
@@ -340,10 +306,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
           aria-label="Add Rule"
           onClick={() => setShowAddRow((v) => !v)}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round">
-            <line x1="8" y1="3" x2="8" y2="13" />
-            <line x1="3" y1="8" x2="13" y2="8" />
-          </svg>
+          <Icon name="plus" />
         </button>
         <button
           type="button"
@@ -352,9 +315,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
           aria-label="Enable Standard"
           onClick={handleEnableStandardLiga}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M2.5 13.5L10 6M10 6l1.5-1.5M8 3.2V1.8M12.8 8h1.4M11.8 4.2l1-1M4.2 8.2l-1-1" />
-          </svg>
+          <Icon name="checkAll" />
         </button>
         <button
           type="button"
@@ -363,12 +324,9 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
           aria-label="Copy FEA"
           onClick={handleCopyFea}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="5.5" y="5.5" width="7.5" height="8" rx="1" />
-            <path d="M10.5 5.5V3.5a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v6.5a1 1 0 0 0 1 1h1.5" />
-          </svg>
+          <Icon name="copy" />
         </button>
-      </footer>
+      </ToolbarFooter>
     </div>
   );
 }

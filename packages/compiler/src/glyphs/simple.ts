@@ -92,7 +92,7 @@ function encodeRings(rings: TTPoint[][], bbox: BBox, pointCount: number): { byte
 }
 
 /** TypeScript reference implementation of the native dt_build_simple_glyph(). */
-function buildSimpleGlyphTS(contours: GlyphContour[], tolerance: number): SimpleGlyphBuild {
+function buildSimpleGlyphTS(contours: GlyphContour[], tolerance: number, keepAll = false): SimpleGlyphBuild {
   let status = 0;
   let firstBadContour = -1;
   const rings: TTPoint[][] = [];
@@ -102,7 +102,7 @@ function buildSimpleGlyphTS(contours: GlyphContour[], tolerance: number): Simple
       if (firstBadContour < 0) firstBadContour = i;
       return;
     }
-    const ring = contourToTrueTypePoints(contour, tolerance);
+    const ring = contourToTrueTypePoints(contour, tolerance, keepAll);
     if (ring.length >= 2) rings.push(ring);
   });
   const pointCount = rings.reduce((n, ring) => n + ring.length, 0);
@@ -126,10 +126,18 @@ function buildNative(contours: GlyphContour[], tolerance: number): SimpleGlyphBu
 /**
  * Converts outline contours into a simple glyf record, through the native
  * core when it is loaded and the TypeScript reference otherwise. Both paths
- * produce the same bytes and the same warnings.
+ * produce the same bytes and the same warnings. Only the TypeScript one can
+ * keep the points that a TrueType contour may leave out (`keepAll`).
  */
-export function buildSimpleGlyph(name: string, contours: GlyphContour[], tolerance: number, warnings: string[]): SimpleGlyph | null {
-  const { glyph, status, firstBadContour } = buildNative(contours, tolerance) ?? buildSimpleGlyphTS(contours, tolerance);
+export function buildSimpleGlyph(
+  name: string,
+  contours: GlyphContour[],
+  tolerance: number,
+  warnings: string[],
+  keepAll = false
+): SimpleGlyph | null {
+  const native = keepAll ? null : buildNative(contours, tolerance);
+  const { glyph, status, firstBadContour } = native ?? buildSimpleGlyphTS(contours, tolerance, keepAll);
   warnOutlineStatus(name, status, firstBadContour, warnings);
   return glyph;
 }

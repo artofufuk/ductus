@@ -20,7 +20,7 @@ function combine([a1, b1, c1, d1, e1, f1]: Matrix, [a2, b2, c2, d2, e2, f2]: Mat
 }
 
 function componentMatrix({ xScale = 1, yxScale = 0, xyScale = 0, yScale = 1, xOffset, yOffset }: GlyphComponent): Matrix {
-  return [xScale, yxScale, xyScale, yScale, xOffset, yOffset];
+  return [xScale, xyScale, yxScale, yScale, xOffset, yOffset];
 }
 
 /**
@@ -38,6 +38,49 @@ export function decomposeGlyph(project: FontProject, glyphName: string, masterId
     ];
   };
   return resolve(glyphName, [1, 0, 0, 1, 0, 0], []);
+}
+
+/** The glyphs that `glyphName` is made of in a master, itself first; undefined for those that are missing. */
+function glyphSources(project: FontProject, glyphName: string, masterId: string): Map<string, GlyphData | undefined> {
+  const sources = new Map<string, GlyphData | undefined>();
+  const visit = (name: string): void => {
+    if (sources.has(name)) return;
+    sources.set(name, project.glyphs[name]);
+    for (const { baseGlyph } of masterLayer(project, name, masterId)?.components ?? []) visit(baseGlyph);
+  };
+  visit(glyphName);
+  return sources;
+}
+
+/**
+ * Returns a `decomposeGlyph` that gives the same array again until the glyph or
+ * one that it is made of changes. Glyphs must be replaced when they change,
+ * never modified in place.
+ */
+export function createOutlineResolver(): (project: FontProject, glyphName: string, masterId?: string) => GlyphContour[] {
+  interface Resolved {
+    masterId: string;
+    defaultId: string;
+    sources: Map<string, GlyphData | undefined>;
+    contours: GlyphContour[];
+  }
+  const cache = new WeakMap<GlyphData, Resolved>();
+  return (project, glyphName, masterId = defaultMasterId(project)) => {
+    const glyph = project.glyphs[glyphName];
+    if (!glyph) return [];
+    const defaultId = defaultMasterId(project);
+    const known = cache.get(glyph);
+    if (
+      known?.masterId === masterId &&
+      known.defaultId === defaultId &&
+      [...known.sources].every(([name, source]) => project.glyphs[name] === source)
+    ) {
+      return known.contours;
+    }
+    const contours = decomposeGlyph(project, glyphName, masterId);
+    cache.set(glyph, { masterId, defaultId, sources: glyphSources(project, glyphName, masterId), contours });
+    return contours;
+  };
 }
 
 /** The glyph of a mark: a combining one ("acutecomb") and a spacing one ("acute") stand in for each other. */

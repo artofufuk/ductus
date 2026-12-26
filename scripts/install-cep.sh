@@ -18,6 +18,7 @@ rm -rf "$HOME/Library/Caches/CSXS/cep_cache/"*ductus* 2>/dev/null || true
 mkdir -p "$EXT_DIR/CSXS" "$EXT_DIR/client" "$EXT_DIR/host"
 cp "$REPO_ROOT/cep/CSXS/manifest.xml" "$EXT_DIR/CSXS/manifest.xml"
 cp "$REPO_ROOT/cep/.debug" "$EXT_DIR/.debug"
+cp -R "$REPO_ROOT/cep/icons" "$EXT_DIR/icons"
 cp -R "$REPO_ROOT/packages/panel/dist/"* "$EXT_DIR/client/"
 cp "$REPO_ROOT/packages/host-jsx/src/index.jsx" "$EXT_DIR/host/index.jsx"
 

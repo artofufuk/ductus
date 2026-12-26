@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from "react";
+import { Icon } from "../components/Icons";
+import { ToolbarFooter } from "../components/ToolbarFooter";
 import { codepointForGlyphName } from "@ductus/font-engine";
 import { deleteGlyphArtboardInIllustrator, isRunningInIllustrator } from "../lib/cep";
 import { useStudio } from "../state/project-store";
@@ -241,7 +243,7 @@ export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {
       </div>
 
       {/* Rich Uniform 26px Footer */}
-      <footer className="ai-native-footer">
+      <ToolbarFooter>
         <button
           type="button"
           className={`ai-flat-icon-btn ${showFilter ? "is-active" : ""}`}
@@ -254,10 +256,7 @@ export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {
             })
           }
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="7" cy="7" r="4.3" />
-            <line x1="10.3" y1="10.3" x2="13.5" y2="13.5" />
-          </svg>
+          <Icon name="search" />
         </button>
         <button
           type="button"
@@ -266,10 +265,7 @@ export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {
           aria-label="Sort Order"
           onClick={() => setSortByName((v) => !v)}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M5 3.5 V12.5 M3 10.5 L5 12.5 L7 10.5" />
-            <path d="M11 12.5 V3.5 M9 5.5 L11 3.5 L13 5.5" />
-          </svg>
+          <Icon name="sort" />
         </button>
         <button
           type="button"
@@ -278,9 +274,7 @@ export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {
           aria-label="Auto-Assign Unicode"
           onClick={handleAutoAssignAll}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M2.5 13.5L10 6M10 6l1.5-1.5M8 3.2V1.8M12.8 8h1.4M11.8 4.2l1-1M4.2 8.2l-1-1" />
-          </svg>
+          <Icon name="unicode" />
         </button>
         <button
           type="button"
@@ -289,10 +283,7 @@ export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {
           aria-label="Copy Table"
           onClick={handleCopyTable}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="5.5" y="5.5" width="7.5" height="8" rx="1" />
-            <path d="M10.5 5.5V3.5a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v6.5a1 1 0 0 0 1 1h1.5" />
-          </svg>
+          <Icon name="copy" />
         </button>
         <button
           type="button"
@@ -302,13 +293,9 @@ export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {
           disabled={!selectedGlyphName || !project.glyphs[selectedGlyphName]}
           onClick={handleDeleteSelected}
         >
-          <svg width="14" height="14" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M6.6 4.8V3.7c0-.9.7-1.5 1.6-1.5h1.6c.9 0 1.6.6 1.6 1.5v1.1" />
-            <path d="M3.2 4.9h11.6" />
-            <path d="M4.6 5.2v9.2c0 .6.5 1.1 1.1 1.1h6.6c.6 0 1.1-.5 1.1-1.1V5.2" />
-          </svg>
+          <Icon name="trash" />
         </button>
-      </footer>
+      </ToolbarFooter>
     </div>
   );
 }

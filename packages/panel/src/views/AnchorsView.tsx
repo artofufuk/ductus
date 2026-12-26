@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from "react";
+import { Icon } from "../components/Icons";
+import { ToolbarFooter } from "../components/ToolbarFooter";
 import { contoursBounds } from "@ductus/font-engine";
 import {
   getActiveGlyphLayer,
@@ -182,7 +184,7 @@ export function AnchorsView() {
               style={{ gridTemplateColumns: "25px minmax(0, 1fr) 83px", paddingRight: 0, cursor: "default" }}
             >
               <span className="ai-term-ln">1</span>
-              <span className="ai-term-label" style={{ color: "#808080" }}>
+              <span className="ai-term-label" style={{ color: "var(--ink-80)" }}>
                 select glyph
               </span>
               <span className="ai-term-rg" />
@@ -193,7 +195,7 @@ export function AnchorsView() {
               style={{ gridTemplateColumns: "25px minmax(0, 1fr) 83px", paddingRight: 0, cursor: "default" }}
             >
               <span className="ai-term-ln">1</span>
-              <span className="ai-term-label" style={{ color: "#808080" }}>
+              <span className="ai-term-label" style={{ color: "var(--ink-80)" }}>
                 no anchors on {activeGlyph.name}
               </span>
               <span className="ai-term-rg" />
@@ -218,7 +220,7 @@ export function AnchorsView() {
                         style={{
                           width: "100%",
                           fontSize: 11,
-                          color: isSelected ? "#ffffff" : "#dcdcdc"
+                          color: isSelected ? "var(--ink-ff)" : "var(--ink-dc)"
                         }}
                         value={anchor.name}
                         onFocus={() => setSelectedIdx(idx)}
@@ -242,14 +244,14 @@ export function AnchorsView() {
                         width: "100%",
                         fontSize: 10,
                         textAlign: "right",
-                        color: isSelected ? "#ffffff" : "#c8c8c8"
+                        color: isSelected ? "var(--ink-ff)" : "var(--ink-c8)"
                       }}
                       title="X (UPM)"
                       value={Math.round(anchor.x)}
                       onFocus={() => setSelectedIdx(idx)}
                       onChange={(e) => handleUpdateAnchor(origIdx, { x: Number(e.target.value) || 0 })}
                     />
-                    <span style={{ fontSize: 9.5, color: "#686868", textAlign: "center" }}>,</span>
+                    <span style={{ fontSize: 9.5, color: "var(--ink-68)", textAlign: "center" }}>,</span>
                     <input
                       type="number"
                       className="ai-inline-plain ai-mono"
@@ -257,7 +259,7 @@ export function AnchorsView() {
                         width: "100%",
                         fontSize: 10,
                         textAlign: "right",
-                        color: isSelected ? "#ffffff" : "#c8c8c8"
+                        color: isSelected ? "var(--ink-ff)" : "var(--ink-c8)"
                       }}
                       title="Y (UPM)"
                       value={Math.round(anchor.y)}
@@ -294,7 +296,7 @@ export function AnchorsView() {
       </div>
 
       {/* Uniform 26px Native Footer (Filter, Add, Auto-Place, Delete Selected) */}
-      <footer className="ai-native-footer">
+      <ToolbarFooter>
         <button
           type="button"
           className={`ai-flat-icon-btn ${showFilter ? "is-active" : ""}`}
@@ -307,10 +309,7 @@ export function AnchorsView() {
             })
           }
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="7" cy="7" r="4.3" />
-            <line x1="10.3" y1="10.3" x2="13.5" y2="13.5" />
-          </svg>
+          <Icon name="search" />
         </button>
         <button
           type="button"
@@ -320,10 +319,7 @@ export function AnchorsView() {
           disabled={!activeGlyph}
           onClick={() => setShowAddRow((v) => !v)}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round">
-            <line x1="8" y1="3" x2="8" y2="13" />
-            <line x1="3" y1="8" x2="13" y2="8" />
-          </svg>
+          <Icon name="plus" />
         </button>
         <button
           type="button"
@@ -333,9 +329,7 @@ export function AnchorsView() {
           disabled={!activeGlyph}
           onClick={handleAutoPlace}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M2.5 13.5L10 6M10 6l1.5-1.5M8 3.2V1.8M12.8 8h1.4M11.8 4.2l1-1M4.2 8.2l-1-1" />
-          </svg>
+          <Icon name="anchors" />
         </button>
         <button
           type="button"
@@ -345,13 +339,9 @@ export function AnchorsView() {
           disabled={visibleAnchors.length === 0}
           onClick={handleDeleteSelected}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M5.8 4.2V3.3c0-.7.5-1.2 1.2-1.2h2c.7 0 1.2.5 1.2 1.2v.9" />
-            <path d="M3 4.3h10" />
-            <path d="M4.2 4.6v8.2c0 .6.4 1 1 1h5.6c.6 0 1-.4 1-1V4.6" />
-          </svg>
+          <Icon name="trash" />
         </button>
-      </footer>
+      </ToolbarFooter>
     </div>
   );
 }

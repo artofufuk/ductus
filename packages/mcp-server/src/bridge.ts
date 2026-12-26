@@ -4,6 +4,8 @@ import { WebSocket, WebSocketServer } from "ws";
 import type { BridgeRequest, BridgeResponse } from "@ductus/shared";
 
 const TIMEOUT_MS = 10_000;
+/** The panel looks for a server every ten seconds at most. */
+const CONNECT_MS = 12_000;
 
 interface PendingCall {
   resolve: (result: unknown) => void;
@@ -16,7 +18,18 @@ export class IllustratorBridge {
   private socket: WebSocket | null = null;
   private readonly pending = new Map<string, PendingCall>();
 
-  constructor(readonly port: number) {}
+  constructor(
+    readonly port: number,
+    private readonly connectMs = CONNECT_MS
+  ) {}
+
+  /** Gives the panel the time to notice a server that has just started. */
+  private async connected(): Promise<WebSocket> {
+    for (const deadline = Date.now() + this.connectMs; ; await new Promise((resolve) => setTimeout(resolve, 100))) {
+      if (this.socket?.readyState === WebSocket.OPEN) return this.socket;
+      if (Date.now() >= deadline) throw new Error(`Adobe Illustrator CEP panel is not connected on ws://127.0.0.1:${this.port}. Open a document and Window > Extensions > Ductus in Illustrator.`);
+    }
+  }
 
   /**
    * Waits for the panel on 127.0.0.1; resolves once it can connect. Without the
@@ -45,20 +58,17 @@ export class IllustratorBridge {
   }
 
   /** Runs `method` in the panel and gives its result. */
-  call(method: BridgeRequest["method"], params?: Record<string, unknown>): Promise<unknown> {
+  async call(method: BridgeRequest["method"], params?: Record<string, unknown>, timeoutMs = TIMEOUT_MS): Promise<unknown> {
+    const socket = await this.connected();
     return new Promise((resolve, reject) => {
-      if (this.socket?.readyState !== WebSocket.OPEN) {
-        reject(new Error(`Adobe Illustrator CEP panel is not connected on ws://127.0.0.1:${this.port}.`));
-        return;
-      }
       const id = crypto.randomUUID();
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`Illustrator bridge timed out calling '${method}'.`));
-      }, TIMEOUT_MS);
+      }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       const request: BridgeRequest = { id, method, params };
-      this.socket.send(JSON.stringify(request));
+      socket.send(JSON.stringify(request));
     });
   }
 
