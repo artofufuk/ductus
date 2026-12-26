@@ -15,7 +15,9 @@ const specOf = (project: FontProject, tag: string): OpenTypeFeatureSpec =>
 /** Whether the font gets the feature. */
 export function hasFeature(project: FontProject, tag: string, code = generateFeatures(project)): boolean {
   const spec = project.features.find((own) => own.tag === tag);
-  return new RegExp(`(^|\\n)feature ${tag} `).test(code) || (spec !== undefined && spec.enabled && !spec.autoGenerate);
+  // Feature code has the kerning of the default master only
+  const isKernedElsewhere = tag === "kern" && spec?.enabled !== false && project.masters.some(({ kerning }) => kerning?.some(({ value }) => value !== 0));
+  return isKernedElsewhere || new RegExp(`(^|\\n)feature ${tag} `).test(code) || (spec !== undefined && spec.enabled && !spec.autoGenerate);
 }
 
 /** Turns a feature on or off. One that nothing can be made for starts empty, to be written by hand. */

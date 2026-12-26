@@ -115,7 +115,8 @@ export function withinLimits(project: FontProject, warnings: string[]): FontProj
     masters: masters.map((master) => {
       // The masters of a project with one of them hold the same metrics as the project.
       const metrics = master.metrics && masters.length > 1 ? check.metrics(master.metrics, `Master '${master.name || master.id}': metric `) : master.metrics;
-      return metrics === master.metrics ? master : { ...master, metrics };
+      const kerning = master.kerning && check.kerning(master.kerning);
+      return metrics === master.metrics && kerning === master.kerning ? master : { ...master, metrics, ...(kerning && { kerning }) };
     }),
     kerning: check.kerning(project.kerning ?? []),
   };

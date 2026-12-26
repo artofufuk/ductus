@@ -68,4 +68,12 @@ print(json.dumps(out))`;
     rmSync(file);
     assert.deepEqual(advances, [[-40, -40, -40, -60, 0], [-70, -70, -30, -60, 15], [-100, -100, -20, -60, 30]]);
   });
+
+  it("is limited to what a font can hold in every master", () => {
+    const font = sample();
+    font.masters[2].kerning![2].value = 99999;
+    const { report } = compileVariableTTF(font);
+    assert.equal(report.validation?.ok, true);
+    assert.ok(report.warnings.some((warning) => /T o 99999/.test(warning)));
+  });
 });

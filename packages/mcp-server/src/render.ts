@@ -1,7 +1,7 @@
 /** Text set in a project's glyphs, as a PNG picture, so that a client can see what it drew. */
 import { crc32, deflateSync } from "node:zlib";
 import type { FontProject } from "@ductus/shared";
-import { decomposeGlyph, defaultMasterId, flattenContour, getKerningValue, masterLayer } from "@ductus/font-engine";
+import { decomposeGlyph, defaultMasterId, flattenContour, getKerningValue, kerningOfMaster, masterLayer } from "@ductus/font-engine";
 
 const SCAN_LINES_PER_PIXEL = 5;
 const STEPS_PER_CURVE = 12;
@@ -75,6 +75,7 @@ export function renderText(project: FontProject, text: string, size: number, mas
     for (const code of [unicode, ...unicodes]) if (code !== null && !byCharacter.has(code)) byCharacter.set(code, name);
   }
   const missing = new Set<string>();
+  const kerned = { ...project, kerning: kerningOfMaster(project, masterId) };
   const { unitsPerEm, ascender } = project.metrics;
   const scale = size / unitsPerEm;
   const lines = text.split("\n").map((line) => {
@@ -88,7 +89,7 @@ export function renderText(project: FontProject, text: string, size: number, mas
     });
     let x = 0;
     const placed = names.map((name, i) => {
-      if (i > 0) x += getKerningValue(project, names[i - 1], name).value;
+      if (i > 0) x += getKerningValue(kerned, names[i - 1], name).value;
       const at = x;
       x += masterLayer(project, name, masterId)?.advanceWidth ?? Math.round(unitsPerEm / 4);
       return { name, at };

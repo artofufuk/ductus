@@ -121,6 +121,16 @@ function interpolateKerning(project: FontProject, location: Location): KerningPa
 }
 
 /**
+ * The kerning that a master has in the font: that of the project for the
+ * default master, its own, or the values between those masters that have some.
+ */
+export function kerningOfMaster(project: FontProject, masterId: string): KerningPair[] {
+  const master = project.masters.find(({ id }) => id === masterId);
+  if (!master || masterId === defaultMasterId(project)) return project.kerning;
+  return master.kerning ?? interpolateKerning(project, master.location);
+}
+
+/**
  * Instantiates a static single-master FontProject at the specified design-space location.
  */
 export function instantiateProject(project: FontProject, location: Location, styleName = project.styleName): FontProject {

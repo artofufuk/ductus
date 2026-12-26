@@ -437,9 +437,9 @@ function readGlyphsFont(font: Dict): OpenedFont {
     ...pairsIn(dictOf(dictOf(font.kerningRTL)[id]), flipped),
   ];
   const kerning = pairsOf(base.id);
-  for (const master of masters) {
-    const own = pairsOf(master.id);
-    if (master !== base && JSON.stringify(own) !== JSON.stringify(kerning)) master.kerning = own;
+  // Where one master differs, one that does not has to say so, or it would lie between them
+  if (masters.some(({ id }) => JSON.stringify(pairsOf(id)) !== JSON.stringify(kerning))) {
+    for (const master of masters) if (master !== base) master.kerning = pairsOf(master.id);
   }
   for (const what of skipped) warnings.push(`Not read: ${what}`);
 

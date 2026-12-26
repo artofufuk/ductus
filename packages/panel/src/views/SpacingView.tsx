@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { settlePanel } from "../lib/panel-window";
 import { Icon } from "../components/Icons";
+import { KernMasterSelect } from "../components/KernMasterSelect";
 import { ToolbarFooter } from "../components/ToolbarFooter";
+import { useKernMaster } from "../lib/kern-master";
 import {
   applyMetricsKeys,
   autoKernProject,
@@ -60,6 +62,7 @@ function highlightText(text: string, query: string): React.ReactNode {
 export function SpacingView() {
   const { state, dispatch } = useStudio();
   const { project } = state;
+  const { masterId, view } = useKernMaster(project);
   useIllustratorTheme();
 
   const [autoFitArtboard, setAutoFitArtboard] = useState<boolean>(() => readAutoFitSetting());
@@ -319,7 +322,7 @@ export function SpacingView() {
   };
 
   const handleAutoKernAll = () => {
-    const next = autoKernProject(project);
+    const next = autoKernProject(project, { masterId });
     dispatch({ type: "COMMIT_PROJECT", project: next.project });
   };
 
@@ -329,7 +332,7 @@ export function SpacingView() {
   const allGlyphRows = useMemo(() => {
     const q = activeQuery.toLowerCase();
     const pairCounts = new Map<string, number>();
-    for (const { left, right } of project.kerning) {
+    for (const { left, right } of view.kerning) {
       for (const name of new Set([left, right])) pairCounts.set(name, (pairCounts.get(name) ?? 0) + 1);
     }
     const list = Object.values(project.glyphs)
@@ -368,7 +371,7 @@ export function SpacingView() {
       (r) =>
         r.name.toLowerCase().includes(q) || r.char.toLowerCase().includes(q) || r.uHex.toLowerCase().includes(q)
     );
-  }, [project, activeQuery]);
+  }, [project, view.kerning, activeQuery]);
 
   // Live kerning pairs for the active glyph against every other open glyph
   const activeGlyphPairs = useMemo(() => {
@@ -377,7 +380,7 @@ export function SpacingView() {
     const pairs: Array<{ left: string; right: string; value: number; isExplicit: boolean }> = [];
 
     // 1. Existing explicit pairs involving activeGlyphName
-    for (const k of project.kerning) {
+    for (const k of view.kerning) {
       if (k.left === activeGlyphName || k.right === activeGlyphName) {
         const key = `${k.left}/${k.right}`;
         if (!seen.has(key)) {
@@ -398,7 +401,7 @@ export function SpacingView() {
         pairs.push({
           left: activeGlyphName,
           right: other,
-          value: getKerningValue(project, activeGlyphName, other).value,
+          value: getKerningValue(view, activeGlyphName, other).value,
           isExplicit: false
         });
       }
@@ -409,7 +412,7 @@ export function SpacingView() {
           pairs.push({
             left: other,
             right: activeGlyphName,
-            value: getKerningValue(project, other, activeGlyphName).value,
+            value: getKerningValue(view, other, activeGlyphName).value,
             isExplicit: false
           });
         }
@@ -424,7 +427,7 @@ export function SpacingView() {
         p.right.toLowerCase().includes(q) ||
         `${p.left} ${p.right}`.toLowerCase().includes(q)
     );
-  }, [project, activeGlyphName, activeQuery]);
+  }, [project.glyphs, view, activeGlyphName, activeQuery]);
 
   const glyphIssues = useMemo(() => {
     if (!activeGlyphName) return [];
@@ -608,9 +611,14 @@ export function SpacingView() {
     );
   };
 
+  /** A letter as it looks, a class by its short name. */
+  const labelOf = (name: string) => project.glyphs[name]?.character ?? name.replace(/^@MMK_[LR]_/, "@");
+
   const renderKerningInspector = () => {
     const emptyCount = Math.max(0, MIN_IDE_LINES - Math.max(1, activeGlyphPairs.length));
     return (
+      <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+      <KernMasterSelect className="ai-kern-master" />
       <div
         className="ai-term-box ai-term-box--right-gutter ai-mono"
         style={{ ["--rg-w" as string]: "54px" }}
@@ -641,7 +649,7 @@ export function SpacingView() {
                   className="ai-term-label"
                   style={{ color: nonZero ? "var(--ink-ff)" : "var(--ink-bd)" }}
                 >
-                  {highlightText(`${pair.left}  ${pair.right}`, activeQuery)}
+                  {highlightText(`${labelOf(pair.left)}  ${labelOf(pair.right)}`, activeQuery)}
                 </span>
                 <span className="ai-term-rg" style={{ padding: "0 4px" }}>
                   <input
@@ -660,7 +668,7 @@ export function SpacingView() {
                       if (!Number.isNaN(v)) {
                         dispatch({
                           type: "COMMIT_PROJECT",
-                          project: setKerningPair(project, pair.left, pair.right, Math.round(v))
+                          project: setKerningPair(project, pair.left, pair.right, Math.round(v), masterId)
                         });
                       }
                     }}
@@ -673,7 +681,8 @@ export function SpacingView() {
                             project,
                             pair.left,
                             pair.right,
-                            pair.value + (e.shiftKey ? 10 : 1)
+                            pair.value + (e.shiftKey ? 10 : 1),
+                            masterId
                           )
                         });
                       } else if (e.key === "ArrowDown") {
@@ -684,7 +693,8 @@ export function SpacingView() {
                             project,
                             pair.left,
                             pair.right,
-                            pair.value - (e.shiftKey ? 10 : 1)
+                            pair.value - (e.shiftKey ? 10 : 1),
+                            masterId
                           )
                         });
                       }
@@ -711,6 +721,7 @@ export function SpacingView() {
             <span className="ai-term-rg" />
           </div>
         ))}
+      </div>
       </div>
     );
   };
