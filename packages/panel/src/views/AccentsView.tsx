@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { Icon } from "../components/Icons";
+import { ComponentParts } from "../components/ComponentParts";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import { buildAllComposites, DIACRITIC_RECIPES } from "@ductus/font-engine";
 import { useStudio } from "../state/project-store";
@@ -170,6 +171,8 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
           )}
         </div>
       </div>
+
+      <ComponentParts project={project} glyphName={selectedGlyphName} onChange={(next, message) => dispatch({ type: "COMMIT_PROJECT", project: next, message })} />
 
       {/* Uniform 26px Native Footer (Filter + Copy + Build All) */}
       <ToolbarFooter>

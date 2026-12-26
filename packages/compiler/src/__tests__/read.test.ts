@@ -220,3 +220,27 @@ table GDEF { GlyphClassDef [A o], [f_i], [acutecomb V],; } GDEF;`;
     }
   });
 });
+
+describe("license fields", () => {
+  it("come back as they were written, and stay out where nothing was said", () => {
+    const font = { ...sample(), embedding: 4, panose: [2, 11, 6, 4, 2, 2, 2, 2, 2, 4] };
+    for (const bytes of [compileTTF(font).bytes, compileOTF(font).bytes]) {
+      const back = readFont(bytes).project;
+      assert.deepEqual([back.embedding, back.panose], [4, font.panose]);
+    }
+    const plain = readFont(compileTTF(sample()).bytes).project;
+    assert.deepEqual([plain.embedding, plain.panose], [undefined, undefined]);
+  });
+
+  it("an exception of 0 stands against the kerning of the classes", () => {
+    const font: FontProject = {
+      ...sample(),
+      kerningClasses: { left: { "@MMK_L_A": ["A", "V"] }, right: { "@MMK_R_o": ["o"] } },
+      kerning: [{ left: "@MMK_L_A", right: "@MMK_R_o", value: -50 }, { left: "V", right: "o", value: 0, exception: true }],
+    };
+    const { project: back } = readFont(compileTTF(font).bytes);
+    const classed = back.kerning.find(({ left, right }) => back.kerningClasses.left[left]?.includes("V") && back.kerningClasses.right[right]?.includes("o"));
+    const single = back.kerning.find(({ left, right }) => left === "V" && right === "o");
+    assert.deepEqual([classed?.value, single?.value], [-50, 0]);
+  });
+});

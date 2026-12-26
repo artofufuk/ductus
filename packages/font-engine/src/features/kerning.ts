@@ -30,13 +30,14 @@ export function kerningRules(project: FontProject, exported: ReadonlySet<string>
   // Pairs with a class on neither side, on the right, on the left and on both: exceptions come first.
   const rules: [string[], string[], string[], string[]] = [[], [], [], []];
   const isRightToLeft = pairDirection(project);
-  for (const { left, right, value } of kerning) {
+  for (const { left, right, value, exception } of kerning) {
     const amount = Math.round(value);
     const leftClass = isLeftClass(left);
     const rightClass = isRightClass(right);
     const first = leftClass ? leftNames.get(left) : exported.has(left) && left;
     const second = rightClass ? rightNames.get(right) : exported.has(right) && right;
-    if (amount === 0 || !first || !second) continue;
+    // Nothing between two letters is a rule only where their classes are kerned
+    if ((amount === 0 && !exception) || !first || !second) continue;
     const enumerated = leftClass !== rightClass ? "enum " : "";
     rules[(leftClass ? 2 : 0) + (rightClass ? 1 : 0)].push(`${enumerated}pos ${first} ${second} ${isRightToLeft(left, right) ? `<${amount} 0 ${amount} 0>` : amount};`);
   }

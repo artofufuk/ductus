@@ -1,3 +1,4 @@
+import { moveGradient } from "@ductus/compiler";
 import type { GlyphContour } from "@ductus/shared";
 
 const NARROW_CHARS = new Set(
@@ -139,6 +140,7 @@ export function shiftContoursX(contours: GlyphContour[], dx: number): GlyphConto
   if (dx === 0) return contours;
   return contours.map((c) => ({
     ...c,
+    ...(c.gradient && { gradient: moveGradient(c.gradient, (x, y) => [x + dx, y]) }),
     nodes: c.nodes.map((n) => ({
       ...n,
       x: n.x + dx,

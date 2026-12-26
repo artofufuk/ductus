@@ -1,6 +1,6 @@
 /** Checks of glyph outlines and of whole projects. */
-import type { FontProject, GlyphContour, GlyphData, QADiagnostic } from "@ductus/shared";
-import { checkCompatibility } from "./interpolation/index.js";
+import type { FontProject, GlyphContour, GlyphData, GlyphNode, QADiagnostic } from "@ductus/shared";
+import { checkCompatibility, defaultMasterId } from "./interpolation/index.js";
 import { findSelfIntersections } from "./intersections.js";
 import { axisExtrema, pointAt, segmentPoints, type Point } from "./outline/bezier.js";
 import { contourArea, contourNestingDepths } from "./outline/index.js";
@@ -56,6 +56,79 @@ function bulges(points: readonly Point[]): boolean {
   });
 }
 
+const DEGREES = 180 / Math.PI;
+/** A smooth point whose handles are this far from one line is seen as a corner. */
+const KINK_DEGREES = 1.5;
+/** So far a kink that comes between two masters may go. */
+const MASTER_KINK_DEGREES = 2.5;
+
+/** By how many degrees the outline turns at a point between two curves, or a curve and a line. Null where it has no direction. */
+function turnAt(nodes: readonly GlyphNode[], i: number): number | null {
+  const [before, node, after] = [nodes[(i + nodes.length - 1) % nodes.length], nodes[i], nodes[(i + 1) % nodes.length]];
+  const [ax, ay] = before.degree === 1 ? [node.x - before.x, node.y - before.y] : [node.x - node.inX, node.y - node.inY];
+  const [bx, by] = node.degree === 1 ? [after.x - node.x, after.y - node.y] : [node.outX - node.x, node.outY - node.y];
+  if (Math.hypot(ax, ay) < 1 || Math.hypot(bx, by) < 1) return null;
+  return Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by)) * DEGREES;
+}
+
+/** Curves that somebody meant to be smooth and that are not, and handles that reach past where they would meet. */
+function shapeFindings({ closed, nodes }: GlyphContour, contourIndex: number): Finding[] {
+  if (!closed || nodes.length < 3) return [];
+  return nodes.flatMap((node, nodeIndex): Finding[] => {
+    const findings: Finding[] = [];
+    const before = nodes[(nodeIndex + nodes.length - 1) % nodes.length];
+    const turn = node.smooth && (node.degree !== 1 || before.degree !== 1) ? turnAt(nodes, nodeIndex) : null;
+    // Whole units bend short handles by a little
+    const shortest = Math.min(Math.hypot(node.inX - node.x, node.inY - node.y) || Infinity, Math.hypot(node.outX - node.x, node.outY - node.y) || Infinity);
+    if (turn !== null && turn > KINK_DEGREES + (Number.isFinite(shortest) ? 60 / shortest : 0) && turn < 90) {
+      findings.push({ code: "KINK", severity: "warning", contourIndex, nodeIndex, message: `Contour #${contourIndex} turns by ${turn.toFixed(1)}° at smooth node #${nodeIndex}.` });
+    }
+    const next = nodes[(nodeIndex + 1) % nodes.length];
+    if (node.degree === 3 && handlesCross(node, next)) {
+      findings.push({ code: "LONG_HANDLE", severity: "warning", contourIndex, nodeIndex, message: `A handle after node #${nodeIndex} of contour #${contourIndex} reaches past the other one; the curve bulges.` });
+    }
+    return findings;
+  });
+}
+
+/** Whether a handle goes farther than to where the two tangents meet. */
+function handlesCross(a: GlyphNode, b: GlyphNode): boolean {
+  const [ux, uy] = [a.outX - a.x, a.outY - a.y];
+  const [vx, vy] = [b.inX - b.x, b.inY - b.y];
+  const cross = ux * vy - uy * vx;
+  const [lu, lv] = [Math.hypot(ux, uy), Math.hypot(vx, vy)];
+  if (lu < 2 || lv < 2 || Math.abs(cross) < 0.05 * lu * lv) return false;
+  const [dx, dy] = [b.x - a.x, b.y - a.y];
+  const alongA = (dx * vy - dy * vx) / cross;
+  const alongB = (dx * uy - dy * ux) / cross;
+  // Where the tangents meet ahead of both points; an S-curve has no such place
+  return alongA > 0 && alongB > 0 && (alongA < 0.97 || alongB < 0.97) && 1 / Math.min(alongA, alongB) > 1.05;
+}
+
+/** Points that are smooth in two masters and not halfway between them: their handles have other lengths and another angle. */
+function masterKinks(project: FontProject, glyphName: string): QADiagnostic[] {
+  const defaultId = defaultMasterId(project);
+  const glyph = project.glyphs[glyphName];
+  return project.masters.flatMap(({ id, name }): QADiagnostic[] => {
+    const layer = id === defaultId ? undefined : glyph.layers?.[id];
+    if (!layer || layer.contours.length !== glyph.contours.length) return [];
+    return glyph.contours.flatMap(({ nodes, closed }, contourIndex): QADiagnostic[] => {
+      const other = layer.contours[contourIndex].nodes;
+      if (!closed || other.length !== nodes.length) return [];
+      const middle = nodes.map((node, i): GlyphNode => {
+        const mix = (key: "x" | "y" | "inX" | "inY" | "outX" | "outY") => (node[key] + other[i][key]) / 2;
+        return { ...node, x: mix("x"), y: mix("y"), inX: mix("inX"), inY: mix("inY"), outX: mix("outX"), outY: mix("outY") };
+      });
+      return nodes.flatMap((node, nodeIndex): QADiagnostic[] => {
+        if (!node.smooth) return [];
+        const [here, there, between] = [turnAt(nodes, nodeIndex), turnAt(other, nodeIndex), turnAt(middle, nodeIndex)];
+        if (here === null || there === null || between === null || between < MASTER_KINK_DEGREES || between < 2 * Math.max(here, there)) return [];
+        return [{ code: "MASTER_KINK", severity: "warning", glyphName, contourIndex, nodeIndex, message: `Contour #${contourIndex} gets a kink of ${between.toFixed(1)}° at node #${nodeIndex} between the default master and '${name}'.` }];
+      });
+    });
+  });
+}
+
 function nodeFindings({ closed, nodes }: GlyphContour, contourIndex: number): Finding[] {
   return nodes.flatMap((node, nodeIndex): Finding[] => {
     const findings: Finding[] = [];
@@ -103,7 +176,7 @@ export function auditGlyph(glyph: GlyphData): QADiagnostic[] {
   const depths = contourNestingDepths(glyph.contours);
   const findings = [
     ...glyphFindings(glyph),
-    ...glyph.contours.flatMap((contour, i) => [...contourFindings(contour, i, depths[i]), ...nodeFindings(contour, i)]),
+    ...glyph.contours.flatMap((contour, i) => [...contourFindings(contour, i, depths[i]), ...nodeFindings(contour, i), ...shapeFindings(contour, i)]),
     ...crossingFindings(glyph),
   ];
   return findings.map((finding) => ({ ...finding, glyphName: glyph.name }));
@@ -120,6 +193,7 @@ function projectFindings(project: FontProject, audit: (glyph: GlyphData) => QADi
         return { code: "MISSING_COMPONENT_BASE", severity: "error", glyphName, message };
       }),
     ...checkCompatibility(project, glyphName),
+    ...masterKinks(project, glyphName),
   ]);
 }
 

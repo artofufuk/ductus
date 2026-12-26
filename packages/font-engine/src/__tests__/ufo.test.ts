@@ -204,3 +204,20 @@ print(json.dumps([TTFont(file).getGlyphSet()["a"].width for file in json.load(sy
     });
   });
 });
+
+describe("license and exceptions in sources", () => {
+  it("keeps what documents may do, PANOSE, and pairs without kerning", () => {
+    const project: FontProject = {
+      ...makeBaseProject({ A: makeGlyph("A", 0x41, 500, [rectCCW(50, 0, 450, 700)]), V: makeGlyph("V", 0x56, 500, [rectCCW(50, 0, 450, 700)]) }),
+      embedding: 8,
+      panose: [2, 11, 6, 4, 2, 2, 2, 2, 2, 4],
+      kerningClasses: { left: { "@MMK_L_A": ["A"] }, right: { "@MMK_R_V": ["V"] } },
+      kerning: [{ left: "@MMK_L_A", right: "@MMK_R_V", value: -40, exception: false }, { left: "A", right: "V", value: 0, exception: true }],
+    };
+    const files = [...serializeUfoSources(project)].filter(([name]) => name.includes(".ufo/")).map(([name, text]) => [name.slice(name.indexOf(".ufo/") + 5), text] as const);
+    const back = parseUfo(new Map(files));
+    assert.deepEqual([back.embedding, back.panose], [8, project.panose]);
+    assert.match(files.find(([name]) => name === "features.fea")![1], /pos A V 0;/);
+    assert.deepEqual(back.kerning.map(({ left, right, value }) => [left, right, value]).sort(), [["A", "V", 0], ["public.kern1.A", "public.kern2.V", -40]]);
+  });
+});

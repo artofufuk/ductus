@@ -1,3 +1,4 @@
+import { sideBounds } from "../lib/outlines";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { settlePanel } from "../lib/panel-window";
 import { Icon } from "../components/Icons";
@@ -11,7 +12,7 @@ import {
   codepointForGlyphName,
   contoursBounds,
   getKerningValue,
-  setKerningPair
+  kernPair
 } from "@ductus/font-engine";
 import {
   focusExistingGlyphArtboardInIllustrator,
@@ -28,7 +29,6 @@ import { auditOnce } from "../lib/outlines";
 import {
   defaultAdvanceForGlyph,
   defaultSidebearingsForGlyph,
-  getContoursHorizontalBounds,
   shiftContoursX
 } from "../lib/glyph-metrics";
 import { useIllustratorTheme } from "../lib/use-illustrator-theme";
@@ -123,7 +123,7 @@ export function SpacingView() {
   const activeGlyph = activeGlyphName ? project.glyphs[activeGlyphName] : undefined;
   const activeLayer = activeGlyph ? getActiveGlyphLayer(project, activeGlyph) : null;
   const activeBounds = useMemo(
-    () => (activeLayer ? getContoursHorizontalBounds(activeLayer.contours) : null),
+    () => (activeLayer ? sideBounds(project, activeLayer.contours) : null),
     [activeLayer]
   );
   const fullBounds = useMemo(
@@ -339,7 +339,7 @@ export function SpacingView() {
       .filter((g) => g.name !== ".notdef" && g.name !== "space")
       .map((g) => {
         const layer = getActiveGlyphLayer(project, g);
-        const bounds = getContoursHorizontalBounds(layer.contours);
+        const bounds = sideBounds(project, layer.contours);
         const width = Math.round(layer.advanceWidth);
         const defSb = defaultSidebearingsForGlyph(
           g.character ?? g.name,
@@ -668,7 +668,7 @@ export function SpacingView() {
                       if (!Number.isNaN(v)) {
                         dispatch({
                           type: "COMMIT_PROJECT",
-                          project: setKerningPair(project, pair.left, pair.right, Math.round(v), masterId)
+                          project: kernPair(project, pair.left, pair.right, Math.round(v), masterId)
                         });
                       }
                     }}
@@ -677,7 +677,7 @@ export function SpacingView() {
                         e.preventDefault();
                         dispatch({
                           type: "COMMIT_PROJECT",
-                          project: setKerningPair(
+                          project: kernPair(
                             project,
                             pair.left,
                             pair.right,
@@ -689,7 +689,7 @@ export function SpacingView() {
                         e.preventDefault();
                         dispatch({
                           type: "COMMIT_PROJECT",
-                          project: setKerningPair(
+                          project: kernPair(
                             project,
                             pair.left,
                             pair.right,

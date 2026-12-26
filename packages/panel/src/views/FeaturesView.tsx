@@ -1,7 +1,16 @@
 import React from "react";
 import { Icon } from "../components/Icons";
+import { MenuSelect } from "../components/MenuSelect";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import { useStudio } from "../state/project-store";
+
+/** What the font lets documents do with it, as OS/2 has it. */
+const EMBEDDING = [
+  { value: "0", label: "Installable: No Limits" },
+  { value: "8", label: "Editable Documents" },
+  { value: "4", label: "Preview and Print" },
+  { value: "2", label: "No Embedding" }
+];
 
 export function FeaturesView() {
   const { state, dispatch } = useStudio();
@@ -128,6 +137,27 @@ export function FeaturesView() {
             placeholder="https://..."
             value={project.licenseURL ?? ""}
             onChange={(e) => updateFontInfo({ licenseURL: e.target.value })}
+          />
+        </div>
+        <div className="ai-form-row">
+          <span className="ai-form-label">Embedding</span>
+          <MenuSelect className="ai-menu-select--char" width="100%" value={String(project.embedding ?? 0)} options={EMBEDDING} onChange={(value) => updateFontInfo({ embedding: Number(value) || undefined })} />
+        </div>
+        <div className="ai-form-row">
+          <span className="ai-form-label">PANOSE</span>
+          <input
+            className="ai-form-input ai-mono"
+            placeholder="0 0 0 0 0 0 0 0 0 0"
+            title="Ten numbers that say what kind of typeface it is"
+            defaultValue={(project.panose ?? []).join(" ")}
+            key={(project.panose ?? []).join(" ")}
+            onBlur={(e) => {
+              const numbers = e.target.value.split(/[\s,]+/).filter(Boolean).map(Number);
+              const isWhole = numbers.length === 10 && numbers.every((value) => Number.isInteger(value) && value >= 0 && value <= 15);
+              if (numbers.length === 0) updateFontInfo({ panose: undefined });
+              else if (isWhole) updateFontInfo({ panose: numbers });
+              else e.target.value = (project.panose ?? []).join(" ");
+            }}
           />
         </div>
         <div className="ai-form-row">

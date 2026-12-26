@@ -6,10 +6,10 @@
 import type { FontProject } from "@ductus/shared";
 import { decomposeGlyph } from "../components.js";
 import { defaultMasterId, masterLayer } from "../interpolation/index.js";
-import { setKerningPair } from "../kerning.js";
+import { setGlyphClass, setKerningPair } from "../kerning.js";
 import { contoursBounds, flattenContour } from "../outline/index.js";
 import { applyMetricsKeys } from "./keys.js";
-import { setSidebearings } from "./sidebearings.js";
+import { masterMetrics, setSidebearings, upright } from "./sidebearings.js";
 
 const SCANLINE_COUNT = 24;
 
@@ -38,7 +38,8 @@ function computeProfile(
   ys: number[],
   masterId: string
 ): HorizontalProfile | null {
-  const contours = decomposeGlyph(project, glyphName, masterId);
+  // Upright, as italics are spaced: the room between two letters is the same at every height
+  const contours = upright(decomposeGlyph(project, glyphName, masterId), masterMetrics(project, masterId));
   if (contours.length === 0) return null;
   const bounds = contoursBounds(contours);
   if (!bounds || !Number.isFinite(bounds.xMin) || !Number.isFinite(bounds.xMax)) return null;
@@ -248,4 +249,83 @@ export function autoKernProject(
   }
 
   return { project: current, pairsAdded };
+}
+
+/** Letters that classes are named after, in this order. */
+const CLASS_NAMES = "HOVTLnovtlrbdhuAEFPRSCGQ";
+/** How far two edges may differ on average, and anywhere, as a part of the em. */
+const ALIKE = { mean: 0.012, most: 0.05 };
+
+/**
+ * Puts letters into kerning classes whose edges look the same: O, C, G and Q on
+ * the left, all with a stem on the right. Accented letters go with their base.
+ * Classes that somebody made stay, and take in what looks like their members.
+ */
+export function autoKerningClasses(project: FontProject, masterId = defaultMasterId(project)): { project: FontProject; classes: number } {
+  const upm = project.metrics.unitsPerEm || 1000;
+  const ys = buildScanlineYs(project);
+  const rank = (name: string) => {
+    const at = CLASS_NAMES.indexOf(project.glyphs[name]?.character ?? "?");
+    return at < 0 ? CLASS_NAMES.length : at;
+  };
+  const isLetter = (name: string) => /^[\p{L}\p{Nd}]$/u.test(project.glyphs[name].character ?? "");
+  const names = Object.keys(project.glyphs).filter((name) => project.glyphs[name].export !== false && isLetter(name));
+  const baseOf = (name: string): string => {
+    const { contours, components } = project.glyphs[name];
+    const base = contours.length === 0 ? components[0]?.baseGlyph : undefined;
+    return base && base !== name && project.glyphs[base] ? base : name;
+  };
+  const profiles = new Map(names.flatMap((name) => {
+    const profile = computeProfile(project, name, ys, masterId);
+    return profile ? [[name, { profile, advance: masterLayer(project, name, masterId)?.advanceWidth ?? 0 }] as const] : [];
+  }));
+  /** The room beside the letter at every height. */
+  const edgeOf = (name: string, side: "left" | "right"): (number | null)[] | null => {
+    const own = profiles.get(name);
+    // On the left side of a pair the right edge of a letter counts
+    return own ? (side === "left" ? own.profile.right.map((x) => (x === null ? null : own.advance - x)) : own.profile.left) : null;
+  };
+  const alike = (a: (number | null)[], b: (number | null)[]): boolean => {
+    let sum = 0;
+    let count = 0;
+    for (let i = 0; i < a.length; i++) {
+      const [x, y] = [a[i], b[i]];
+      if (x === null && y === null) continue;
+      // One is higher or lower than the other
+      if (x === null || y === null) return false;
+      const difference = Math.abs(x - y);
+      if (difference > ALIKE.most * upm) return false;
+      sum += difference;
+      count++;
+    }
+    return count > 0 && sum / count <= ALIKE.mean * upm;
+  };
+
+  let next = project;
+  let made = 0;
+  for (const side of ["left", "right"] as const) {
+    const groups = Object.entries(project.kerningClasses[side]).map(([name, members]) => ({ name, members: [...members], isNew: false }));
+    const taken = new Set(groups.flatMap(({ members }) => members));
+    const free = names.filter((name) => !taken.has(name) && baseOf(name) === name && edgeOf(name, side)).sort((a, b) => rank(a) - rank(b));
+    for (const name of free) {
+      const edge = edgeOf(name, side)!;
+      const group = groups.find(({ members }) => {
+        const model = members.map((member) => edgeOf(baseOf(member), side)).find((own) => own);
+        return model ? alike(model, edge) : false;
+      });
+      if (group) group.members.push(name);
+      else groups.push({ name: `@MMK_${side === "left" ? "L" : "R"}_${name}`, members: [name], isNew: true });
+    }
+    for (const name of names.filter((own) => !taken.has(own) && baseOf(own) !== own)) {
+      groups.find(({ members }) => members.includes(baseOf(name)))?.members.push(name);
+    }
+    for (const { name, members, isNew } of groups) {
+      if (isNew && members.length < 2) continue;
+      const before = project.kerningClasses[side][name];
+      if (before && before.length === members.length) continue;
+      if (isNew) made++;
+      next = setGlyphClass(next, side, name, members);
+    }
+  }
+  return { project: next, classes: made };
 }
