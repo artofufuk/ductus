@@ -25,7 +25,8 @@ export interface CompileOTFOptions {
   includeColor?: boolean;
   /**
    * Hint the letters: stem hints in CFF outlines, instructions for the height of
-   * letters in TrueType ones. Default false. Variable fonts are not hinted.
+   * letters in TrueType ones. Default false. In a variable font the hints follow
+   * its masters.
    */
   autohint?: boolean;
   /** Check the compiled font with validateFont(); see CompileReport.validation. Default true. */

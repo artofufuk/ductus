@@ -1,4 +1,5 @@
 /** Components: resolving them to outlines, and building accented letters from them. */
+import { smartLayer } from "@ductus/compiler";
 import type { FontProject, GlyphComponent, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
 import { DIACRITIC_RECIPES, type DiacriticRecipe } from "./diacritics.js";
 import { defaultMasterId, masterLayer } from "./interpolation/index.js";
@@ -28,13 +29,13 @@ function componentMatrix({ xScale = 1, yxScale = 0, xyScale = 0, yScale = 1, xOf
  */
 export function decomposeGlyph(project: FontProject, glyphName: string, masterId = defaultMasterId(project)): GlyphContour[] {
   /** `parents` holds the glyphs on the way here: one that contains itself ends there. */
-  const resolve = (name: string, matrix: Matrix, parents: string[]): GlyphContour[] => {
-    const layer = parents.includes(name) ? null : masterLayer(project, name, masterId);
+  const resolve = (name: string, matrix: Matrix, parents: string[], settings?: Record<string, number>): GlyphContour[] => {
+    const layer = parents.includes(name) ? null : smartLayer((own) => masterLayer(project, own, masterId), name, settings);
     if (!layer) return [];
     const path = [...parents, name];
     return [
       ...transformContours(layer.contours, matrix),
-      ...(layer.components ?? []).flatMap((component) => resolve(component.baseGlyph, combine(matrix, componentMatrix(component)), path)),
+      ...(layer.components ?? []).flatMap((component) => resolve(component.baseGlyph, combine(matrix, componentMatrix(component)), path, component.smart)),
     ];
   };
   return resolve(glyphName, [1, 0, 0, 1, 0, 0], []);
@@ -46,7 +47,10 @@ function glyphSources(project: FontProject, glyphName: string, masterId: string)
   const visit = (name: string): void => {
     if (sources.has(name)) return;
     sources.set(name, project.glyphs[name]);
-    for (const { baseGlyph } of masterLayer(project, name, masterId)?.components ?? []) visit(baseGlyph);
+    for (const { baseGlyph, smart } of masterLayer(project, name, masterId)?.components ?? []) {
+      visit(baseGlyph);
+      for (const axis of Object.keys(smart ?? {})) sources.set(`${baseGlyph}.${axis}`, project.glyphs[`${baseGlyph}.${axis}`]);
+    }
   };
   visit(glyphName);
   return sources;
@@ -192,12 +196,40 @@ export function drawOutComponents(project: FontProject, glyphName: string): Font
   return { ...project, glyphs: { ...project.glyphs, [glyphName]: drawn } };
 }
 
-/** Moves one part of a glyph in one master. */
-export function moveComponent(project: FontProject, glyphName: string, index: number, offset: { xOffset?: number; yOffset?: number }, masterId = defaultMasterId(project)): FontProject {
+/** Moves one part of a glyph in one master, or changes its settings if it is a smart one. */
+export function moveComponent(project: FontProject, glyphName: string, index: number, offset: { xOffset?: number; yOffset?: number; smart?: Record<string, number> }, masterId = defaultMasterId(project)): FontProject {
   const glyph = project.glyphs[glyphName];
   const layer = glyph && masterLayer(project, glyphName, masterId);
   if (!layer?.components?.[index]) return project;
-  const components = layer.components.map((component, i) => (i === index ? { ...component, ...offset } : component));
+  return withComponents(project, glyphName, layer.components.map((component, i) => (i === index ? { ...component, ...offset } : component)), masterId);
+}
+
+function withComponents(project: FontProject, glyphName: string, components: GlyphComponent[], masterId: string): FontProject {
+  const glyph = project.glyphs[glyphName];
+  const layer = masterLayer(project, glyphName, masterId)!;
   const next: GlyphData = masterId === defaultMasterId(project) ? { ...glyph, components } : { ...glyph, layers: { ...glyph.layers, [masterId]: { ...layer, components } } };
   return { ...project, glyphs: { ...project.glyphs, [glyphName]: next } };
+}
+
+/** Puts a part into a glyph, in every master that has the glyph. */
+export function addComponent(project: FontProject, glyphName: string, part: string): FontProject {
+  if (!project.glyphs[glyphName] || !project.glyphs[part] || containsGlyph(project, part, glyphName)) return project;
+  return inEveryMaster(project, glyphName, (components) => [...components, { baseGlyph: part, xOffset: 0, yOffset: 0 }]);
+}
+
+export function removeComponent(project: FontProject, glyphName: string, index: number): FontProject {
+  return project.glyphs[glyphName] ? inEveryMaster(project, glyphName, (components) => components.filter((_, i) => i !== index)) : project;
+}
+
+/** Whether `glyphName` is made of `other`, or is it. */
+function containsGlyph(project: FontProject, glyphName: string, other: string): boolean {
+  return [...glyphSources(project, glyphName, defaultMasterId(project)).keys()].includes(other);
+}
+
+function inEveryMaster(project: FontProject, glyphName: string, change: (components: GlyphComponent[]) => GlyphComponent[]): FontProject {
+  const { layers = {} } = project.glyphs[glyphName];
+  return [defaultMasterId(project), ...Object.keys(layers).filter((id) => id !== defaultMasterId(project))].reduce(
+    (next, id) => withComponents(next, glyphName, change(masterLayer(next, glyphName, id)?.components ?? []), id),
+    project
+  );
 }

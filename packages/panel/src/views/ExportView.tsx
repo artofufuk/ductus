@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   compileOTF,
   compileTTF,
+  compileVariableOTF,
   compileVariableTTF,
   encodeWoff2
 } from "@ductus/compiler";
@@ -28,7 +29,7 @@ import { askWhereToSave, nodeSystem } from "../lib/system";
 import { useIllustratorTheme } from "../lib/use-illustrator-theme";
 import { useStudio } from "../state/project-store";
 
-type ExportFormat = "ttf" | "otf" | "woff2" | "variable" | "variable-woff2" | "bundle" | "glyphs" | "ufo";
+type ExportFormat = "ttf" | "otf" | "woff2" | "variable" | "variable-otf" | "variable-woff2" | "bundle" | "glyphs" | "ufo";
 
 const LAST_DIRECTORY_KEY = "ductus.export.directory";
 const AUTOHINT_KEY = "ductus.export.autohint";
@@ -38,12 +39,13 @@ const EXTENSIONS: Record<ExportFormat, string | null> = {
   otf: "otf",
   woff2: "woff2",
   variable: "ttf",
+  "variable-otf": "otf",
   "variable-woff2": "woff2",
   bundle: null,
   glyphs: "glyphs",
   ufo: null
 };
-const isVariableFormat = (format: ExportFormat) => format === "variable" || format === "variable-woff2";
+const isVariableFormat = (format: ExportFormat) => format.startsWith("variable");
 /** Formats for other font editors, which have everything whatever the options say. */
 const isSource = (format: ExportFormat) => format === "ufo" || format === "glyphs";
 
@@ -123,6 +125,7 @@ export function ExportView({ standalone = false }: ExportViewProps) {
       ...(hasMultipleMasters
         ? [
             { value: "variable", label: "Variable TrueType (.ttf)", dividerBefore: true },
+            { value: "variable-otf", label: "Variable OpenType (.otf)" },
             { value: "variable-woff2", label: "Variable Web Font (.woff2)" }
           ]
         : []),
@@ -291,6 +294,8 @@ export function ExportView({ standalone = false }: ExportViewProps) {
         return [file("woff2", wrap(make(compileTTF)))];
       case "variable":
         return [file("ttf", make(compileVariableTTF))];
+      case "variable-otf":
+        return [file("otf", make(compileVariableOTF))];
       case "variable-woff2":
         return [file("woff2", wrap(make(compileVariableTTF)))];
       default: {
@@ -439,11 +444,11 @@ export function ExportView({ standalone = false }: ExportViewProps) {
             />
             Include Kerning and Marks
           </label>
-          <label className="ai-checkbox" title="Sets heads, feet and bars of letters on whole pixels at small sizes. Zones and stems are in the Masters panel. Variable fonts are not hinted.">
+          <label className="ai-checkbox" title="Sets heads, feet and bars of letters on whole pixels at small sizes. Zones and stems are in the Masters panel.">
             <input
               type="checkbox"
-              checked={autohint && !isSource(format) && !isVariableFormat(format)}
-              disabled={isSource(format) || isVariableFormat(format)}
+              checked={autohint && !isSource(format)}
+              disabled={isSource(format)}
               onChange={(e) => {
                 setAutohint(e.target.checked);
                 window.localStorage.setItem(AUTOHINT_KEY, e.target.checked ? "on" : "off");

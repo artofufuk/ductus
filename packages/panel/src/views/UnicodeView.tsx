@@ -1,3 +1,4 @@
+import { highlightText } from "../lib/highlight";
 import React, { useMemo, useState } from "react";
 import { Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
@@ -12,22 +13,6 @@ interface UnicodeViewProps {
 function formatHex(cp: number | null): string {
   if (cp === null || cp === undefined) return "----";
   return `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
-}
-
-function highlightText(text: string, query: string): React.ReactNode {
-  const q = query.trim();
-  if (!q) return text;
-  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const parts = text.split(new RegExp(`(${escaped})`, "gi"));
-  return parts.map((p, i) =>
-    i % 2 === 1 ? (
-      <mark key={i} className="ai-fea-match">
-        {p}
-      </mark>
-    ) : (
-      <React.Fragment key={i}>{p}</React.Fragment>
-    )
-  );
 }
 
 export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {

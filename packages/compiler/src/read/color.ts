@@ -1,6 +1,7 @@
 /** The layers of color glyphs, from COLR and the first palette of CPAL. */
-import type { Gradient, Point2D } from "@ductus/shared";
+import type { BlendMode, Gradient, Point2D } from "@ductus/shared";
 import { apply, compose, type Affine } from "../glyphs/components.js";
+import { COMPOSITE_MODE } from "../colr-paint.js";
 import { plainColor } from "../gradient.js";
 import type { View } from "../validate/context.js";
 
@@ -9,6 +10,7 @@ export interface ReadLayer {
   /** Undefined for the color of the text. */
   fill: string | undefined;
   gradient?: Gradient | undefined;
+  blend?: BlendMode | undefined;
   /** Where the outline of the layer goes; it stays when there is none. */
   transform?: Affine | undefined;
 }
@@ -16,11 +18,16 @@ export interface ReadLayer {
 export interface ReadColors {
   /** By glyph ID, from the back to the front. */
   layers: Map<number, ReadLayer[]>;
-  /** Paints of other kinds were left out: sweeping gradients, blending, layers within layers. */
+  /** Paints of other kinds were left out: layers cut out of each other, layers within layers. */
   isPartial: boolean;
 }
 
 const IDENTITY: Affine = { xx: 1, xy: 0, yx: 0, yy: 1, dx: 0, dy: 0 };
+const BLEND_MODES = new Map(Object.entries(COMPOSITE_MODE).map(([name, mode]) => [mode, name as BlendMode]));
+/** Composite modes that show one of the two parts, or one over the other. */
+const MODE = { clear: 0, source: 1, backdrop: 2, sourceOver: 3, backdropOver: 4 } as const;
+/** How long the axes of a sweeping gradient are, whose colors do not end anywhere. */
+const SWEEP_AXIS = 250;
 /** Paints may lead to each other, and in a damaged font back to themselves. */
 const DEEPEST = 32;
 const MOST_PAINTS = 20000;
@@ -97,12 +104,17 @@ export function readColorLayers(colr: View | undefined, cpal: View | undefined):
     if (format === 2 || format === 3) return { fill: colorOf(colr.u16(at + 1), f2dot14(at + 3)) };
     const moved = transformAt(at, format);
     if (moved) return fillAt(at + u24(at + 1), compose(transform, moved), depth + 1);
-    if (format < 4 || format > 7) return null;
+    if (format < 4 || format > 9) return null;
     const stops = stopsAt(at + u24(at + 1), format % 2 === 1);
     const place = (x: number, y: number): Point2D => apply(transform, x, y);
     const v = (i: number) => colr.i16(at + 4 + i * 2);
     let gradient: Gradient;
-    if (format < 6) {
+    if (format >= 8) {
+      const [x, y] = [v(0), v(1)];
+      const [from, to] = [f2dot14(at + 8), f2dot14(at + 10)].map((value) => (value + 1) / 2);
+      if (to <= from) return null;
+      gradient = { type: "sweep", stops: stops.map(({ offset, color }) => ({ offset: from + offset * (to - from), color })), start: place(x, y), end: place(x + SWEEP_AXIS, y), side: place(x, y + SWEEP_AXIS) };
+    } else if (format < 6) {
       gradient = { type: "linear", stops, start: place(v(0), v(1)), end: place(v(2), v(3)), side: place(v(4), v(5)) };
     } else {
       const [x0, y0, r0, x1, y1, r1] = [v(0), v(1), colr.u16(at + 8), v(3), v(4), colr.u16(at + 14)];
@@ -142,6 +154,25 @@ export function readColorLayers(colr: View | undefined, cpal: View | undefined):
     if (format === 11) {
       const other = paints.get(colr.u16(at + 1));
       if (other !== undefined) collect(other, transform, out, depth + 1);
+      return;
+    }
+    if (format === 32) {
+      const mode = colr.u8(at + 4);
+      const part = (offset: number): ReadLayer[] => {
+        const own: ReadLayer[] = [];
+        collect(at + u24(at + offset), transform, own, depth + 1);
+        return own;
+      };
+      const blend = BLEND_MODES.get(mode);
+      if (mode === MODE.clear) return;
+      if (mode === MODE.source) out.push(...part(1));
+      else if (mode === MODE.backdropOver) out.push(...part(1), ...part(5));
+      else {
+        out.push(...part(5));
+        if (blend) out.push(...part(1).map((layer) => ({ ...layer, blend })));
+        else if (mode === MODE.sourceOver) out.push(...part(1));
+        else if (mode !== MODE.backdrop) isPartial = true;
+      }
       return;
     }
     const moved = transformAt(at, format);

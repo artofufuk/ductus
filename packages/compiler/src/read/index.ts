@@ -4,7 +4,8 @@
  * outlines have deltas for becomes a master.
  */
 import { styleFlags } from "../tables/style.js";
-import type { FontMaster, FontProject, FontVerticalMetrics, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
+import { standardPlace } from "../tables/vertical.js";
+import type { FontMaster, FontProject, FontVerticalMetrics, GlyphComponent, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
 import { OutOfBounds, View } from "../validate/context.js";
 import { decomposedContours, transformContour } from "../glyphs/components.js";
 import { cffOutlines } from "./cff.js";
@@ -82,7 +83,7 @@ function read(bytes: Uint8Array, options: ReadFontOptions): ReadFontResult {
   const postNames = readPostNames(table("post"));
   const outlines = cff || cff2 ? cffOutlines((cff2 ?? cff)!, cff2 !== undefined) : null;
   const glyphCount = Math.min(needed("maxp").u16(4), outlines?.glyphCount ?? Infinity);
-  const glyphNames = nameGlyphs(glyphCount, outlines?.names ?? postNames, codepoints, options.glyphNameFor);
+  const glyphNames = nameGlyphs(glyphCount, cff && outlines ? outlines.names : postNames, codepoints, options.glyphNameFor);
   const nameOf = (gid: number) => glyphNames[gid] ?? ".notdef";
 
   // The design space
@@ -100,6 +101,7 @@ function read(bytes: Uint8Array, options: ReadFontOptions): ReadFontResult {
   const metrics = readMetrics(table, head);
   const hmtx = needed("hmtx");
   const longCount = Math.max(1, needed("hhea").u16(34));
+  const vertical = readVertical(table("vhea"), table("vmtx"), table("VORG"), table("VVAR"));
   const hvar = table("HVAR");
   const advanceDelta = hvar && advanceDeltas(hvar);
   const gdef = table("GDEF");
@@ -110,6 +112,7 @@ function read(bytes: Uint8Array, options: ReadFontOptions): ReadFontResult {
     const delta = place.some((v) => v !== 0) ? (own ?? advanceDelta?.(gid, place) ?? 0) : 0;
     return {
       advanceWidth: Math.round(hmtx.u16(Math.min(gid, longCount - 1) * 4) + delta),
+      ...vertical?.(gid, place, contours, components),
       contours,
       anchors: anchors.map((anchor) => anchorAt(anchor, store && place.some((v) => v !== 0) ? (outer, inner) => store.delta(outer, inner, place) : undefined)),
       components,
@@ -200,7 +203,7 @@ function read(bytes: Uint8Array, options: ReadFontOptions): ReadFontResult {
         const contours = own ? decomposedContours(own, masterGlyphs, []) : [];
         return contours.map((contour): GlyphContour => {
           const placed = layer.transform ? transformContour(contour, layer.transform) : contour;
-          return layer.fill === undefined ? placed : { ...placed, fill: layer.fill, ...(layer.gradient && { gradient: layer.gradient }) };
+          return { ...placed, ...(layer.fill !== undefined && { fill: layer.fill }), ...(layer.gradient && { gradient: layer.gradient }), ...(layer.blend && { blend: layer.blend }) };
         });
       });
     };
@@ -212,7 +215,7 @@ function read(bytes: Uint8Array, options: ReadFontOptions): ReadFontResult {
     glyph.components = [];
     for (const [id, own] of others) glyph.layers![id] = { ...glyph.layers![id], contours: own, components: [] };
   }
-  if (colors.isPartial) warnings.push("Sweeping gradients, blending and other effects of the color glyphs were not read");
+  if (colors.isPartial) warnings.push("Parts of color glyphs that are cut out of each other were not read");
   // The glyphs of the layers are made again when the font is compiled
   const code = `${featureHeader} ${features.map((feature) => feature.code).join(" ")}`;
   const mentioned = new Set(code.match(/[A-Za-z0-9._-]+/g));
@@ -245,6 +248,8 @@ function read(bytes: Uint8Array, options: ReadFontOptions): ReadFontResult {
 
   const revision = head.u32(4);
   const os2 = table("OS/2");
+  // Letters that stand where they would anyway say nothing
+  if (vertical) withoutStandardPlaces(glyphs, metrics);
   const project: FontProject = {
     schemaVersion: "1.0",
     id: `${familyName}-${styleName}`.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
@@ -256,6 +261,7 @@ function read(bytes: Uint8Array, options: ReadFontOptions): ReadFontResult {
     ...nameFields(names),
     ...vendorOf(os2),
     ...licenseOf(os2),
+    ...(vertical && { verticalText: true }),
     ...classesOf(os2, familyName, styleName, metrics),
     ...(space && space.instances.length > 0 && { instances: space.instances }),
     glyphOrder: glyphNames.filter((name) => glyphs[name]),
@@ -274,7 +280,7 @@ function read(bytes: Uint8Array, options: ReadFontOptions): ReadFontResult {
   return { project, warnings };
 }
 
-function topOf(glyph: GlyphData | undefined): number | undefined {
+function topOf(glyph: Pick<GlyphData, "contours"> | undefined): number | undefined {
   const ys = glyph?.contours.flatMap(({ nodes }) => nodes.map(({ y }) => y)) ?? [];
   return ys.length > 0 ? Math.round(Math.max(...ys)) : undefined;
 }
@@ -347,6 +353,38 @@ function classesOf(os2: View | undefined, familyName: string, styleName: string,
     ...(weightClass >= 1 && weightClass <= 1000 && weightClass !== named.weightClass && { weightClass }),
     ...(widthClass >= 1 && widthClass <= 9 && widthClass !== named.widthClass && { widthClass }),
   };
+}
+
+type ReadVertical = (gid: number, place: Place, contours: readonly GlyphContour[], components: readonly GlyphComponent[] | undefined) => Pick<GlyphLayer, "advanceHeight" | "verticalOrigin">;
+
+/** Heights and origins of vertical text. Of a composite glyph without a VORG table the origin is not known. */
+function readVertical(vhea: View | undefined, vmtx: View | undefined, vorg: View | undefined, vvar: View | undefined): ReadVertical | null {
+  if (!vhea || !vmtx) return null;
+  const longCount = Math.max(1, vhea.u16(34));
+  const origins = new Map<number, number>();
+  if (vorg) for (let i = 0; i < vorg.u16(6); i++) origins.set(vorg.u16(8 + i * 4), vorg.i16(10 + i * 4));
+  const heightDelta = vvar && advanceDeltas(vvar);
+  const originDelta = vvar && vvar.u32(20) !== 0 ? advanceDeltas(vvar, vvar.u32(20)) : undefined;
+  const isElsewhere = (place: Place) => place.some((v) => v !== 0);
+  return (gid, place, contours, components) => {
+    const isLong = gid < longCount;
+    if (!vmtx.has(isLong ? gid * 4 : longCount * 4 + (gid - longCount) * 2, isLong ? 4 : 2)) return {};
+    const advanceHeight = Math.round(vmtx.u16(Math.min(gid, longCount - 1) * 4) + (isElsewhere(place) ? (heightDelta?.(gid, place) ?? 0) : 0));
+    if (vorg) return { advanceHeight, verticalOrigin: Math.round((origins.get(gid) ?? vorg.i16(4)) + (isElsewhere(place) ? (originDelta?.(gid, place) ?? 0) : 0)) };
+    if (contours.length === 0 || (components?.length ?? 0) > 0 || isElsewhere(place)) return { advanceHeight };
+    const top = topOf({ contours: [...contours] })!;
+    return { advanceHeight, verticalOrigin: Math.round(top + vmtx.i16(isLong ? gid * 4 + 2 : longCount * 4 + (gid - longCount) * 2)) };
+  };
+}
+
+function withoutStandardPlaces(glyphs: Record<string, GlyphData>, metrics: FontVerticalMetrics): void {
+  const { height, origin } = standardPlace({ metrics } as FontProject);
+  for (const glyph of Object.values(glyphs)) {
+    for (const layer of [glyph, ...Object.values(glyph.layers ?? {})]) {
+      if (layer.advanceHeight === height) delete layer.advanceHeight;
+      if (layer.verticalOrigin !== undefined && Math.abs(layer.verticalOrigin - origin) <= 1) delete layer.verticalOrigin;
+    }
+  }
 }
 
 /** What documents may do with the font, and its PANOSE numbers, where they say something. */

@@ -1,3 +1,4 @@
+import { highlightText } from "../lib/highlight";
 import React, { useMemo, useState } from "react";
 import { Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
@@ -33,22 +34,6 @@ const DEFAULT_LIGATURES: FeatureRow[] = [
   { tag: "calt", input: "exclam equal", target: "notequal", label: "≠", unicode: 0x2260 },
   { tag: "calt", input: "period period period", target: "ellipsis", label: "…", unicode: 0x2026 }
 ];
-
-function highlightText(text: string, query: string): React.ReactNode {
-  const q = query.trim();
-  if (!q) return text;
-  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const parts = text.split(new RegExp(`(${escaped})`, "gi"));
-  return parts.map((p, i) =>
-    i % 2 === 1 ? (
-      <mark key={i} className="ai-fea-match">
-        {p}
-      </mark>
-    ) : (
-      <React.Fragment key={i}>{p}</React.Fragment>
-    )
-  );
-}
 
 export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
   const { state, dispatch } = useStudio();

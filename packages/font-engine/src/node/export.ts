@@ -10,7 +10,7 @@ import { compileStaticFont, compileVariableFont, woff2Brotli } from "./compile.j
 import { compileWithFontc, compileWithFontTools } from "./external.js";
 import { writeUfoSources } from "./ufo.js";
 
-type CompiledFormat = "ttf" | "otf" | "woff2" | "variable-ttf" | "variable-woff2";
+type CompiledFormat = "ttf" | "otf" | "woff2" | "variable-ttf" | "variable-otf" | "variable-woff2";
 export type ExportFormat = CompiledFormat | "ufo" | "glyphs";
 
 export interface MultiFormatExportResult {
@@ -41,26 +41,26 @@ export interface CompileAllFormatsOptions {
    * font.
    */
   subset?: SubsetOptions;
-  /** Hint the letters of static fonts for small sizes. Default false. */
+  /** Hint the letters for small sizes. Default false. */
   autohint?: boolean;
 }
 
-type VariableFormat = "variable-ttf" | "variable-woff2";
+type VariableFormat = "variable-ttf" | "variable-otf" | "variable-woff2";
 
 function isVariable(format: CompiledFormat): format is VariableFormat {
-  return format === "variable-ttf" || format === "variable-woff2";
+  return format.startsWith("variable-");
 }
 
 function outputName(project: FontProject, format: CompiledFormat): string {
   const safe = (name: string) => name.replace(/[^A-Za-z0-9_-]/g, "_") || "Font";
-  if (isVariable(format)) return `${fileSegment(project.familyName)}-VF.${format === "variable-ttf" ? "ttf" : "woff2"}`;
+  if (isVariable(format)) return `${fileSegment(project.familyName)}-VF.${format.slice("variable-".length)}`;
   return `${safe(project.postscriptName)}.${format}`;
 }
 
 function compile(project: FontProject, format: CompiledFormat, subset: SubsetOptions | undefined, autohint: boolean): CompiledFont {
   if (!isVariable(format)) return compileStaticFont(project, format, { subset, autohint });
-  const font = compileVariableFont(project, { subset });
-  return format === "variable-ttf" ? font : { ...font, bytes: encodeWoff2(font.bytes, woff2Brotli) };
+  const font = compileVariableFont(project, { subset, autohint }, format === "variable-otf" ? "otf" : "ttf");
+  return format !== "variable-woff2" ? font : { ...font, bytes: encodeWoff2(font.bytes, woff2Brotli) };
 }
 
 interface Sources {
@@ -114,7 +114,7 @@ async function exportFormat(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const why = variable ? firstLines(message) : message;
-    if (!variable || !allowExternal) return { ...result, ok: false, compiler: "ductus", error: why };
+    if (!variable || !allowExternal || format === "variable-otf") return { ...result, ok: false, compiler: "ductus", error: why };
     reason = `Built-in variable font compiler could not merge the masters (${why}); used an external compiler instead`;
   }
 
@@ -123,7 +123,8 @@ async function exportFormat(
     const examples = skipped.length > 1 ? `${skipped[0]}, ...` : skipped[0];
     reason = `Built-in compiler skipped ${skipped.length} feature statement(s) (${examples}); used an external compiler instead`;
   }
-  if (allowExternal && reason !== "") {
+  // Outside compilers make variable fonts with TrueType outlines only
+  if (allowExternal && reason !== "" && format !== "variable-otf") {
     const external = await compileExternally(sources, format, outputPath);
     if (external.ok || !built || variable) return { ...result, ...external, warnings: [reason] };
   }

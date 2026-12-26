@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 
 /** Text that counts when the field is left, and not while it is typed. */
-export function TextInput({ value, title, onCommit, autoFocus = false }: { value: string; title: string; onCommit: (value: string) => void; autoFocus?: boolean }) {
+export function TextInput({ value, title, onCommit, autoFocus = false, placeholder }: { value: string; title: string; onCommit: (value: string) => void; autoFocus?: boolean; placeholder?: string }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   return (
@@ -11,6 +11,7 @@ export function TextInput({ value, title, onCommit, autoFocus = false }: { value
       title={title}
       aria-label={title}
       autoFocus={autoFocus}
+      placeholder={placeholder}
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={() => {

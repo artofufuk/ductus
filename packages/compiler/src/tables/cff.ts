@@ -34,14 +34,15 @@ function asciiString(s: string): string {
   return s.replace(/[^\x20-\x7e]/g, "?");
 }
 
-function encodeIndex(items: Uint8Array[]): Uint8Array {
-  if (items.length === 0) return Uint8Array.of(0, 0);
+function encodeIndex(items: Uint8Array[], isCff2 = false): Uint8Array {
+  if (items.length === 0) return isCff2 ? Uint8Array.of(0, 0, 0, 0) : Uint8Array.of(0, 0);
   if (items.length > 0xffff) throw new Error(`CFF INDEX with ${items.length} entries exceeds 65535`);
   const dataLength = items.reduce((s, it) => s + it.length, 0);
   const lastOffset = dataLength + 1;
   const offSize = lastOffset < 0x100 ? 1 : lastOffset < 0x10000 ? 2 : lastOffset < 0x1000000 ? 3 : 4;
-  const w = new BinaryWriter(3 + (items.length + 1) * offSize + dataLength);
-  w.uint16(items.length);
+  const w = new BinaryWriter(5 + (items.length + 1) * offSize + dataLength);
+  if (isCff2) w.uint32(items.length);
+  else w.uint16(items.length);
   w.uint8(offSize);
   let offset = 1;
   const put = (v: number) => {
@@ -107,7 +108,8 @@ function hintEntries(hints: PrivateHints | null): number[] {
     ...list(hints.blueValues, 6),
     ...list(hints.otherBlues, 7),
     ...dictReal(hints.blueScale), ...op(1209),
-    ...dictInt(0), ...op(1211), // no fuzz: the zones are exact
+    ...(hints.blueShift === undefined ? [] : [...dictInt(hints.blueShift), ...op(1210)]),
+    ...dictInt(hints.blueFuzz), ...op(1211),
     ...one(hints.standardHorizontal, 10),
     ...one(hints.standardVertical, 11),
     ...(hints.snapHorizontal.length > 1 ? list(hints.snapHorizontal, 1212) : []),
@@ -190,4 +192,60 @@ export function buildCffTable(info: CffFontInfo): Uint8Array {
   w.bytes(header).bytes(nameIndex).bytes(topIndex).bytes(stringIndex).bytes(globalSubrs);
   w.bytes(charsetData).bytes(charStringsIndex).bytes(privateDict);
   return w.toUint8Array();
+}
+
+export interface Cff2FontInfo {
+  unitsPerEm: number;
+  /** In glyph ID order. */
+  charstrings: Uint8Array[];
+  /** An ItemVariationStore with the regions that the charstrings blend. */
+  regions: Uint8Array;
+  /** The zones and stems by master, and how to blend them: into the values of the default one and what each region adds. */
+  hints: { masters: PrivateHints[]; blend: (values: number[][]) => number[][] } | null;
+}
+
+/** Private DICT entries of a variable font. A value that varies is followed by what each region adds, and `blend`. */
+function blendedHints({ masters, blend }: NonNullable<Cff2FontInfo["hints"]>): number[] {
+  const steps = (values: number[]) => values.map((value, i) => value - (i === 0 ? 0 : values[i - 1]));
+  const entry = (of: (hints: PrivateHints) => number[], code: number): number[] => {
+    const byMaster = masters.map((own) => steps(of(own)));
+    const [first] = byMaster;
+    if (first.length === 0) return [];
+    // A list of another length cannot be blended
+    const [values, ...regions] = blend(byMaster.map((own) => (own.length === first.length ? own : first)));
+    if (regions.every((deltas) => deltas.every((delta) => delta === 0))) return [...values.flatMap(dictInt), ...op(code)];
+    return [...values.flatMap(dictInt), ...values.flatMap((_, i) => regions.flatMap((deltas) => dictInt(deltas[i]))), ...dictInt(values.length), ...op(23), ...op(code)];
+  };
+  const list = (value: number | null) => (value === null ? [] : [value]);
+  return [
+    ...entry(({ blueValues }) => blueValues, 6),
+    ...entry(({ otherBlues }) => otherBlues, 7),
+    ...dictReal(Math.min(...masters.map(({ blueScale }) => blueScale))), ...op(1209),
+    ...(masters[0].blueShift === undefined ? [] : [...dictInt(masters[0].blueShift), ...op(1210)]),
+    ...dictInt(masters[0].blueFuzz), ...op(1211),
+    ...entry(({ standardHorizontal }) => list(standardHorizontal), 10),
+    ...entry(({ standardVertical }) => list(standardVertical), 11),
+  ];
+}
+
+/** Builds the CFF2 table of a variable font: one Font DICT, no subroutines. */
+export function buildCff2Table({ unitsPerEm, charstrings, regions, hints }: Cff2FontInfo): Uint8Array {
+  const privateDict = Uint8Array.from(hints ? blendedHints(hints) : []);
+  const topDict = (charStrings: number, fonts: number, store: number) => {
+    const scale = 1 / unitsPerEm;
+    const matrix = unitsPerEm === 1000 ? [] : [...dictReal(scale), ...dictInt(0), ...dictInt(0), ...dictReal(scale), ...dictInt(0), ...dictInt(0), ...op(1207)];
+    return Uint8Array.from([...matrix, ...dictInt32(charStrings), ...op(17), ...dictInt32(fonts), ...op(1236), ...dictInt32(store), ...op(24)]);
+  };
+  const fontDict = (offset: number) => encodeIndex([Uint8Array.from([...dictInt32(privateDict.length), ...dictInt32(offset), ...op(18)])], true);
+  const topLength = topDict(0, 0, 0).length;
+  const globalSubrs = encodeIndex([], true);
+  const charStringsIndex = encodeIndex(charstrings, true);
+  const storeOffset = 5 + topLength + globalSubrs.length;
+  const charStringsOffset = storeOffset + 2 + regions.length;
+  const fontsOffset = charStringsOffset + charStringsIndex.length;
+  const privateOffset = fontsOffset + fontDict(0).length;
+  const w = new BinaryWriter(privateOffset + privateDict.length);
+  w.uint8(2).uint8(0).uint8(5).uint16(topLength); // version 2.0, size of this header
+  w.bytes(topDict(charStringsOffset, fontsOffset, storeOffset)).bytes(globalSubrs).uint16(regions.length).bytes(regions);
+  return w.bytes(charStringsIndex).bytes(fontDict(privateOffset)).bytes(privateDict).toUint8Array();
 }

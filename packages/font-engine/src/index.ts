@@ -3,6 +3,7 @@ import { preloadNativeCore } from "@ductus/native-core";
 export * from "./outline/index.js";
 export * from "./intersections.js";
 export * from "./components.js";
+export { isPart } from "./part-names.js";
 export * from "./metrics/index.js";
 export * from "./kerning.js";
 export * from "./interpolation/index.js";

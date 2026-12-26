@@ -3,6 +3,7 @@ import type { FontProject } from "@ductus/shared";
 import { colorLayers, colorTables, type ColorLayers } from "./color.js";
 import { compileFeaLayout, type FeaLayout, type LayoutAxis } from "./fea/index.js";
 import type { CompiledOutlines } from "./glyphs/extents.js";
+import { withSmartParts } from "./glyphs/smart.js";
 import { resolveHinting, type Hinting } from "./hinting/zones.js";
 import { withinLimits } from "./limits.js";
 import type { CompileOTFOptions, CompileReport } from "./options.js";
@@ -14,6 +15,7 @@ import { buildHeadTable, buildHheaTable } from "./tables/metrics.js";
 import { buildNameTable } from "./tables/name.js";
 import { buildOS2Table } from "./tables/os2.js";
 import { buildPostTable } from "./tables/post.js";
+import { verticalTables } from "./tables/vertical.js";
 
 export interface StaticFont<O extends CompiledOutlines> {
   outlines: O;
@@ -46,7 +48,7 @@ export function buildStaticFont<O extends CompiledOutlines>(
   const subset = options.subsetResult ?? requestedSubset(source, options);
   const features = subset ? subset.features : options.features;
   const warnings = [...(subset?.warnings ?? [])];
-  const plain = withinLimits(subset?.project ?? source, warnings);
+  const plain = withinLimits(withSmartParts(subset?.project ?? source), warnings);
   const colors = options.colors !== undefined ? options.colors : options.includeColor === false ? null : colorLayers(plain);
   const project = options.colors ? plain : (colors?.project ?? plain);
 
@@ -67,6 +69,7 @@ export function buildStaticFont<O extends CompiledOutlines>(
       { tag: "head", data: buildHeadTable(project, outlines, Math.floor(Date.now() / 1000)) },
       { tag: "hhea", data: buildHheaTable(project, outlines) },
       { tag: "hmtx", data: outlines.hmtx },
+      ...(project.verticalText ? verticalTables(project, outlines.glyphs, outlines.tables.some(({ tag }) => tag === "CFF ")) : []),
       { tag: "OS/2", data: buildOS2Table(project, outlines, codepoints, maxContext) },
       { tag: "cmap", data: buildCmapTable(codepoints, warnings) },
       { tag: "name", data: buildNameTable(project, warnings) },

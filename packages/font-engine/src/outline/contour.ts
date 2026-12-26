@@ -18,8 +18,8 @@ export function cloneNode({ x, y, inX, inY, outX, outY, degree, smooth }: GlyphN
 }
 
 /** The fill of a contour, for one that takes its place. */
-export function fillOf({ fill, gradient }: GlyphContour): Pick<GlyphContour, "fill" | "gradient"> {
-  return { ...(fill !== undefined && { fill }), ...(gradient && { gradient }) };
+export function fillOf({ fill, gradient, blend }: GlyphContour): Pick<GlyphContour, "fill" | "gradient" | "blend"> {
+  return { ...(fill !== undefined && { fill }), ...(gradient && { gradient }), ...(blend && { blend }) };
 }
 
 export function cloneContour(contour: GlyphContour): GlyphContour {

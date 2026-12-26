@@ -1,3 +1,4 @@
+import { verticalFields } from "@ductus/compiler";
 import { shareGlyphs } from "../lib/share-glyphs";
 import React, { createContext, useContext, useEffect, useReducer, useRef } from "react";
 import type { FontProject, GlyphData, GlyphLayer } from "@ductus/shared";
@@ -247,6 +248,7 @@ export function getActiveGlyphLayer(
   if (project.activeMasterId === defId || !glyph.layers?.[project.activeMasterId]) {
     return {
       advanceWidth: glyph.advanceWidth,
+      ...verticalFields(glyph),
       contours: glyph.contours,
       anchors: glyph.anchors,
       components: glyph.components
@@ -267,12 +269,15 @@ export function updateActiveGlyphLayer(
   const nextLayer = updater(current);
 
   if (project.activeMasterId === defId) {
+    // A place in vertical text that is as usual is left out
+    const { advanceHeight: _height, verticalOrigin: _origin, ...plain } = glyph;
     return {
       ...project,
       glyphs: {
         ...project.glyphs,
         [glyphName]: {
-          ...glyph,
+          ...plain,
+          ...verticalFields(nextLayer),
           advanceWidth: nextLayer.advanceWidth,
           contours: nextLayer.contours,
           anchors: nextLayer.anchors,

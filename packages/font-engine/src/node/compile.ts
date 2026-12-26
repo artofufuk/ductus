@@ -3,6 +3,7 @@ import { brotliCompressSync, constants as zlibConstants } from "node:zlib";
 import {
   compileOTF,
   compileTTF,
+  compileVariableOTF,
   compileVariableTTF,
   encodeWoff2,
   type CompileOTFOptions,
@@ -18,7 +19,7 @@ export interface StaticFontOptions {
   subset?: SubsetOptions | undefined;
   /** How far TrueType curves may stray from the drawn ones, in font units; 1 by default. */
   quadraticTolerance?: number;
-  /** Hint the letters of static fonts for small sizes; see CompileOTFOptions in @ductus/compiler. */
+  /** Hint the letters for small sizes; see CompileOTFOptions in @ductus/compiler. */
   autohint?: boolean;
 }
 
@@ -64,11 +65,11 @@ export function compileStaticFont(project: FontProject, format: "ttf" | "otf" | 
 }
 
 /**
- * Compiles the project's masters into a variable TrueType font with the
- * built-in compiler, with the same feature handling as compileStaticFont().
+ * Compiles the project's masters into a variable font with the built-in
+ * compiler, with TrueType outlines or with the cubic ones of `otf`, with the same feature handling as compileStaticFont().
  * Throws IncompatibleMastersError (from @ductus/compiler) when the masters
  * cannot be interpolated.
  */
-export function compileVariableFont(project: FontProject, options: StaticFontOptions = {}): CompiledFont {
-  return compileVariableTTF(project, compileOptions(project, options));
+export function compileVariableFont(project: FontProject, options: StaticFontOptions = {}, format: "ttf" | "otf" = "ttf"): CompiledFont {
+  return (format === "otf" ? compileVariableOTF : compileVariableTTF)(project, compileOptions(project, options));
 }

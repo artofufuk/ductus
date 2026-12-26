@@ -134,9 +134,8 @@ export class VariationStore {
 }
 
 /** What HVAR adds to the advance widths. */
-export function advanceDeltas(hvar: View): (gid: number, place: Place) => number {
+export function advanceDeltas(hvar: View, map = hvar.u32(8)): (gid: number, place: Place) => number {
   const store = new VariationStore(hvar.part(hvar.u32(4), hvar.length - hvar.u32(4)));
-  const map = hvar.u32(8);
   if (map === 0) return (gid, place) => store.delta(0, gid, place);
   const isLong = hvar.u8(map) === 1;
   const format = hvar.u8(map + 1);

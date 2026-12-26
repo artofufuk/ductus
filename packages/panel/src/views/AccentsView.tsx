@@ -1,3 +1,4 @@
+import { highlightText } from "../lib/highlight";
 import React, { useMemo, useState } from "react";
 import { Icon } from "../components/Icons";
 import { ComponentParts } from "../components/ComponentParts";
@@ -35,22 +36,6 @@ const DIACRITIC_ROWS: DiacriticRow[] = [
   })),
   { name: "dotlessi", char: "ı", parts: "ı", unicode: 0x0131 }
 ].sort((a, b) => rankOf(a.char) - rankOf(b.char));
-
-function highlightText(text: string, query: string): React.ReactNode {
-  const q = query.trim();
-  if (!q) return text;
-  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const parts = text.split(new RegExp(`(${escaped})`, "gi"));
-  return parts.map((p, i) =>
-    i % 2 === 1 ? (
-      <mark key={i} className="ai-fea-match">
-        {p}
-      </mark>
-    ) : (
-      <React.Fragment key={i}>{p}</React.Fragment>
-    )
-  );
-}
 
 export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
   const { state, dispatch } = useStudio();

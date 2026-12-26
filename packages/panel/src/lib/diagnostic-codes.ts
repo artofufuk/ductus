@@ -13,6 +13,7 @@ const CODE_MAP: Record<string, string> = {
   LONG_HANDLE: "W106",
   MASTER_ANCHOR_MISMATCH: "W201",
   MASTER_KINK: "W202",
+  SMART_MISMATCH: "E204",
   OFF_GRID: "I101",
   EMPTY_GLYPH: "I102"
 };

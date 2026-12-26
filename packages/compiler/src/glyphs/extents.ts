@@ -12,6 +12,8 @@ export interface CompiledGlyph {
   fontName: string;
   glyph: GlyphData;
   advanceWidth: number;
+  /** Null for a glyph that draws nothing. */
+  bbox: BBox | null;
 }
 
 export interface FontExtents {
@@ -58,7 +60,7 @@ export class MetricsBuilder {
       this.minRightSideBearing = Math.min(this.minRightSideBearing, advanceWidth - bbox.xMax);
     }
     const gid = this.glyphs.length;
-    this.glyphs.push({ gid, name: glyph.name, fontName: this.order.fontNames[gid], glyph, advanceWidth });
+    this.glyphs.push({ gid, name: glyph.name, fontName: this.order.fontNames[gid], glyph, advanceWidth, bbox });
   }
 
   finish(): Pick<CompiledOutlines, "glyphs" | "extents" | "hmtx"> {

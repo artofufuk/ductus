@@ -3,14 +3,14 @@ import type { GlyphAnchor, GlyphComponent, GlyphContour, GlyphData, GlyphNode } 
 import { codepointForGlyphName } from "../glyph-names.js";
 import { formatNumber, parseNumber, parseXml, xmlAttributes, xmlEscape, type XmlNode } from "./xml.js";
 
-type GlifSource = Pick<GlyphData, "name" | "unicode" | "unicodes" | "advanceWidth" | "contours" | "anchors" | "components" | "note">;
+type GlifSource = Pick<GlyphData, "name" | "unicode" | "unicodes" | "advanceWidth" | "contours" | "anchors" | "components" | "note" | "advanceHeight" | "verticalOrigin">;
 
 export function renderGlifXml(glyph: GlifSource): string {
   const codepoints = [glyph.unicode, ...(glyph.unicodes ?? [])].filter((cp) => cp !== null && cp !== undefined);
   const lines = [
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<glyph${xmlAttributes({ name: glyph.name, format: "2" })}>`,
-    `  <advance${xmlAttributes({ width: formatNumber(glyph.advanceWidth) })}/>`,
+    `  <advance${xmlAttributes({ width: formatNumber(glyph.advanceWidth), height: glyph.advanceHeight === undefined ? undefined : formatNumber(glyph.advanceHeight) })}/>`,
     ...[...new Set(codepoints)].map((cp) => `  <unicode hex="${cp.toString(16).toUpperCase().padStart(4, "0")}"/>`),
     ...glyph.anchors.map(({ x, y, name }) => `  <anchor${xmlAttributes({ x: formatNumber(x), y: formatNumber(y), name })}/>`),
     `  <outline>`,
@@ -18,6 +18,7 @@ export function renderGlifXml(glyph: GlifSource): string {
     ...glyph.contours.filter(({ nodes }) => nodes.length > 0).flatMap(contourLines),
     `  </outline>`,
     ...(glyph.note ? [`  <note>${xmlEscape(glyph.note)}</note>`] : []),
+    ...(glyph.verticalOrigin === undefined ? [] : [`  <lib><dict><key>public.verticalOrigin</key><integer>${Math.round(glyph.verticalOrigin)}</integer></dict></lib>`]),
     `</glyph>`,
   ];
   return `${lines.join("\n")}\n`;
@@ -69,6 +70,9 @@ export function parseGlifXml(xml: string, fallbackName: string): GlyphData | nul
     .map(({ attrs }) => parseInt(attrs.hex ?? "", 16))
     .filter((cp) => cp >= 0 && cp <= 0x10ffff);
   const [unicode = codepointForGlyphName(name), ...unicodes] = codepoints;
+  const height = elements("advance").pop()?.attrs.height;
+  const [library] = elements("lib").flatMap(({ children }) => children.filter(({ tag }) => tag === "dict"));
+  const at = library?.children.findIndex(({ tag, text }) => tag === "key" && text.trim() === "public.verticalOrigin") ?? -1;
   const note = elements("note").pop()?.text.trim();
   return {
     name,
@@ -77,6 +81,8 @@ export function parseGlifXml(xml: string, fallbackName: string): GlyphData | nul
     ...(unicode !== null && { character: String.fromCodePoint(unicode) }),
     status: "draft",
     advanceWidth: parseNumber(elements("advance").pop()?.attrs.width),
+    ...(height !== undefined && { advanceHeight: parseNumber(height) }),
+    ...(library && at >= 0 && { verticalOrigin: parseNumber(library.children[at + 1]?.text) }),
     contours: drawn("contour").flatMap((contour) => parseContour(contour) ?? []),
     anchors: elements("anchor").flatMap(({ attrs }): GlyphAnchor[] =>
       attrs.name ? [{ name: attrs.name, x: parseNumber(attrs.x), y: parseNumber(attrs.y) }] : []

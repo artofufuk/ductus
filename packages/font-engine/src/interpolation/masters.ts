@@ -1,5 +1,5 @@
 /** The masters of a project, and their layers. */
-import { mapValue, normalizeValue } from "@ductus/compiler";
+import { mapValue, normalizeValue, verticalFields } from "@ductus/compiler";
 import type { DesignAxis, FontProject, GlyphData, GlyphLayer, QADiagnostic } from "@ductus/shared";
 
 /**
@@ -13,8 +13,9 @@ export function defaultMasterId({ axes, masters, activeMasterId }: FontProject):
 }
 
 /** The outline of the default master, which a glyph holds itself. */
-export function defaultLayer({ advanceWidth, contours, anchors, components }: GlyphData): GlyphLayer {
-  return { advanceWidth, contours, anchors, components };
+export function defaultLayer(glyph: GlyphData): GlyphLayer {
+  const { advanceWidth, contours, anchors, components } = glyph;
+  return { advanceWidth, ...verticalFields(glyph), contours, anchors, components };
 }
 
 /**

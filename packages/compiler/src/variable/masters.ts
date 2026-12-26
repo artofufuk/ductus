@@ -2,6 +2,7 @@
 import type { DesignAxis, FontMaster, FontProject, GlyphComponent, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
 import { decomposedContours } from "../glyphs/components.js";
 import { cubicToQuadraticCompatible } from "../glyphs/quadratic.js";
+import { verticalFields } from "../tables/vertical.js";
 import { mapValue, normalizeValue, quantize, type Location } from "./model.js";
 
 /** Thrown when the masters cannot be merged into one variable font. */
@@ -77,7 +78,7 @@ const draws = (layer: GlyphLayer) => layer.contours.length > 0 || (layer.compone
  */
 function layersOf(glyph: GlyphData, { masters, defaultIndex }: DesignSpace): { base: GlyphLayer; layers: (GlyphLayer | null)[] } {
   const { advanceWidth, contours, anchors, components } = glyph;
-  const base: GlyphLayer = { advanceWidth, contours, anchors, components };
+  const base: GlyphLayer = { advanceWidth, ...verticalFields(glyph), contours, anchors, components };
   const layers = masters.map(({ master }, i) => {
     if (i === defaultIndex) return base;
     const layer = glyph.layers?.[master.id];
@@ -107,8 +108,9 @@ function incompatibilities(layer: GlyphLayer, base: GlyphLayer, where: string): 
   return problems;
 }
 
-/** The contours of each layer with every cubic segment in as many quadratics as its worst master needs. */
-function compatibleContours(layers: (GlyphLayer | null)[], tolerance: number): (GlyphContour[] | null)[] {
+/** The contours of each layer with every cubic segment in as many quadratics as its worst master needs; without a tolerance they stay cubic. */
+function compatibleContours(layers: (GlyphLayer | null)[], tolerance: number | null): (GlyphContour[] | null)[] {
+  if (tolerance === null) return layers.map((layer) => layer && layer.contours);
   const drawn = layers.filter((layer) => layer !== null);
   const byContour = drawn[0].contours.map((_, i) => cubicToQuadraticCompatible(drawn.map((layer) => layer.contours[i]), tolerance));
   return layers.map((layer) => layer && byContour.map((masters) => masters[drawn.indexOf(layer)]));
@@ -125,10 +127,10 @@ function sameTransforms(a: GlyphComponent[], b: GlyphComponent[]): boolean {
 }
 
 /**
- * One project per master, with outlines converted to compatible quadratics.
+ * One project per master, with outlines converted to compatible quadratics where there is a `tolerance`.
  * Reports what does not interpolate in `problems`.
  */
-export function masterProjects(project: FontProject, space: DesignSpace, tolerance: number, problems: string[]): MasterProjects {
+export function masterProjects(project: FontProject, space: DesignSpace, tolerance: number | null, problems: string[]): MasterProjects {
   const { masters, defaultIndex } = space;
   const glyphs: Record<string, GlyphData>[] = masters.map(() => ({}));
   const present = new Map<string, boolean[]>();
@@ -147,6 +149,8 @@ export function masterProjects(project: FontProject, space: DesignSpace, toleran
       const { advanceWidth, anchors, components } = layer ?? base;
       glyphs[i][name] = {
         ...glyph,
+        // A master that says nothing has the place of the default one
+        ...verticalFields(layer ?? base),
         advanceWidth,
         contours: contours[i] ?? contours[defaultIndex]!,
         anchors,

@@ -41,6 +41,6 @@ export function plainColor({ stops }: Gradient): string {
 }
 
 /** Contours of one paint are one layer. */
-export function paintKey({ fill, gradient }: Pick<GlyphContour, "fill" | "gradient">): string {
-  return gradient ? JSON.stringify(gradient) : (fill?.toLowerCase() ?? "");
+export function paintKey({ fill, gradient, blend }: Pick<GlyphContour, "fill" | "gradient" | "blend">): string {
+  return `${blend ? `${blend} ` : ""}${gradient ? JSON.stringify(gradient) : (fill?.toLowerCase() ?? "")}`;
 }

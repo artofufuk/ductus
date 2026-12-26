@@ -11,6 +11,8 @@ const source = read("../src/index.jsx");
 
 /** Syntax that came after ES3, which ExtendScript does not parse. */
 function modernSyntax(node) {
+  // a ? b : c ? d : e is read as (a ? b : c) ? d : e
+  if (ts.isConditionalExpression(node) && ts.isConditionalExpression(node.whenFalse)) return "a condition in another without parentheses";
   const kinds = ts.SyntaxKind;
   if (ts.isVariableDeclarationList(node)) return node.flags & ts.NodeFlags.BlockScoped ? "let or const" : null;
   if (ts.isPropertyAssignment(node) && node.name.kind === kinds.ComputedPropertyName) return "computed property";
@@ -528,6 +530,25 @@ describe("host script", () => {
     assert.deepEqual(first, second);
     assert.deepEqual([first.type, first.stops], ["linear", [{ offset: 0, color: "#ff0064" }, { offset: 0.25, color: "#800032bf" }, { offset: 1, color: "#0000007f" }]]);
     assert.deepEqual([first.start, first.end, first.side].map((point) => point.map(Math.round)), [[120, -40], [120, 0], [80, -40]]);
+  });
+
+  it("reads how colors mix, and a radial gradient that is to go around", () => {
+    const rgb = (red, green, blue) => ({ typename: "RGBColor", red, green, blue });
+    const gradient = { type: "GradientType.RADIAL", gradientStops: [{ rampPoint: 0, midPoint: 50, color: rgb(255, 0, 0), opacity: 100 }, { rampPoint: 100, midPoint: 50, color: rgb(0, 0, 255), opacity: 100 }] };
+    const fillColor = { typename: "GradientColor", gradient, angle: 0, length: 50, origin: [0, 0], hiliteLength: 0, hiliteAngle: 0, matrix: { mValueA: 1, mValueB: 0, mValueC: 0, mValueD: 1, mValueTX: 150, mValueTY: -50 } };
+    const corners = [[110, -20], [150, -20], [150, -90]];
+    const items = [pathItem(corners, { filled: true, fillColor, note: "Sweep", blendingMode: "BlendModes.MULTIPLY" }), pathItem(corners, { filled: true, fillColor: rgb(255, 255, 0), blendingMode: "BlendModes.COLORDODGE" }), pathItem(corners, { filled: true, fillColor: rgb(255, 255, 0), blendingMode: "BlendModes.NORMAL" })];
+    const document = { name: "Font.ai", artboards: [{ name: "A", artboardRect: [100, 0, 200, -100] }], layers: [{ name: "Master_Regular", visible: true, locked: false, pageItems: items, pathItems: items }], pathItems: items };
+    const { result } = JSON.parse(hostWith(document).pullArtboards({ unitsPerEm: 1000, descender: -200 }));
+    const { paths } = (result.glyphs ?? result.artboards ?? result)[0].drawing;
+    assert.deepEqual(paths.map((path) => [path.gradient?.type, path.blend]), [["sweep", "multiply"], [undefined, "color-dodge"], [undefined, undefined]]);
+  });
+
+  it("reads the parts that letters are made of, and leaves other helpers alone", () => {
+    const board = (name, x) => ({ name, artboardRect: [x, 0, x + 100, -100] });
+    const document = { name: "Font.ai", artboards: [board("_part.arch.Width", 0), board("_sketch", 200), board("A", 400)], layers: [{ name: "Master_Regular", visible: true, locked: false, pageItems: [], pathItems: [] }], pathItems: [] };
+    const { result } = JSON.parse(hostWith(document).pullArtboards({ unitsPerEm: 1000, descender: -200 }));
+    assert.deepEqual((result.glyphs ?? result.artboards ?? result).map(({ glyphName }) => glyphName), ["_part.arch.Width", "A"]);
   });
 
   it("puts other masters behind the letters, out of the way", () => {

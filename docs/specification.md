@@ -16,7 +16,7 @@ What Ductus does today, where it does it, and what is not built yet. The interfa
 | Saving | Kerning, groups, features, names, metrics keys, anchors, composites and other masters are kept in the metadata of the `.ai` file, and are back when it is opened. |
 | Font info & FEA | Names, vertical metrics, embedding permission and PANOSE, editable custom OpenType FEA, and live compiled FEA preview. |
 | Automation | Through the [MCP server](mcp.md) a client can design a font from nothing, look at it, and draw it on artboards, where it can be edited by hand and read back. |
-| Export and preflight | `TTF`, `OTF (CFF)`, `WOFF2`, `Variable TTF`, `.designspace`, opening fonts and sources, character sets to keep a font small, a live proof with switches for OpenType features in which letters that are not drawn yet are light grey, and preflight diagnostics with one-click `Fix` / `Fix All` outline repair. |
+| Export and preflight | `TTF`, `OTF (CFF)`, `WOFF2`, `Variable TTF`, `Variable OTF`, `.designspace`, opening fonts and sources, character sets to keep a font small, a live proof with switches for OpenType features in which letters that are not drawn yet are light grey, and preflight diagnostics with one-click `Fix` / `Fix All` outline repair. |
 
 ## in the engine and the MCP server
 
@@ -28,18 +28,20 @@ What Ductus does today, where it does it, and what is not built yet. The interfa
 | Composites | Components with any affine transform, accented letters of Latin-1 and Latin Extended-A built from anchors |
 | Design space | Axes, masters and instances, compatibility checks, interpolation as in the compiled font, drafts in another weight, width or slant with the same points |
 | Features | Generated `locl`, `liga`, `dlig`, `smcp`, `c2sc`, `ss01` to `ss20`, `frac`, `case`, `tnum`, `onum`, `sups`, `subs`, `ordn`, `zero`, `kern`, `mark` and `mkmk`, with hand-written feature code beside them |
-| Fonts | TTF, OTF with CFF outlines, WOFF2, and variable TTF and WOFF2 (`fvar`, `avar`, `gvar`, `HVAR`, `MVAR`, `STAT`) with kerning and marks that vary, whole or as a subset, each checked by the built-in validator |
+| Fonts | TTF, OTF with CFF outlines, WOFF2, and variable TTF, OTF and WOFF2 (`fvar`, `avar`, `gvar` or `CFF2`, `HVAR`, `VVAR`, `MVAR`, `STAT`) with kerning and marks that vary, whole or as a subset, each checked by the built-in validator |
 | Sources | UFO 3, `.designspace` and `.glyphs` (version 3), read and written; `.glyphspackage` and `.glyphs` versions 1 and 2, read |
-| Color fonts | Fill colors and linear and radial gradients as `COLR` layers with a `CPAL` palette, static and variable |
-| Hinting | Stem hints and alignment zones in CFF fonts, instructions for the height of letters in TrueType fonts, measured or set for each master |
+| Color fonts | Fill colors, linear, radial and sweeping gradients and blend modes as `COLR` layers with a `CPAL` palette, static and variable |
+| Hinting | Stem hints and alignment zones in CFF fonts, instructions for the height of letters in TrueType fonts, measured or set for each master, also in variable fonts, with corrections for single letters and sizes |
+| Vertical text | Heights and origins of letters in every master, for text from top to bottom |
+| Smart parts | Parts of letters with axes of their own, drawn as further glyphs |
 | Finished fonts | OTF, TTF, WOFF, WOFF2 and variable fonts open with outlines, components, kerning, anchors, substitutions, names and masters |
 | Preflight | Open contours, direction, extremes, points off the grid, empty segments, self-intersections, missing component bases, masters that do not match |
 
 ## not built yet
 
 - Drawing two masters side by side: the artboards show one at a time, with others faint behind it.
-- Variable fonts with CFF2 outlines.
-- Hinting of variable fonts, sweeping gradients and blending in color fonts, `SVG ` glyphs and vertical metrics.
+- `SVG ` glyphs, layers of color glyphs that are cut out of each other, and corners of smart parts (two axes at their ends at once).
+- A preview of PostScript hints in pixels: the one in the panel runs the TrueType instructions.
 - Boolean operations outside Illustrator: the panel removes overlaps with Pathfinder, the engine and the MCP server cannot.
 - The closed formats of FontLab, FontForge and FontCreator. What an opened file has beyond a project is listed when it is opened.
 - Contextual alternates and a few other statements of the feature language, listed in the [engine API](engine-api.md).

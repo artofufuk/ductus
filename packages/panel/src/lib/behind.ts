@@ -1,5 +1,5 @@
 /** Which other masters are shown behind the letters on the artboards. A habit of the person, and no part of the font. */
-import { artboardMasterId, masterLayer } from "@ductus/font-engine";
+import { artboardMasterId, createOutlineResolver, masterLayer } from "@ductus/font-engine";
 import type { FontProject, GlyphContour } from "@ductus/shared";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { isRunningInIllustrator, showBehindInIllustrator } from "./cep";
@@ -45,6 +45,20 @@ export function outlinesBehind(project: FontProject, choice: string): { glyphNam
     .filter(({ contours }) => contours.length > 0);
 }
 
+const outlineWithParts = createOutlineResolver();
+const partsOf = new WeakMap<GlyphContour[], GlyphContour[]>();
+
+/** The parts of letters that have an artboard: they are no paths there, and are shown where the font has them. */
+export function partsBehind(project: FontProject): { glyphName: string; contours: GlyphContour[] }[] {
+  const shown = artboardMasterId(project);
+  return Object.values(project.glyphs).filter(({ sourceDrawing, components }) => sourceDrawing && components.length > 0).slice(0, MOST_GLYPHS).flatMap(({ name }) => {
+    const all = outlineWithParts(project, name, shown);
+    const parts = partsOf.get(all) ?? all.slice(masterLayer(project, name, shown)?.contours.length ?? 0);
+    partsOf.set(all, parts);
+    return parts.length > 0 ? [{ glyphName: name, contours: parts }] : [];
+  });
+}
+
 /** Keeps what is behind the letters as the font has it. `isBusy` says that Illustrator has other work to do first. */
 export function useOutlinesBehind(project: FontProject, isBusy: () => boolean): void {
   const choice = useBehind();
@@ -59,7 +73,7 @@ export function useOutlinesBehind(project: FontProject, isBusy: () => boolean): 
         window.setTimeout(() => void attempt(), DELAY_MS);
         return;
       }
-      const wanted = outlinesBehind(project, choice);
+      const wanted = [...outlinesBehind(project, choice), ...partsBehind(project)];
       const last = drawn.current;
       if (wanted.length === last.length && wanted.every((own, i) => own.glyphName === last[i].glyphName && own.contours === last[i].contours)) return;
       const { unitsPerEm, descender } = project.metrics;

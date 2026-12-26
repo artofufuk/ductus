@@ -1,14 +1,14 @@
+import type { ContextMode, StageAlign } from "./stage/types";
+import { StageCanvas } from "./stage/StageCanvas";
+import { StageInfo } from "./stage/StageInfo";
+import { StageTools } from "./stage/StageTools";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Icon } from "./Icons";
-import { KernMasterSelect } from "./KernMasterSelect";
-import { ToolbarFooter } from "./ToolbarFooter";
 import {
   applyMetricsKeys,
   artboardMasterId,
   autoKernProject,
   getKerningValue,
   kernedPair,
-  setKerningException,
   rightToLeftGlyphs,
   kernPair
 } from "@ductus/font-engine";
@@ -44,8 +44,6 @@ interface KerningStageProps {
   onClose?: () => void;
 }
 
-type ContextMode = "none" | "H" | "O" | "n" | "o";
-type StageAlign = "center" | "left" | "right";
 
 function formatUnicodeHex(cp: number | null | undefined): string {
   if (cp === null || cp === undefined) return "----";
@@ -489,554 +487,95 @@ export function KerningStage({
       )}
 
       {/* Live Draggable SVG Kerning Canvas (Direct on-canvas typing when typeMode is active) */}
-      <div
-        ref={stageRef}
-        tabIndex={0}
-        className={`ai-bottom-kern-stage ${darkStage ? "is-dark" : ""}`}
-        style={{ cursor: typeMode ? "text" : undefined }}
-        onClick={() => {
-          if (typeMode) stageRef.current?.focus();
-        }}
-        onKeyDown={handleKeyDown}
-        title={
-          typeMode
-            ? "Type directly on canvas · Backspace deletes · ←/→ kerns"
-            : "Click a glyph to inspect LSB/W/RSB/Unicode · Drag or ←/→ to kern"
-        }
-      >
-        <div className="ai-stage-corner">
-          {onDetach && (
-            <button type="button" className="ai-flat-icon-btn ai-drawer-close-btn" onClick={onDetach} title="Open as a Panel of Its Own" aria-label="Open Stage as a Panel">
-              <Icon name="detach" />
-            </button>
-          )}
-          {onClose && (
-            <button type="button" className="ai-flat-icon-btn ai-drawer-close-btn" onClick={onClose} title="Close" aria-label="Close">
-              <Icon name="close" width={10} />
-            </button>
-          )}
-        </div>
-
-        <svg
-          viewBox={`${vbX} ${vbY} ${vbW} ${vbH}`}
-          width="100%"
-          height="100%"
-          preserveAspectRatio={preserveAspect}
-          style={{
-            transform: upsideDown ? "rotate(180deg)" : undefined,
-            filter: opticalBlur ? "blur(1.7px)" : undefined,
-            transition: "filter 120ms ease"
-          }}
-        >
-          {showGuides && (
-            <>
-              <line
-                x1={vbX - 200}
-                y1={asc}
-                x2={vbX + vbW + 200}
-                y2={asc}
-                stroke="var(--stage-baseline)"
-                strokeWidth={5}
-              />
-              <line
-                x1={vbX - 200}
-                y1={asc - xh}
-                x2={vbX + vbW + 200}
-                y2={asc - xh}
-                stroke="var(--stage-guide)"
-                strokeWidth={4}
-                strokeDasharray="16 14"
-              />
-              <line
-                x1={vbX - 200}
-                y1={asc - cap}
-                x2={vbX + vbW + 200}
-                y2={asc - cap}
-                stroke="var(--stage-guide)"
-                strokeWidth={4}
-                strokeDasharray="16 14"
-              />
-            </>
-          )}
-
-          {/* Kerning overlap / gap interactive bands */}
-          {layout.items.map((item, idx) => {
-            if (idx === 0) return null;
-            const dPairIdx = idx - 1;
-            const isActive = dPairIdx === activeDisplayPairIdx;
-            const kv = item.kernBefore;
-            const gapW = Math.max(Math.abs(kv), 20);
-            // Where the letter meets the one before it
-            const meets = layout.isRightToLeft ? item.x + item.advance : item.x;
-            const gapX = (kv < 0) !== layout.isRightToLeft ? meets : layout.isRightToLeft ? meets - gapW : meets - kv;
-            const isShown = showGuides && (kv !== 0 || isActive);
-            const tone = kv < 0 ? "is-tight" : kv > 0 ? "is-loose" : "is-none";
-            return (
-              <g
-                key={`gap-${dPairIdx}`}
-                style={{ cursor: "ew-resize" }}
-                onMouseDown={(e) => startDragPair(dPairIdx, e)}
-              >
-                <rect
-                  x={gapX - (kv === 0 ? 10 : 0)}
-                  y={-40}
-                  width={gapW}
-                  height={asc - desc + 80}
-                  className={isShown ? `ai-kern-band ${tone} ${isActive ? "is-active" : ""}` : undefined}
-                  fill="transparent"
-                />
-                {showGuides && isActive && (
-                  <line
-                    x1={meets}
-                    y1={-40}
-                    x2={meets}
-                    y2={asc - desc + 40}
-                    stroke="var(--stage-mark)"
-                    strokeWidth={5}
-                    strokeDasharray="14 12"
-                  />
-                )}
-              </g>
-            );
-          })}
-
-          {/* Glyphs + Active Glyph Underline Indicator + Optional Sidebearings */}
-          {layout.items.map((item, idx) => {
-            const dPairIdx = idx > 0 ? idx - 1 : 0;
-            const isClickedGlyph = idx === clampedGlyphIdx;
-            return (
-              <g
-                key={`g-${item.name}-${idx}`}
-                transform={`translate(${item.x}, 0)`}
-                style={{ cursor: idx > 0 ? "ew-resize" : "pointer" }}
-                onMouseDown={(e) => {
-                  setSelectedGlyphPos(idx);
-                  if (idx > 0) startDragPair(dPairIdx, e);
-                  else onSelectPairIndex(0);
-                }}
-              >
-                {/* Glyphs/FontLab-style metric grid box around the clicked glyph (no thick black bar) */}
-                {isClickedGlyph && (
-                  <g pointerEvents="none">
-                    <rect
-                      x={0}
-                      y={0}
-                      width={item.advance}
-                      height={asc - desc}
-                      fill="var(--stage-box)"
-                      stroke="var(--stage-box-edge)"
-                      strokeWidth={3.5}
-                      strokeDasharray="16 14"
-                    />
-                  </g>
-                )}
-                {showSidebearings && (
-                  <>
-                    <line
-                      x1={0}
-                      y1={-20}
-                      x2={0}
-                      y2={asc - desc + 20}
-                      stroke="var(--stage-side)"
-                      strokeWidth={4}
-                    />
-                    <line
-                      x1={item.advance}
-                      y1={-20}
-                      x2={item.advance}
-                      y2={asc - desc + 20}
-                      stroke="var(--stage-side)"
-                      strokeWidth={4}
-                    />
-                  </>
-                )}
-                {item.hasOutline ? (
-                  <path d={item.pathD} fill={item.isContext ? "var(--stage-context)" : "var(--stage-ink)"} fillRule="nonzero" />
-                ) : (
-                  <text
-                    x={item.advance / 2}
-                    y={asc}
-                    textAnchor="middle"
-                    fontSize={cap * 1.05}
-                    fontFamily="-apple-system, BlinkMacSystemFont, sans-serif"
-                    fill="var(--stage-ghost)"
-                  >
-                    {item.char}
-                  </text>
-                )}
-              </g>
-            );
-          })}
-          {/* Direct-on-canvas live text caret when typing mode is active */}
-          {typeMode && (
-            <line
-              x1={layout.totalWidth + 18}
-              y1={Math.max(40, asc - cap - 40)}
-              x2={layout.totalWidth + 18}
-              y2={asc + 60}
-              stroke="var(--stage-ink)"
-              strokeWidth={10}
-              strokeLinecap="round"
-            />
-          )}
-        </svg>
-      </div>
+      <StageCanvas
+        activeDisplayPairIdx={activeDisplayPairIdx}
+        asc={asc}
+        cap={cap}
+        clampedGlyphIdx={clampedGlyphIdx}
+        darkStage={darkStage}
+        desc={desc}
+        handleKeyDown={handleKeyDown}
+        layout={layout}
+        onClose={onClose}
+        onDetach={onDetach}
+        onSelectPairIndex={onSelectPairIndex}
+        opticalBlur={opticalBlur}
+        preserveAspect={preserveAspect}
+        setSelectedGlyphPos={setSelectedGlyphPos}
+        showGuides={showGuides}
+        showSidebearings={showSidebearings}
+        stageRef={stageRef}
+        startDragPair={startDragPair}
+        typeMode={typeMode}
+        upsideDown={upsideDown}
+        vbH={vbH}
+        vbW={vbW}
+        vbX={vbX}
+        vbY={vbY}
+        xh={xh}
+      />
 
       {/* Glyphs / FontLab-style Info Strip: Left Spacer | Centered Glyph Info (LSB/W/RSB/Unicode) | Right Pair Stepper */}
-      <div className="ai-glyph-infobox ai-mono">
-        <div className="ai-infobox-side">
-          <KernMasterSelect className="ai-stage-master" direction="up" />
-        </div>
-
-        <div className="ai-infobox-center">
-          <span className="ai-infobox-name" title="Technical glyph name">
-            {inspectedInfo.name}
-          </span>
-          <input
-            className="ai-infobox-input ai-infobox-uni"
-            title="Unicode codepoint (editable)"
-            value={uniDraft}
-            onFocus={() => {
-              focusedInfoRef.current = "uni";
-            }}
-            onChange={(e) => setUniDraft(e.target.value)}
-            onBlur={() => {
-              focusedInfoRef.current = null;
-              commitInspectedUnicode(uniDraft);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                // Leaving the field commits it
-                (e.target as HTMLInputElement).blur();
-              }
-            }}
-          />
-          <span className="ai-infobox-sep" />
-          <label className="ai-infobox-field" title="Left Sidebearing (UPM)">
-            <span>LSB</span>
-            <input
-              type="text"
-              className="ai-infobox-input"
-              value={lsbDraft}
-              onFocus={(e) => {
-                focusedInfoRef.current = "lsb";
-                e.target.select();
-              }}
-              onChange={(e) => setLsbDraft(e.target.value)}
-              onBlur={() => {
-                focusedInfoRef.current = null;
-                commitInspectedSpacing("lsb", lsbDraft);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  // Leaving the field commits it
-                  (e.target as HTMLInputElement).blur();
-                } else if (e.key === "ArrowUp") {
-                  e.preventDefault();
-                  commitInspectedSpacing("lsb", String(inspectedInfo.lsb + (e.shiftKey ? 10 : 1)));
-                } else if (e.key === "ArrowDown") {
-                  e.preventDefault();
-                  commitInspectedSpacing("lsb", String(inspectedInfo.lsb - (e.shiftKey ? 10 : 1)));
-                }
-              }}
-            />
-          </label>
-          <label className="ai-infobox-field" title="Advance Width (UPM)">
-            <span>W</span>
-            <input
-              type="text"
-              className="ai-infobox-input"
-              value={widthDraft}
-              onFocus={(e) => {
-                focusedInfoRef.current = "width";
-                e.target.select();
-              }}
-              onChange={(e) => setWidthDraft(e.target.value)}
-              onBlur={() => {
-                focusedInfoRef.current = null;
-                commitInspectedSpacing("width", widthDraft);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  // Leaving the field commits it
-                  (e.target as HTMLInputElement).blur();
-                } else if (e.key === "ArrowUp") {
-                  e.preventDefault();
-                  commitInspectedSpacing("width", String(inspectedInfo.width + (e.shiftKey ? 10 : 1)));
-                } else if (e.key === "ArrowDown") {
-                  e.preventDefault();
-                  commitInspectedSpacing("width", String(inspectedInfo.width - (e.shiftKey ? 10 : 1)));
-                }
-              }}
-            />
-          </label>
-          <label className="ai-infobox-field" title="Right Sidebearing (UPM)">
-            <span>RSB</span>
-            <input
-              type="text"
-              className="ai-infobox-input"
-              value={rsbDraft}
-              onFocus={(e) => {
-                focusedInfoRef.current = "rsb";
-                e.target.select();
-              }}
-              onChange={(e) => setRsbDraft(e.target.value)}
-              onBlur={() => {
-                focusedInfoRef.current = null;
-                commitInspectedSpacing("rsb", rsbDraft);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  // Leaving the field commits it
-                  (e.target as HTMLInputElement).blur();
-                } else if (e.key === "ArrowUp") {
-                  e.preventDefault();
-                  commitInspectedSpacing("rsb", String(inspectedInfo.rsb + (e.shiftKey ? 10 : 1)));
-                } else if (e.key === "ArrowDown") {
-                  e.preventDefault();
-                  commitInspectedSpacing("rsb", String(inspectedInfo.rsb - (e.shiftKey ? 10 : 1)));
-                }
-              }}
-            />
-          </label>
-        </div>
-
-        <div className="ai-infobox-side ai-infobox-side--right">
-          {activeKern.hasClass && (
-            <button
-              type="button"
-              className={`ai-flat-icon-btn ai-kern-exception ${activeKern.isException ? "is-active" : ""}`}
-              title={activeKern.isException ? "Kern These Two with Their Classes Again" : "Kern These Two Apart from Their Classes"}
-              aria-label="Kerning Exception in the Stage"
-              aria-pressed={activeKern.isException}
-              onClick={() => dispatch({ type: "COMMIT_PROJECT", project: setKerningException(project, activeLeft, activeRight, !activeKern.isException, masterId), message: activeKern.isException ? "With their classes" : "Apart from their classes" })}
-            >
-              <Icon name={activeKern.isException ? "unlock" : "lock"} />
-            </button>
-          )}
-          <div className="ai-bottom-kern-stepper" style={{ height: 18 }}>
-            <button
-              type="button"
-              className="ai-bottom-kern-step-btn"
-              onClick={() => updateKern(activeLeft, activeRight, activeKernVal - stepSize)}
-              title={`Tighten (-${stepSize})`}
-            >
-              −
-            </button>
-            <input
-              type="number"
-              className="ai-bottom-kern-input ai-mono"
-              style={{ width: 38 }}
-              value={activeKernVal}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                if (!Number.isNaN(v)) updateKern(activeLeft, activeRight, v);
-              }}
-            />
-            <button
-              type="button"
-              className="ai-bottom-kern-step-btn"
-              onClick={() => updateKern(activeLeft, activeRight, activeKernVal + stepSize)}
-              title={`Loosen (+${stepSize})`}
-            >
-              +
-            </button>
-          </div>
-        </div>
-      </div>
+      <StageInfo
+        activeKern={activeKern}
+        activeKernVal={activeKernVal}
+        activeLeft={activeLeft}
+        activeRight={activeRight}
+        commitInspectedSpacing={commitInspectedSpacing}
+        commitInspectedUnicode={commitInspectedUnicode}
+        dispatch={dispatch}
+        focusedInfoRef={focusedInfoRef}
+        inspectedInfo={inspectedInfo}
+        lsbDraft={lsbDraft}
+        masterId={masterId}
+        project={project}
+        rsbDraft={rsbDraft}
+        setLsbDraft={setLsbDraft}
+        setRsbDraft={setRsbDraft}
+        setUniDraft={setUniDraft}
+        setWidthDraft={setWidthDraft}
+        stepSize={stepSize}
+        uniDraft={uniDraft}
+        updateKern={updateKern}
+        widthDraft={widthDraft}
+      />
 
       {/* Uniform 26px Pro Icon Footer */}
-      <ToolbarFooter style={{ justifyContent: "space-between" }}>
-        {/* Left: Live Type, Pair Navigation & Visual Proofing Modes */}
-        <div className="ai-row" style={{ gap: 1 }}>
-          {onToggleTypeMode && (
-            <button
-              type="button"
-              className={`ai-flat-icon-btn ${typeMode ? "is-active" : ""}`}
-              onClick={onToggleTypeMode}
-              title="Live Type Directly in Kerning Stage"
-              aria-label="Live Type in Stage"
-            >
-              <Icon name="stageType" />
-            </button>
-          )}
-          <button
-            type="button"
-            className="ai-flat-icon-btn"
-            onClick={() => {
-              if (pairCount > 1) {
-                onSelectPairIndex((clampedIdx - 1 + pairCount) % pairCount);
-              } else {
-                onStepGlobalPair?.(-1);
-              }
-            }}
-            title="Previous Pair (Shift+Tab)"
-            aria-label="Previous Pair"
-          >
-            <Icon name="previous" />
-          </button>
-          <button
-            type="button"
-            className="ai-flat-icon-btn"
-            onClick={() => {
-              if (pairCount > 1) {
-                onSelectPairIndex((clampedIdx + 1) % pairCount);
-              } else {
-                onStepGlobalPair?.(1);
-              }
-            }}
-            title="Next Pair (Tab)"
-            aria-label="Next Pair"
-          >
-            <Icon name="next" />
-          </button>
-          <button
-            type="button"
-            className={`ai-flat-icon-btn ${contextMode !== "none" ? "is-active" : ""}`}
-            onClick={cycleContext}
-            title={`Context String: ${contextMode === "none" ? "Off (click: HH / OO / nn / oo)" : `${contextMode}${contextMode}…${contextMode}${contextMode}`}`}
-            aria-label="Context String"
-          >
-            <span className="ai-mono" style={{ fontSize: 10, fontWeight: 600 }}>
-              {contextMode === "none" ? "HH" : `${contextMode}${contextMode}`}
-            </span>
-          </button>
-          <button
-            type="button"
-            className={`ai-flat-icon-btn ${bypassKerning ? "is-active" : ""}`}
-            onClick={() => setBypassKerning((v) => !v)}
-            title={bypassKerning ? "Kerning Bypassed (comparing raw spacing)" : "Bypass Kerning (A/B compare with 0 kerning)"}
-            aria-label="Bypass Kerning"
-          >
-            <Icon name={bypassKerning ? "eyeOff" : "eye"} />
-          </button>
-          <button
-            type="button"
-            className={`ai-flat-icon-btn ${upsideDown ? "is-active" : ""}`}
-            onClick={() => setUpsideDown((v) => !v)}
-            title="Flip 180° Upside-Down (judge spacing objectively)"
-            aria-label="Flip Upside-Down"
-          >
-            <Icon name="flipOver" />
-          </button>
-          <button
-            type="button"
-            className={`ai-flat-icon-btn ${opticalBlur ? "is-active" : ""}`}
-            onClick={() => setOpticalBlur((v) => !v)}
-            title="Optical Squint Blur (judge typographic color & density)"
-            aria-label="Optical Blur"
-          >
-            <Icon name="blur" />
-          </button>
-          <button
-            type="button"
-            className={`ai-flat-icon-btn ${showSidebearings ? "is-active" : ""}`}
-            onClick={() => setShowSidebearings((v) => !v)}
-            title="Toggle Sidebearing Vertical Bounds"
-            aria-label="Sidebearing Overlay"
-          >
-            <Icon name="sidebearings" />
-          </button>
-          <button
-            type="button"
-            className="ai-flat-icon-btn"
-            onClick={cycleAlign}
-            title={`Stage Alignment: ${align}`}
-            aria-label="Stage Alignment"
-          >
-            <Icon name={align === "left" ? "textLeft" : align === "right" ? "textRight" : "textCenter"} />
-          </button>
-          {onClearSequence && sequence.length > 2 && (
-            <button
-              type="button"
-              className="ai-flat-icon-btn"
-              onClick={onClearSequence}
-              title="Clear Multi-Selected Sequence"
-              aria-label="Clear Sequence"
-            >
-              <Icon name="clear" />
-            </button>
-          )}
-        </div>
-
-        {/* Right: Pair Actions, Step Size, Guides, Zoom & Invert */}
-        <div className="ai-row" style={{ gap: 1, justifyContent: "flex-end" }}>
-          <button
-            type="button"
-            className="ai-flat-icon-btn"
-            onClick={handleAutoKernActive}
-            title="Auto-Kern Active Pair (Optical)"
-            aria-label="Auto-Kern Pair"
-          >
-            <Icon name="autoKern" />
-          </button>
-          <button
-            type="button"
-            className={`ai-flat-icon-btn ${swapped ? "is-active" : ""}`}
-            onClick={() => setSwapped((v) => !v)}
-            title="Swap Pair Order"
-            aria-label="Swap Pair"
-          >
-            <Icon name="swap" />
-          </button>
-          <button
-            type="button"
-            className="ai-flat-icon-btn"
-            onClick={() => updateKern(activeLeft, activeRight, 0)}
-            title="Reset Active Pair Kerning to 0"
-            aria-label="Reset Pair"
-          >
-            <Icon name="reset" />
-          </button>
-          <button
-            type="button"
-            className="ai-flat-icon-btn"
-            onClick={cycleStep}
-            title={`Kerning Step Increment: ±${stepSize} UPM (click: 1 / 5 / 10 / 20)`}
-            aria-label="Step Increment"
-          >
-            <span className="ai-mono" style={{ fontSize: 9.5, fontWeight: 600 }}>
-              {stepSize}
-            </span>
-          </button>
-          <button
-            type="button"
-            className={`ai-flat-icon-btn ${showGuides ? "is-active" : ""}`}
-            onClick={() => setShowGuides((v) => !v)}
-            title="Toggle Baseline, Metrics & Overlap Guides"
-            aria-label="Toggle Guides"
-          >
-            <Icon name="guides" />
-          </button>
-          <button
-            type="button"
-            className="ai-flat-icon-btn"
-            onClick={() => setZoomScale((z) => Math.max(0.6, +(z - 0.2).toFixed(2)))}
-            title="Zoom Out Stage"
-            aria-label="Zoom Out"
-          >
-            <Icon name="zoomOut" />
-          </button>
-          <button
-            type="button"
-            className="ai-flat-icon-btn"
-            onClick={() => setZoomScale((z) => Math.min(2.2, +(z + 0.2).toFixed(2)))}
-            title="Zoom In Stage"
-            aria-label="Zoom In"
-          >
-            <Icon name="zoomIn" />
-          </button>
-          <button
-            type="button"
-            className={`ai-flat-icon-btn ${darkStage ? "is-active" : ""}`}
-            onClick={() => setDarkStage((v) => !v)}
-            title="Invert Stage (Light / Dark)"
-            aria-label="Invert Stage"
-          >
-            <Icon name="invert" />
-          </button>
-        </div>
-      </ToolbarFooter>
+      <StageTools
+        activeLeft={activeLeft}
+        activeRight={activeRight}
+        align={align}
+        bypassKerning={bypassKerning}
+        clampedIdx={clampedIdx}
+        contextMode={contextMode}
+        cycleAlign={cycleAlign}
+        cycleContext={cycleContext}
+        cycleStep={cycleStep}
+        darkStage={darkStage}
+        handleAutoKernActive={handleAutoKernActive}
+        onClearSequence={onClearSequence}
+        onSelectPairIndex={onSelectPairIndex}
+        onStepGlobalPair={onStepGlobalPair}
+        onToggleTypeMode={onToggleTypeMode}
+        opticalBlur={opticalBlur}
+        pairCount={pairCount}
+        sequence={sequence}
+        setBypassKerning={setBypassKerning}
+        setDarkStage={setDarkStage}
+        setOpticalBlur={setOpticalBlur}
+        setShowGuides={setShowGuides}
+        setShowSidebearings={setShowSidebearings}
+        setSwapped={setSwapped}
+        setUpsideDown={setUpsideDown}
+        setZoomScale={setZoomScale}
+        showGuides={showGuides}
+        showSidebearings={showSidebearings}
+        stepSize={stepSize}
+        swapped={swapped}
+        typeMode={typeMode}
+        updateKern={updateKern}
+        upsideDown={upsideDown}
+      />
     </section>
   );
 }

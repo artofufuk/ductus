@@ -123,4 +123,32 @@ print(json.dumps([c.Version,sorted(v1),kinds(v1["A"]),[r.BaseGlyph for r in c.Ba
     assert.deepEqual([version, painted, plain, end], [1, ["A", "Bdot", "dot"], ["A", "B", "dot", "Bdot"].filter((name) => plain.includes(name)), 700]);
     assert.deepEqual(kinds.map(([format, , fill]: [number, string, number]) => [format, fill]), [[10, 2], [10, 4], [10, 12]]);
   });
+
+  /** A wheel of colors, one that is turned and stretched, and a circle that multiplies what is behind it. */
+  function wheels(): FontProject {
+    const sweep: Gradient = { type: "sweep", stops: [{ offset: 0, color: "#ff0000" }, { offset: 0.5, color: "#00ff00" }, { offset: 1, color: "#0000ff" }], start: [300, 300], end: [550, 300], side: [300, 550] };
+    const turned: Gradient = { ...sweep, end: [300, 550], side: [175, 300] };
+    return project([
+      glyph("A", 0x41, [{ ...rect(0, 0, 600, 600), fill: "#808080", gradient: sweep }]),
+      glyph("B", 0x42, [{ ...rect(0, 0, 600, 600), fill: "#808080", gradient: turned }]),
+      glyph("C", 0x43, [{ ...rect(300, 300, 600, 600), fill: "#00ffff" }, { ...rect(100, 100, 400, 400), fill: "#ffff00", blend: "multiply" }, { ...rect(50, 50, 550, 550), fill: "#ff00ff" }, { ...rect(0, 0, 600, 600), fill: "#ffffff" }]),
+      glyph("D", 0x44, [{ ...rect(0, 0, 600, 600), fill: "#ffff00", blend: "screen" }]),
+    ]);
+  }
+
+  for (const [name, compile] of [["TrueType", compileTTF], ["CFF", compileOTF]] as const) {
+    it(`writes sweeping gradients and layers that mix, and reads them again (${name})`, () => {
+      const source = wheels();
+      const { bytes, report } = compile(source);
+      assert.equal(report.validation?.ok, true);
+      const { project: read, warnings } = readFont(bytes);
+      assert.deepEqual(warnings, []);
+      close(read.glyphs.A.contours[0].gradient!, source.glyphs.A.contours[0].gradient!);
+      const { start, end, side, type } = read.glyphs.B.contours[0].gradient!;
+      // Its axes are of any length, and keep their directions and how long they are to each other
+      const [a, b] = [[end[0] - start[0], end[1] - start[1]], [side[0] - start[0], side[1] - start[1]]];
+      assert.ok(type === "sweep" && Math.abs(a[0]) < 0.1 && a[1] > 0 && Math.abs(b[1]) < 0.1 && Math.abs(-b[0] / a[1] - 0.5) < 0.001);
+      assert.deepEqual(read.glyphs.C.contours.map(({ fill, blend }) => [fill, blend]), [["#00ffff", undefined], ["#ffff00", "multiply"], ["#ff00ff", undefined], ["#ffffff", undefined]]);
+    });
+  }
 });

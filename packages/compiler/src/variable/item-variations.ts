@@ -38,6 +38,33 @@ function encodeVarData(rows: number[][], regionCount: number): Uint8Array {
   return w.toUint8Array();
 }
 
+/** An ItemVariationStore without rows, as CFF2 has it: each part names the regions that its glyphs blend. */
+export function encodeRegionStore(parts: readonly (readonly Support[])[], axes: string[]): Uint8Array {
+  const regions = new Map<string, { index: number; support: Support }>();
+  for (const support of parts.flat()) {
+    const key = regionKey(support, axes);
+    if (!regions.has(key)) regions.set(key, { index: regions.size, support });
+  }
+  const varData = parts.map((supports) => {
+    const w = new BinaryWriter(6 + supports.length * 2).uint16(0).uint16(0).uint16(supports.length);
+    for (const support of supports) w.uint16(regions.get(regionKey(support, axes))!.index);
+    return w.toUint8Array();
+  });
+  return joinStore(encodeRegionList([...regions.values()].map(({ support }) => support), axes), varData);
+}
+
+function joinStore(regionList: Uint8Array, varData: readonly Uint8Array[]): Uint8Array {
+  const headerSize = 8 + varData.length * 4;
+  const w = new BinaryWriter(headerSize);
+  w.uint16(1).uint32(headerSize).uint16(u16(varData.length, "VarData count"));
+  let next = headerSize + regionList.length;
+  for (const data of varData) {
+    w.uint32(next);
+    next += data.length;
+  }
+  return concatBytes([w.toUint8Array(), regionList, ...varData]);
+}
+
 /** An ItemVariationStore whose row i, found at variationIndex(i), holds the deltas of `rows[i]`. */
 export function encodeItemVariationStore(rows: RegionDelta[][], axes: string[]): Uint8Array {
   const regions = new Map<string, { index: number; support: Support }>();
@@ -55,16 +82,7 @@ export function encodeItemVariationStore(rows: RegionDelta[][], axes: string[]):
     varData.push(encodeVarData(matrix.slice(i, i + VAR_DATA_ITEMS), regions.size));
   }
 
-  const regionList = encodeRegionList([...regions.values()].map(({ support }) => support), axes);
-  const headerSize = 8 + varData.length * 4;
-  const w = new BinaryWriter(headerSize);
-  w.uint16(1).uint32(headerSize).uint16(u16(varData.length, "VarData count"));
-  let next = headerSize + regionList.length;
-  for (const data of varData) {
-    w.uint32(next);
-    next += data.length;
-  }
-  return concatBytes([w.toUint8Array(), regionList, ...varData]);
+  return joinStore(encodeRegionList([...regions.values()].map(({ support }) => support), axes), varData);
 }
 
 /** HVAR with the advance deltas of each glyph; glyph IDs are row numbers. */
@@ -73,6 +91,20 @@ export function encodeHvar(advances: RegionDelta[][], axes: string[]): Uint8Arra
   const w = new BinaryWriter(headerSize);
   w.uint16(1).uint16(0).uint32(headerSize).zeros(12); // no advance, left or right side bearing mapping
   return concatBytes([w.toUint8Array(), encodeItemVariationStore(advances, axes)]);
+}
+
+/** VVAR: how advance heights change, by glyph, and for PostScript outlines the vertical origins. */
+export function encodeVvar(heights: RegionDelta[][], origins: RegionDelta[][] | null, axes: string[]): Uint8Array {
+  const headerSize = 24;
+  const map = new BinaryWriter(4 + (origins?.length ?? 0) * 4);
+  // The rows of the origins come after those of the heights
+  if (origins) {
+    map.uint8(0).uint8(0x3f).uint16(origins.length); // entries of four bytes, sixteen bits for each part
+    origins.forEach((_, i) => map.uint32(variationIndex(heights.length + i)));
+  }
+  const w = new BinaryWriter(headerSize);
+  w.uint16(1).uint16(0).uint32(headerSize + map.length).zeros(12).uint32(origins ? headerSize : 0);
+  return concatBytes([w.toUint8Array(), map.toUint8Array(), encodeItemVariationStore([...heights, ...(origins ?? [])], axes)]);
 }
 
 /** MVAR value records, sorted by tag, each pointing at its row of the store. */

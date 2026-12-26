@@ -5,7 +5,7 @@
  */
 import type { GlyphContour } from "@ductus/shared";
 import { findEdges, findStems, type Edge } from "./edges.js";
-import { controlRing, shortestEdge, widestStem, type Hinting } from "./zones.js";
+import { controlRing, isFootZone, shortestEdge, widestStem, type Hinting } from "./zones.js";
 
 export interface StemHint {
   /** As it is written: the lower edge and the width, or a ghost with a width of -20 or -21. */
@@ -13,11 +13,19 @@ export interface StemHint {
   width: number;
 }
 
+/** A point on the lower and on the upper edge of a stem, as [contour, control point]. */
+export interface StemEdges {
+  lower: [number, number];
+  upper: [number, number];
+}
+
 export interface CharstringHints {
   horizontal: StemHint[];
   vertical: StemHint[];
   /** The hints to use from a point on, by contour and node: numbers of horizontal ones, then of vertical ones. Null when all are used throughout. */
   masks: Map<string, ReadonlySet<number>> | null;
+  /** Where the stems were found, in the same order. */
+  edges: { horizontal: StemEdges[]; vertical: StemEdges[] };
 }
 
 /** Widths that say that only one edge is meant. */
@@ -32,6 +40,7 @@ interface Candidate extends StemHint {
   /** How much of the outline runs along it. */
   weight: number;
   nodes: Set<string>;
+  edges: StemEdges;
 }
 
 export const nodeKey = (contour: number, node: number) => `${contour} ${node}`;
@@ -48,6 +57,7 @@ export function charstringHints(contours: readonly GlyphContour[], { zones }: Hi
     return degree === 3 ? [nodeKey(c, i), nodeKey(c, i), nodeKey(c, next)] : degree === 2 ? [nodeKey(c, i), nodeKey(c, i)] : [nodeKey(c, i)];
   }));
   const nodesOf = (edge: Edge) => edge.points.map(([r, p]) => owners[r][p]);
+  const pointOf = ({ points: [[r, p]] }: Edge): [number, number] => [used[r].c, p];
   const weightOf = ({ from, to }: Edge) => to - from;
 
   const candidatesOf = (axis: 0 | 1): Candidate[] => {
@@ -57,7 +67,7 @@ export function charstringHints(contours: readonly GlyphContour[], { zones }: Hi
       const key = `${at} ${width}`;
       const isGhost = width < 0;
       const edge = width === GHOST.bottom ? at + GHOST.bottom : at;
-      const candidate = byRange.get(key) ?? { at, width, low: isGhost ? edge : at, high: isGhost ? edge : at + width, weight: 0, nodes: new Set<string>() };
+      const candidate = byRange.get(key) ?? { at, width, low: isGhost ? edge : at, high: isGhost ? edge : at + width, weight: 0, nodes: new Set<string>(), edges: { lower: pointOf(own[0]), upper: pointOf(own[own.length - 1]) } };
       for (const one of own) {
         candidate.weight += weightOf(one);
         for (const node of nodesOf(one)) candidate.nodes.add(node);
@@ -73,7 +83,7 @@ export function charstringHints(contours: readonly GlyphContour[], { zones }: Hi
       // Ends of letters without a stroke behind them, like the foot of an l
       for (const edge of edges) {
         if (paired.has(edge)) continue;
-        const inZone = zones.some(({ position, overshoot }) => edge.isLower === (overshoot < 0 || (overshoot === 0 && position <= 0)) && edge.at >= Math.min(position, position + overshoot) - 1 && edge.at <= Math.max(position, position + overshoot) + 1);
+        const inZone = zones.some(({ position, overshoot }) => edge.isLower === isFootZone({ position, overshoot }) && edge.at >= Math.min(position, position + overshoot) - 1 && edge.at <= Math.max(position, position + overshoot) + 1);
         if (inZone) add(edge.isLower ? edge.at - GHOST.bottom : edge.at, edge.isLower ? GHOST.bottom : GHOST.top, [edge]);
       }
     }
@@ -89,7 +99,8 @@ export function charstringHints(contours: readonly GlyphContour[], { zones }: Hi
   const heaviestFirst = all.map((_, i) => i).sort((a, b) => all[b].weight - all[a].weight);
   const isFree = all.every((_, i) => all.every((__, k) => i === k || !clash(i, k)));
   const plain = ({ at, width }: Candidate): StemHint => ({ at, width });
-  if (isFree) return { horizontal: horizontal.map(plain), vertical: vertical.map(plain), masks: null };
+  const edges = { horizontal: horizontal.map((own) => own.edges), vertical: vertical.map((own) => own.edges) };
+  if (isFree) return { horizontal: horizontal.map(plain), vertical: vertical.map(plain), masks: null, edges };
 
   // Along the outline: hints stay until a point needs one that clashes with them
   const needs = new Map<string, number[]>();
@@ -121,7 +132,7 @@ export function charstringHints(contours: readonly GlyphContour[], { zones }: Hi
     });
   }
   finish();
-  return { horizontal: horizontal.map(plain), vertical: vertical.map(plain), masks };
+  return { horizontal: horizontal.map(plain), vertical: vertical.map(plain), masks, edges };
 }
 
 /** What the Private DICT says about the zones and the stems of the font. */
@@ -129,6 +140,10 @@ export interface PrivateHints {
   blueValues: number[];
   otherBlues: number[];
   blueScale: number;
+  /** Undefined for what every program takes, 7. */
+  blueShift: number | undefined;
+  /** The zones are exact, so nothing around them counts. */
+  blueFuzz: number;
   standardHorizontal: number | null;
   standardVertical: number | null;
   snapHorizontal: number[];
@@ -137,8 +152,8 @@ export interface PrivateHints {
 
 const DEFAULT_BLUE_SCALE = 0.039625;
 
-export function privateHints({ zones, horizontalStems, verticalStems }: Hinting): PrivateHints {
-  const pairs = zones.map(({ position, overshoot }) => ({ range: [Math.min(position, position + overshoot), Math.max(position, position + overshoot)], isFoot: overshoot < 0 || (overshoot === 0 && position <= 0), position }));
+export function privateHints({ zones, horizontalStems, verticalStems, blueScale, blueShift, blueFuzz }: Hinting): PrivateHints {
+  const pairs = zones.map(({ position, overshoot }) => ({ range: [Math.min(position, position + overshoot), Math.max(position, position + overshoot)], isFoot: isFootZone({ position, overshoot }), position }));
   const feet = pairs.filter(({ isFoot }) => isFoot);
   // The zone at the baseline comes first, before the heads
   const baseline = feet.reduce<(typeof feet)[number] | null>((best, own) => (best === null || Math.abs(own.position) < Math.abs(best.position) ? own : best), null);
@@ -149,7 +164,9 @@ export function privateHints({ zones, horizontalStems, verticalStems }: Hinting)
     blueValues: [...(baseline ? [baseline] : []), ...heads].flatMap(({ range }) => range),
     otherBlues: feet.filter((zone) => zone !== baseline && baseline !== null && zone.range[1] < baseline.range[0]).slice(0, 5).flatMap(({ range }) => range),
     // Adobe's limit: the tallest zone is less than a pixel at the size where overshoots begin
-    blueScale: Math.min(DEFAULT_BLUE_SCALE, Math.floor((0.99 / tallest) * 1e6) / 1e6),
+    blueShift,
+    blueFuzz: blueFuzz ?? 0,
+    blueScale: Math.min(blueScale ?? DEFAULT_BLUE_SCALE, Math.floor((0.99 / tallest) * 1e6) / 1e6),
     standardHorizontal: horizontalStems[0] ?? null,
     standardVertical: verticalStems[0] ?? null,
     snapHorizontal: sorted(horizontalStems),
