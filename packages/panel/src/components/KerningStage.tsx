@@ -5,6 +5,7 @@ import {
   applyMetricsKeys,
   autoKernProject,
   getKerningValue,
+  rightToLeftGlyphs,
   setKerningPair
 } from "@ductus/font-engine";
 import {
@@ -84,6 +85,7 @@ export function KerningStage({
     scale: number;
     /** The last value set, null until the pair moves. */
     lastVal: number | null;
+    isRightToLeft: boolean;
   } | null>(null);
 
   const baseSeq = useMemo(() => {
@@ -286,7 +288,12 @@ export function KerningStage({
       cursor += advance;
     }
 
-    return { items, totalWidth: Math.max(cursor, 600) };
+    // Arabic, Hebrew and their like: the first letter stands at the right
+    const width = Math.max(cursor, 600);
+    const backwards = rightToLeftGlyphs(project);
+    const isRightToLeft = displaySeq.some((name) => backwards.has(name));
+    if (isRightToLeft) for (const item of items) item.x = width - item.x - item.advance;
+    return { items, totalWidth: width, isRightToLeft };
   }, [displaySeq, project, upm, contextMode, contextOffset, baseSeq.length, bypassKerning]);
 
   const updateKern = (left: string, right: string, nextVal: number) => {
@@ -304,8 +311,9 @@ export function KerningStage({
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
       if (!dragRef.current) return;
-      const { startX, startVal, left, right, scale, lastVal } = dragRef.current;
-      const dxPx = upsideDown ? startX - e.clientX : e.clientX - startX;
+      const { startX, startVal, left, right, scale, lastVal, isRightToLeft } = dragRef.current;
+      // Towards the letter before is always closer
+      const dxPx = upsideDown !== isRightToLeft ? startX - e.clientX : e.clientX - startX;
       const deltaUpm = Math.round(dxPx * scale);
       const nextVal = Math.round(startVal + deltaUpm);
       if (nextVal === (lastVal ?? startVal)) return;
@@ -342,7 +350,7 @@ export function KerningStage({
     const stageW = stageRef.current?.clientWidth || 360;
     const vbW = (layout.totalWidth + 280) / zoomScale;
     const scale = vbW / Math.max(120, stageW);
-    dragRef.current = { startX: e.clientX, startVal, left, right, scale, lastVal: null };
+    dragRef.current = { startX: e.clientX, startVal, left, right, scale, lastVal: null, isRightToLeft: layout.isRightToLeft };
   };
 
   useEffect(() => {
@@ -372,11 +380,13 @@ export function KerningStage({
         return;
       }
     }
-    if (e.key === "ArrowLeft") {
+    // The arrow points where the letter goes: towards the one before it, the pair gets closer
+    const [closer, apart] = layout.isRightToLeft ? ["ArrowRight", "ArrowLeft"] : ["ArrowLeft", "ArrowRight"];
+    if (e.key === closer) {
       e.preventDefault();
       const step = e.shiftKey ? stepSize * 2 : e.altKey ? 1 : stepSize;
       updateKern(activeLeft, activeRight, activeKernVal - step);
-    } else if (e.key === "ArrowRight") {
+    } else if (e.key === apart) {
       e.preventDefault();
       const step = e.shiftKey ? stepSize * 2 : e.altKey ? 1 : stepSize;
       updateKern(activeLeft, activeRight, activeKernVal + step);
@@ -546,8 +556,10 @@ export function KerningStage({
             const dPairIdx = idx - 1;
             const isActive = dPairIdx === activeDisplayPairIdx;
             const kv = item.kernBefore;
-            const gapX = kv < 0 ? item.x : item.x - kv;
             const gapW = Math.max(Math.abs(kv), 20);
+            // Where the letter meets the one before it
+            const meets = layout.isRightToLeft ? item.x + item.advance : item.x;
+            const gapX = (kv < 0) !== layout.isRightToLeft ? meets : layout.isRightToLeft ? meets - gapW : meets - kv;
             const isShown = showGuides && (kv !== 0 || isActive);
             const tone = kv < 0 ? "is-tight" : kv > 0 ? "is-loose" : "is-none";
             return (
@@ -566,9 +578,9 @@ export function KerningStage({
                 />
                 {showGuides && isActive && (
                   <line
-                    x1={item.x}
+                    x1={meets}
                     y1={-40}
-                    x2={item.x}
+                    x2={meets}
                     y2={asc - desc + 40}
                     stroke="var(--stage-mark)"
                     strokeWidth={5}
