@@ -1,10 +1,11 @@
 /** What every compiled font shares: one master's outlines, layout and metadata as SFNT tables. */
 import type { FontProject } from "@ductus/shared";
+import { colorLayers, colorTables, type ColorLayers } from "./color.js";
 import { compileFeaLayout, type FeaLayout } from "./fea/index.js";
 import type { CompiledOutlines } from "./glyphs/extents.js";
 import { withinLimits } from "./limits.js";
 import type { CompileOTFOptions, CompileReport } from "./options.js";
-import { buildPositioning, type AnchorVariations, type PositioningSources } from "./positioning/index.js";
+import { buildPositioning, type LayoutVariations, type PositioningSources } from "./positioning/index.js";
 import type { TableEntry } from "./sfnt.js";
 import { subsetProject, type SubsetResult } from "./subset.js";
 import { buildCmapTable, collectCodepointMap } from "./tables/cmap.js";
@@ -22,8 +23,10 @@ export interface StaticFont<O extends CompiledOutlines> {
 export interface StaticFontOptions extends CompileOTFOptions {
   /** Use this subset instead of making the one `subset` asks for. */
   subsetResult?: SubsetResult | undefined;
+  /** The color layers of the project, whose glyphs it has already. */
+  colors?: ColorLayers | null | undefined;
   /** Anchors that move between the masters of a variable font. */
-  anchorVariations?: AnchorVariations | undefined;
+  layoutVariations?: LayoutVariations | undefined;
 }
 
 /** The subset `options` ask for, if any. */
@@ -40,12 +43,14 @@ export function buildStaticFont<O extends CompiledOutlines>(
   const subset = options.subsetResult ?? requestedSubset(source, options);
   const features = subset ? subset.features : options.features;
   const warnings = [...(subset?.warnings ?? [])];
-  const project = withinLimits(subset?.project ?? source, warnings);
+  const plain = withinLimits(subset?.project ?? source, warnings);
+  const colors = options.colors !== undefined ? options.colors : options.includeColor === false ? null : colorLayers(plain);
+  const project = options.colors ? plain : (colors?.project ?? plain);
 
   const outlines = compileOutlines(project, warnings);
   const sources = positioningSources(options);
   const layout = compileFeatures(features, outlines, sources, subset?.omitted ?? [], warnings);
-  const { gdef, gpos, kerningPairs } = buildPositioning(project, outlines, sources, layout, options.anchorVariations);
+  const { gdef, gpos, kerningPairs } = buildPositioning(project, outlines, sources, layout, options.layoutVariations);
 
   const codepoints = collectCodepointMap(outlines.glyphs, warnings);
   const maxContext = Math.max(gpos ? 2 : 0, layout?.maxContext ?? 0);
@@ -61,6 +66,7 @@ export function buildStaticFont<O extends CompiledOutlines>(
       { tag: "cmap", data: buildCmapTable(codepoints, warnings) },
       { tag: "name", data: buildNameTable(project, warnings) },
       { tag: "post", data: buildPostTable(project, outlines.glyphs) },
+      ...(colors ? colorTables(colors, outlines.glyphIds, warnings) : []),
       ...Object.entries(layoutTables).flatMap(([tag, data]) => (data ? { tag, data } : [])),
     ],
     report: {

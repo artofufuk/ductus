@@ -18,6 +18,14 @@ const COMPONENT_FLAG = {
   HasTwoByTwo: 0x0080,
 } as const;
 
+/** Smooth in both directions, and set on the grid of the screen only where there are instructions, at every size. */
+const GASP = [0, 1, 0, 1, 0xff, 0xff, 0, 0x0f];
+/**
+ * PUSHW 511, SCANCTRL, PUSHB 4, SCANTYPE: keeps thin parts of letters without
+ * hints from breaking up at small sizes, as Google Fonts asks of such fonts.
+ */
+const PREP = [0xb8, 0x01, 0xff, 0x85, 0xb0, 0x04, 0x8d];
+
 /** numberOfContours and the bounding box. */
 const GLYPH_HEADER_SIZE = 10;
 
@@ -177,7 +185,9 @@ function encodeMaxp(records: GlyphRecord[], stats: GlyphStats[]): Uint8Array {
   w.uint32(0x00010000).uint16(records.length);
   w.uint16(max.points).uint16(max.contours).uint16(max.compositePoints).uint16(max.compositeContours);
   w.uint16(2); // maxZones
-  w.zeros(12); // twilight points, storage, functions, instructions, stack, instruction size
+  w.zeros(8); // twilight points, storage, functions, instructions
+  w.uint16(1); // stack: `prep` pushes one value at a time
+  w.uint16(0); // instruction size
   w.uint16(max.components).uint16(max.depth);
   return w.toUint8Array();
 }
@@ -226,6 +236,8 @@ export function compileTrueTypeOutlines(
       { tag: "glyf", data: glyf },
       { tag: "loca", data: loca },
       { tag: "maxp", data: encodeMaxp(records, stats) },
+      { tag: "gasp", data: Uint8Array.from(GASP) },
+      { tag: "prep", data: Uint8Array.from(PREP) },
     ],
   };
 }

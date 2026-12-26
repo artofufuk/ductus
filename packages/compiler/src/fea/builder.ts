@@ -96,13 +96,10 @@ export class LookupBuilder {
       const registered = scope.registrations[table];
       const defaults = registered.get(`${scope.script}/dflt`) ?? [];
       const own = registered.get(key) ?? [];
+      // Never without what the language system has already: it may be named twice
       registered.set(
         key,
-        (language === "dflt" || includeDefault) && defaults.length > 0
-          ? [...defaults]
-          : language === "dflt" || includeDefault
-            ? own
-            : own.filter((i) => !defaults.includes(i))
+        language === "dflt" || includeDefault ? [...own, ...defaults.filter((i) => !own.includes(i))] : own.filter((i) => !defaults.includes(i))
       );
     }
     scope.langsys = [key];

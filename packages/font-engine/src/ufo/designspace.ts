@@ -169,7 +169,11 @@ export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<strin
     familyName: base.familyName,
     styleName: base.styleName,
     axes,
-    masters: sources.map(({ id, styleName, location, project }) => ({ id, name: styleName, location, metrics: project.metrics })),
+    masters: sources.map((source): FontMaster => {
+      const { id, styleName, location, project } = source;
+      const isSame = source === base || JSON.stringify(project.kerning) === JSON.stringify(base.project.kerning);
+      return { id, name: styleName, location, metrics: project.metrics, ...(!isSame && { kerning: project.kerning }) };
+    }),
     activeMasterId: base.id,
     ...(instances.length > 0 && { instances }),
     glyphs: mergeGlyphs(sources, base),

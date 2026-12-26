@@ -21,6 +21,8 @@ export interface CompileOTFOptions {
    * (components, GSUB outputs while features are kept); see subsetProject().
    */
   subset?: SubsetOptions | undefined;
+  /** Write the fills of contours as layers of a color font (COLR and CPAL). Default true. */
+  includeColor?: boolean;
   /** Check the compiled font with validateFont(); see CompileReport.validation. Default true. */
   validate?: boolean;
 }

@@ -6,9 +6,9 @@ import { encodeLayoutTable, encodeUniformLayoutTable } from "../otl/features.js"
 import { encodeGdef } from "../otl/gdef.js";
 import type { LayoutLookup } from "../otl/layout.js";
 import { kerningSubtables } from "./kerning.js";
-import { glyphClassesFromAnchors, markSubtables, type AnchorVariations } from "./marks.js";
+import { glyphClassesFromAnchors, markSubtables, type LayoutVariations } from "./marks.js";
 
-export type { AnchorVariations } from "./marks.js";
+export type { LayoutVariations } from "./marks.js";
 
 /** Which features project data provides. */
 export interface PositioningSources {
@@ -45,14 +45,15 @@ export function buildPositioning(
   { glyphs, glyphIds }: CompiledOutlines,
   sources: PositioningSources,
   layout: FeaLayout | null,
-  variations?: AnchorVariations
+  variations?: LayoutVariations
 ): PositioningTables {
   // Feature code that neither positions nor skips glyphs by class adds nothing here.
   const fea = layout && (layout.gpos.count > 0 || layout.needsGlyphClasses) ? layout : null;
   const attaches = sources.mark || sources.mkmk;
-  const gdef = attaches || fea?.needsGlyphClasses ? buildGdef(glyphs, fea, attaches ? variations?.varStore : undefined) : null;
+  const varies = attaches || (sources.kern && variations?.kerningIndex !== undefined);
+  const gdef = varies || fea?.needsGlyphClasses ? buildGdef(glyphs, fea, varies ? variations?.varStore : undefined) : null;
 
-  const kerning = sources.kern ? kerningSubtables(project, glyphIds) : { subtables: [], pairCount: 0 };
+  const kerning = sources.kern ? kerningSubtables(project, glyphIds, variations?.kerningIndex) : { subtables: [], pairCount: 0 };
   // Sorted by feature tag, with the GPOS lookup type of each.
   const fromData = [
     { tag: "kern", type: 2, subtables: kerning.subtables },

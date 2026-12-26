@@ -391,8 +391,9 @@ function readGlyphsFont(font: Dict): OpenedFont {
       })
     );
   const kerning = pairsOf(base.id);
-  if (masters.some(({ id }) => id !== base.id && JSON.stringify(pairsOf(id)) !== JSON.stringify(kerning))) {
-    warnings.push(`Every master has its own kerning; that of '${base.name}' was read`);
+  for (const master of masters) {
+    const own = pairsOf(master.id);
+    if (master !== base && JSON.stringify(own) !== JSON.stringify(kerning)) master.kerning = own;
   }
   if (Object.keys(dictOf(font.kerningRTL)).length > 0) warnings.push("Right-to-left kerning was not read");
   for (const what of skipped) warnings.push(`Not read: ${what}`);
