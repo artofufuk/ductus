@@ -1,6 +1,7 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   addExtremes,
+  type BoundingBox,
   contoursBounds,
   codepointForGlyphName,
   correctDirection,
@@ -147,8 +148,10 @@ type DrawerTab =
 const DRAWER_WIDTH = 274;
 const LEFT_DRAWER_WIDTH = 248;
 const BOTTOM_KERN_HEIGHT = 192;
-/** Of an em: how far from the artboard artwork still counts as the glyph's. The host script looks a little further. */
-const FARTHEST_OFF = 0.18;
+/** An em on the artboards, in points. */
+const ARTBOARD_EM = 180;
+/** Of Illustrator's canvas of 16383 pt, what artboards are placed on. */
+const CANVAS = 15000;
 const READING_PAUSE_MS = 150;
 const SAVE_DELAY_MS = 900;
 /** Between two copies of the font outside of the document. */
@@ -292,15 +295,13 @@ function StudioShell() {
       documentRef.current = (await readFontDataFromIllustrator()).document;
       projectRef.current = next;
       dispatch({ type: "COMMIT_PROJECT", project: next });
-      const { unitsPerEm, descender } = next.metrics;
+      const { unitsPerEm } = next.metrics;
       const wanted = names && new Set(names);
       const boxes = new Map(
         Object.values(next.glyphs).flatMap((g) => {
-          const { advanceWidth, contours } = getActiveGlyphLayer(next, g);
+          const { contours } = getActiveGlyphLayer(next, g);
           const box = contours.length > 0 && (!wanted || wanted.has(g.name)) ? contoursBounds(contours) : null;
-          // Far off its artboard it would not be found again; it stays in the font without one
-          const gap = box ? Math.max(descender - box.yMax, box.yMin - descender - unitsPerEm, -box.xMax, box.xMin - advanceWidth) : 0;
-          return box && gap < FARTHEST_OFF * unitsPerEm ? [[g.name, box] as const] : [];
+          return box ? [[g.name, box] as const] : [];
         })
       );
       const drawable = [...boxes.keys()].map((name) => next.glyphs[name]);
@@ -311,18 +312,22 @@ function StudioShell() {
         projectRef.current = placed;
         dispatch({ type: "REPLACE_PROJECT_TRANSIENT", project: placed });
       };
-      const outside = (by: (box: NonNullable<ReturnType<typeof contoursBounds>>) => number) =>
-        [...boxes.values()].reduce((most, box) => Math.max(most, by(box)), 0);
-      const above = outside((box) => box.yMax - (descender + unitsPerEm));
-      const below = outside((box) => descender - box.yMin);
+      // As high as the font needs; a single ornament of several ems gets a larger artboard of its own
+      const highest = (by: (box: BoundingBox) => number) => [...boxes.values()].reduce((most, box) => Math.max(most, by(box)), 0);
+      const above = Math.min(1.25 * unitsPerEm, highest((box) => box.yMax));
+      const below = Math.min(0.6 * unitsPerEm, highest((box) => -box.yMin));
+      const scale = ARTBOARD_EM / unitsPerEm;
+      const rows = Math.max(1, Math.floor(CANVAS / ((Math.max(above, unitsPerEm) + Math.max(below, 0.2 * unitsPerEm)) * scale + 36)));
+      const total = drawable.reduce((sum, g) => sum + getActiveGlyphLayer(next, g).advanceWidth * scale + 40, 0);
+      const rowWidth = Math.min(CANVAS, Math.max(2800, (total / rows) * 1.15));
       let artboards = 0;
       for (let i = 0; i < drawable.length; i += DRAW_BATCH) {
         const batch = drawable.slice(i, i + DRAW_BATCH);
         const result = await drawGlyphsInIllustrator({
           glyphs: batch.map((g) => {
             const { advanceWidth, contours } = getActiveGlyphLayer(next, g);
-            const box = boxes.get(g.name);
-            const room = { above, below, left: Math.max(0, -(box?.xMin ?? 0)), right: Math.max(0, (box?.xMax ?? 0) - advanceWidth) };
+            const { xMin, xMax, yMin, yMax } = boxes.get(g.name)!;
+            const room = { above, below, left: xMin, right: xMax, top: yMax, bottom: -yMin, rowWidth };
             return { glyphName: g.name, advanceWidth, contours, room };
           }),
           metrics: next.metrics,
@@ -810,6 +815,7 @@ function StudioShell() {
     }
 
     try {
+      const bounds = contoursBounds(contours);
       const res = await openOrCreateGlyphArtboardInIllustrator({
         glyphName: slot.name,
         glyphChar: slot.char,
@@ -817,7 +823,8 @@ function StudioShell() {
         layerName: activeMaster?.illustratorLayerName,
         cellHeightPt: 180,
         advanceWidth,
-        contours
+        contours,
+        ...(bounds && { room: { above: bounds.yMax, below: -bounds.yMin, left: bounds.xMin, right: bounds.xMax, top: bounds.yMax, bottom: -bounds.yMin } })
       });
       openSpacingExtension();
       dispatch({
@@ -883,7 +890,8 @@ function StudioShell() {
     syncingRef.current = true;
     try {
       if (readAutoFitSetting()) {
-        await autoFitArtboardsInIllustrator({ padPt: 10, gapX: 24 }).catch(() => {});
+        const { unitsPerEm, descender } = projectRef.current.metrics;
+        await autoFitArtboardsInIllustrator({ padPt: 10, gapX: 24, unitsPerEm, descender }).catch(() => {});
       }
       const partly = partlyReadRef.current;
       const curr = partly?.base === projectRef.current ? partly.read : projectRef.current;

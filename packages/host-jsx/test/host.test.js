@@ -56,6 +56,41 @@ function hostWith(document, extra = {}) {
   return context.DuctusHost;
 }
 
+/** A document that can be drawn in: its artboards, layers and paths can be added to. */
+function drawable({ artboards, items }) {
+  const paths = (list, layer) =>
+    Object.assign(list, {
+      add: () => {
+        const item = pathItem([[0, 0]], { closed: false, layer, note: "" });
+        const points = Object.assign([], { add() { this.push({}); return this.at(-1); } });
+        Object.defineProperty(item, "geometricBounds", {
+          configurable: true,
+          set: (value) => Object.defineProperty(item, "geometricBounds", { value, writable: true }),
+          get: () => [Math.min(...points.map(({ anchor }) => anchor[0])), Math.max(...points.map(({ anchor }) => anchor[1])), Math.max(...points.map(({ anchor }) => anchor[0])), Math.min(...points.map(({ anchor }) => anchor[1]))],
+        });
+        item.pathPoints = points;
+        item.setEntirePath = (anchors) => points.splice(0, points.length, ...anchors.map((anchor) => ({ anchor, leftDirection: anchor, rightDirection: anchor })));
+        item.translate = (dx, dy) => points.forEach((point) => ["anchor", "leftDirection", "rightDirection"].forEach((k) => (point[k] = [point[k][0] + dx, point[k][1] + dy])));
+        item.remove = () => list.splice(list.indexOf(item), 1);
+        list.push(item);
+        return item;
+      },
+    });
+  const newLayer = (name, list) => {
+    const layer = { name, visible: true, locked: false };
+    layer.pageItems = layer.pathItems = paths(list, layer);
+    layer.compoundPathItems = { add: () => ({ pathItems: layer.pathItems }) };
+    return layer;
+  };
+  const document = { name: "Font.ai", artboards, layers: [newLayer("Master_Regular", items)], pathItems: [], activate() {} };
+  Object.defineProperty(document, "pageItems", { get: () => document.layers.flatMap((layer) => layer.pageItems) });
+  document.layers.add = () => (document.layers.unshift(newLayer("", [])), document.layers[0]);
+  artboards.add = (artboardRect) => (artboards.push({ name: "", artboardRect }), artboards.at(-1));
+  artboards.setActiveArtboardIndex = (i) => (artboards.active = i);
+  artboards.getActiveArtboardIndex = () => artboards.active ?? 0;
+  return document;
+}
+
 describe("host script", () => {
   it("uses only syntax that ExtendScript parses", () => {
     const file = ts.createSourceFile("index.jsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
@@ -330,24 +365,59 @@ describe("host script", () => {
     assert.equal(reads, count);
   });
 
-  it("fits an artboard to new artwork, and leaves a glyph that stands out on purpose", () => {
+  it("shows the whole glyph on its artboard, and leaves its metrics alone", () => {
     const Q = pathItem([[10, -20], [125, -20], [125, -90]]);
-    const document = {
-      name: "Font.ai",
-      artboards: [{ name: "Q", artboardRect: [0, 0, 100, -180] }],
-      layers: [{ name: "Master_Regular", visible: true, locked: false, pageItems: [Q] }],
-    };
+    const document = drawable({ artboards: [{ name: "Q", artboardRect: [0, 0, 100, -180] }], items: [Q] });
     const host = hostWith(document);
     const fit = () => {
-      assert.equal(JSON.parse(host.autoFitArtboards({ padPt: 10 })).ok, true);
-      return document.artboards[0].artboardRect[2];
+      assert.equal(JSON.parse(host.autoFitArtboards({ padPt: 10, unitsPerEm: 1000, descender: -200 })).ok, true);
+      const [{ advanceWidthPt, drawing }] = JSON.parse(host.pullArtboards({ unitsPerEm: 1000, descender: -200 })).result.artboards;
+      return [...document.artboards[0].artboardRect, advanceWidthPt, ...drawing.origin.map(Math.round)];
     };
-    assert.equal(fit(), 100); // as it was opened
-    assert.equal(fit(), 100);
-    Q.geometricBounds = [10, -20, 130, -90]; // somebody draws on
-    assert.equal(fit(), 140);
-    Q.geometricBounds = [10, -20, 90, -90];
-    assert.equal(fit(), 100);
+    const place = (bounds) => (Q.geometricBounds = bounds);
+    assert.deepEqual(fit(), [0, 0, 131, -180, 100, 0, -144]); // the tail stands out on purpose
+    assert.deepEqual(fit(), [0, 0, 131, -180, 100, 0, -144]);
+    place([-20, 12, 90, -200]);
+    assert.deepEqual(fit(), [-26, 18, 100, -206, 100, 0, -144]);
+    place([10, -20, 90, -90]);
+    assert.deepEqual(fit().slice(4), [100, 0, -144]);
+  });
+
+  it("makes a glyph wider with what is drawn on it, and narrower again", () => {
+    const shape = pathItem([[10, -20], [90, -20], [90, -90]]);
+    const document = drawable({ artboards: [{ name: "n", artboardRect: [0, 0, 100, -180] }], items: [shape] });
+    const host = hostWith(document);
+    const fit = (right) => {
+      shape.geometricBounds = [10, -20, right, -90];
+      host.autoFitArtboards({ padPt: 10, unitsPerEm: 1000, descender: -200 });
+      return JSON.parse(host.pullArtboards({ unitsPerEm: 1000, descender: -200 })).result.artboards[0].advanceWidthPt;
+    };
+    assert.deepEqual([90, 130, 150, 90].map(fit), [100, 140, 160, 100]);
+  });
+
+  it("draws commas, accents and marks inside artboards that are large enough, and reads them back exactly", () => {
+    const document = drawable({ artboards: [{ name: "Artboard 1", artboardRect: [0, 0, 100, -100] }], items: [] });
+    const host = hostWith(document, { RGBColor: class {} });
+    const box = (x0, y0, x1, y1) => [{ closed: true, nodes: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => ({ x, y, inX: x, inY: y, outX: x, outY: y })) }];
+    const shapes = { comma: [260, 40, -240, 180, 110], Aring: [700, 20, 0, 680, 1010], acutecomb: [0, -310, 560, -120, 760], j: [250, -90, -210, 180, 730], n: [560, 60, 0, 500, 520] };
+    const glyphs = Object.entries(shapes).map(([glyphName, [advanceWidth, left, y0, right, y1]]) => ({
+      glyphName, advanceWidth, contours: box(left, y0, right, y1), room: { above: 1010, below: 240, left, right, top: y1, bottom: -y0 },
+    }));
+    const metrics = { unitsPerEm: 1000, ascender: 800, capHeight: 700, xHeight: 500, baseline: 0, descender: -200 };
+    assert.deepEqual(JSON.parse(host.drawGlyphs({ metrics, layerName: "Master_Regular", glyphs, isNew: true })), { ok: true, result: { drawn: 5, artboards: 5 } });
+    const rects = document.artboards.map(({ artboardRect }) => artboardRect);
+    const { artboards } = JSON.parse(host.pullArtboards({ unitsPerEm: 1000, descender: -200 })).result;
+    assert.deepEqual(artboards.map(({ glyphName }) => glyphName), Object.keys(shapes));
+    artboards.forEach(({ glyphName, advanceWidthPt, drawing }, i) => {
+      const { unitsPerPoint, origin: [ox, oy], paths } = drawing;
+      const xs = paths[0].points.filter((_, k) => k % 7 === 0);
+      const ys = paths[0].points.filter((_, k) => k % 7 === 1);
+      const [left, top, right, bottom] = rects[i];
+      assert.ok(Math.min(...xs) >= left && Math.max(...xs) <= right && Math.min(...ys) >= bottom && Math.max(...ys) <= top, `${glyphName} is on its artboard`);
+      const units = [advanceWidthPt, Math.min(...xs) - ox, Math.min(...ys) - oy, Math.max(...xs) - ox, Math.max(...ys) - oy].map((v) => Math.round(v * unitsPerPoint * 100) / 100);
+      assert.deepEqual(units.map((v) => v + 0), shapes[glyphName], glyphName);
+      if (i > 0) assert.ok(left >= rects[i - 1][2] + 20 || bottom < rects[i - 1][3], `${glyphName} has room`);
+    });
   });
 
   it("keeps the measures of two fonts apart when they have the same letters", () => {

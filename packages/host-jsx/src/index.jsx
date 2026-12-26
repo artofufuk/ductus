@@ -16,17 +16,21 @@ var DuctusHost = (function () {
   // Q or a mark, is only fitted when somebody draws on it.
   // Each document has its own: two fonts have letters of the same name.
   var fittedArtwork = {};
-  var initialArtboardWidths = {};
-  var initialArtboardLefts = {};
+  /** Where the box of each glyph was when auto-fit first saw it: it widens for artwork and comes back to that. */
+  var initialWidths = {};
+  var initialLefts = {};
+  var guidesSeen = null;
+  var measuresInUse = null;
   var measuresByDocument = {};
 
   function useMeasuresOf(doc) {
     var key = "_" + documentKey(doc);
     var own = measuresByDocument[key];
-    if (!own) own = measuresByDocument[key] = { fitted: {}, widths: {}, lefts: {} };
+    if (!own) own = measuresByDocument[key] = { fitted: {}, widths: {}, lefts: {}, last: null };
     fittedArtwork = own.fitted;
-    initialArtboardWidths = own.widths;
-    initialArtboardLefts = own.lefts;
+    initialWidths = own.widths;
+    initialLefts = own.lefts;
+    measuresInUse = own;
   }
 
   var autoFitEnabled = true;
@@ -191,36 +195,264 @@ var DuctusHost = (function () {
     return !(a[2] < b[0] || a[0] > b[2] || a[3] > b[1] || a[1] < b[3]);
   }
 
-  // The metric guides of a document. Reading Illustrator's objects is slow, so
-  // what looks at several artboards reads them once and passes them on.
-  var METRIC_GUIDES = { baseline: true, xheight: true, capheight: true, ascender: true, descender: true };
+  // An artboard shows a whole glyph, with whatever stands out of its metrics: the
+  // tail of a comma, an accent on a capital, a mark that has no width. So its size
+  // is not that of the glyph. What the glyph measures is on its baseline guide,
+  // which reaches from edge to edge of the artboard: how high an em is, how far
+  // the origin is from the left edge, and how wide the glyph is, all in points, as
+  // "em=180;x=12;w=45". A guide without x and w has the artboard as the box of the
+  // glyph, and one without em, from before, an artboard that is one em high.
+  var METRIC_GUIDES = { baseline: true, xheight: true, capheight: true, ascender: true, descender: true, origin: true, advance: true };
+  /** Between artwork that stands out and the edge of the artboard. */
+  var MARGIN = 6;
+  /** Illustrator has no narrower artboards. */
+  var NARROWEST = 8;
 
-  /** Of all artboards; `only` reads those of one name. */
-  function readMetricGuides(doc, only) {
-    var found = [];
-    // There are five on every artboard, all on this layer: going through the
-    // whole document instead takes seconds in a large font
+  // The guides, as they were read first in this call: the user may undo or move
+  // things between two calls. `layGuides` keeps the list up to date.
+  function metricGuides(doc) {
+    if (guidesSeen && guidesSeen.doc === doc) return guidesSeen.list;
     var layer = findLayerByName(doc, "Ductus_Metrics");
-    var items = layer && layer.pathItems && layer.pathItems.length > 0 ? layer.pathItems : doc.pathItems;
-    var count = items.length;
-    for (var i = 0; i < count; i++) {
-      var p = items[i];
-      var name = String(p.name || "").toLowerCase();
-      if (only ? name !== only : !METRIC_GUIDES[name]) continue;
-      if (!p.guides || p.pathPoints.length < 1) continue;
-      found.push({ name: name, bounds: p.geometricBounds, y: p.pathPoints[0].anchor[1] });
+    // Documents from elsewhere may have guides on other layers
+    var isOwnLayer = Boolean(layer && layer.pathItems && layer.pathItems.length > 0);
+    var source = isOwnLayer ? layer.pathItems : doc.pathItems || [];
+    var list = [];
+    for (var i = 0, count = source.length; i < count; i++) {
+      var item = source[i];
+      var name = String(item.name || "").toLowerCase();
+      if (!METRIC_GUIDES[name] || (!isOwnLayer && !item.guides)) continue;
+      var guide = { item: item, name: name };
+      if (name === "baseline") {
+        measureGuide(guide);
+        var note = String(item.note || "");
+        var em = /em=([\d.]+)/.exec(note);
+        var box = /x=(-?[\d.]+);w=([\d.]+)/.exec(note);
+        if (em) guide.em = Number(em[1]);
+        if (box) guide.box = { x: Number(box[1]), w: Number(box[2]) };
+      }
+      list.push(guide);
     }
-    return found;
+    guidesSeen = { doc: doc, list: list, byBoard: null };
+    return list;
   }
 
-  function findBaselineGuideY(doc, artboardRect, metricGuides) {
-    var all = metricGuides || readMetricGuides(doc);
-    var guides = {};
-    for (var i = 0; i < all.length; i++) {
-      if (artboardRect && !rectsIntersect(all[i].bounds, artboardRect)) continue;
-      guides[all[i].name] = all[i].y;
+  /** Reading bounds is slow, and most calls need those of the baselines only. */
+  function measureGuide(guide) {
+    if (!guide.bounds) {
+      guide.bounds = guide.item.geometricBounds;
+      guide.y = guide.bounds[1];
     }
-    return guides;
+    return guide.bounds;
+  }
+
+  function forgetGuides() {
+    guidesSeen = null;
+  }
+
+  function baselineOn(rect, guides) {
+    for (var i = 0; i < guides.length; i++) {
+      if (guides[i].name === "baseline" && rectsIntersect(guides[i].bounds, rect)) return guides[i];
+    }
+    return null;
+  }
+
+  // Where the glyph is on its artboard: its origin, its width, and how many points
+  // a unit has. An edge that the user moved takes its side of the glyph along.
+  function frameOn(rect, guide, unitsPerEm, descender) {
+    var em = guide && guide.em ? guide.em : Math.abs(rect[1] - rect[3]);
+    var scale = em / (unitsPerEm || 1000);
+    var x = rect[0];
+    var width = Math.abs(rect[2] - rect[0]);
+    if (guide && guide.box) {
+      x = rect[0] + guide.box.x;
+      width = Math.max(0, guide.bounds[0] + guide.box.x + guide.box.w + rect[2] - guide.bounds[2] - x);
+    }
+    return {
+      x: x,
+      y: guide ? guide.y : rect[3] - (descender === undefined ? -200 : descender) * scale,
+      width: width,
+      scale: scale,
+      em: em,
+      isBoxed: Boolean(guide && guide.box)
+    };
+  }
+
+  function glyphFrame(doc, rect, unitsPerEm, descender) {
+    return frameOn(rect, baselineOn(rect, metricGuides(doc)), unitsPerEm, descender);
+  }
+
+  /** The frames of all artboards, in their order. */
+  function allFrames(doc, rects, unitsPerEm, descender) {
+    var guides = metricGuides(doc);
+    var lines = [];
+    var bounds = [];
+    for (var i = 0; i < guides.length; i++) {
+      if (guides[i].name !== "baseline") continue;
+      lines.push(guides[i]);
+      bounds.push(guides[i].bounds);
+    }
+    var owners = ownersOf(bounds, rects, 1);
+    var byBoard = {};
+    for (var g = 0; g < owners.length; g++) if (owners[g] >= 0) byBoard[owners[g]] = lines[g];
+    var frames = [];
+    for (var r = 0; r < rects.length; r++) frames.push(frameOn(rects[r], byBoard[r], unitsPerEm, descender));
+    return frames;
+  }
+
+  /** `rect`, larger where the box of the glyph or its artwork stands out. `art` may be null. */
+  function rectAround(rect, frame, art) {
+    var left = frame.x;
+    var right = frame.x + frame.width;
+    var top = rect[1];
+    var bottom = rect[3];
+    if (art) {
+      if (art[0] < left - 0.5) left = art[0] - MARGIN;
+      if (art[2] > right + 0.5) right = art[2] + MARGIN;
+      if (art[1] > top - 1) top = art[1] + MARGIN;
+      if (art[3] < bottom + 1) bottom = art[3] - MARGIN;
+    }
+    if (right - left < NARROWEST) right = left + NARROWEST;
+    return [left, top, right, bottom];
+  }
+
+  function isSameRect(a, b) {
+    for (var i = 0; i < 4; i++) if (Math.abs(a[i] - b[i]) > 0.01) return false;
+    return true;
+  }
+
+  /** Metric heights as points above the baseline. */
+  function guideHeights(metrics, scale) {
+    return {
+      descender: (metrics.descender || -200) * scale,
+      baseline: 0,
+      xHeight: (metrics.xHeight || 520) * scale,
+      capHeight: (metrics.capHeight || 720) * scale,
+      ascender: (metrics.ascender || 800) * scale
+    };
+  }
+
+  function placeGuide(layer, own, known, name, x0, y0, x1, y1) {
+    var guide = known;
+    if (!guide) {
+      guide = { item: layer.pathItems.add(), name: name.toLowerCase() };
+      guide.item.name = name;
+      own.push(guide);
+      if (guidesSeen) guidesSeen.list.push(guide);
+    }
+    guide.item.setEntirePath([[x0, y0], [x1, y1]]);
+    guide.item.guides = true;
+    guide.bounds = [x0, y1 > y0 ? y1 : y0, x1, y1 > y0 ? y0 : y1];
+    guide.y = guide.bounds[1];
+    return guide;
+  }
+
+  function dropGuide(own, guide) {
+    guide.item.remove();
+    var lists = guidesSeen ? [own, guidesSeen.list] : [own];
+    for (var l = 0; l < lists.length; l++) {
+      for (var i = lists[l].length - 1; i >= 0; i--) if (lists[l][i] === guide) lists[l].splice(i, 1);
+    }
+  }
+
+  // Puts the guides of an artboard in place, which are `own`; those that are
+  // missing are added. `heights` is left out when the metrics stay.
+  function layGuides(layer, own, rect, frame, heights) {
+    var byName = {};
+    for (var i = 0; i < own.length; i++) byName[own[i].name] = own[i];
+    var right = frame.x + frame.width;
+    var isBoxed = Math.abs(frame.x - rect[0]) > 0.05 || Math.abs(right - rect[2]) > 0.05;
+    var names = ["descender", "baseline", "xHeight", "capHeight", "ascender"];
+    for (var n = 0; n < names.length; n++) {
+      var known = byName[names[n].toLowerCase()];
+      // Without its baseline guide the artboard would not say where the glyph is
+      if (!known && !heights && names[n] !== "baseline") continue;
+      var y = heights ? frame.y + heights[names[n]] : names[n] === "baseline" ? frame.y : measureGuide(known) && known.y;
+      var guide = placeGuide(layer, own, known, names[n], rect[0], y, rect[2], y);
+      if (names[n] === "baseline") {
+        guide.em = frame.em;
+        guide.box = isBoxed ? { x: Math.round((frame.x - rect[0]) * 1000) / 1000, w: Math.round(frame.width * 1000) / 1000 } : undefined;
+        guide.item.note = "em=" + frame.em + (guide.box ? ";x=" + guide.box.x + ";w=" + guide.box.w : "");
+      }
+    }
+    // The sides of the glyph, where they are not those of the artboard
+    var sides = { origin: frame.x, advance: right };
+    for (var side in sides) {
+      if (!sides.hasOwnProperty(side)) continue;
+      var line = byName[side];
+      if (isBoxed) placeGuide(layer, own, line, side, sides[side], rect[1], sides[side], rect[3]);
+      else if (line) dropGuide(own, line);
+    }
+  }
+
+  /** The guides of each artboard, by its index. */
+  function guidesByBoard(doc, rects) {
+    var guides = metricGuides(doc);
+    if (guidesSeen.byBoard) return guidesSeen.byBoard;
+    var bounds = [];
+    for (var i = 0; i < guides.length; i++) bounds.push(measureGuide(guides[i]));
+    var owners = ownersOf(bounds, rects, 1);
+    var byBoard = (guidesSeen.byBoard = {});
+    for (var g = 0; g < owners.length; g++) {
+      if (owners[g] < 0) continue;
+      if (!byBoard[owners[g]]) byBoard[owners[g]] = [];
+      byBoard[owners[g]].push(guides[g]);
+    }
+    return byBoard;
+  }
+
+  function withGuideLayer(doc, action) {
+    var layer = getOrCreateLayer(doc, "Ductus_Metrics");
+    var wasLocked = layer.locked;
+    layer.locked = false;
+    try {
+      return action(layer);
+    } finally {
+      layer.locked = wasLocked;
+    }
+  }
+
+  function boardRects(doc) {
+    var rects = [];
+    for (var i = 0, count = doc.artboards.length; i < count; i++) {
+      var r = doc.artboards[i].artboardRect;
+      rects.push([r[0], r[1], r[2], r[3]]);
+    }
+    return rects;
+  }
+
+  function boardName(artboard) {
+    return String(artboard.name || "").replace(/^\s+|\s+$/g, "");
+  }
+
+  function boardNamed(doc, name) {
+    for (var i = 0, count = doc.artboards.length; i < count; i++) if (boardName(doc.artboards[i]) === name) return i;
+    return -1;
+  }
+
+  /** The left, top, right and bottom of several bounds; null for none. */
+  function unionOf(boundsList) {
+    var all = null;
+    for (var i = 0; i < boundsList.length; i++) {
+      var b = boundsList[i];
+      if (!all) all = [b[0], b[1], b[2], b[3]];
+      else all = [Math.min(all[0], b[0]), Math.max(all[1], b[1]), Math.max(all[2], b[2]), Math.min(all[3], b[3])];
+    }
+    return all;
+  }
+
+  /** The top-level items that the user drew, and their bounds. */
+  function drawnItems(doc) {
+    var found = { items: [], bounds: [] };
+    for (var li = 0; li < doc.layers.length; li++) {
+      var layer = doc.layers[li];
+      if (!isUserDrawLayer(layer)) continue;
+      for (var pi = 0, count = layer.pageItems.length; pi < count; pi++) {
+        var item = layer.pageItems[pi];
+        found.items.push(item);
+        found.bounds.push(item.geometricBounds);
+      }
+    }
+    return found;
   }
 
   function isKerningDocument(doc) {
@@ -356,7 +588,7 @@ var DuctusHost = (function () {
         collectPathItems(layer.pageItems[pi], items);
       }
     }
-    var survey = { paths: [], rects: [], indexes: {}, guides: readMetricGuides(doc, "baseline") };
+    var survey = { paths: [], rects: [], indexes: {} };
     for (var i = 0; i < items.length; i++) {
       survey.paths.push({ item: items[i], bounds: items[i].geometricBounds });
     }
@@ -373,17 +605,6 @@ var DuctusHost = (function () {
     return index === undefined ? null : survey.rects[index];
   }
 
-  // Where the origin of the glyph is on its artboard, and how many points a unit has
-  function glyphFrame(doc, artboardRect, unitsPerEm, descender, metricGuides) {
-    var scale = Math.abs(artboardRect[1] - artboardRect[3]) / (unitsPerEm || 1000);
-    var guides = findBaselineGuideY(doc, artboardRect, metricGuides);
-    return {
-      x: artboardRect[0],
-      y: guides.baseline !== undefined ? guides.baseline : artboardRect[3] - (descender || 0) * scale,
-      scale: scale
-    };
-  }
-
   function placePoint(point, node, frame) {
     point.anchor = [frame.x + node.x * frame.scale, frame.y + node.y * frame.scale];
     point.leftDirection = [frame.x + node.inX * frame.scale, frame.y + node.inY * frame.scale];
@@ -391,13 +612,7 @@ var DuctusHost = (function () {
     point.pointType = node.smooth ? PointType.SMOOTH : PointType.CORNER;
   }
 
-  // A new artboard for a glyph after the last one, with its metric guides. Rows
-  // start at the top left of the canvas and are filled up to a width.
-  /** What the glyph on the last artboard needs to its right. */
-  var roomAfterLast = 0;
-
   function addFontDocument(title) {
-    roomAfterLast = 0;
     var preset = new DocumentPreset();
     preset.title = title;
     preset.width = 119;
@@ -425,97 +640,79 @@ var DuctusHost = (function () {
     }
   }
 
-  // `room` says how far artwork stands out of the em, in units: above and below
-  // for the whole font, and left and right for this glyph.
-  function addGlyphArtboard(doc, glyphName, metrics, advanceWidth, cellHeightPt, room) {
+  // A new artboard for a glyph after the last one, with its metric guides. Rows
+  // start at the top left of the canvas and are filled up to a width. `room` says
+  // what the artwork needs, in units: above and below the baseline for the whole
+  // font, and from the origin to the left and right for this glyph.
+  function addGlyphArtboard(doc, glyphName, metrics, advanceWidth, em, room) {
     var upm = metrics.unitsPerEm || 1000;
-    var cellWidthPt = Math.max(8, cellHeightPt * (advanceWidth / upm));
+    var scale = em / upm;
+    var descender = metrics.descender || -200;
+    // Accents on capitals stand about a quarter of an em above them
+    var above = Math.max(metrics.ascender || 800, (metrics.capHeight || 720) + upm * 0.25, room ? Math.max(room.above, room.top) : 0) * scale;
+    var below = Math.max(-descender, room ? Math.max(room.below, room.bottom) : 0) * scale;
     var gapX = 24;
-    // Marks may stand above the artboard, which is one em high
-    var overshoot = (metrics.ascender || 800) - (metrics.descender || -200) - upm;
-    var gapY = 36 + Math.max(0, (overshoot * cellHeightPt) / upm);
-    // Twice as much, so that artwork off its artboard is still nearest to that
-    if (room) {
-      gapY = Math.max(gapY, 36 + (2 * (room.above + room.below) * cellHeightPt) / upm);
-      gapX += (2 * (room.left + roomAfterLast) * cellHeightPt) / upm;
-      roomAfterLast = room.right;
-    }
-    var maxRowWidth = 2800;
-    var reused = false;
+    var gapY = 36;
+    var maxRowWidth = (room && room.rowWidth) || 2800;
+    var width = Math.max(0, advanceWidth) * scale;
+    // Relative to the origin of the glyph
+    var left = room && room.left < 0 ? room.left * scale - MARGIN : 0;
+    var right = room && room.right * scale > width + 0.5 ? room.right * scale + MARGIN : width;
+    if (right - left < NARROWEST) right = left + NARROWEST;
+
     var ab;
-    var abRect;
-    if (
-      doc.artboards.length === 1 &&
-      doc.artboards[0].name === "Artboard 1" &&
-      doc.pageItems.length === 0
-    ) {
+    var rect;
+    var index = 0;
+    var isNewRow = false;
+    var known = measuresInUse.last;
+    if (doc.artboards.length === 1 && doc.artboards[0].name === "Artboard 1" && doc.pageItems.length === 0) {
       ab = doc.artboards[0];
       // How far out the canvas goes depends on the document, so try from the corner inwards
-      var candidates = [-7950, -7800, -7400, -6800, -5600, -3600, 0];
-      var placed = false;
-      for (var ci0 = 0; ci0 < candidates.length; ci0++) {
-        var cx = candidates[ci0];
-        var cy = -cx;
+      var corners = [-7950, -7800, -7400, -6800, -5600, -3600, 0];
+      for (var c = 0; c < corners.length; c++) {
+        rect = [corners[c], -corners[c], corners[c] + right - left, -corners[c] - above - below];
         try {
-          ab.artboardRect = [cx, cy, cx + cellWidthPt, cy - cellHeightPt];
-          placed = true;
+          ab.artboardRect = rect;
           break;
         } catch (_boundsErr) {}
       }
-      if (!placed) {
-        ab.artboardRect = [0, 0, cellWidthPt, -cellHeightPt];
-      }
-      ab.name = glyphName;
-      abRect = ab.artboardRect;
-      reused = true;
     } else {
-      var baseRect = doc.artboards[0].artboardRect; // [left, top, right, bottom]
-      var baseLeft = baseRect[0];
-      var lastRect = doc.artboards[doc.artboards.length - 1].artboardRect;
-      var left = lastRect[2] + gapX;
-      var top = lastRect[1];
-      if (left + cellWidthPt > baseLeft + maxRowWidth) {
-        left = baseLeft;
-        top = lastRect[3] - gapY;
+      var last = doc.artboards[doc.artboards.length - 1].artboardRect;
+      var baseline;
+      var rowBottom = last[3];
+      if (known && known.count === doc.artboards.length && isSameRect(known.rect, last)) {
+        baseline = known.y;
+        rowBottom = known.rowBottom;
       }
-      abRect = [left, top, left + cellWidthPt, top - cellHeightPt];
-      ab = doc.artboards.add(abRect);
-      ab.name = glyphName;
+      else {
+        var lastLine = baselineOn(last, metricGuides(doc));
+        baseline = lastLine ? lastLine.y : last[3] - descender * scale;
+      }
+      var start = last[2] + gapX;
+      var rowLeft = doc.artboards[0].artboardRect[0];
+      if (start + right - left > rowLeft + maxRowWidth) {
+        start = rowLeft;
+        baseline = rowBottom - gapY - above;
+        isNewRow = true;
+      }
+      rect = [start, baseline + above, start + right - left, baseline - below];
+      ab = doc.artboards.add(rect);
+      index = doc.artboards.length - 1;
     }
-
-    var abIndex = doc.artboards.length - 1;
-    if (reused) abIndex = 0;
-    initialArtboardWidths[glyphName] = Math.abs(abRect[2] - abRect[0]);
-    initialArtboardLefts[glyphName] = abRect[0];
+    ab.name = glyphName;
+    rect = ab.artboardRect;
+    var frame = { x: rect[0] - left, y: rect[1] - above, width: width, scale: scale, em: em };
+    var bottom = known && !isNewRow && index > 0 ? Math.min(known.rowBottom, rect[3]) : rect[3];
+    measuresInUse.last = { count: doc.artboards.length, rect: rect, y: frame.y, rowBottom: bottom };
+    initialWidths[glyphName] = frame.width;
+    initialLefts[glyphName] = frame.x;
     fittedArtwork[glyphName] = "";
-    doc.artboards.setActiveArtboardIndex(abIndex);
-
-    // Metric guides, on a locked layer
-    var scale = cellHeightPt / upm;
-    var guideLayer = getOrCreateLayer(doc, "Ductus_Metrics");
-    guideLayer.locked = false;
-
-    var baselineY = abRect[3] - (metrics.descender || -200) * scale;
-    var guideDefs = {
-      descender: baselineY + (metrics.descender || -200) * scale,
-      baseline: baselineY,
-      xHeight: baselineY + (metrics.xHeight || 520) * scale,
-      capHeight: baselineY + (metrics.capHeight || 720) * scale,
-      ascender: baselineY + (metrics.ascender || 800) * scale
-    };
-
-    for (var key in guideDefs) {
-      if (!guideDefs.hasOwnProperty(key)) continue;
-      var line = guideLayer.pathItems.add();
-      line.name = key;
-      line.setEntirePath([
-        [abRect[0], guideDefs[key]],
-        [abRect[2], guideDefs[key]]
-      ]);
-      line.guides = true;
-    }
-    guideLayer.locked = true;
-    return { index: abIndex, rect: abRect, baselineY: baselineY };
+    doc.artboards.setActiveArtboardIndex(index);
+    withGuideLayer(doc, function (layer) {
+      layGuides(layer, [], rect, frame, guideHeights(metrics, scale));
+    });
+    forgetGuides();
+    return { index: index, rect: rect, frame: frame };
   }
 
   // Black: the document's current color may be white, on white artboards
@@ -589,7 +786,7 @@ var DuctusHost = (function () {
   function replaceOutline(doc, glyph, opts, always, survey) {
     var rect = surveyedRect(survey, String(glyph.glyphName));
     if (!rect) return null;
-    var frame = glyphFrame(doc, rect, opts.unitsPerEm, opts.descender, survey.guides);
+    var frame = glyphFrame(doc, rect, opts.unitsPerEm, opts.descender);
     var paths = drawnPathsOn(rect, survey);
     var contours = glyph.contours || [];
     if (!always && hasSamePoints(paths, contours)) {
@@ -725,166 +922,119 @@ var DuctusHost = (function () {
   // Ensures no two artboards on the same row overlap or get closer than gapX.
   // Collects each artboard's artwork, metric guides, and ghost outlines before
   // moving anything so items are never shifted twice.
-  function reflowRowsNoOverlap(doc, gapX) {
-    var count = doc.artboards.length;
-    if (count < 2) return false;
-
-    var rects = [];
-    for (var i = 0; i < count; i++) {
-      var r = doc.artboards[i].artboardRect;
-      rects.push([r[0], r[1], r[2], r[3]]);
-    }
-
-    // Group artboard indices by row (top coordinate within 10pt)
-    var rows = [];
-    for (var ri = 0; ri < count; ri++) {
-      var top = rects[ri][1];
-      var placed = false;
-      for (var rj = 0; rj < rows.length; rj++) {
-        if (Math.abs(rows[rj].top - top) <= 10) {
-          rows[rj].indices.push(ri);
-          placed = true;
-          break;
-        }
-      }
-      if (!placed) {
-        rows.push({ top: top, indices: [ri] });
-      }
-    }
-
-    // Compute required horizontal shift for each artboard
-    var shifts = [];
-    for (var si = 0; si < count; si++) shifts.push(0);
-    var anyShift = false;
-
-    for (var rk = 0; rk < rows.length; rk++) {
-      var idxs = rows[rk].indices;
-      if (idxs.length < 2) continue;
-      idxs.sort(function (a, b) {
-        return rects[a][0] - rects[b][0];
-      });
-      var prevRight = rects[idxs[0]][2];
-      for (var k = 1; k < idxs.length; k++) {
-        var idx = idxs[k];
-        var targetLeft = prevRight + gapX;
-        var curLeft = rects[idx][0];
-        var curRight = rects[idx][2];
-        // A wider gap stays: artwork may stand in it
-        if (targetLeft - curLeft > 1) {
-          var dx = Math.round(targetLeft - curLeft);
-          shifts[idx] = dx;
-          anyShift = true;
-          prevRight = curRight + dx;
-        } else {
-          prevRight = curRight;
-        }
-      }
-    }
-
-    if (!anyShift) return false;
-
-    // Assign each movable top-level pageItem to its best-matching artboard BEFORE moving
-    var ownedDraw = [];
-    var ownedGuides = [];
-    var ownedGhosts = [];
-    for (var oi = 0; oi < count; oi++) {
-      ownedDraw.push([]);
-      ownedGuides.push([]);
-      ownedGhosts.push([]);
-    }
-
-    function bestArtboardForBounds(gb) {
-      var bestIdx = -1;
-      var bestArea = 0;
-      for (var ai = 0; ai < count; ai++) {
-        var area = overlapArea(gb, rects[ai]);
-        if (area > bestArea) {
-          bestArea = area;
-          bestIdx = ai;
-        }
-      }
-      return bestIdx;
-    }
-
-    for (var li = 0; li < doc.layers.length; li++) {
-      var layer = doc.layers[li];
-      if (!isUserDrawLayer(layer)) continue;
-      for (var pi = 0, pageItemCount = layer.pageItems.length; pi < pageItemCount; pi++) {
-        var item = layer.pageItems[pi];
-        var owner = bestArtboardForBounds(item.geometricBounds);
-        if (owner >= 0 && shifts[owner] !== 0) {
-          ownedDraw[owner].push(item);
-        }
-      }
-    }
-
-    var guideLayer = findLayerByName(doc, "Ductus_Metrics");
-    if (guideLayer) {
-      var wasGuideLocked = guideLayer.locked;
-      guideLayer.locked = false;
-      for (var gi = 0; gi < guideLayer.pathItems.length; gi++) {
-        var gp = guideLayer.pathItems[gi];
-        var gOwner = bestArtboardForBounds(gp.geometricBounds);
-        if (gOwner >= 0 && shifts[gOwner] !== 0) {
-          ownedGuides[gOwner].push(gp);
-        }
-      }
-      for (var ga = 0; ga < count; ga++) {
-        if (shifts[ga] === 0) continue;
-        for (var g2 = 0; g2 < ownedGuides[ga].length; g2++) {
-          ownedGuides[ga][g2].translate(shifts[ga], 0);
-        }
-      }
-      guideLayer.locked = wasGuideLocked;
-    }
-
-    var ghostLayer = findLayerByName(doc, "Ductus_Ghost");
-    if (ghostLayer) {
-      var wasGhostLocked = ghostLayer.locked;
-      ghostLayer.locked = false;
-      for (var ghi = 0; ghi < ghostLayer.pageItems.length; ghi++) {
-        var ghp = ghostLayer.pageItems[ghi];
-        var ghOwner = bestArtboardForBounds(ghp.geometricBounds);
-        if (ghOwner >= 0 && shifts[ghOwner] !== 0) {
-          ownedGhosts[ghOwner].push(ghp);
-        }
-      }
-      for (var gha = 0; gha < count; gha++) {
-        if (shifts[gha] === 0) continue;
-        for (var gh2 = 0; gh2 < ownedGhosts[gha].length; gh2++) {
-          ownedGhosts[gha][gh2].translate(shifts[gha], 0);
-        }
-      }
-      ghostLayer.locked = wasGhostLocked;
-    }
-
-    for (var da = 0; da < count; da++) {
-      if (shifts[da] === 0) continue;
-      var oldR = rects[da];
-      var shiftedRect = [
-        oldR[0] + shifts[da],
-        oldR[1],
-        oldR[2] + shifts[da],
-        oldR[3]
-      ];
-      try {
-        doc.artboards[da].artboardRect = shiftedRect;
-        var abNameShift = String(doc.artboards[da].name || "").replace(/^\s+|\s+$/g, "");
-        if (abNameShift && initialArtboardLefts[abNameShift] !== undefined) {
-          initialArtboardLefts[abNameShift] += shifts[da];
-        }
-        for (var d2 = 0; d2 < ownedDraw[da].length; d2++) {
-          ownedDraw[da][d2].translate(shifts[da], 0);
-        }
-      } catch (_reflowBoundsErr) {
-        // Ignore if shifting would exceed Illustrator's 16383pt canvas limit
-      }
-    }
-
+  // Gives an artboard another rectangle or its glyph another box, guides included.
+  // `rects` are those of all artboards, and are kept up to date.
+  function setArtboard(doc, index, rect, frame, rects) {
+    var old = rects[index];
+    var before = frameOn(old, baselineOn(old, metricGuides(doc)), 1000, -200);
+    var isResized = !isSameRect(rect, old);
+    if (!isResized && Math.abs(before.x - frame.x) < 0.01 && Math.abs(before.width - frame.width) < 0.01) return false;
+    var boards = guidesByBoard(doc, rects);
+    var own = boards[index] || (boards[index] = []);
+    if (isResized) doc.artboards[index].artboardRect = rect;
+    rects[index] = rect;
+    withGuideLayer(doc, function (layer) {
+      layGuides(layer, own, rect, frame);
+    });
     return true;
   }
 
-  return {
+  // Moves artboards apart where they overlap or come too close, with everything on
+  // them: to the right within a row, and whole rows down. Wider gaps stay.
+  function reflowArtboards(doc, gapX) {
+    var rects = boardRects(doc);
+    var count = rects.length;
+    if (count < 2) return false;
+    var frames = allFrames(doc, rects, 1000, -200);
+
+    // A row is what stands on one baseline
+    var rows = [];
+    for (var b = 0; b < count; b++) {
+      var row = null;
+      for (var r = 0; !row && r < rows.length; r++) if (Math.abs(rows[r].y - frames[b].y) <= 10) row = rows[r];
+      if (!row) rows.push((row = { y: frames[b].y, top: -1e9, bottom: 1e9, boards: [] }));
+      row.boards.push(b);
+      row.top = Math.max(row.top, rects[b][1]);
+      row.bottom = Math.min(row.bottom, rects[b][3]);
+    }
+    rows.sort(function (a, b) {
+      return b.y - a.y;
+    });
+
+    var dx = [];
+    var dy = [];
+    var isMoved = false;
+    var floor = null;
+    for (var w = 0; w < rows.length; w++) {
+      var down = floor !== null && rows[w].top > floor - 20 ? Math.round(floor - 24 - rows[w].top) : 0;
+      floor = rows[w].bottom + down;
+      var boards = rows[w].boards;
+      boards.sort(function (a, b) {
+        return rects[a][0] - rects[b][0];
+      });
+      var edge = null;
+      for (var k = 0; k < boards.length; k++) {
+        var board = boards[k];
+        var push = edge !== null && edge + gapX - rects[board][0] > 1 ? Math.round(edge + gapX - rects[board][0]) : 0;
+        dx[board] = push;
+        dy[board] = down;
+        if (push !== 0 || down !== 0) isMoved = true;
+        edge = rects[board][2] + push;
+      }
+    }
+    if (!isMoved) return false;
+
+    // Who belongs where, before anything moves
+    var drawn = drawnItems(doc);
+    var things = [{ items: drawn.items, owners: ownersOf(drawn.bounds, rects, 160) }];
+    var guides = metricGuides(doc);
+    var guideItems = [];
+    var guideBounds = [];
+    for (var g = 0; g < guides.length; g++) {
+      guideItems.push(guides[g].item);
+      guideBounds.push(measureGuide(guides[g]));
+    }
+    things.push({ items: guideItems, owners: ownersOf(guideBounds, rects, 1), layer: findLayerByName(doc, "Ductus_Metrics") });
+    var ghosts = findLayerByName(doc, "Ductus_Ghost");
+    if (ghosts) {
+      var ghostItems = [];
+      var ghostBounds = [];
+      for (var h = 0; h < ghosts.pageItems.length; h++) {
+        ghostItems.push(ghosts.pageItems[h]);
+        ghostBounds.push(ghosts.pageItems[h].geometricBounds);
+      }
+      things.push({ items: ghostItems, owners: ownersOf(ghostBounds, rects, 40), layer: ghosts });
+    }
+
+    for (var m = 0; m < count; m++) {
+      if (dx[m] === 0 && dy[m] === 0) continue;
+      var old = rects[m];
+      try {
+        doc.artboards[m].artboardRect = [old[0] + dx[m], old[1] + dy[m], old[2] + dx[m], old[3] + dy[m]];
+        var name = boardName(doc.artboards[m]);
+        if (initialLefts[name] !== undefined) initialLefts[name] += dx[m];
+        // The artwork moves, it does not change
+        delete fittedArtwork[name];
+      } catch (_canvasErr) {
+        // Past the end of the canvas: it stays, and so does what is on it
+        dx[m] = 0;
+        dy[m] = 0;
+      }
+    }
+    for (var t = 0; t < things.length; t++) {
+      var wasLocked = things[t].layer ? things[t].layer.locked : false;
+      if (things[t].layer) things[t].layer.locked = false;
+      for (var n = 0; n < things[t].items.length; n++) {
+        var owner = things[t].owners[n];
+        if (owner >= 0 && (dx[owner] !== 0 || dy[owner] !== 0)) things[t].items[n].translate(dx[owner], dy[owner]);
+      }
+      if (things[t].layer) things[t].layer.locked = wasLocked;
+    }
+    forgetGuides();
+    return true;
+  }
+
+  var host = {
     getStatus: function () {
       try {
         if (app.documents.length === 0) {
@@ -912,7 +1062,12 @@ var DuctusHost = (function () {
           artboardBounds: [abRect[0], abRect[1], abRect[2], abRect[3]],
           selectionCount: doc.selection ? doc.selection.length : 0,
           layers: layerNames,
-          guidesFound: findBaselineGuideY(doc, abRect)
+          guidesFound: (function () {
+            var found = {};
+            var guides = metricGuides(doc);
+            for (var g = 0; g < guides.length; g++) if (rectsIntersect(measureGuide(guides[g]), abRect)) found[guides[g].name] = guides[g].y;
+            return found;
+          })()
         });
       } catch (e) {
         return fail(e);
@@ -963,15 +1118,10 @@ var DuctusHost = (function () {
           previewLayer.pageItems[0].remove();
         }
 
-        var abRect = targetAb.artboardRect;
-        var abH = Math.abs(abRect[1] - abRect[3]);
-        var upm = (opts && opts.unitsPerEm) || 1000;
-        var descender = (opts && opts.descender !== undefined) ? opts.descender : -200;
-        var scale = abH / upm;
-        var guides = findBaselineGuideY(doc, abRect);
-        var originX = abRect[0];
-        var baselineY =
-          guides.baseline !== undefined ? guides.baseline : abRect[3] - descender * scale;
+        var frame = glyphFrame(doc, targetAb.artboardRect, opts.unitsPerEm, opts.descender);
+        var scale = frame.scale;
+        var originX = frame.x;
+        var baselineY = frame.y;
 
         var previewColor = new RGBColor();
         previewColor.red = 75;
@@ -1092,31 +1242,24 @@ var DuctusHost = (function () {
         }
 
         var abRect = ab.artboardRect; // [left, top, right, bottom]
-        var abW = Math.abs(abRect[2] - abRect[0]);
-        var abH = Math.abs(abRect[1] - abRect[3]);
-        var upp = abH > 0 ? upm / abH : 1;
-        var advanceWidth = Math.round(abW * upp);
+        var frame = glyphFrame(doc, abRect, upm);
+        var advanceWidth = Math.round(frame.width / frame.scale);
 
         // Measure live artwork bounds on this artboard for real-time LSB / RSB
         var minX = 1e9;
         var maxX = -1e9;
         var hasArtwork = false;
-        for (var li = 0; li < doc.layers.length; li++) {
-          var layer = doc.layers[li];
-          if (!isUserDrawLayer(layer)) continue;
-          for (var pi = 0, pageItemCount = layer.pageItems.length; pi < pageItemCount; pi++) {
-            var item = layer.pageItems[pi];
-            var igb = item.geometricBounds;
-            if (overlapArea(igb, abRect) > 0) {
-              if (igb[0] < minX) minX = igb[0];
-              if (igb[2] > maxX) maxX = igb[2];
-              hasArtwork = true;
-            }
-          }
+        var drawn = drawnItems(doc);
+        for (var di = 0; di < drawn.bounds.length; di++) {
+          var igb = drawn.bounds[di];
+          if (!rectsIntersect(igb, abRect)) continue;
+          minX = Math.min(minX, igb[0]);
+          maxX = Math.max(maxX, igb[2]);
+          hasArtwork = true;
         }
 
-        var lsb = hasArtwork ? Math.round((minX - abRect[0]) * upp) : null;
-        var rsb = hasArtwork ? Math.round((abRect[2] - maxX) * upp) : null;
+        var lsb = hasArtwork ? Math.round((minX - frame.x) / frame.scale) : null;
+        var rsb = hasArtwork ? Math.round((frame.x + frame.width - maxX) / frame.scale) : null;
 
         return ok({
           glyphName: abName,
@@ -1143,15 +1286,7 @@ var DuctusHost = (function () {
         var descender = opts && opts.descender !== undefined ? opts.descender : -200;
         var ab = doc.artboards[doc.artboards.getActiveArtboardIndex()];
         var abRect = ab.artboardRect;
-        var abHeightPt = Math.abs(abRect[1] - abRect[3]);
-        var unitsPerPoint = abHeightPt > 0 ? unitsPerEm / abHeightPt : 1;
-
-        var guides = findBaselineGuideY(doc, abRect);
-        var originX = abRect[0];
-        var originY =
-          guides.baseline !== undefined
-            ? guides.baseline
-            : abRect[3] - descender / unitsPerPoint;
+        var frame = glyphFrame(doc, abRect, unitsPerEm, descender);
 
         var pathItems = [];
         for (var i = 0; i < doc.selection.length; i++) {
@@ -1167,8 +1302,8 @@ var DuctusHost = (function () {
         }
 
         return ok({
-          origin: [originX, originY],
-          unitsPerPoint: unitsPerPoint,
+          origin: [frame.x, frame.y],
+          unitsPerPoint: 1 / frame.scale,
           yDown: false,
           paths: paths
         });
@@ -1262,7 +1397,7 @@ var DuctusHost = (function () {
         var glyphs = opts.glyphs || [];
         var frameOpts = { unitsPerEm: metrics.unitsPerEm, descender: metrics.descender, layerName: opts.layerName };
         // In a document made for this font there is nothing to look for yet
-        var survey = opts.isNew ? { paths: [], rects: [], indexes: {}, guides: [] } : surveyDocument(doc);
+        var survey = opts.isNew ? { paths: [], rects: [], indexes: {} } : surveyDocument(doc);
         var layer = getOrCreateLayer(doc, String(opts.layerName || "Master_Regular"));
         layer.locked = false;
         var resized = false;
@@ -1271,21 +1406,20 @@ var DuctusHost = (function () {
           var rect = surveyedRect(survey, name);
           if (!rect) {
             var added = addGlyphArtboard(doc, name, metrics, glyphs[i].advanceWidth, 180, glyphs[i].room);
-            var frame = { x: added.rect[0], y: added.baselineY, scale: 180 / metrics.unitsPerEm };
-            drawContours(layer, glyphs[i].contours || [], frame, null);
+            drawContours(layer, glyphs[i].contours || [], added.frame, null);
             delete fittedArtwork[name];
             continue;
           }
-          var width = Math.max(8, (Math.abs(rect[1] - rect[3]) * glyphs[i].advanceWidth) / metrics.unitsPerEm);
-          if (Math.abs(rect[2] - rect[0] - width) > 0.01) {
-            doc.artboards[survey.indexes["_" + name]].artboardRect = [rect[0], rect[1], rect[0] + width, rect[3]];
-            initialArtboardWidths[name] = width;
-            initialArtboardLefts[name] = rect[0];
-            resized = true;
-          }
           replaceOutline(doc, glyphs[i], frameOpts, false, survey);
+          var box = glyphFrame(doc, rect, metrics.unitsPerEm, metrics.descender);
+          box.width = glyphs[i].advanceWidth * box.scale;
+          var room = glyphs[i].room;
+          var art = room ? [box.x + room.left * box.scale, box.y + room.top * box.scale, box.x + room.right * box.scale, box.y - room.bottom * box.scale] : null;
+          if (setArtboard(doc, survey.indexes["_" + name], rectAround(rect, box, art), box, survey.rects)) resized = true;
+          initialWidths[name] = box.width;
+          initialLefts[name] = box.x;
         }
-        if (resized) reflowRowsNoOverlap(doc, 24);
+        if (resized) reflowArtboards(doc, 24);
         if (opts.isLast) {
           doc.selection = null;
           app.executeMenuCommand("fitall");
@@ -1428,7 +1562,6 @@ var DuctusHost = (function () {
             keyOf([bounds[0], bounds[1], bounds[2], bounds[3], candidate.pathPoints.length, candidate.length, candidate.area, candidate.closed ? 1 : 0, parseInt(fillOf(candidate).substr(1) || "0", 16)])
           );
         }
-        var metricGuides = readMetricGuides(doc, "baseline");
         var artboardRects = [];
         for (var ri = 0, rectCount = doc.artboards.length; ri < rectCount; ri++) artboardRects.push(doc.artboards[ri].artboardRect);
         var owners = adoptParts(candidatePaths, ownersOf(candidateBounds, artboardRects, NEAR));
@@ -1439,14 +1572,7 @@ var DuctusHost = (function () {
           pathsByArtboard[owners[wi]].push(wi);
         }
 
-        // The baseline of each artboard
-        var guideBounds = [];
-        for (var gi = 0; gi < metricGuides.length; gi++) guideBounds.push(metricGuides[gi].bounds);
-        var guideOwners = ownersOf(guideBounds, artboardRects, 1);
-        var baselines = {};
-        for (var go = 0; go < guideOwners.length; go++) {
-          if (guideOwners[go] >= 0) baselines[guideOwners[go]] = metricGuides[go].y;
-        }
+        var frames = allFrames(doc, artboardRects, unitsPerEm, descender);
 
         // Illustrator stands still meanwhile, so a large font is read in parts: the
         // artboards that are left are `pending`, and have to be asked for again
@@ -1460,18 +1586,9 @@ var DuctusHost = (function () {
           if (!name || name.indexOf("Artboard ") === 0 || name.charAt(0) === "_") continue;
 
           var abRect = artboardRects[ai]; // [left, top, right, bottom]
-          var abWidthPt = Math.abs(abRect[2] - abRect[0]);
-          var abHeightPt = Math.abs(abRect[1] - abRect[3]);
-          var unitsPerPoint = abHeightPt > 0 ? unitsPerEm / abHeightPt : 1;
-
-          var originX = abRect[0];
-          var originY =
-            baselines[ai] !== undefined
-              ? baselines[ai]
-              : abRect[3] - descender / unitsPerPoint;
-
+          var frame = frames[ai];
           var own = pathsByArtboard[ai] || [];
-          var key = keyOf([abRect[0], abRect[1], abRect[2], abRect[3], originY, unitsPerEm]);
+          var key = keyOf([frame.x, frame.y, frame.width, frame.em, unitsPerEm]);
           for (var ci = 0; ci < own.length; ci++) key += candidateKeys[own[ci]];
           if (known[name] === key) {
             results.push({ glyphName: name, key: key, unchanged: true });
@@ -1492,10 +1609,10 @@ var DuctusHost = (function () {
           results.push({
             glyphName: name,
             key: key,
-            advanceWidthPt: abWidthPt,
+            advanceWidthPt: frame.width,
             drawing: {
-              origin: [originX, originY],
-              unitsPerPoint: unitsPerPoint,
+              origin: [frame.x, frame.y],
+              unitsPerPoint: 1 / frame.scale,
               yDown: false,
               paths: new Written("[" + paths.join(",") + "]")
             }
@@ -1511,7 +1628,7 @@ var DuctusHost = (function () {
     createGlyphArtboards: function (opts) {
       try {
         if (app.documents.length === 0) return fail("No active Illustrator document.");
-        var doc = app.activeDocument;
+        var doc = fontDocument();
         var glyphs = (opts && opts.glyphs) || [];
         if (glyphs.length === 0) return fail("No glyph names provided.");
 
@@ -1523,57 +1640,13 @@ var DuctusHost = (function () {
           baseline: 0,
           descender: -200
         };
-        var cellSizePt = (opts && opts.cellSizePt) || 200;
-        var columns = (opts && opts.columns) || 8;
-        var gapPt = Math.round(cellSizePt * 0.25);
-        var scale = cellSizePt / (metrics.unitsPerEm || 1000);
-
-        var guideLayer = getOrCreateLayer(doc, "Ductus_Metrics");
-        guideLayer.locked = false;
-
-        var existingNames = {};
-        for (var ei = 0; ei < doc.artboards.length; ei++) {
-          existingNames[doc.artboards[ei].name] = true;
-        }
-
         var created = 0;
         for (var i = 0; i < glyphs.length; i++) {
-          var gName = String(glyphs[i]);
-          if (existingNames[gName]) continue;
-
-          var col = i % columns;
-          var row = Math.floor(i / columns);
-          var left = col * (cellSizePt + gapPt);
-          var top = -row * (cellSizePt + gapPt);
-          var right = left + cellSizePt;
-          var bottom = top - cellSizePt;
-
-          var ab = doc.artboards.add([left, top, right, bottom]);
-          ab.name = gName;
-
-          var baselineY = bottom - (metrics.descender || -200) * scale;
-          var guideDefs = {
-            descender: baselineY + (metrics.descender || -200) * scale,
-            baseline: baselineY,
-            xHeight: baselineY + (metrics.xHeight || 520) * scale,
-            capHeight: baselineY + (metrics.capHeight || 720) * scale,
-            ascender: baselineY + (metrics.ascender || 800) * scale
-          };
-
-          for (var key in guideDefs) {
-            if (!guideDefs.hasOwnProperty(key)) continue;
-            var line = guideLayer.pathItems.add();
-            line.name = key;
-            line.setEntirePath([
-              [left, guideDefs[key]],
-              [right, guideDefs[key]]
-            ]);
-            line.guides = true;
-          }
+          var name = String(glyphs[i]);
+          if (boardNamed(doc, name) >= 0) continue;
+          addGlyphArtboard(doc, name, metrics, Math.round((metrics.unitsPerEm || 1000) * 0.6), (opts && opts.cellSizePt) || 180);
           created++;
         }
-
-        guideLayer.locked = true;
         return ok({ created: created });
       } catch (e) {
         return fail(e);
@@ -1652,7 +1725,7 @@ var DuctusHost = (function () {
         };
         var cellHeightPt = (opts && opts.cellHeightPt) || (opts && opts.cellSizePt) || 180;
         var upm = metrics.unitsPerEm || 1000;
-        var advanceWidth = (opts && opts.advanceWidth) ? Number(opts.advanceWidth) : Math.round(upm * 0.6);
+        var advanceWidth = opts && opts.advanceWidth !== undefined ? Number(opts.advanceWidth) : Math.round(upm * 0.6);
 
         // Go to the artboard of this glyph if there is one
         for (var i = 0; i < doc.artboards.length; i++) {
@@ -1671,14 +1744,14 @@ var DuctusHost = (function () {
           }
         }
 
-        var added = addGlyphArtboard(doc, glyphName, metrics, advanceWidth, cellHeightPt);
+        var added = addGlyphArtboard(doc, glyphName, metrics, advanceWidth, cellHeightPt, opts && opts.room);
         var abIndex = added.index;
         var abRect = added.rect;
-        var baselineY = added.baselineY;
-        var scale = cellHeightPt / upm;
+        var baselineY = added.frame.y;
+        var scale = added.frame.scale;
 
-        // A faint reference character, centered on the artboard and standing on the baseline
-        var ghostChar = (opts && opts.glyphChar) ? String(opts.glyphChar) : "";
+        // A faint reference character to draw over, centered on the artboard and standing on the baseline
+        var ghostChar = opts && opts.glyphChar && !(opts.contours && opts.contours.length > 0) ? String(opts.glyphChar) : "";
         var abCenterX = (abRect[0] + abRect[2]) / 2;
         if (ghostChar && ghostChar !== " ") {
           try {
@@ -1716,22 +1789,10 @@ var DuctusHost = (function () {
         drawLayer.locked = false;
         doc.activeLayer = drawLayer;
 
-        // Contours the glyph already has, centered on the artboard
+        // Contours that the glyph already has, where they are: its sidebearings stay
         var contours = (opts && opts.contours) || [];
         if (contours.length > 0) {
-          var minX = 1e9;
-          var maxX = -1e9;
-          for (var c0 = 0; c0 < contours.length; c0++) {
-            var ns0 = contours[c0].nodes || [];
-            for (var n0 = 0; n0 < ns0.length; n0++) {
-              if (ns0[n0].x < minX) minX = ns0[n0].x;
-              if (ns0[n0].x > maxX) maxX = ns0[n0].x;
-            }
-          }
-          var glyphMidX = minX <= maxX ? ((minX + maxX) / 2) * scale : 0;
-          var originX = abCenterX - glyphMidX;
-
-          var drawn = drawContours(drawLayer, contours, { x: originX, y: baselineY, scale: scale }, null);
+          var drawn = drawContours(drawLayer, contours, added.frame, null);
           if (drawn) drawn.name = "Glyph_" + glyphName;
         }
 
@@ -1752,265 +1813,116 @@ var DuctusHost = (function () {
     updateGlyphArtboardMetrics: function (opts) {
       try {
         var doc = fontDocument();
-        if (!doc) return ok({ updated: false });
+        var index = doc ? boardNamed(doc, String((opts && opts.glyphName) || "")) : -1;
+        if (index < 0) return ok({ updated: false });
 
-        var glyphName = String((opts && opts.glyphName) || "");
-        var upm = (opts && opts.unitsPerEm) || 1000;
-        var advanceWidth = Number((opts && opts.advanceWidth) || 0);
-        var deltaLsb = Number((opts && opts.deltaLsb) || 0);
-
-        var targetAb = null;
-        for (var i = 0; i < doc.artboards.length; i++) {
-          if (doc.artboards[i].name === glyphName) {
-            targetAb = doc.artboards[i];
-            break;
-          }
+        var rects = boardRects(doc);
+        var frame = glyphFrame(doc, rects[index], (opts && opts.unitsPerEm) || 1000);
+        var shift = Number((opts && opts.deltaLsb) || 0) * frame.scale;
+        var drawn = drawnItems(doc);
+        var owners = ownersOf(drawn.bounds, rects, NEAR);
+        var own = [];
+        for (var i = 0; i < drawn.items.length; i++) {
+          if (owners[i] !== index) continue;
+          var b = drawn.bounds[i];
+          if (shift !== 0) drawn.items[i].translate(shift, 0);
+          own.push([b[0] + shift, b[1], b[2] + shift, b[3]]);
         }
-        if (!targetAb) return ok({ updated: false });
-
-        var oldRect = targetAb.artboardRect; // [left, top, right, bottom]
-        var abHeightPt = Math.abs(oldRect[1] - oldRect[3]);
-        var scale = abHeightPt / upm;
-        var newWidthPt = Math.max(24, Math.round(advanceWidth * scale));
-        var newRect = [oldRect[0], oldRect[1], oldRect[0] + newWidthPt, oldRect[3]];
-
-        // Shift artwork horizontally when LSB changed
-        if (deltaLsb !== 0) {
-          var dxPt = deltaLsb * scale;
-          for (var li = 0; li < doc.layers.length; li++) {
-            var layer = doc.layers[li];
-            if (!layer.visible || layer.locked) continue;
-            if (
-              layer.name === "Ductus_Metrics" ||
-              layer.name === "Ductus_Ghost" ||
-              layer.name === "Ductus_Kerning" ||
-              layer.name === "Ductus_LiveType"
-            ) {
-              continue;
-            }
-            for (var pi = 0, pageItemCount = layer.pageItems.length; pi < pageItemCount; pi++) {
-              var item = layer.pageItems[pi];
-              if (rectsIntersect(item.geometricBounds, oldRect)) {
-                item.translate(dxPt, 0);
-              }
-            }
-          }
-        }
-
-        targetAb.artboardRect = newRect;
-
-        // Resize metric guides inside this artboard to match the new width
-        var guideLayer = getOrCreateLayer(doc, "Ductus_Metrics");
-        guideLayer.locked = false;
-        for (var gi = 0; gi < guideLayer.pathItems.length; gi++) {
-          var gp = guideLayer.pathItems[gi];
-          if (!gp.guides || gp.pathPoints.length < 2) continue;
-          if (rectsIntersect(gp.geometricBounds, oldRect)) {
-            var gy = gp.pathPoints[0].anchor[1];
-            gp.setEntirePath([
-              [newRect[0], gy],
-              [newRect[2], gy]
-            ]);
-          }
-        }
-        guideLayer.locked = true;
-
-        reflowRowsNoOverlap(doc, 24);
-        return ok({ updated: true, widthPt: newWidthPt });
+        frame.width = Math.max(0, Number((opts && opts.advanceWidth) || 0)) * frame.scale;
+        setArtboard(doc, index, rectAround(rects[index], frame, unionOf(own)), frame, rects);
+        var name = boardName(doc.artboards[index]);
+        initialWidths[name] = frame.width;
+        initialLefts[name] = frame.x;
+        delete fittedArtwork[name];
+        reflowArtboards(doc, 24);
+        return ok({ updated: true, widthPt: frame.width });
       } catch (e) {
         return fail(e);
       }
     },
 
+    // Artboards follow what is drawn. One whose glyph has its metrics, because it
+    // came with a font, grows around artwork that stands out and leaves them alone.
+    // On others the glyph itself becomes wider with the artwork, and narrower again
+    // when that is back in the box it had.
     autoFitArtboards: function (opts) {
       try {
         if (!autoFitEnabled) return ok({ resized: 0 });
         var doc = fontDocument();
-        if (!doc) return ok({ resized: 0 });
+        if (!doc || doc.artboards.length === 0) return ok({ resized: 0 });
+        var padPt = opts && opts.padPt ? Number(opts.padPt) : 10;
+        var gapX = opts && opts.gapX ? Number(opts.gapX) : 24;
 
-        var padPt = (opts && opts.padPt) ? Number(opts.padPt) : 10;
-        var gapX = (opts && opts.gapX) ? Number(opts.gapX) : 24;
-        var count = doc.artboards.length;
-        if (count === 0) return ok({ resized: 0 });
-
-        var rects = [];
-        for (var i = 0; i < count; i++) {
-          var r = doc.artboards[i].artboardRect;
-          rects.push([r[0], r[1], r[2], r[3]]);
-        }
-
-        // The top-level items of each artboard, those drawn or dragged beside it too
-        var itemsByAb = [];
-        for (var k0 = 0; k0 < count; k0++) itemsByAb.push([]);
-
-        var fitItems = [];
-        var fitBounds = [];
-        for (var li = 0; li < doc.layers.length; li++) {
-          var layer = doc.layers[li];
-          if (!isUserDrawLayer(layer)) continue;
-          for (var pi = 0, pageItemCount = layer.pageItems.length; pi < pageItemCount; pi++) {
-            var item = layer.pageItems[pi];
-            fitItems.push(item);
-            fitBounds.push(item.geometricBounds);
-          }
-        }
-        var fitOwners = ownersOf(fitBounds, rects, 160);
-        for (var fi = 0; fi < fitItems.length; fi++) {
-          if (fitOwners[fi] >= 0) itemsByAb[fitOwners[fi]].push(fitItems[fi]);
-        }
-
-        var guideLayer = findLayerByName(doc, "Ductus_Metrics");
-        var wasGuideLocked = guideLayer ? guideLayer.locked : true;
-        if (guideLayer) guideLayer.locked = false;
+        var rects = boardRects(doc);
+        var frames = allFrames(doc, rects, opts && opts.unitsPerEm, opts && opts.descender);
+        var drawn = drawnItems(doc);
+        var owners = ownersOf(drawn.bounds, rects, 160);
+        var boundsByBoard = [];
+        for (var k = 0; k < rects.length; k++) boundsByBoard.push([]);
+        for (var d = 0; d < owners.length; d++) if (owners[d] >= 0) boundsByBoard[owners[d]].push(drawn.bounds[d]);
 
         var resized = 0;
-        for (var a = 0; a < count; a++) {
-          var ab = doc.artboards[a];
-          var name = String(ab.name || "").replace(/^\s+|\s+$/g, "");
-          if (!name || name.indexOf("Artboard ") === 0 || name.charAt(0) === "_") continue;
+        for (var a = 0; a < rects.length; a++) {
+          var name = boardName(doc.artboards[a]);
+          if (!name || name.indexOf("Artboard ") === 0) continue;
+          var frame = frames[a];
+          if (initialWidths[name] === undefined) initialWidths[name] = frame.width;
+          if (initialLefts[name] === undefined) initialLefts[name] = frame.x;
+          var art = unionOf(boundsByBoard[a]);
+          if (!art) continue;
 
-          var oldRect = rects[a];
-          var oldWidth = Math.abs(oldRect[2] - oldRect[0]);
-          if (initialArtboardWidths[name] === undefined) {
-            initialArtboardWidths[name] = oldWidth;
+          var edges = Math.round(art[0] * 100) + " " + Math.round(art[2] * 100);
+          var isDrawnOn = fittedArtwork[name] !== undefined && fittedArtwork[name] !== edges;
+          fittedArtwork[name] = edges;
+          if (isDrawnOn && !frame.isBoxed) {
+            var left = initialLefts[name];
+            var right = left + initialWidths[name];
+            // A sidebearing narrower than the padding is one that somebody chose
+            if (art[0] < left - 0.5) left = Math.floor(art[0] - padPt);
+            if (art[2] > right + 0.5) right = Math.ceil(art[2] + padPt);
+            frame.x = left;
+            frame.width = right - left;
           }
-          if (initialArtboardLefts[name] === undefined) {
-            initialArtboardLefts[name] = oldRect[0];
-          }
-
-          var baseLeft = initialArtboardLefts[name];
-          var origW = initialArtboardWidths[name];
-          var baseRight = baseLeft + origW;
-          var items = itemsByAb[a];
-          var newLeft = baseLeft;
-          var newRight = baseRight;
-
-          if (items.length > 0) {
-            var minX = 1e9;
-            var maxX = -1e9;
-            for (var j = 0; j < items.length; j++) {
-              var b = items[j].geometricBounds;
-              if (b[0] < minX) minX = b[0];
-              if (b[2] > maxX) maxX = b[2];
-            }
-
-            // Stay completely steady at international standard bounds [baseLeft, baseRight]
-            // while artwork fits inside; expand smoothly past them and shrink smoothly
-            // back step-by-step down to [baseLeft, baseRight] when pulled back in.
-            var edges = Math.round(minX * 100) + " " + Math.round(maxX * 100);
-            if (fittedArtwork[name] === undefined || fittedArtwork[name] === edges) {
-              fittedArtwork[name] = edges;
-              continue;
-            }
-            fittedArtwork[name] = edges;
-            // A sidebearing narrower than the padding is one that somebody chose.
-            if (minX < baseLeft - 0.5) newLeft = Math.floor(minX - padPt);
-            if (maxX > baseRight + 0.5) newRight = Math.ceil(maxX + padPt);
-          }
-
-          var changed =
-            Math.abs(newLeft - oldRect[0]) > 1 || Math.abs(newRight - oldRect[2]) > 1;
-
-          if (changed) {
-            var newRect = [newLeft, oldRect[1], newRight, oldRect[3]];
-            var appliedRect = false;
-            try {
-              ab.artboardRect = newRect;
-              appliedRect = true;
-            } catch (_edgeErr) {
-              // If left-expanding hits Illustrator's canvas edge, keep left fixed and shift artwork right
-              if (newLeft < oldRect[0]) {
-                var pushRight = oldRect[0] - newLeft;
-                var fallbackRect = [oldRect[0], oldRect[1], newRight + pushRight, oldRect[3]];
-                try {
-                  ab.artboardRect = fallbackRect;
-                  for (var s0 = 0; s0 < items.length; s0++) {
-                    items[s0].translate(pushRight, 0);
-                  }
-                  newRect = fallbackRect;
-                  appliedRect = true;
-                } catch (_edgeErr2) {}
-              }
-            }
-            if (appliedRect) {
-              if (guideLayer) {
-                for (var gi = 0; gi < guideLayer.pathItems.length; gi++) {
-                  var gp = guideLayer.pathItems[gi];
-                  if (!gp.guides || gp.pathPoints.length < 2) continue;
-                  var gy = gp.pathPoints[0].anchor[1];
-                  var gx0 = gp.pathPoints[0].anchor[0];
-                  var gx1 = gp.pathPoints[1].anchor[0];
-                  if (
-                    gy <= oldRect[1] + 2 &&
-                    gy >= oldRect[3] - 2 &&
-                    Math.max(gx0, gx1) >= oldRect[0] - 2 &&
-                    Math.min(gx0, gx1) <= oldRect[2] + 2
-                  ) {
-                    gp.setEntirePath([
-                      [newRect[0], gy],
-                      [newRect[2], gy]
-                    ]);
-                  }
-                }
-              }
-              rects[a] = newRect;
-              resized++;
-            }
+          try {
+            if (setArtboard(doc, a, rectAround(rects[a], frame, art), frame, rects)) resized++;
+          } catch (_canvasErr) {
+            // Past the end of the canvas: the artboard stays as it is
           }
         }
-
-        if (guideLayer) guideLayer.locked = wasGuideLocked;
-
-        if (resized > 0) {
-          reflowRowsNoOverlap(doc, gapX);
-        }
+        if (resized > 0) reflowArtboards(doc, gapX);
         return ok({ resized: resized });
       } catch (e) {
         return fail(e);
       }
     },
 
+    // New vertical metrics, on every artboard
     syncGuides: function (metrics) {
       try {
-        if (app.documents.length === 0) return fail("No active Illustrator document.");
-        var doc = app.activeDocument;
-        var ab = doc.artboards[doc.artboards.getActiveArtboardIndex()];
-        var abRect = ab.artboardRect;
-        var left = abRect[0];
-        var right = abRect[2];
-        var bottom = abRect[3];
-        var abHeightPt = Math.abs(abRect[1] - abRect[3]);
-        var scale = abHeightPt / (metrics.unitsPerEm || 1000);
-
-        var guideLayer = getOrCreateLayer(doc, "Ductus_Metrics");
-        guideLayer.locked = false;
-
-        while (guideLayer.pathItems.length > 0) {
-          guideLayer.pathItems[0].remove();
-        }
-
-        var baselineY = bottom - (metrics.descender || -200) * scale;
-        var defs = {
-          descender: baselineY + (metrics.descender || -200) * scale,
-          baseline: baselineY,
-          xHeight: baselineY + (metrics.xHeight || 520) * scale,
-          capHeight: baselineY + (metrics.capHeight || 720) * scale,
-          ascender: baselineY + (metrics.ascender || 800) * scale
-        };
-
-        for (var key in defs) {
-          if (!defs.hasOwnProperty(key)) continue;
-          var line = guideLayer.pathItems.add();
-          line.name = key;
-          line.setEntirePath([
-            [left - 40, defs[key]],
-            [right + 40, defs[key]]
-          ]);
-          line.guides = true;
-        }
-
-        guideLayer.locked = true;
-        return ok(defs);
+        var doc = fontDocument();
+        if (!doc) return fail("No active Illustrator document.");
+        var rects = boardRects(doc);
+        var frames = allFrames(doc, rects, metrics.unitsPerEm, metrics.descender);
+        var guides = guidesByBoard(doc, rects);
+        var heights = {};
+        var isTaller = false;
+        withGuideLayer(doc, function (layer) {
+          for (var i = 0; i < rects.length; i++) {
+            var name = boardName(doc.artboards[i]);
+            if (!name || name.indexOf("Artboard ") === 0) continue;
+            var frame = frames[i];
+            heights = guideHeights(metrics, frame.scale);
+            var rect = [rects[i][0], Math.max(rects[i][1], frame.y + heights.ascender), rects[i][2], Math.min(rects[i][3], frame.y + heights.descender)];
+            if (!isSameRect(rect, rects[i])) {
+              doc.artboards[i].artboardRect = rect;
+              isTaller = true;
+            }
+            layGuides(layer, guides[i] || (guides[i] = []), rect, frame, heights);
+            rects[i] = rect;
+          }
+        });
+        if (isTaller) reflowArtboards(doc, 24);
+        return ok(heights);
       } catch (e) {
         return fail(e);
       }
@@ -2022,15 +1934,10 @@ var DuctusHost = (function () {
         var doc = app.activeDocument;
         var ab = doc.artboards[doc.artboards.getActiveArtboardIndex()];
         var abRect = ab.artboardRect;
-        var abHeightPt = Math.abs(abRect[1] - abRect[3]);
-        var upm = payload.unitsPerEm || 1000;
-        var descender = payload.descender !== undefined ? payload.descender : -200;
-        var scale = abHeightPt / upm;
-
-        var guides = findBaselineGuideY(doc, abRect);
-        var originX = abRect[0];
-        var originY =
-          guides.baseline !== undefined ? guides.baseline : abRect[3] - descender * scale;
+        var frame = glyphFrame(doc, abRect, payload.unitsPerEm, payload.descender);
+        var scale = frame.scale;
+        var originX = frame.x;
+        var originY = frame.y;
 
         var targetLayer = doc.activeLayer;
         if (payload.layerName) {
@@ -2284,10 +2191,22 @@ var DuctusHost = (function () {
         } else {
           doc.artboards[targetIdx].name = "Artboard 1";
         }
+        forgetGuides();
+        measuresInUse.last = null;
         return ok({ deleted: true, glyphName: glyphName });
       } catch (e) {
         return fail(e);
       }
     }
   };
+
+  // Every call starts afresh, for the document that is in front then
+  function asCall(method) {
+    return function (opts) {
+      forgetGuides();
+      return method(opts);
+    };
+  }
+  for (var each in host) if (host.hasOwnProperty(each)) host[each] = asCall(host[each]);
+  return host;
 })();
