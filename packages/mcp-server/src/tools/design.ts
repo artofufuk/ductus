@@ -13,12 +13,14 @@ import {
   correctDirection,
   decomposeGlyph,
   defaultMasterId,
+  kerningOfMaster,
   glyphNameForCodepoint,
   instantiateProject,
   masterLayer,
   measureStems,
   roundContours,
   svgPathFromContours,
+  withoutKerningOf,
 } from "@ductus/font-engine";
 import type { FontProject, GlyphData, GlyphLayer } from "@ductus/shared";
 import { UNTITLED, type Workspace } from "../project.js";
@@ -280,12 +282,8 @@ export function registerDesignTools(server: McpServer, workspace: Workspace): vo
     async ({ names: unwanted }) => {
       for (const name of unwanted) workspace.glyph(name);
       const gone = new Set(unwanted);
-      const { project } = workspace;
-      workspace.project = {
-        ...project,
-        glyphs: Object.fromEntries(Object.entries(project.glyphs).filter(([name]) => !gone.has(name))),
-        kerning: project.kerning.filter(({ left, right }) => !gone.has(left) && !gone.has(right)),
-      };
+      const project = withoutKerningOf(workspace.project, gone);
+      workspace.project = { ...project, glyphs: Object.fromEntries(Object.entries(project.glyphs).filter(([name]) => !gone.has(name))) };
       return json({ deleted: unwanted, glyphCount: Object.keys(workspace.project.glyphs).length });
     }
   );
@@ -322,12 +320,13 @@ export function registerDesignTools(server: McpServer, workspace: Workspace): vo
     "studio_auto_kern",
     {
       description: "Add kerning pairs where the shapes leave more or less room than targetGap.",
-      inputSchema: { targetGap: units.optional(), minClearance: units.optional(), threshold: z.number().min(1).optional() },
+      inputSchema: { targetGap: units.optional(), minClearance: units.optional(), threshold: z.number().min(1).optional(), masterId: z.string().optional() },
     },
-    async (options) => {
-      const { project, pairsAdded } = autoKernProject(workspace.project, given(options));
+    async ({ masterId, ...options }) => {
+      const id = master(masterId);
+      const { project, pairsAdded } = autoKernProject(workspace.project, { ...given(options), masterId: id });
       workspace.project = project;
-      const pairs = [...project.kerning].sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
+      const pairs = [...kerningOfMaster(project, id)].sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
       return json({ pairsAdded, totalPairs: pairs.length, strongest: pairs.slice(0, 12).map(({ left, right, value }) => `${left} ${right} ${value}`) });
     }
   );

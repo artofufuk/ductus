@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "./Icons";
+import { KernMasterSelect } from "./KernMasterSelect";
 import { ToolbarFooter } from "./ToolbarFooter";
 import {
   applyMetricsKeys,
@@ -12,6 +13,7 @@ import {
   isRunningInIllustrator,
   updateGlyphArtboardMetricsInIllustrator
 } from "../lib/cep";
+import { useKernMaster } from "../lib/kern-master";
 import { glyphOutline } from "../lib/outlines";
 import {
   defaultAdvanceForGlyph,
@@ -62,6 +64,7 @@ export function KerningStage({
 }: KerningStageProps) {
   const { state, dispatch } = useStudio();
   const { project } = state;
+  const { masterId, isDefault, view } = useKernMaster(project);
 
   const [darkStage, setDarkStage] = useState(false);
   const [showGuides, setShowGuides] = useState(true);
@@ -114,12 +117,12 @@ export function KerningStage({
   const inspectedGlyphName = displaySeq[clampedGlyphIdx] ?? activeLeft;
   const inspectedGlyph = project.glyphs[inspectedGlyphName];
   const inspectedLayer = inspectedGlyph
-    ? getActiveGlyphLayer(project, inspectedGlyph)
+    ? getActiveGlyphLayer(view, inspectedGlyph)
     : null;
 
   const activeKernVal = useMemo(
-    () => getKerningValue(project, activeLeft, activeRight).value,
-    [project, activeLeft, activeRight]
+    () => getKerningValue(view, activeLeft, activeRight).value,
+    [view, activeLeft, activeRight]
   );
 
   const upm = project.metrics.unitsPerEm || 1000;
@@ -130,7 +133,7 @@ export function KerningStage({
 
   // Compute live metrics for the clicked glyph (Glyphs / FontLab info box)
   const inspectedInfo = useMemo(() => {
-    const { bounds } = glyphOutline(project, inspectedGlyphName);
+    const { bounds } = glyphOutline(view, inspectedGlyphName);
     const ch = inspectedGlyph?.character ?? inspectedGlyphName;
     const unicode = inspectedGlyph?.unicode ?? null;
     const width = Math.round(
@@ -147,7 +150,7 @@ export function KerningStage({
       rsb,
       width
     };
-  }, [project, inspectedGlyph, inspectedLayer, inspectedGlyphName, upm]);
+  }, [view, inspectedGlyph, inspectedLayer, inspectedGlyphName, upm]);
 
   const [lsbDraft, setLsbDraft] = useState("");
   const [rsbDraft, setRsbDraft] = useState("");
@@ -194,15 +197,16 @@ export function KerningStage({
     }
 
     if (inspectedGlyph) {
-      const updated = updateActiveGlyphLayer(project, inspectedGlyph.name, (layer) => ({
+      const updated = updateActiveGlyphLayer({ ...project, activeMasterId: masterId }, inspectedGlyph.name, (layer) => ({
         ...layer,
         advanceWidth: nextWidth,
         contours: deltaLsb !== 0 ? shiftContoursX(layer.contours, deltaLsb) : layer.contours
       }));
-      const cascaded = applyMetricsKeys(updated);
-      dispatch({ type: "COMMIT_PROJECT", project: cascaded.project });
+      const spaced = { ...updated, activeMasterId: project.activeMasterId };
+      // Metrics keys are those of the default master
+      dispatch({ type: "COMMIT_PROJECT", project: isDefault ? applyMetricsKeys(spaced).project : spaced });
     }
-    if (isRunningInIllustrator()) {
+    if (isDefault && isRunningInIllustrator()) {
       updateGlyphArtboardMetricsInIllustrator({
         glyphName: inspectedInfo.name,
         advanceWidth: nextWidth,
@@ -254,13 +258,13 @@ export function KerningStage({
 
     for (let i = 0; i < displaySeq.length; i++) {
       const name = displaySeq[i];
-      const rawKern = i > 0 ? getKerningValue(project, displaySeq[i - 1], name).value : 0;
+      const rawKern = i > 0 ? getKerningValue(view, displaySeq[i - 1], name).value : 0;
       const kernBefore = bypassKerning ? 0 : rawKern;
       cursor += kernBefore;
 
       const g = project.glyphs[name];
-      const layer = g ? getActiveGlyphLayer(project, g) : null;
-      const { path: pathD, bounds } = glyphOutline(project, name);
+      const layer = g ? getActiveGlyphLayer(view, g) : null;
+      const { path: pathD, bounds } = glyphOutline(view, name);
       const hasOutline = pathD !== "";
       const char = g?.character ?? name;
       const advance = Math.round(
@@ -294,13 +298,13 @@ export function KerningStage({
     const isRightToLeft = displaySeq.some((name) => backwards.has(name));
     if (isRightToLeft) for (const item of items) item.x = width - item.x - item.advance;
     return { items, totalWidth: width, isRightToLeft };
-  }, [displaySeq, project, upm, contextMode, contextOffset, baseSeq.length, bypassKerning]);
+  }, [displaySeq, project, view, upm, contextMode, contextOffset, baseSeq.length, bypassKerning]);
 
   const updateKern = (left: string, right: string, nextVal: number) => {
     const rounded = Math.round(nextVal);
     dispatch({
       type: "COMMIT_PROJECT",
-      project: setKerningPair(project, left, right, rounded),
+      project: setKerningPair(project, left, right, rounded, masterId),
       message: `${left}/${right}: ${rounded}`
     });
   };
@@ -318,7 +322,7 @@ export function KerningStage({
       const nextVal = Math.round(startVal + deltaUpm);
       if (nextVal === (lastVal ?? startVal)) return;
       dragRef.current.lastVal = nextVal;
-      const next = setKerningPair(projectRef.current, left, right, nextVal);
+      const next = setKerningPair(projectRef.current, left, right, nextVal, masterId);
       // One undo step for the whole drag: the first move makes it, the others change its result
       dispatch(
         lastVal === null
@@ -335,7 +339,7 @@ export function KerningStage({
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };
-  }, [dispatch, upsideDown]);
+  }, [dispatch, upsideDown, masterId]);
 
   const startDragPair = (displayPairIdx: number, e: React.MouseEvent) => {
     e.preventDefault();
@@ -346,7 +350,7 @@ export function KerningStage({
     const left = displaySeq[displayPairIdx];
     const right = displaySeq[displayPairIdx + 1];
     if (!left || !right) return;
-    const startVal = getKerningValue(project, left, right).value;
+    const startVal = getKerningValue(view, left, right).value;
     const stageW = stageRef.current?.clientWidth || 360;
     const vbW = (layout.totalWidth + 280) / zoomScale;
     const scale = vbW / Math.max(120, stageW);
@@ -401,9 +405,9 @@ export function KerningStage({
   };
 
   const handleAutoKernActive = () => {
-    const res = autoKernProject(project);
+    const res = autoKernProject(project, { masterId });
     if (res.pairsAdded > 0) {
-      const computed = getKerningValue(res.project, activeLeft, activeRight).value;
+      const computed = getKerningValue(res.project, activeLeft, activeRight, masterId).value;
       updateKern(activeLeft, activeRight, computed);
     }
   };
@@ -675,7 +679,9 @@ export function KerningStage({
 
       {/* Glyphs / FontLab-style Info Strip: Left Spacer | Centered Glyph Info (LSB/W/RSB/Unicode) | Right Pair Stepper */}
       <div className="ai-glyph-infobox ai-mono">
-        <div className="ai-infobox-side" />
+        <div className="ai-infobox-side">
+          <KernMasterSelect className="ai-stage-master" direction="up" />
+        </div>
 
         <div className="ai-infobox-center">
           <span className="ai-infobox-name" title="Technical glyph name">

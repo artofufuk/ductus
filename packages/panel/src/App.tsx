@@ -43,6 +43,7 @@ import { pickFont } from "./lib/open-font";
 import { onPanelMenu, setPanelMenu, type MenuItem } from "./lib/panel-menu";
 import { changedOutlines, isWritingBack, writeOutlinesBack } from "./lib/write-back";
 import { connectMcpBridge } from "./lib/bridge";
+import { chooseKernMaster, tellKernMaster } from "./lib/kern-master";
 import { onPanelMessage, tellPanels, type PanelMessage } from "./lib/panel-messages";
 import { openPanel, watchOpenedPanels } from "./lib/panel-window";
 import { useDrawers, type Side } from "./lib/use-drawers";
@@ -248,6 +249,7 @@ function StudioShell() {
       projectRef.current = loaded;
       savedDataRef.current = encodeFontData(loaded);
       dispatch({ type: "LOAD_PROJECT", project: loaded });
+      chooseKernMaster("");
     } else {
       savedDataRef.current = "";
     }
@@ -273,6 +275,7 @@ function StudioShell() {
       documentRef.current = (await readFontDataFromIllustrator()).document;
       projectRef.current = next;
       dispatch({ type: "COMMIT_PROJECT", project: next });
+      chooseKernMaster("");
       const { unitsPerEm } = next.metrics;
       const wanted = names && new Set(names);
       const boxes = new Map(
@@ -906,7 +909,11 @@ function StudioShell() {
       dispatch({ type: "SELECT_GLYPH", name });
       focusExistingGlyphArtboardInIllustrator(name);
     },
-    selectPair: stage.showPair,
+    selectPair: (left, right) => {
+      stage.showPair(left, right);
+      // The stage may be a panel of its own
+      tellPanels({ type: "selectPair", left, right });
+    },
     chosenNames: stage.chosenNames
   };
 
@@ -914,7 +921,12 @@ function StudioShell() {
   const onMessage = useStableCallback((message: PanelMessage) => {
     if (message.type === "openGlyph") panelActions.openGlyph(message.name, message.character, message.unicode);
     else if (message.type === "selectPair") stage.showPair(message.left, message.right);
-    else if (message.type === "opened") tellPanels({ type: "choose", names: stage.chosenNames });
+    else if (message.type === "opened") {
+      tellPanels({ type: "choose", names: stage.chosenNames });
+      const [left, right] = stage.sequence.slice(stage.pairIndex);
+      if (stage.chosenNames.length < 2 && right) tellPanels({ type: "selectPair", left, right });
+      tellKernMaster();
+    }
     else if (message.type !== "dock") return;
     else if (message.view === "stage") {
       drawers.dockStage();

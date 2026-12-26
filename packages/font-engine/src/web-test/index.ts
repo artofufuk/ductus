@@ -37,7 +37,7 @@ export function buildWebTest(project: FontProject, { source, format, features, i
     .filter(({ missing }) => missing.length === 0)
     .map(({ language }) => ({ tag: language.tag, name: nameOf("language", language.tag), text: sampleText(language), rtl: isRightToLeft(language) }));
   const tags = [...new Set([...features.matchAll(/\bfeature\s+(\w{4})\s*\{/g)].map(([, tag]) => tag))].filter((tag) => !ALWAYS_ON.test(tag));
-  if (project.kerning.length > 0 && !tags.includes("kern")) tags.unshift("kern");
+  if ((project.kerning.length > 0 || (isVariable && project.masters.some(({ kerning }) => kerning?.length))) && !tags.includes("kern")) tags.unshift("kern");
   const characters = Object.values(project.glyphs)
     .flatMap(({ name, unicode, unicodes }) => [unicode, ...(unicodes ?? [])].filter((cp): cp is number => typeof cp === "number" && cp > 0x20).map((cp) => [cp, name] as const))
     .sort(([a], [b]) => a - b);

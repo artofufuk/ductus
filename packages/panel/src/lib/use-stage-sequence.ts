@@ -2,11 +2,13 @@
 import { glyphNameForCodepoint } from "@ductus/font-engine";
 import type { FontProject } from "@ductus/shared";
 import { useMemo, useState } from "react";
+import { useKernMaster } from "./kern-master";
 
 const MAX_PAIRS = 300;
 const isLetter = (name: string) => name !== ".notdef" && name !== "space";
 
 export function useStageSequence(project: FontProject) {
+  const { kerning } = useKernMaster(project).view;
   const [isTyping, setTyping] = useState(false);
   const [typedText, setTypedText] = useState("");
   const [chosenNames, setChosenNames] = useState<string[]>([]);
@@ -30,7 +32,7 @@ export function useStageSequence(project: FontProject) {
   /** Those with kerning first, then all others. */
   const pairs = useMemo(() => {
     const found = new Map<string, [string, string]>();
-    for (const { left, right } of project.kerning) found.set(`${left}|${right}`, [left, right]);
+    for (const { left, right } of kerning) found.set(`${left}|${right}`, [left, right]);
     const names = Object.keys(project.glyphs).filter(isLetter).sort((a, b) => a.localeCompare(b));
     for (const left of names) {
       for (const right of names) {
@@ -39,7 +41,7 @@ export function useStageSequence(project: FontProject) {
       }
     }
     return [...found.values()];
-  }, [project.glyphs, project.kerning]);
+  }, [project.glyphs, kerning]);
 
   const stepPair = (direction: -1 | 1) => {
     if (pairs.length === 0) return;

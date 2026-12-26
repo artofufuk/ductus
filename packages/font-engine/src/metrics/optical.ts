@@ -154,6 +154,7 @@ export interface AutoKernOptions {
   overwrite?: boolean;
   /** Maximum number of pairs to write (default 400). */
   maxPairs?: number;
+  /** Whose shapes are measured and whose kerning is changed; the default master unless said otherwise. */
   masterId?: string;
 }
 
@@ -193,7 +194,9 @@ export function autoKernProject(
     }
   }
 
-  const existingKeys = new Set(project.kerning.map((p) => `${p.left}|${p.right}`));
+  // What another master only takes over was made for other shapes
+  const own = masterId === defaultMasterId(project) ? project.kerning : (project.masters.find(({ id }) => id === masterId)?.kerning ?? []);
+  const existingKeys = new Set(own.map((p) => `${p.left}|${p.right}`));
   const candidates: { left: string; right: string; value: number }[] = [];
   const names = Array.from(profiles.keys());
 
@@ -240,7 +243,7 @@ export function autoKernProject(
   let current = project;
   let pairsAdded = 0;
   for (const c of candidates.slice(0, maxPairs)) {
-    current = setKerningPair(current, c.left, c.right, c.value);
+    current = setKerningPair(current, c.left, c.right, c.value, masterId);
     pairsAdded++;
   }
 

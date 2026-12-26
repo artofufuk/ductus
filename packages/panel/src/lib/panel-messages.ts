@@ -6,6 +6,8 @@ export type PanelMessage =
   | { type: "selectPair"; left: string; right: string }
   /** Letters chosen in the sheet, for the kerning list and stage. */
   | { type: "choose"; names: string[] }
+  /** The master to kern, see ./kern-master. */
+  | { type: "kernMaster"; masterId: string }
   /** Back into a drawer of the main panel. */
   | { type: "dock"; view: string }
   /** From a panel that was opened, see ./panel-window. */

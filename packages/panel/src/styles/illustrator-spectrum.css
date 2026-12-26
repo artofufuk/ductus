@@ -2265,6 +2265,7 @@ input[type="number"] {
 
 /* Glyphs / FontLab-style Editable Glyph Info Strip: Centered LSB/W/RSB + Right-Aligned Pair Stepper */
 .ai-glyph-infobox {
+  position: relative;
   height: 26px;
   padding: 0 8px;
   background: var(--face-47);
@@ -2290,6 +2291,26 @@ input[type="number"] {
   display: flex;
   align-items: center;
   min-width: 0;
+}
+
+/* Which master is kerned, where a font has several */
+.ai-kern-master {
+  flex: none;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--ai-border);
+}
+
+.ai-stage-master {
+  width: 110px;
+}
+
+.ai-stage-master .ai-menu-trigger {
+  height: 18px;
+  font-size: 10.5px;
+}
+
+.ai-stage-master .ai-menu-chevron {
+  height: 16px;
 }
 
 .ai-infobox-side--right {
@@ -3035,8 +3056,12 @@ input[type="number"] {
     gap: 6px;
   }
 
+  /* Above the strip, in the lower corner of the stage */
   .ai-infobox-side:first-child {
-    display: none;
+    position: absolute;
+    bottom: 100%;
+    left: 8px;
+    margin-bottom: 6px;
   }
 
   .ai-infobox-center {

@@ -3,7 +3,7 @@ import type { FontMaster, FontProject, FontVerticalMetrics, GlyphData, KerningPa
 import { generateFeatures } from "../features/index.js";
 import { parseFeatureCode } from "../features/parse.js";
 import { asOpened } from "../import/opened.js";
-import { masterLayer } from "../interpolation/index.js";
+import { kerningOfMaster, masterLayer } from "../interpolation/index.js";
 import { isLeftClass, isRightClass } from "../kerning.js";
 import { parseGlifXml, renderGlifXml } from "./glif.js";
 import { fileSegment, ufoGlyphFileName, ufoGroupName, uniqueNames } from "./names.js";
@@ -116,7 +116,7 @@ export function serializeMasterUfo(project: FontProject, master: FontMaster, isD
     ["layercontents.plist", serializePlist([["public.default", "glyphs"]])],
     ["lib.plist", serializePlist(lib(project, glyphOrder))],
     ["groups.plist", serializePlist(groups(project))],
-    ["kerning.plist", serializePlist(kerning(isDefault ? project.kerning : (master.kerning ?? project.kerning)))],
+    ["kerning.plist", serializePlist(kerning(isDefault ? project.kerning : kerningOfMaster(project, master.id)))],
     ["features.fea", generateFeatures(project)],
   ]);
   for (const [name, file] of fileNames) {

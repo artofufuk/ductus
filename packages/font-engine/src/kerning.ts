@@ -1,5 +1,6 @@
 /** Kerning pairs and classes. */
 import type { FontProject, KerningPair } from "@ductus/shared";
+import { kerningOfMaster } from "./interpolation/instance.js";
 import { defaultMasterId } from "./interpolation/masters.js";
 
 export function isLeftClass(name: string): boolean {
@@ -17,7 +18,8 @@ export function classOfGlyph(project: FontProject, side: "left" | "right", glyph
 
 export type KerningSource = "glyph-glyph" | "glyph-class" | "class-glyph" | "class-class" | "none";
 
-export function getKerningValue(project: FontProject, left: string, right: string): { value: number; source: KerningSource } {
+export function getKerningValue(project: FontProject, left: string, right: string, masterId?: string): { value: number; source: KerningSource } {
+  const kerning = masterId === undefined ? project.kerning : kerningOfMaster(project, masterId);
   const leftGlyph = isLeftClass(left) ? null : left;
   const rightGlyph = isRightClass(right) ? null : right;
   const leftClass = leftGlyph === null ? left : classOfGlyph(project, "left", left);
@@ -30,7 +32,7 @@ export function getKerningValue(project: FontProject, left: string, right: strin
   ];
   for (const [source, first, second] of lookups) {
     // Of two entries for the same pair, the later one counts.
-    const [pair] = project.kerning.filter((candidate) => candidate.left === first && candidate.right === second).slice(-1);
+    const [pair] = kerning.filter((candidate) => candidate.left === first && candidate.right === second).slice(-1);
     if (pair) return { value: pair.value, source };
   }
   return { value: 0, source: "none" };
@@ -38,7 +40,7 @@ export function getKerningValue(project: FontProject, left: string, right: strin
 
 /**
  * Sets a pair, or removes it with a value of 0. For a master other than the
- * default one this starts its own kerning, from that of the default master.
+ * default one this starts its own kerning, from the values it had without.
  */
 export function setKerningPair(project: FontProject, left: string, right: string, value: number, masterId?: string): FontProject {
   const withPair = (kerning: readonly KerningPair[]) => {
@@ -46,8 +48,19 @@ export function setKerningPair(project: FontProject, left: string, right: string
     return value === 0 ? others : [...others, { left, right, value, exception: !isLeftClass(left) || !isRightClass(right) }];
   };
   if (masterId === undefined || masterId === defaultMasterId(project)) return { ...project, kerning: withPair(project.kerning) };
-  const masters = project.masters.map((master) => (master.id === masterId ? { ...master, kerning: withPair(master.kerning ?? project.kerning) } : master));
+  const masters = project.masters.map((master) => (master.id === masterId ? { ...master, kerning: withPair(master.kerning ?? kerningOfMaster(project, master.id)) } : master));
   return { ...project, masters };
+}
+
+/** Leaves out the pairs of glyphs that are gone, in every master. */
+export function withoutKerningOf(project: FontProject, glyphNames: Iterable<string>): FontProject {
+  const gone = new Set(glyphNames);
+  const remaining = (kerning: KerningPair[]) => (kerning.some(({ left, right }) => gone.has(left) || gone.has(right)) ? kerning.filter(({ left, right }) => !gone.has(left) && !gone.has(right)) : kerning);
+  return {
+    ...project,
+    kerning: remaining(project.kerning),
+    masters: project.masters.map((master) => (master.kerning ? { ...master, kerning: remaining(master.kerning) } : master)),
+  };
 }
 
 /**
