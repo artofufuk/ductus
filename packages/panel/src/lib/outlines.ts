@@ -1,5 +1,5 @@
 import type { FontProject, GlyphContour } from "@ductus/shared";
-import { createOutlineResolver, createProjectAuditor } from "@ductus/font-engine";
+import { createOutlineResolver, createProjectAuditor, masterMetrics, upright } from "@ductus/font-engine";
 import { getContoursHorizontalBounds } from "./glyph-metrics";
 import { contoursToSvgPath } from "./svg-path";
 
@@ -15,7 +15,12 @@ export interface GlyphOutline {
 }
 
 const NO_OUTLINE: GlyphOutline = { path: "", bounds: null };
-const outlines = new WeakMap<GlyphContour[], { ascender: number; outline: GlyphOutline }>();
+const outlines = new WeakMap<GlyphContour[], { key: string; outline: GlyphOutline }>();
+
+/** The sides that a letter is spaced by, in the active master: along the slope of an italic. */
+export function sideBounds(project: FontProject, contours: GlyphContour[]): { minX: number; maxX: number } | null {
+  return getContoursHorizontalBounds(upright(contours, masterMetrics(project, project.activeMasterId)));
+}
 
 /**
  * The outline of a glyph in the active master, with its components, or that of
@@ -27,9 +32,11 @@ export function glyphOutline(project: FontProject, glyphName: string): GlyphOutl
   const contours = resolveOutline(project, glyphName, layers?.[project.activeMasterId] ? project.activeMasterId : undefined);
   if (contours.length === 0) return NO_OUTLINE;
   const { ascender } = project.metrics;
+  const { italicAngle, xHeight } = masterMetrics(project, project.activeMasterId);
+  const key = `${ascender} ${italicAngle} ${xHeight}`;
   const known = outlines.get(contours);
-  if (known?.ascender === ascender) return known.outline;
-  const outline = { path: contoursToSvgPath(contours, ascender), bounds: getContoursHorizontalBounds(contours) };
-  outlines.set(contours, { ascender, outline });
+  if (known?.key === key) return known.outline;
+  const outline = { path: contoursToSvgPath(contours, ascender), bounds: sideBounds(project, contours) };
+  outlines.set(contours, { key, outline });
   return outline;
 }

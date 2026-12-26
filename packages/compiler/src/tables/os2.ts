@@ -72,13 +72,13 @@ export function buildOS2Table(
   w.int16(averageAdvance(outlines, em(0.5))); // xAvgCharWidth
   w.uint16(weightClass);
   w.uint16(widthClass);
-  w.uint16(0); // fsType: installable
+  w.uint16(project.embedding ?? 0); // fsType
   w.int16(em(0.65)).int16(em(0.6)).int16(0).int16(em(0.075)); // subscript size and offset
   w.int16(em(0.65)).int16(em(0.6)).int16(0).int16(em(0.35)); // superscript size and offset
   w.int16(em(0.05)); // yStrikeoutSize
   w.int16((m.xHeight || upm * 0.5) * 0.5); // yStrikeoutPosition
   w.int16(0); // sFamilyClass
-  w.zeros(10); // panose
+  for (let i = 0; i < 10; i++) w.uint8(Math.max(0, Math.min(255, Math.round(project.panose?.[i] ?? 0) || 0)));
   for (const word of unicodeRanges(codepoints.keys())) w.uint32(word);
   w.tag(vendorTag(project));
   w.uint16(selection);

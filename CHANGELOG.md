@@ -4,6 +4,11 @@
 
 ### compiler
 
+- `autoKerningClasses` puts letters whose edges look the same into kerning classes, and accented letters with their base. `kernPair` kerns the classes of two letters, `setKerningException` sets two letters apart from them, also with no kerning at all, which feature code and UFO files now keep.
+- The sidebearings of an italic are measured along its slope, so that they are those of the upright. This changes what `getSidebearings` and automatic spacing give for masters with an italic angle.
+- The audit finds smooth points that are bent (`KINK`), handles that reach past each other (`LONG_HANDLE`), and kinks that come only between two masters (`MASTER_KINK`).
+- `embedding` and `panose` of a project are written to `OS/2` and UFO files and read back. Every font said that it may be installed without limits before.
+- `drawOutComponents` and `moveComponent` change the parts of a letter.
 - `autohint: true` hints static fonts. CFF fonts get stem hints with hint replacement, alignment zones and standard stems; TrueType fonts get instructions that set heads, feet and level strokes on whole pixels and move nothing sideways. In Arial and Georgia at 9 to 24 pixels the ends of letters are 72 to 99 percent of full black with hints, and 36 to 74 percent without. Variable fonts are not hinted.
 - Gradients are written as `COLR` version 1, with plain colors beside them for programs that know version 0 only, and are read back with the transforms that other tools use. Sweeping gradients and blending are not read. In a variable font a gradient stays where the default master has it.
 - Fonts are named for the menus of all programs: Regular, Italic, Bold and Bold Italic are linked, and every other weight and width has a family of its own beside the typographic names. Weight and width classes follow the style name or `weightClass` and `widthClass` of the project; the width was always normal before.
@@ -30,6 +35,15 @@
 
 ### panel
 
+- Drawing letters right after a document was made could crash Illustrator: the host drew on a layer that Illustrator no longer knew. It is looked up again before every letter.
+- Opening the artboard of a letter while another program is in front no longer holds up the panel until Illustrator comes to the front.
+- `Build All` in `Diacritics` also builds letters whose artboard was opened but is still empty.
+- `Classes` in `Kerning`: letters that are kerned alike, found by their shapes or typed. Kerning two letters kerns their classes; the lock beside the value sets these two apart.
+- Letters have color labels, can be left out of the font and be deleted, several at once. `Show` lists the letters of a label.
+- `Set` in the export dialog keeps a font small: Basic Latin, Turkish and Western Europe, all Latin, Greek, Cyrillic, Arabic, Hebrew, or only the letters that are typed.
+- `Diacritics` shows the parts of the chosen letter and where they are, and `Decompose` draws them out.
+- `Proof` switches the OpenType features of the font, and has a text for the spacing of figures and Turkish letters.
+- `Metadata` has the embedding permission and PANOSE.
 - Other masters can be shown behind the letters, one of them or all, faint and out of the way: `Regular Behind` in `Masters`. They follow every edit, and are neither printed nor read.
 - `Hinting` in `Masters` has the alignment zones and stems of each master. They are measured from the letters until somebody changes them. `Autohint` in the export dialog, on by default, hints static fonts.
 - Gradients of Illustrator, linear and radial, are part of the font: with their stops, midpoints and transparency, wherever they lie. They lean and widen with a draft, and are drawn again where they were.

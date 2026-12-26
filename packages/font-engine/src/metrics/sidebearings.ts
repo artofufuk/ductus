@@ -1,13 +1,29 @@
 /** Sidebearings and advance widths. */
-import type { FontProject, GlyphLayer } from "@ductus/shared";
+import type { FontProject, FontVerticalMetrics, GlyphContour, GlyphLayer } from "@ductus/shared";
 import { decomposeGlyph } from "../components.js";
 import { defaultMasterId, masterLayer } from "../interpolation/index.js";
-import { contoursBounds, transformContours, type BoundingBox } from "../outline/index.js";
+import { contoursBounds, slantContours, transformContours, type BoundingBox } from "../outline/index.js";
 
 /** Exact bounding box of a glyph (own contours + resolved components) for the given master. */
 export function glyphBounds(project: FontProject, glyphName: string, masterId?: string): BoundingBox | null {
   return contoursBounds(decomposeGlyph(project, glyphName, masterId));
 }
+
+/** The metrics of one master. */
+export const masterMetrics = ({ masters, metrics }: FontProject, masterId: string): FontVerticalMetrics => masters.find(({ id }) => id === masterId)?.metrics ?? metrics;
+
+/**
+ * An italic outline set upright. The sides of a slanted letter are measured along
+ * its slope, about half the height of small letters, so that an H has the same
+ * room on both sides as in the upright.
+ */
+export function upright(contours: GlyphContour[], { italicAngle, xHeight, unitsPerEm }: FontVerticalMetrics): GlyphContour[] {
+  return italicAngle ? slantContours(contours, italicAngle, (xHeight || unitsPerEm / 2) / 2) : contours;
+}
+
+/** The box that sidebearings are measured from. */
+const spacingBounds = (project: FontProject, glyphName: string, masterId: string): BoundingBox | null =>
+  contoursBounds(upright(decomposeGlyph(project, glyphName, masterId), masterMetrics(project, masterId)));
 
 export interface Sidebearings {
   lsb: number;
@@ -18,7 +34,7 @@ export interface Sidebearings {
 /** Returns left sidebearing, right sidebearing, and advance width for a glyph. */
 export function getSidebearings(project: FontProject, glyphName: string, masterId = defaultMasterId(project)): Sidebearings {
   const advanceWidth = masterLayer(project, glyphName, masterId)?.advanceWidth ?? 0;
-  const bounds = glyphBounds(project, glyphName, masterId);
+  const bounds = spacingBounds(project, glyphName, masterId);
   return bounds ? { lsb: bounds.xMin, rsb: advanceWidth - bounds.xMax, advanceWidth } : { lsb: 0, rsb: 0, advanceWidth };
 }
 
@@ -42,7 +58,7 @@ export function setSidebearings(
   { lsb, rsb }: { lsb?: number | undefined; rsb?: number | undefined },
   masterId = defaultMasterId(project)
 ): FontProject {
-  const bounds = glyphBounds(project, glyphName, masterId);
+  const bounds = spacingBounds(project, glyphName, masterId);
   if (!bounds) return project;
   const dx = lsb === undefined ? 0 : lsb - bounds.xMin;
   return withLayer(project, glyphName, masterId, (layer) => {

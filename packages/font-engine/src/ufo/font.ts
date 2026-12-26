@@ -87,6 +87,9 @@ function fontInfo(project: FontProject, master: FontMaster, isDefault: boolean):
     ...(master.metrics.lineGap && Object.fromEntries(LINE_GAP_KEYS.map((key) => [key, Math.round(master.metrics.lineGap)]))),
     ...present(INFO_STRINGS.map(([field, key]) => [key, project[field]])),
     ...hintInfo(master),
+    // Bits of fsType by their numbers
+    ...(project.embedding !== undefined && { openTypeOS2Type: Array.from({ length: 16 }, (_, bit) => bit).filter((bit) => (project.embedding! >> bit) & 1) }),
+    ...(project.panose && { openTypeOS2Panose: project.panose }),
   };
 }
 
@@ -115,7 +118,7 @@ function kerning(pairs: readonly KerningPair[]): PlistDict {
   const byLeft: Record<string, Record<string, number>> = {};
   for (const pair of pairs) {
     const value = Math.round(pair.value);
-    if (value === 0) continue;
+    if (value === 0 && !pair.exception) continue;
     (byLeft[isLeftClass(pair.left) ? ufoGroupName(pair.left) : pair.left] ??= {})[
       isRightClass(pair.right) ? ufoGroupName(pair.right) : pair.right
     ] = value;
@@ -157,8 +160,10 @@ const numberOr = (value: PlistValue | undefined, fallback: number) => (isNumber(
 function parseKerning(dict: PlistDict): KerningPair[] {
   return Object.entries(dict).flatMap(([left, rights]) =>
     Object.entries(isDict(rights) ? rights : {}).flatMap(([right, value]) => {
-      if (!isNumber(value) || value === 0) return [];
-      return { left, right, value, exception: !isLeftClass(left) || !isRightClass(right) };
+      const exception = !isLeftClass(left) || !isRightClass(right);
+      // Nothing between two letters says something only where their classes are kerned
+      if (!isNumber(value) || (value === 0 && !exception)) return [];
+      return { left, right, value, exception };
     })
   );
 }
@@ -176,6 +181,14 @@ function parseGlyphs(files: ReadonlyMap<string, string>): Record<string, GlyphDa
     if (glyph) glyphs[glyph.name] = glyph;
   }
   return glyphs;
+}
+
+/** What documents may do with the font, and its PANOSE numbers, where they are whole. */
+function readLicense({ openTypeOS2Type: bits, openTypeOS2Panose: panose }: PlistDict): Pick<FontProject, "embedding" | "panose"> {
+  const numbers = (value: PlistValue | undefined, most: number) => (Array.isArray(value) ? value.filter((item): item is number => isNumber(item) && Number.isInteger(item) && item >= 0 && item <= most) : []);
+  const embedding = numbers(bits, 15).reduce((sum, bit) => sum | (1 << bit), 0);
+  const digits = numbers(panose, 255);
+  return { ...(embedding !== 0 && { embedding }), ...(digits.length === 10 && { panose: digits }) };
 }
 
 /**
@@ -218,6 +231,7 @@ export function parseUfo(files: ReadonlyMap<string, string>): FontProject {
     versionMajor: numberOr(info.versionMajor, 1),
     versionMinor: numberOr(info.versionMinor, 0),
     ...Object.fromEntries(INFO_STRINGS.flatMap(([field, key]) => (typeof info[key] === "string" ? [[field, info[key]]] : []))),
+    ...readLicense(info),
     ...(Array.isArray(order) && { glyphOrder: strings(order) }),
     metrics,
     axes: [],

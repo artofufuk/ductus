@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { compileTTF, compileVariableTTF, readFont, styleFlags } from "@ductus/compiler";
 import type { FontProject, GlyphContour } from "@ductus/shared";
 import {
-  addAxis, addMaster, artboardMasterId, hintingOf, illustratorDrawingToContours, isColorFont, parseDesignspace, serializeUfoSources, setHinting, checkCompatibility, contoursBounds, masterLayer, masterProject, masterStem, mergeArtboards,
+  addAxis, addMaster, artboardMasterId, auditGlyph, auditProject, autoKerningClasses, buildAllComposites, drawOutComponents, getKerningValue, getSidebearings, kernedPair, kernPair, moveComponent, removeKerningClass, setKerningException, setKerningPair, setSidebearings, hintingOf, illustratorDrawingToContours, isColorFont, parseDesignspace, serializeUfoSources, setHinting, checkCompatibility, contoursBounds, masterLayer, masterProject, masterStem, mergeArtboards,
   missingStyles, onArtboard, removeAxis, removeMaster, restyleMaster, setAxis, setMaster, setMasterPlace, undrawnGlyphs, draftGlyphs, sortedStyles, styleNameAt, styleProject, withoutDrawings
 } from "../index.js";
 import { makeBaseProject, makeGlyph, rectCCW, rectCW } from "./helpers.js";
@@ -235,5 +235,99 @@ describe("hinting and gradients of masters", () => {
     assert.ok(Math.abs(end[0] - start[0] - 700 * Math.tan((12 * Math.PI) / 180)) <= 1);
     const half = styleProject(project, { name: "Half", location: { slnt: -6 } }).glyphs.H.contours[0].gradient!;
     assert.ok(Math.abs(half.end[0] - half.start[0] - (end[0] - start[0]) / 2) <= 1);
+  });
+});
+
+describe("kerning by classes", () => {
+  /** Letters with a stem, a bowl or both, and an accented one. */
+  function letters(): FontProject {
+    const H = family().glyphs.H.contours;
+    const bowl = (x0: number, x1: number) => [rectCCW(x0, 0, x1, 700), rectCW(x0 + 90, 80, x1 - 90, 620)];
+    return makeBaseProject({
+      H: makeGlyph("H", 0x48, 640, H),
+      I: makeGlyph("I", 0x49, 250, [rectCCW(80, 0, 170, 700)]),
+      x: makeGlyph("x", 0x78, 400, [rectCCW(80, 0, 320, 480)]),
+      O: makeGlyph("O", 0x4f, 700, bowl(40, 660)),
+      Q: makeGlyph("Q", 0x51, 710, bowl(41, 669)),
+      acute: makeGlyph("acute", 0xb4, 200, [rectCCW(60, 740, 140, 820)]),
+      Oacute: makeGlyph("Oacute", 0xd3, 700, [], { components: [{ baseGlyph: "O", xOffset: 0, yOffset: 0 }, { baseGlyph: "acute", xOffset: 250, yOffset: 0 }] }),
+    });
+  }
+
+  it("finds letters that look alike, and keeps classes that are there", () => {
+    const { project, classes } = autoKerningClasses(letters());
+    assert.deepEqual(project.kerningClasses, { left: { "@MMK_L_H": ["H", "I"], "@MMK_L_O": ["O", "Q", "Oacute"] }, right: { "@MMK_R_H": ["H", "I"], "@MMK_R_O": ["O", "Q", "Oacute"] } });
+    assert.equal(classes, 4);
+    const own = { ...letters(), kerningClasses: { left: { "@MMK_L_round": ["O"] }, right: {} } };
+    assert.deepEqual(autoKerningClasses(own).project.kerningClasses.left["@MMK_L_round"], ["O", "Q", "Oacute"]);
+    assert.equal(autoKerningClasses(project).project, project);
+  });
+
+  it("kerns a class with any of its letters, and one pair apart from it", () => {
+    let { project } = autoKerningClasses(letters());
+    project = kernPair(project, "Q", "I", -30);
+    assert.deepEqual(project.kerning.map(({ left, right, value }) => [left, right, value]), [["@MMK_L_O", "@MMK_R_H", -30]]);
+    assert.equal(getKerningValue(project, "Oacute", "H").value, -30);
+    project = setKerningException(project, "O", "H", true);
+    assert.equal(kernedPair(project, "O", "H").isException, true);
+    // No kerning at all is an exception, too
+    project = kernPair(project, "O", "H", 0);
+    assert.deepEqual([getKerningValue(project, "O", "H").value, getKerningValue(project, "Q", "H").value], [0, -30]);
+    project = setKerningException(project, "O", "H", false);
+    assert.equal(getKerningValue(project, "O", "H").value, -30);
+    const without = removeKerningClass(project, "left", "@MMK_L_O");
+    assert.deepEqual([without.kerning, without.kerningClasses.left["@MMK_L_O"]], [[], undefined]);
+    // Letters without a class are kerned by themselves
+    assert.deepEqual(kernPair(letters(), "x", "O", -5).kerning.map(({ left, right }) => [left, right]), [["x", "O"]]);
+    assert.equal(setKerningPair(project, "x", "O", 0).kerning.length, project.kerning.length);
+  });
+});
+
+describe("italics, parts and curves", () => {
+  it("measures the sides of an italic along its slope", () => {
+    const { project, masterId } = addMaster(family(), { location: { slnt: -12 } });
+    const [upright, slanted] = [getSidebearings(project, "H"), getSidebearings(project, "H", masterId)];
+    assert.ok(Math.abs(upright.lsb - slanted.lsb) <= 1 && Math.abs(upright.rsb - slanted.rsb) <= 1);
+    const next = getSidebearings(setSidebearings(project, "H", { lsb: 60, rsb: 50 }, masterId), "H", masterId);
+    assert.ok(Math.abs(next.lsb - 60) < 0.01 && Math.abs(next.rsb - 50) < 0.01);
+  });
+
+  it("builds a letter whose artboard was opened but is empty, and keeps one that is drawn", () => {
+    const { A, acutecomb } = { A: makeGlyph("A", 0x41, 600, [rectCCW(60, 0, 540, 700)]), acutecomb: makeGlyph("acutecomb", 0x301, 0, [rectCCW(-40, 740, 40, 820)]) };
+    const build = (contours: GlyphContour[]) => buildAllComposites(makeBaseProject({ A, acutecomb, Aacute: { ...makeGlyph("Aacute", 0xc1, 500, contours), label: 3 } }));
+    const empty = build([]);
+    assert.deepEqual([empty.built.includes("Aacute"), empty.project.glyphs.Aacute.components.length, empty.project.glyphs.Aacute.label], [true, 2, 3]);
+    assert.equal(build([rectCCW(0, 0, 9, 9)]).built.includes("Aacute"), false);
+  });
+
+  it("moves and draws out the parts of a letter in its master", () => {
+    const { project, masterId } = addMaster(family(), { location: { wght: 700 } });
+    const moved = moveComponent(project, "Hacute", 1, { yOffset: 130 }, masterId);
+    assert.deepEqual([moved.glyphs.Hacute.components[1].yOffset, moved.glyphs.Hacute.layers![masterId].components![1].yOffset], [100, 130]);
+    const { Hacute } = drawOutComponents(moved, "Hacute").glyphs;
+    assert.deepEqual([Hacute.components.length, Hacute.contours.length, Hacute.layers![masterId].contours.length], [0, 2, 2]);
+  });
+
+  it("finds kinks, in a master and between two, and handles that are too long", () => {
+    const node = (x: number, y: number, inX: number, inY: number, outX: number, outY: number) => ({ x, y, inX, inY, outX, outY, degree: 3 as const, smooth: true });
+    const arch = (lean: number, inner = 100): GlyphContour => ({ closed: true, nodes: [
+      node(0, 0, 0, -100, 0, 150),
+      // The handles lie on one line that leans, and are of other lengths
+      node(200, 300, 200 - inner, 300 - inner * lean, 200 + 60, 300 + 60 * lean),
+      node(500, 0, 500, 200, 500, -100),
+      node(250, -300, 400, -300, 100, -300),
+    ] });
+    const codes = (contour: GlyphContour) => auditGlyph(makeGlyph("a", 0x61, 500, [contour])).map(({ code }) => code).filter((code) => code === "KINK" || code === "LONG_HANDLE");
+    assert.deepEqual(codes(arch(0.2)), []);
+    const bent = arch(0.2);
+    bent.nodes[1].outY += 12;
+    assert.deepEqual(codes(bent), ["KINK"]);
+    const long = arch(0.2);
+    long.nodes[3].inX = 620;
+    assert.deepEqual(codes(long), ["LONG_HANDLE"]);
+    const base = makeBaseProject({ a: makeGlyph("a", 0x61, 500, [arch(0, 40)], { layers: { b: { advanceWidth: 500, contours: [arch(1.2, 160)], anchors: [], components: [] } } }) });
+    const [master] = base.masters;
+    const font = { ...base, axes: [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }], masters: [{ ...master, location: { wght: 400 } }, { ...master, id: "b", name: "Bold", location: { wght: 700 } }] };
+    assert.ok(auditProject(font).some(({ code, message }) => code === "MASTER_KINK" && message.includes("Bold")));
   });
 });

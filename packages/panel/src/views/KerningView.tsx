@@ -4,6 +4,9 @@ import { ToolbarFooter } from "../components/ToolbarFooter";
 import {
   autoKernProject,
   getKerningValue,
+  kernedPair,
+  kernPair,
+  setKerningException,
   setKerningPair,
   withoutKerningOf
 } from "@ductus/font-engine";
@@ -11,6 +14,7 @@ import {
   deleteGlyphArtboardInIllustrator,
   isRunningInIllustrator
 } from "../lib/cep";
+import { KerningClasses } from "../components/KerningClasses";
 import { KernMasterSelect } from "../components/KernMasterSelect";
 import { useKernMaster } from "../lib/kern-master";
 import { useStudio } from "../state/project-store";
@@ -54,6 +58,7 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
   const { project, selectedGlyphName } = state;
   const { masterId, view } = useKernMaster(project);
 
+  const [tab, setTab] = useState<"pairs" | "classes">("pairs");
   const [showFilter, setShowFilter] = useState(false);
   const [pairFilter, setPairFilter] = useState("");
   const [showAddRow, setShowAddRow] = useState(false);
@@ -179,6 +184,8 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
     return visiblePairs.find((p) => `${p.left}|${p.right}` === activeKey) ?? visiblePairs[0] ?? null;
   }, [visiblePairs, activeKey]);
 
+  const activeKern = useMemo(() => (activePair ? kernedPair(project, activePair.left, activePair.right, masterId) : null), [project, activePair, masterId]);
+
   // Sync active pair to the inline bottom KerningStage (never opens a separate Illustrator artboard)
   useEffect(() => {
     if (!activePair || !onSelectPair) return;
@@ -190,7 +197,7 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
     if (Number.isNaN(nextVal)) return;
     dispatch({
       type: "COMMIT_PROJECT",
-      project: setKerningPair(project, left, right, Math.round(nextVal), masterId),
+      project: kernPair(project, left, right, Math.round(nextVal), masterId),
       message: `${shortLabel(left)}/${shortLabel(right)}: ${Math.round(nextVal)}`
     });
   };
@@ -256,7 +263,7 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
 
   const handleCopyKerningFea = () => {
     const lines = view.kerning
-      .filter((p) => p.value !== 0)
+      .filter((p) => p.value !== 0 || p.exception)
       .map((p) => `  pos ${p.left} ${p.right} ${p.value};`);
     const text = `feature kern {\n${lines.join("\n")}\n} kern;`;
     try {
@@ -270,6 +277,17 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", minWidth: 0 }}>
       <KernMasterSelect className="ai-kern-master" />
+      <div className="ai-subtabs ai-subtabs--list" role="tablist">
+        {(["pairs", "classes"] as const).map((id) => (
+          <button key={id} type="button" role="tab" aria-selected={tab === id} className={`ai-subtab ${tab === id ? "is-active" : ""}`} onClick={() => setTab(id)}>
+            {id === "pairs" ? "Pairs" : "Classes"}
+          </button>
+        ))}
+      </div>
+      {tab === "classes" ? (
+        <KerningClasses project={project} masterId={masterId} onChange={(next, message) => dispatch({ type: "COMMIT_PROJECT", project: next, message })} />
+      ) : (
+      <>
       {showFilter && (
         <div
           className="ai-kern-filter-wrap"
@@ -466,6 +484,19 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
         </button>
         <button
           type="button"
+          className={`ai-flat-icon-btn ${activeKern?.isException ? "is-active" : ""}`}
+          title={activeKern?.isException ? "Kern These Two with Their Classes Again" : "Kern These Two Apart from Their Classes"}
+          aria-label="Kerning Exception"
+          disabled={!activeKern?.hasClass}
+          onClick={() => {
+            if (!activePair || !activeKern) return;
+            dispatch({ type: "COMMIT_PROJECT", project: setKerningException(project, activePair.left, activePair.right, !activeKern.isException, masterId), message: activeKern.isException ? "With their classes" : "Apart from their classes" });
+          }}
+        >
+          <Icon name={activeKern?.isException ? "unlock" : "lock"} />
+        </button>
+        <button
+          type="button"
           className="ai-flat-icon-btn"
           title="Copy Kerning FEA Rules"
           aria-label="Copy FEA"
@@ -484,6 +515,8 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
           <Icon name="trash" />
         </button>
       </ToolbarFooter>
+      </>
+      )}
     </div>
   );
 }

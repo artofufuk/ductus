@@ -135,6 +135,8 @@ export interface GlyphData {
   widthMetricsKey?: string;
   /** Exclude from export (working or helper glyph) */
   export?: boolean;
+  /** A color label to keep track of the work, 1 to 6. */
+  label?: number | undefined;
   note?: string;
   /** Optional raw Illustrator drawing preserved for lossless round-trip */
   sourceDrawing?: IllustratorDrawing;
@@ -252,6 +254,10 @@ export interface FontProject {
   license?: string;
   licenseURL?: string;
   vendorID?: string;
+  /** What a document may do with the font (OS/2 fsType): 0 installable, 2 none, 4 preview and print, 8 editable. */
+  embedding?: number | undefined;
+  /** The ten PANOSE numbers. */
+  panose?: number[] | undefined;
   description?: string;
   sampleText?: string;
   note?: string;
@@ -288,7 +294,10 @@ export interface QADiagnostic {
     | "MISSING_COMPONENT_BASE"
     | "SELF_INTERSECTION"
     | "OFF_GRID"
-    | "EMPTY_GLYPH";
+    | "EMPTY_GLYPH"
+    | "KINK"
+    | "LONG_HANDLE"
+    | "MASTER_KINK";
   severity: QASeverity;
   glyphName: string;
   contourIndex?: number;

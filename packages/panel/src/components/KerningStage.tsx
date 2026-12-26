@@ -7,8 +7,10 @@ import {
   artboardMasterId,
   autoKernProject,
   getKerningValue,
+  kernedPair,
+  setKerningException,
   rightToLeftGlyphs,
-  setKerningPair
+  kernPair
 } from "@ductus/font-engine";
 import {
   isRunningInIllustrator,
@@ -126,6 +128,8 @@ export function KerningStage({
     () => getKerningValue(view, activeLeft, activeRight).value,
     [view, activeLeft, activeRight]
   );
+  /** Whether an edit goes to the classes of the two letters, or to them alone. */
+  const activeKern = useMemo(() => kernedPair(project, activeLeft, activeRight, masterId), [project, activeLeft, activeRight, masterId]);
 
   const upm = project.metrics.unitsPerEm || 1000;
   const asc = project.metrics.ascender || 800;
@@ -305,7 +309,7 @@ export function KerningStage({
     const rounded = Math.round(nextVal);
     dispatch({
       type: "COMMIT_PROJECT",
-      project: setKerningPair(project, left, right, rounded, masterId),
+      project: kernPair(project, left, right, rounded, masterId),
       message: `${left}/${right}: ${rounded}`
     });
   };
@@ -323,7 +327,7 @@ export function KerningStage({
       const nextVal = Math.round(startVal + deltaUpm);
       if (nextVal === (lastVal ?? startVal)) return;
       dragRef.current.lastVal = nextVal;
-      const next = setKerningPair(projectRef.current, left, right, nextVal, masterId);
+      const next = kernPair(projectRef.current, left, right, nextVal, masterId);
       // One undo step for the whole drag: the first move makes it, the others change its result
       dispatch(
         lastVal === null
@@ -798,6 +802,18 @@ export function KerningStage({
         </div>
 
         <div className="ai-infobox-side ai-infobox-side--right">
+          {activeKern.hasClass && (
+            <button
+              type="button"
+              className={`ai-flat-icon-btn ai-kern-exception ${activeKern.isException ? "is-active" : ""}`}
+              title={activeKern.isException ? "Kern These Two with Their Classes Again" : "Kern These Two Apart from Their Classes"}
+              aria-label="Kerning Exception in the Stage"
+              aria-pressed={activeKern.isException}
+              onClick={() => dispatch({ type: "COMMIT_PROJECT", project: setKerningException(project, activeLeft, activeRight, !activeKern.isException, masterId), message: activeKern.isException ? "With their classes" : "Apart from their classes" })}
+            >
+              <Icon name={activeKern.isException ? "unlock" : "lock"} />
+            </button>
+          )}
           <div className="ai-bottom-kern-stepper" style={{ height: 18 }}>
             <button
               type="button"

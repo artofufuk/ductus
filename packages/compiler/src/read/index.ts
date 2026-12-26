@@ -255,6 +255,7 @@ function read(bytes: Uint8Array, options: ReadFontOptions): ReadFontResult {
     versionMinor: Math.round(((revision & 0xffff) / 65536) * 1000),
     ...nameFields(names),
     ...vendorOf(os2),
+    ...licenseOf(os2),
     ...classesOf(os2, familyName, styleName, metrics),
     ...(space && space.instances.length > 0 && { instances: space.instances }),
     glyphOrder: glyphNames.filter((name) => glyphs[name]),
@@ -346,6 +347,14 @@ function classesOf(os2: View | undefined, familyName: string, styleName: string,
     ...(weightClass >= 1 && weightClass <= 1000 && weightClass !== named.weightClass && { weightClass }),
     ...(widthClass >= 1 && widthClass <= 9 && widthClass !== named.widthClass && { widthClass }),
   };
+}
+
+/** What documents may do with the font, and its PANOSE numbers, where they say something. */
+function licenseOf(os2: View | undefined): Pick<FontProject, "embedding" | "panose"> {
+  if (!os2?.has(8, 34)) return {};
+  const embedding = os2.u16(8);
+  const panose = Array.from({ length: 10 }, (_, i) => os2.u8(32 + i));
+  return { ...(embedding !== 0 && { embedding }), ...(panose.some((value) => value !== 0) && { panose }) };
 }
 
 function vendorOf(os2: View | undefined): Pick<FontProject, "vendorID"> {

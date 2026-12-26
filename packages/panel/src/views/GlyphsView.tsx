@@ -1,3 +1,4 @@
+import { labelColor, SHEET_FILTERS } from "../lib/letters";
 import React, { memo, useEffect, useMemo, useRef, useState } from "react";
 import { applyMetricsKeys, glyphNameForCodepoint } from "@ductus/font-engine";
 import { expandBlockCodepoints } from "../data/unicode-blocks";
@@ -109,6 +110,8 @@ interface GlyphTileProps {
   adv: number;
   upm: number;
   asc: number;
+  label: string | undefined;
+  isExported: boolean;
   onActivate: (slot: GlyphSlot) => void;
   onMultiSelect: (slot: GlyphSlot, mode: "toggle" | "range") => void;
   onHover: (slot: GlyphSlot) => void;
@@ -133,6 +136,8 @@ const GlyphTile = memo(function GlyphTile({
   adv,
   upm,
   asc,
+  label: labelTone,
+  isExported,
   onActivate,
   onMultiSelect,
   onHover,
@@ -157,7 +162,7 @@ const GlyphTile = memo(function GlyphTile({
 
   return (
     <div
-      className={`ai-glyph-tile ${isSelected ? "selected" : ""} ${isMultiSelected ? "multi-selected" : ""}`}
+      className={`ai-glyph-tile ${isSelected ? "selected" : ""} ${isMultiSelected ? "multi-selected" : ""} ${isExported ? "" : "is-left-out"}`}
       onClick={(e) => {
         if (e.metaKey || e.ctrlKey) {
           e.preventDefault();
@@ -179,6 +184,7 @@ const GlyphTile = memo(function GlyphTile({
       } — LSB: ${lsb}, RSB: ${rsb}, W: ${adv} · ⌘/⇧+Click to kern`}
     >
       <div className="ai-glyph-tile-stage">
+        {labelTone && <span className="ai-glyph-label" style={{ background: labelTone }} />}
         {isMultiSelected && (
           <span className="ai-glyph-multi-badge ai-mono">{multiIdx + 1}</span>
         )}
@@ -255,7 +261,12 @@ export const GlyphsView = memo(function GlyphsView({
     const q = search.trim().toLowerCase();
     let base: GlyphSlot[] = [];
 
-    if (blockId === "drawn") {
+    const filter = SHEET_FILTERS.find(({ id }) => id === blockId);
+    if (filter) {
+      base = Object.values(project.glyphs)
+        .filter(filter.has)
+        .map((g) => ({ name: g.name, unicode: g.unicode, char: g.character ?? g.name, drawn: isDrawn(project, g) }));
+    } else if (blockId === "drawn") {
       base = Object.values(project.glyphs)
         .filter((g) => isDrawn(project, g) || g.name === "space")
         .map((g) => ({
@@ -371,6 +382,8 @@ export const GlyphsView = memo(function GlyphsView({
               )}
               upm={upm}
               asc={asc}
+              label={labelColor(project.glyphs[slot.name]?.label)}
+              isExported={project.glyphs[slot.name]?.export !== false}
               onActivate={onActivateSlot}
               onMultiSelect={onMultiSelectSlot}
               onHover={onHoverSlot}
