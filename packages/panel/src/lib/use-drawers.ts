@@ -10,10 +10,14 @@ const DEFAULT_WIDTH = 274;
 const MIN_WIDTH = 236;
 const MAX_WIDTH = 420;
 const MIN_PANEL_WIDTH = 320;
+const LETTERS_WIDTH = 280;
+/** Illustrator needs a moment to make a panel wider. */
+const SETTLE_MS = 450;
+const GROW_MS = 200;
 const PLACES_KEY = "ductus.places.v1";
 
 /** Where each panel was put: a side, or a panel of Illustrator's own. */
-type Places = Partial<Record<PanelView, Side | "window">>;
+type Places = Partial<Record<PanelView | "stage", Side | "window">>;
 
 function readPlaces(): Places {
   try {
@@ -31,9 +35,17 @@ export function useDrawers(defaultSide: (view: PanelView) => Side) {
   const [resizing, setResizing] = useState(false);
   const [places, setPlaces] = useState<Places>(readPlaces);
   const latest = useRef({ open, widths, places });
-  latest.current = { open, widths, places };
+  // What was asked for counts, also while it waits for the panel to grow
+  const pending = useRef<Record<Side, PanelView | null> | null>(null);
+  latest.current = { open: pending.current ?? open, widths, places };
+  const showPending = () => {
+    const next = pending.current;
+    if (!next) return;
+    pending.current = null;
+    setOpen(next);
+  };
 
-  const remember = (view: PanelView, place: Side | "window") => {
+  const remember = (view: PanelView | "stage", place: Side | "window") => {
     const next = { ...latest.current.places, [view]: place };
     latest.current.places = next;
     setPlaces(next);
@@ -51,8 +63,47 @@ export function useDrawers(defaultSide: (view: PanelView) => Side) {
       (drawers.left ? latest.current.widths.left : 0) + (drawers.right ? latest.current.widths.right : 0);
     const difference = widthOf(after) - widthOf(latest.current.open);
     latest.current.open = after;
+    pending.current = after;
+    if (difference > 0) {
+      // Drawn before there is room for it, Illustrator would go on showing the drawer cut off
+      let isShown = false;
+      const showDrawer = () => {
+        if (isShown) return;
+        isShown = true;
+        window.removeEventListener("resize", showDrawer);
+        window.requestAnimationFrame(showPending);
+      };
+      window.addEventListener("resize", showDrawer);
+      window.setTimeout(showDrawer, GROW_MS);
+    } else {
+      window.requestAnimationFrame(showPending);
+    }
     if (difference !== 0) resizeCepPanel(Math.max(MIN_PANEL_WIDTH, Math.round(window.innerWidth + difference)), window.innerHeight);
-    window.requestAnimationFrame(() => setOpen(after));
+    if (next.left) newest.current = "left";
+    if (next.right) newest.current = "right";
+    settle();
+  };
+
+  /**
+   * A docked panel may not become wider. Where two drawers and the letters have no
+   * room together, only the drawer that was opened last stays.
+   */
+  const newest = useRef<Side>("right");
+  const timer = useRef(0);
+  const settle = () => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      const { open: now } = latest.current;
+      if (pending.current || !now.left || !now.right) return;
+      if (window.innerWidth >= LETTERS_WIDTH + 2 * MIN_WIDTH) {
+        setWidth("left", wanted.current.left);
+        setWidth("right", wanted.current.right);
+        return;
+      }
+      const one = { ...now, [otherSide(newest.current)]: null };
+      latest.current.open = one;
+      setOpen(one);
+    }, SETTLE_MS);
   };
 
   const sideOf = (view: PanelView): Side | null => (open.left === view ? "left" : open.right === view ? "right" : null);
@@ -87,7 +138,7 @@ export function useDrawers(defaultSide: (view: PanelView) => Side) {
   };
 
   /** Makes a panel of Illustrator's own of it, which can stand anywhere and be docked. */
-  const detach = (view: PanelView) => {
+  const detach = (view: PanelView | "stage") => {
     remember(view, "window");
     const { open: now } = latest.current;
     if (now.left === view) close("left");
@@ -101,11 +152,13 @@ export function useDrawers(defaultSide: (view: PanelView) => Side) {
   };
 
   const widest = (side: Side) => {
-    const letters = Math.max(280, Math.round(window.innerWidth * 0.46));
+    const letters = Math.max(LETTERS_WIDTH, Math.round(window.innerWidth * 0.46));
     const { open: now, widths: all } = latest.current;
     const other = now[otherSide(side)] ? all[otherSide(side)] : 0;
     return Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, window.innerWidth - letters - other));
   };
+  /** The width that was chosen; there may be less room for a while, as when the panel is still growing. */
+  const wanted = useRef<Record<Side, number>>({ left: DEFAULT_WIDTH, right: DEFAULT_WIDTH });
   const setWidth = (side: Side, width: number) => {
     const rounded = Math.round(Math.max(MIN_WIDTH, Math.min(widest(side), width)));
     if (rounded !== latest.current.widths[side]) setWidths((all) => ({ ...all, [side]: rounded }));
@@ -117,7 +170,10 @@ export function useDrawers(defaultSide: (view: PanelView) => Side) {
     const start = { x: event.clientX, width: latest.current.widths[side] };
     handle.setPointerCapture(event.pointerId);
     setResizing(true);
-    const onMove = (e: PointerEvent) => setWidth(side, start.width + (side === "left" ? e.clientX - start.x : start.x - e.clientX));
+    const onMove = (e: PointerEvent) => {
+      wanted.current[side] = Math.max(MIN_WIDTH, Math.min(widest(side), start.width + (side === "left" ? e.clientX - start.x : start.x - e.clientX)));
+      setWidth(side, wanted.current[side]);
+    };
     const onEnd = () => {
       handle.removeEventListener("pointermove", onMove);
       setResizing(false);
@@ -128,12 +184,20 @@ export function useDrawers(defaultSide: (view: PanelView) => Side) {
 
   useEffect(() => {
     const onResize = () => {
-      for (const side of ["left", "right"] as const) if (latest.current.open[side]) setWidth(side, latest.current.widths[side]);
+      for (const side of ["left", "right"] as const) if (latest.current.open[side]) setWidth(side, wanted.current[side]);
+      settle();
     };
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      window.clearTimeout(timer.current);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return { open, widths, resizing, sideOf, show, toggle, close, move, detach, dock, startResize };
+  /** The kerning stage has its place below the letters, and can be taken out like the others. */
+  const isStageOut = places.stage === "window";
+  const dockStage = () => remember("stage", "right");
+
+  return { isStageOut, dockStage, open, widths, resizing, sideOf, show, toggle, close, move, detach, dock, startResize };
 }

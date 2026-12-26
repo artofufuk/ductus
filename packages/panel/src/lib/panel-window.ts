@@ -12,9 +12,9 @@ const USUAL_SIZE: [number, number] = [290, 440];
 const SIZED_KEY = "ductus.sized.v1";
 /** Less than any panel has that can be seen. */
 const HIDDEN = 20;
-const SETTLE_MS = 600;
-const REOPEN_MS = 500;
-const MOST_LOOKS = 12;
+const SETTLE_MS = 200;
+const REOPEN_MS = 250;
+const MOST_LOOKS = 30;
 /** A panel that comes with the workspace, or collapsed to its icon, is let be. */
 const JUST_OPENED_MS = 8000;
 

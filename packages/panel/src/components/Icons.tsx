@@ -11,11 +11,13 @@ interface IconProps<Name> {
 /**
  * Draws one unit of `drawing` on one pixel. The art stays around the pixel at
  * (`center`, `center`): another size than the box it was made for only crops or
- * widens the margin, by whole pixels, so that the lines stay sharp.
+ * widens the margin, by whole pixels, so that the lines stay sharp. The size is
+ * odd, as that of the buttons: only so is there a pixel in the middle of both.
  */
-function draw(drawing: IconDrawing, center: number, width: number, height: number, style?: React.CSSProperties) {
-  const left = Math.ceil(center + 0.5 - width / 2);
-  const top = Math.ceil(center + 0.5 - height / 2);
+function draw(drawing: IconDrawing, center: number, wide: number, high: number, style?: React.CSSProperties) {
+  const [width, height] = [wide, high].map((size) => (size % 2 === 0 ? size - 1 : size));
+  const left = center - (width - 1) / 2;
+  const top = center - (height - 1) / 2;
   return (
     <svg
       width={width}
@@ -36,13 +38,13 @@ function draw(drawing: IconDrawing, center: number, width: number, height: numbe
   );
 }
 
-/** An icon of a button, 14 px unless said otherwise. */
-export function Icon({ name, width = 14, height = width, style }: IconProps<ToolIconName>) {
+/** An icon of a button, 13 px unless said otherwise. */
+export function Icon({ name, width = 13, height = width, style }: IconProps<ToolIconName>) {
   return draw(TOOL_ICONS[name], 6, width, height, style);
 }
 
-/** An icon before a number field, 18 px unless said otherwise. */
-export function FieldIcon({ name, width = 18, height = width, style }: IconProps<FieldIconName>) {
+/** An icon before a number field, 17 px unless said otherwise. */
+export function FieldIcon({ name, width = 17, height = width, style }: IconProps<FieldIconName>) {
   return draw(FIELD_ICONS[name], 8, width, height, style);
 }
 

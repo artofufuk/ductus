@@ -6,9 +6,9 @@
  * units. Ends are flat, and solid parts have corners of half a pixel at most. These
  * measures are those of Illustrator's own icons; the drawings are not.
  *
- * Tool icons are drawn in a 14 px box around the pixel at (6, 6), with the art
+ * Tool icons are drawn in a 13 px box around the pixel at (6, 6), with the art
  * in 1 to 12 and 0 to 13 for what has to stick out. Field icons, which stand
- * before a number like those of the Character panel, have an 18 px box around
+ * before a number like those of the Character panel, have a 17 px box around
  * the pixel at (8, 8). An icon is never scaled: a larger or smaller size only
  * changes the margin.
  *
@@ -77,7 +77,7 @@ const PADLOCK = `${box(2, 6, 9, 6)}M6 8v2h1V8z`;
 
 export const TOOL_ICONS = {
   // the font
-  unicode: { line: "M.5 2v7a2.5 2.5 0 0 0 5 0V2M10.5 4v5M8 6.5h5" },
+  unicode: { line: "M2 1.5h9q.5 0 .5.5v9q0 .5-.5.5H2q-.5 0-.5-.5V2q0-.5.5-.5z", fill: A(3.6, 9.6, 5.8, 6.2, 1.3) },
   plus: { line: "M2 1.5h9q.5 0 .5.5v9q0 .5-.5.5H2q-.5 0-.5-.5V2q0-.5.5-.5zM6.5 4v5M4 6.5h5" },
   sync: {
     line: "M2 6.5a4.5 4.5 0 0 1 7.9-3M11 6.5a4.5 4.5 0 0 1-7.9 3",

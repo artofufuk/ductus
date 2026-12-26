@@ -38,9 +38,6 @@ export function LanguagesView({ onOpenGlyph }: LanguagesViewProps) {
   const [openTag, setOpenTag] = useState<string | null>(null);
 
   const languages = useMemo(() => projectLanguages(project, generateFeatures(project)), [project]);
-  const complete = languages.filter(({ missing }) => missing.length === 0).length;
-  const countries = useMemo(() => new Set(languages.filter(({ missing }) => missing.length === 0).flatMap(({ language }) => language.countries)).size, [languages]);
-
   const rows = useMemo(() => {
     const wanted = query.trim().toLowerCase();
     return languages.filter(({ language, missing, share }) => {
@@ -77,9 +74,6 @@ export function LanguagesView({ onOpenGlyph }: LanguagesViewProps) {
           />
         </div>
       )}
-      <div className="ai-language-sum">
-        {complete} of {languages.length} languages, official in {countries} {countries === 1 ? "country or territory" : "countries and territories"}
-      </div>
       <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
         <div className="ai-term-box ai-mono">
           {rows.map((row, i) => {

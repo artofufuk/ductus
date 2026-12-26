@@ -4,6 +4,8 @@ import { dispatchToPanels, eventData, isRunningInIllustrator } from "./cep";
 export type PanelMessage =
   | { type: "openGlyph"; name: string; character: string; unicode: number | null }
   | { type: "selectPair"; left: string; right: string }
+  /** Letters chosen in the sheet, for the kerning list and stage. */
+  | { type: "choose"; names: string[] }
   /** Back into a drawer of the main panel. */
   | { type: "dock"; view: string }
   /** From a panel that was opened, see ./panel-window. */

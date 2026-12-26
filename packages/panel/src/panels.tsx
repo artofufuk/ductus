@@ -1,8 +1,11 @@
 /** The panels beside the letters. Each can stand in a drawer of the main panel, or be a panel of its own in Illustrator. */
 import React, { lazy, Suspense } from "react";
 
-const lazyView = <Name extends string, Props>(load: () => Promise<Record<Name, React.ComponentType<Props>>>, name: Name) =>
-  lazy(() => load().then((module) => ({ default: module[name] as React.ComponentType<Props> })));
+const loaders: (() => Promise<unknown>)[] = [];
+const lazyView = <Name extends string, Props>(load: () => Promise<Record<Name, React.ComponentType<Props>>>, name: Name) => {
+  loaders.push(load);
+  return lazy(() => load().then((module) => ({ default: module[name] as React.ComponentType<Props> })));
+};
 
 const KerningView = lazyView(() => import("./views/KerningView"), "KerningView");
 const MastersView = lazyView(() => import("./views/MastersView"), "MastersView");
@@ -63,3 +66,6 @@ export function PanelContent({ view, actions }: { view: PanelView; actions: Pane
     </div>
   );
 }
+
+/** Loads what the drawers show, so that one opens with its content and not empty at first. */
+export const loadPanels = () => loaders.forEach((load) => void load().catch(() => {}));
