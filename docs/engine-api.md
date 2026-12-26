@@ -48,6 +48,11 @@ export function isRightClass(name: string): boolean;
 export function classOfGlyph(project: FontProject, side: "left" | "right", glyphName: string): string | null;
 export function getKerningValue(project: FontProject, left: string, right: string, masterId?: string): { value: number; source: "glyph-glyph" | "glyph-class" | "class-glyph" | "class-class" | "none" };
 export function setKerningPair(project: FontProject, left: string, right: string, value: number, masterId?: string): FontProject; // value 0 removes the pair; another master gets kerning of its own, from the values it had
+export function kernedPair(project: FontProject, left: string, right: string, masterId?: string): { left: string; right: string; isException: boolean; hasClass: boolean }; // the pair that an edit of two letters goes to
+export function kernPair(project: FontProject, left: string, right: string, value: number, masterId?: string): FontProject; // with their classes, unless they are an exception
+export function setKerningException(project: FontProject, left: string, right: string, isException: boolean, masterId?: string): FontProject;
+export function removeKerningClass(project: FontProject, side: "left" | "right", className: string): FontProject;
+export function autoKerningClasses(project: FontProject, masterId?: string): { project: FontProject; classes: number }; // from edges that look the same
 export function kerningOfMaster(project: FontProject, masterId: string): KerningPair[]; // its own, or what lies between the masters that have some
 export function withoutKerningOf(project: FontProject, glyphNames: Iterable<string>): FontProject;
 export function flattenKerning(project: FontProject): { left: string; right: string; value: number }[];       // glyph-level pairs, non-zero only
@@ -79,7 +84,7 @@ export function findSelfIntersections(contours: GlyphContour[], steps?: number, 
   truncated: boolean;
 };
 
-// audit.ts (adds SELF_INTERSECTION warnings for contours that cross themselves)
+// audit.ts (adds SELF_INTERSECTION warnings for contours that cross themselves, KINK and LONG_HANDLE for curves, MASTER_KINK between masters)
 export function auditGlyph(glyph: GlyphData): QADiagnostic[];
 export function auditProject(project: FontProject): QADiagnostic[];
 

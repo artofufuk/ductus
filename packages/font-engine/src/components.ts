@@ -170,9 +170,34 @@ export function buildAllComposites(
   const built: string[] = [];
   const skipped: string[] = [];
   for (const recipe of DIACRITIC_RECIPES) {
-    const composite = glyphs[recipe.name] && !overwrite ? null : buildComposite(project, recipe);
-    if (composite) glyphs[recipe.name] = composite;
+    // One that was only opened, and has nothing on its artboard yet, is built like one that is missing
+    const existing = glyphs[recipe.name];
+    const composite = existing && !overwrite && hasDrawing(existing) ? null : buildComposite(project, recipe);
+    if (composite) glyphs[recipe.name] = { ...existing, ...composite };
     (composite ? built : skipped).push(recipe.name);
   }
   return { project: { ...project, glyphs }, built, skipped };
+}
+
+const hasDrawing = ({ contours, components, layers = {} }: GlyphData): boolean =>
+  [{ contours, components }, ...Object.values(layers)].some((layer) => layer.contours.length > 0 || (layer.components?.length ?? 0) > 0);
+
+/** Draws the parts of a glyph out in every master, so that it can be changed by itself. */
+export function drawOutComponents(project: FontProject, glyphName: string): FontProject {
+  const glyph = project.glyphs[glyphName];
+  if (!glyph || glyph.components.length === 0) return project;
+  const defaultId = defaultMasterId(project);
+  const layers = Object.entries(glyph.layers ?? {}).map(([id, layer]): [string, GlyphLayer] => [id, { ...layer, contours: decomposeGlyph(project, glyphName, id), components: [] }]);
+  const drawn: GlyphData = { ...glyph, contours: decomposeGlyph(project, glyphName, defaultId), components: [], ...(layers.length > 0 && { layers: Object.fromEntries(layers) }) };
+  return { ...project, glyphs: { ...project.glyphs, [glyphName]: drawn } };
+}
+
+/** Moves one part of a glyph in one master. */
+export function moveComponent(project: FontProject, glyphName: string, index: number, offset: { xOffset?: number; yOffset?: number }, masterId = defaultMasterId(project)): FontProject {
+  const glyph = project.glyphs[glyphName];
+  const layer = glyph && masterLayer(project, glyphName, masterId);
+  if (!layer?.components?.[index]) return project;
+  const components = layer.components.map((component, i) => (i === index ? { ...component, ...offset } : component));
+  const next: GlyphData = masterId === defaultMasterId(project) ? { ...glyph, components } : { ...glyph, layers: { ...glyph.layers, [masterId]: { ...layer, components } } };
+  return { ...project, glyphs: { ...project.glyphs, [glyphName]: next } };
 }

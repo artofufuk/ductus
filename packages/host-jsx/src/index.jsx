@@ -955,10 +955,14 @@ var DuctusHost = (function () {
     return compound;
   }
 
+  // A layer that Illustrator no longer knows gives an error when it is drawn on, or
+  // takes the whole program down, so it is looked up again before another attempt.
   function drawCompound(layer, contours, frame, fillColor) {
+    var layerName = String(layer.name);
     for (var attempt = 1; ; attempt++) {
       var compound = null;
       try {
+        if (attempt > 1) layer = findLayerByName(fontDocument(), layerName) || layer;
         compound = layer.compoundPathItems.add();
         var count = 0;
         // The newest path comes first in Illustrator's lists, so the last contour is
@@ -1746,7 +1750,8 @@ var DuctusHost = (function () {
         var frameOpts = { unitsPerEm: metrics.unitsPerEm, descender: metrics.descender, layerName: opts.layerName };
         // In a document made for this font there is nothing to look for yet
         var survey = opts.isNew ? { paths: [], rects: [], indexes: {} } : surveyDocument(doc);
-        var layer = getOrCreateLayer(doc, String(opts.layerName || "Master_Regular"));
+        var layerName = String(opts.layerName || "Master_Regular");
+        var layer = getOrCreateLayer(doc, layerName);
         layer.locked = false;
         var resized = false;
         for (var i = 0; i < glyphs.length; i++) {
@@ -1754,6 +1759,9 @@ var DuctusHost = (function () {
           var rect = surveyedRect(survey, name);
           if (!rect) {
             var added = addGlyphArtboard(doc, name, metrics, glyphs[i].advanceWidth, 180, glyphs[i].room);
+            // The first artboards and guides of a document can put new layers in the place of those that were there
+            layer = getOrCreateLayer(doc, layerName);
+            layer.locked = false;
             drawContours(layer, glyphs[i].contours || [], added.frame, null);
             delete fittedArtwork[name];
             continue;
@@ -2113,7 +2121,10 @@ var DuctusHost = (function () {
         var ghostChar = opts && opts.glyphChar && !(opts.contours && opts.contours.length > 0) ? String(opts.glyphChar) : "";
         var abCenterX = (abRect[0] + abRect[2]) / 2;
         if (ghostChar && ghostChar !== " ") {
+          // With text, Illustrator would wait in the background until it comes to the front, and the panel with it
+          var alerts = app.userInteractionLevel;
           try {
+            app.userInteractionLevel = UserInteractionLevel.DONTDISPLAYALERTS;
             var ghostLayer = getOrCreateLayer(doc, "Ductus_Ghost");
             ghostLayer.locked = false;
             var tf = ghostLayer.textFrames.add();
@@ -2141,6 +2152,8 @@ var DuctusHost = (function () {
             ghostLayer.locked = true;
           } catch (_gErr) {
             try { getOrCreateLayer(doc, "Ductus_Ghost").locked = true; } catch (_gErr2) {}
+          } finally {
+            app.userInteractionLevel = alerts;
           }
         }
 

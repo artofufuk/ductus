@@ -1,3 +1,4 @@
+import { sideBounds } from "../lib/outlines";
 import React, { useMemo, useState } from "react";
 import { FieldIcon, Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
@@ -97,7 +98,7 @@ export function MetricsView() {
 
   const activeMetrics = useMemo(() => {
     if (!activeLayer) return { lsb: 0, rsb: 0, width: 0, hasContours: false };
-    const b = getContoursHorizontalBounds(activeLayer.contours);
+    const b = sideBounds(project, activeLayer.contours);
     if (!b) return { lsb: 0, rsb: 0, width: Math.round(activeLayer.advanceWidth), hasContours: false };
     const lsb = Math.round(b.minX);
     const width = Math.round(activeLayer.advanceWidth);
@@ -158,7 +159,7 @@ export function MetricsView() {
       const g = next.glyphs[name];
       if (!g) continue;
       const layer = getActiveGlyphLayer(next, g);
-      const bounds = getContoursHorizontalBounds(layer.contours);
+      const bounds = sideBounds(project, layer.contours);
       if (!bounds) continue;
 
       const ch = g.character ?? name;
@@ -226,7 +227,7 @@ export function MetricsView() {
       const g = next.glyphs[name];
       if (!g) continue;
       const layer = getActiveGlyphLayer(next, g);
-      const b = getContoursHorizontalBounds(layer.contours);
+      const b = sideBounds(project, layer.contours);
       if (!b) continue;
       const totalSb = Math.max(0, layer.advanceWidth - (b.maxX - b.minX));
       const targetLsb = Math.round(totalSb / 2);

@@ -49,6 +49,7 @@ import { askUser, reasonOf, showAlert } from "./lib/alert";
 import { keepBackup, readBackup } from "./lib/backup";
 import { useOutlinesBehind } from "./lib/behind";
 import { layerNameOf, layersFor, layersToRead, withLayerNames } from "./lib/master-layers";
+import { SHEET_FILTERS } from "./lib/letters";
 import { pickFont } from "./lib/open-font";
 import { onPanelMenu, setPanelMenu, type MenuItem } from "./lib/panel-menu";
 import { changedOutlines, isWritingBack, writeOutlinesBack } from "./lib/write-back";
@@ -71,6 +72,7 @@ import { MenuSelect, type MenuOption } from "./components/MenuSelect";
 import { Icon, SeverityIcon } from "./components/Icons";
 import type { ToolIconName } from "./components/icon-paths";
 import { DrawerHeader } from "./components/DrawerHeader";
+import { LettersMenu } from "./components/LettersMenu";
 import { ToolbarFooter } from "./components/ToolbarFooter";
 import { isPanelView, loadPanels, PanelContent, panelOf, type PanelActions, type PanelView } from "./panels";
 import { GlyphsView, type GlyphSlot } from "./views/GlyphsView";
@@ -997,12 +999,16 @@ function StudioShell() {
 
   const showOptions: MenuOption[] = useMemo(
     () =>
-      UNICODE_BLOCKS.map((b, idx) => ({
-        value: b.id,
-        label: b.label,
-        dividerBefore: idx === 2 || idx === 7 || idx === 19
-      })),
-    []
+      [
+        ...UNICODE_BLOCKS.map((b, idx) => ({
+          value: b.id,
+          label: b.label,
+          dividerBefore: idx === 2 || idx === 7 || idx === 19
+        })),
+        // Only labels that some letter has
+        ...SHEET_FILTERS.filter(({ id, has }) => id === blockId || Object.values(project.glyphs).some(has)).map(({ id, label }, i) => ({ value: id, label, dividerBefore: i === 0 }))
+      ],
+    [project.glyphs, blockId]
   );
 
   const panelActions: PanelActions = {
@@ -1107,6 +1113,7 @@ function StudioShell() {
             />
             <CodepointReadout selectedSlot={selectedSlot} message={state.statusMessage} hoverListener={hoverListener} />
           </div>
+          <LettersMenu names={stage.chosenNames.length > 0 ? stage.chosenNames : selectedSlot ? [selectedSlot.name] : []} onDeleted={() => stage.setChosenNames([])} />
 
           {warnings.length > 0 && (() => {
             const hasErrors = warnings.some((w) => w.severity === "error");

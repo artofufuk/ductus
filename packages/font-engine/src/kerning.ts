@@ -41,15 +41,47 @@ export function getKerningValue(project: FontProject, left: string, right: strin
 /**
  * Sets a pair, or removes it with a value of 0. For a master other than the
  * default one this starts its own kerning, from the values it had without.
+ * With `keepsZero` a value of 0 stays, as an exception to the classes needs it.
  */
-export function setKerningPair(project: FontProject, left: string, right: string, value: number, masterId?: string): FontProject {
+export function setKerningPair(project: FontProject, left: string, right: string, value: number, masterId?: string, keepsZero = false): FontProject {
   const withPair = (kerning: readonly KerningPair[]) => {
     const others = kerning.filter((pair) => pair.left !== left || pair.right !== right);
-    return value === 0 ? others : [...others, { left, right, value, exception: !isLeftClass(left) || !isRightClass(right) }];
+    return value === 0 && !keepsZero ? others : [...others, { left, right, value, exception: !isLeftClass(left) || !isRightClass(right) }];
   };
   if (masterId === undefined || masterId === defaultMasterId(project)) return { ...project, kerning: withPair(project.kerning) };
   const masters = project.masters.map((master) => (master.id === masterId ? { ...master, kerning: withPair(master.kerning ?? kerningOfMaster(project, master.id)) } : master));
   return { ...project, masters };
+}
+
+/** The pair that an edit of these two letters is meant for: that of their classes, unless they have one of their own. */
+export function kernedPair(project: FontProject, left: string, right: string, masterId?: string): { left: string; right: string; isException: boolean; hasClass: boolean } {
+  const leftClass = isLeftClass(left) ? left : classOfGlyph(project, "left", left);
+  const rightClass = isRightClass(right) ? right : classOfGlyph(project, "right", right);
+  const hasClass = (leftClass !== null && leftClass !== left) || (rightClass !== null && rightClass !== right);
+  const { source } = getKerningValue(project, left, right, masterId);
+  const isException = hasClass && source === "glyph-glyph" && !isLeftClass(left) && !isRightClass(right);
+  if (isException || !hasClass) return { left, right, isException, hasClass };
+  return { left: leftClass ?? left, right: rightClass ?? right, isException, hasClass };
+}
+
+/** Kerns two letters, and with them those of their classes. */
+export function kernPair(project: FontProject, left: string, right: string, value: number, masterId?: string): FontProject {
+  const pair = kernedPair(project, left, right, masterId);
+  return setKerningPair(project, pair.left, pair.right, value, masterId, pair.isException);
+}
+
+/** Gives two letters a value of their own, apart from their classes, or takes it away again. */
+export function setKerningException(project: FontProject, left: string, right: string, isException: boolean, masterId?: string): FontProject {
+  if (kernedPair(project, left, right, masterId).isException === isException) return project;
+  return isException
+    ? setKerningPair(project, left, right, getKerningValue(project, left, right, masterId).value, masterId, true)
+    : setKerningPair(project, left, right, 0, masterId);
+}
+
+/** Takes a class away, with the pairs that name it. */
+export function removeKerningClass(project: FontProject, side: "left" | "right", className: string): FontProject {
+  const { [className]: _gone, ...classes } = project.kerningClasses[side];
+  return { ...withoutKerningOf(project, [className]), kerningClasses: { ...project.kerningClasses, [side]: classes } };
 }
 
 /** Leaves out the pairs of glyphs that are gone, in every master. */

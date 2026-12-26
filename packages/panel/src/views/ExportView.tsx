@@ -19,6 +19,7 @@ import {
   masterProject,
   styleProject
 } from "@ductus/font-engine";
+import { drawnCharacters } from "@ductus/font-engine/languages";
 import { auditOnce } from "../lib/outlines";
 import { MenuSelect, type MenuOption } from "../components/MenuSelect";
 import { askUser, reasonOf, showAlert } from "../lib/alert";
@@ -47,6 +48,19 @@ const isVariableFormat = (format: ExportFormat) => format === "variable" || form
 const isSource = (format: ExportFormat) => format === "ufo" || format === "glyphs";
 
 const MAX_NOTES = 6;
+
+const within = (...ranges: [number, number][]) => (code: number) => ranges.some(([from, to]) => code >= from && code <= to);
+/** Sets to keep web fonts small, as they are usually split. */
+const CHARACTER_SETS: readonly { id: string; label: string; has: (code: number) => boolean }[] = [
+  { id: "basic", label: "Basic Latin", has: within([0x41, 0x5a], [0x61, 0x7a]) },
+  { id: "turkish", label: "Turkish and Western Europe", has: (code) => within([0x41, 0x5a], [0x61, 0x7a], [0xc0, 0xff], [0x152, 0x153])(code) || [0x11e, 0x11f, 0x130, 0x131, 0x15e, 0x15f, 0x178].includes(code) },
+  { id: "latin", label: "All Latin", has: within([0x41, 0x5a], [0x61, 0x7a], [0xaa, 0xaa], [0xba, 0xba], [0xc0, 0x24f], [0x300, 0x36f], [0x1e00, 0x1eff], [0xfb00, 0xfb06]) },
+  { id: "greek", label: "Greek", has: within([0x370, 0x3ff], [0x1f00, 0x1fff]) },
+  { id: "cyrillic", label: "Cyrillic", has: within([0x400, 0x52f], [0x1c80, 0x1c8f]) },
+  { id: "arabic", label: "Arabic", has: within([0x600, 0x6ff], [0x750, 0x77f], [0x8a0, 0x8ff], [0xfb50, 0xfdff], [0xfe70, 0xfeff]) },
+  { id: "hebrew", label: "Hebrew", has: within([0x590, 0x5ff], [0xfb1d, 0xfb4f]) }
+];
+const isShared = (code: number) => /[\p{Nd}\p{P}\p{S}\p{Z}]/u.test(String.fromCodePoint(code));
 
 /** Errors of the system and of the compiler in words that say what to do. */
 function exportProblem(error: unknown): string {
@@ -84,6 +98,8 @@ export function ExportView({ standalone = false }: ExportViewProps) {
   const [includeKerningAndMarks, setIncludeKerningAndMarks] = useState(true);
   const isInColor = useMemo(() => isColorFont(project), [project]);
   const [includeColor, setIncludeColor] = useState(true);
+  const [characters, setCharacters] = useState("all");
+  const [ownCharacters, setOwnCharacters] = useState("");
   const [autohint, setAutohint] = useState(() => window.localStorage.getItem(AUTOHINT_KEY) !== "off");
   const [inFolder, setInFolder] = useState(false);
   const [showWhenDone, setShowWhenDone] = useState(true);
@@ -220,6 +236,26 @@ export function ExportView({ standalone = false }: ExportViewProps) {
       2
     );
 
+  const drawn = useMemo(() => drawnCharacters(project), [project]);
+  // Sets that the font has some letters of, and more than those
+  const characterSets = useMemo(() => CHARACTER_SETS.filter(({ has }) => [...drawn].some(has)), [drawn]);
+  const characterOptions: MenuOption[] = useMemo(
+    () => [
+      { value: "all", label: "All" },
+      ...characterSets.map(({ id, label }, i) => ({ value: id, label, dividerBefore: i === 0 })),
+      { value: "own", label: "Only These…", dividerBefore: true }
+    ],
+    [characterSets]
+  );
+  /** The characters to keep, or undefined for all. */
+  const subset = (): { codepoints: number[] } | undefined => {
+    if (characters === "all" || isSource(format)) return undefined;
+    if (characters === "own") return { codepoints: [...new Set([...ownCharacters].map((character) => character.codePointAt(0)!))] };
+    const set = CHARACTER_SETS.find(({ id }) => id === characters);
+    // Figures, punctuation and spaces belong to every script
+    return set && { codepoints: [...drawn, 0x20, 0xa0].filter((code) => set.has(code) || isShared(code)) };
+  };
+
   /** What the compiler left out, for the person who exports. */
   const notesRef = useRef<string[]>([]);
 
@@ -229,6 +265,7 @@ export function ExportView({ standalone = false }: ExportViewProps) {
       quadraticTolerance: 1,
       features: code,
       autohint,
+      subset: subset(),
       includeColor: isInColor && includeColor,
       includeKerning: includeKerningAndMarks && hasFeature(p, "kern", code),
       includeMarks: includeKerningAndMarks && hasFeature(p, "mark", code)
@@ -383,6 +420,14 @@ export function ExportView({ standalone = false }: ExportViewProps) {
           </div>
         )}
 
+        {!isSource(format) && (
+          <div className="ai-dialog-row">
+            <span className="ai-dialog-label">Set:</span>
+            <MenuSelect className="ai-menu-select--dialog" width={236} value={characters} options={characterOptions} onChange={setCharacters} />
+            {characters === "own" && <input className="ai-dialog-input" autoFocus placeholder="Letters to keep" aria-label="Characters to Keep" value={ownCharacters} onChange={(e) => setOwnCharacters(e.target.value)} />}
+          </div>
+        )}
+
         <fieldset className="ai-dialog-group">
           <legend>Options</legend>
           <label className="ai-checkbox">
@@ -445,7 +490,7 @@ export function ExportView({ standalone = false }: ExportViewProps) {
             Cancel
           </button>
         )}
-        <button type="button" className="ai-dialog-button is-default" disabled={glyphCount === 0} onClick={() => void handleExport()}>
+        <button type="button" className="ai-dialog-button is-default" disabled={glyphCount === 0 || (characters === "own" && !isSource(format) && ownCharacters.trim() === "")} onClick={() => void handleExport()}>
           Export…
         </button>
       </footer>

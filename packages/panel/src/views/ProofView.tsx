@@ -13,10 +13,15 @@ const PRESETS: { id: string; label: string; text: string }[] = [
   { id: "tr", label: "Türkçe", text: "Pijamalı hasta yağız şoföre çabucak güvendi.\nÇĞİÖŞÜ çğıöşü" },
   { id: "num", label: "0–9", text: "0123456789\n€$£₺ %&@# 2026" },
   { id: "sp", label: "Spacing (HHOHOO nnonoo)", text: "HHAHHOHH OOAOOHOO\nnnanonn ooaoonoo" },
+  { id: "spn", label: "Spacing of Figures and Turkish Letters", text: "00100 00200 00300 00400 00500 00600 00700 00800 00900\nnçnğnınönşnün HÇHĞHİHÖHŞHÜH" },
   { id: "wf", label: "Waterfall: All Sizes", text: "Hamburgefonstiv AVO" }
 ];
 
-const PRESET_KEYS: Record<string, string> = { ham: "Aa", tr: "TR", num: "12", sp: "HO", wf: "WF" };
+const PRESET_KEYS: Record<string, string> = { ham: "Aa", tr: "TR", num: "12", sp: "HO", spn: "0ş", wf: "WF" };
+
+/** What shaping needs, and what no program lets people switch off. */
+const ALWAYS_ON = new Set(["ccmp", "locl", "mark", "mkmk", "rlig", "rvrn", "init", "medi", "fina", "isol"]);
+const ON_BY_DEFAULT = new Set(["kern", "liga", "clig", "calt", "curs"]);
 
 const SIZE_PRESETS: StepperPreset[] = [
   { label: "18 pt", value: 18 },
@@ -115,6 +120,12 @@ export function ProofView() {
 
   const isWaterfall = presetId === "wf";
 
+  // Features that a person may switch; the others are always at work
+  const tags = useMemo(() => [...new Set([...generateFeatures(project).matchAll(/^feature (\w{4}) /gm)].map(([, tag]) => tag))].filter((tag) => !ALWAYS_ON.has(tag)), [project]);
+  const [switched, setSwitched] = useState<Record<string, boolean>>({});
+  const isOn = (tag: string) => switched[tag] ?? ON_BY_DEFAULT.has(tag);
+  const featureSettings = tags.map((tag) => `"${tag}" ${isOn(tag) ? 1 : 0}`).join(", ") || "normal";
+
   // The preview falls back to a system font for letters that are not drawn yet.
   // They are set in light grey, so that nobody takes them for the font's own.
   const drawnCharacters = useMemo(() => {
@@ -138,6 +149,7 @@ export function ProofView() {
     fontFamily: fontFamilyCss,
     fontSize,
     letterSpacing: `${tracking / 1000}em`,
+    fontFeatureSettings: featureSettings,
     lineHeight: 1.2,
     whiteSpace: "pre-wrap",
     overflowWrap: "break-word"
@@ -175,6 +187,16 @@ export function ProofView() {
           />
         </div>
 
+        {tags.length > 0 && (
+          <div className="ai-feature-row" role="group" aria-label="OpenType Features">
+            {tags.map((tag) => (
+              <button key={tag} type="button" className={`ai-feature-tag ai-mono ${isOn(tag) ? "is-active" : ""}`} aria-pressed={isOn(tag)} title={`${isOn(tag) ? "Switch off" : "Switch on"} ${tag}`} onClick={() => setSwitched((own) => ({ ...own, [tag]: !isOn(tag) }))}>
+                {tag}
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* Live Specimen Canvas */}
         <div
           style={{
@@ -198,6 +220,7 @@ export function ProofView() {
                       fontFamily: fontFamilyCss,
                       fontSize: sz,
                       letterSpacing: `${tracking / 1000}em`,
+                      fontFeatureSettings: featureSettings,
                       lineHeight: 1.15,
                       whiteSpace: "nowrap",
                       overflow: "hidden",
