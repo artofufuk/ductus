@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Icon } from "../components/Icons";
+import { ToolbarFooter } from "../components/ToolbarFooter";
 import {
   applyMetricsKeys,
-  auditProject,
   autoKernProject,
   autoSpaceProject,
   codepointForGlyphName,
@@ -20,6 +21,7 @@ import {
   type ActiveIllustratorGlyph
 } from "../lib/cep";
 import { diagnosticErrorCode } from "../lib/diagnostic-codes";
+import { auditOnce } from "../lib/outlines";
 import {
   defaultAdvanceForGlyph,
   defaultSidebearingsForGlyph,
@@ -90,7 +92,8 @@ export function SpacingView() {
         const res = await getActiveGlyphFromIllustrator(project.metrics.unitsPerEm);
         if (res.glyphName) {
           initialCheck = false;
-          setLiveGlyph(res);
+          // Every tick gives a new object; the panel is drawn again only for new values
+          setLiveGlyph((prev) => (prev && JSON.stringify(prev) === JSON.stringify(res) ? prev : res));
           if (typeof res.autoFit === "boolean") setAutoFitArtboard(res.autoFit);
           if (res.glyphName !== state.selectedGlyphName) {
             dispatch({ type: "SELECT_GLYPH", name: res.glyphName });
@@ -322,6 +325,10 @@ export function SpacingView() {
   // All open glyphs matrix for per-glyph inspection
   const allGlyphRows = useMemo(() => {
     const q = activeQuery.toLowerCase();
+    const pairCounts = new Map<string, number>();
+    for (const { left, right } of project.kerning) {
+      for (const name of new Set([left, right])) pairCounts.set(name, (pairCounts.get(name) ?? 0) + 1);
+    }
     const list = Object.values(project.glyphs)
       .filter((g) => g.name !== ".notdef" && g.name !== "space")
       .map((g) => {
@@ -339,9 +346,7 @@ export function SpacingView() {
           g.unicode !== null
             ? `U+${g.unicode.toString(16).toUpperCase().padStart(4, "0")}`
             : "----";
-        const pairs = project.kerning.filter(
-          (k) => k.left === g.name || k.right === g.name
-        ).length;
+        const pairs = pairCounts.get(g.name) ?? 0;
         return {
           name: g.name,
           uHex,
@@ -419,7 +424,7 @@ export function SpacingView() {
 
   const glyphIssues = useMemo(() => {
     if (!activeGlyphName) return [];
-    return auditProject(project).filter(
+    return auditOnce(project).filter(
       (i) => i.glyphName === activeGlyphName && i.code !== "EMPTY_GLYPH"
     );
   }, [project, activeGlyphName]);
@@ -451,27 +456,27 @@ export function SpacingView() {
       : "OK";
     const preflightTone = firstIssue
       ? firstIssue.severity === "error"
-        ? "#ff7b72"
-        : "#f5a623"
-      : "#7cc68d";
+        ? "var(--ink-ff)"
+        : "var(--ink-d8)"
+      : "var(--ink-9e)";
 
     return [
-      { key: "glyph", val: activeGlyphName || "—", tone: "#ffffff" },
-      { key: "unicode", val: uHex, tone: "#d8d8d8" },
+      { key: "glyph", val: activeGlyphName || "—", tone: "var(--ink-ff)" },
+      { key: "unicode", val: uHex, tone: "var(--ink-d8)" },
       {
         key: "bbox.x",
         val: fullBounds ? `${Math.round(fullBounds.xMin)}..${Math.round(fullBounds.xMax)}` : "—",
-        tone: "#bdbdbd"
+        tone: "var(--ink-bd)"
       },
       {
         key: "bbox.y",
         val: fullBounds ? `${Math.round(fullBounds.yMin)}..${Math.round(fullBounds.yMax)}` : "—",
-        tone: "#bdbdbd"
+        tone: "var(--ink-bd)"
       },
-      { key: "size", val: `${bboxW}×${bboxH}`, tone: "#bdbdbd" },
-      { key: "topology", val: `${contoursCount}c · ${nodesCount}n`, tone: "#bdbdbd" },
-      { key: "keys", val: keysStr, tone: "#bdbdbd" },
-      { key: "anchors", val: anchorStr, tone: "#bdbdbd" },
+      { key: "size", val: `${bboxW}×${bboxH}`, tone: "var(--ink-bd)" },
+      { key: "topology", val: `${contoursCount}c · ${nodesCount}n`, tone: "var(--ink-bd)" },
+      { key: "keys", val: keysStr, tone: "var(--ink-bd)" },
+      { key: "anchors", val: anchorStr, tone: "var(--ink-bd)" },
       { key: "preflight", val: preflightVal, tone: preflightTone }
     ];
   }, [
@@ -516,7 +521,7 @@ export function SpacingView() {
             style={{ gridTemplateColumns: "25px minmax(0, 1fr) 119px", paddingRight: 0, cursor: "default" }}
           >
             <span className="ai-term-ln">1</span>
-            <span className="ai-term-label" style={{ color: "#808080" }}>
+            <span className="ai-term-label" style={{ color: "var(--ink-80)" }}>
               no open glyphs
             </span>
             <span className="ai-term-rg" />
@@ -539,7 +544,7 @@ export function SpacingView() {
                 <span
                   className="ai-term-label"
                   style={{
-                    color: isSelected ? "#ffffff" : "#dcdcdc",
+                    color: isSelected ? "var(--ink-ff)" : "var(--ink-dc)",
                     fontWeight: isSelected ? 600 : 400
                   }}
                 >
@@ -548,7 +553,7 @@ export function SpacingView() {
                 <span
                   style={{
                     fontSize: 9.5,
-                    color: isSelected ? "#d0d0d0" : "#7e7e7e",
+                    color: isSelected ? "var(--ink-d0)" : "var(--ink-7e)",
                     textAlign: "right",
                     paddingRight: 6
                   }}
@@ -565,13 +570,13 @@ export function SpacingView() {
                     fontSize: 10
                   }}
                 >
-                  <span style={{ textAlign: "right", color: isSelected ? "#ffffff" : "#9e9e9e" }} title="LSB">
+                  <span style={{ textAlign: "right", color: isSelected ? "var(--ink-ff)" : "var(--ink-9e)" }} title="LSB">
                     {row.lsb}
                   </span>
-                  <span style={{ textAlign: "right", color: isSelected ? "#ffffff" : "#9e9e9e" }} title="RSB">
+                  <span style={{ textAlign: "right", color: isSelected ? "var(--ink-ff)" : "var(--ink-9e)" }} title="RSB">
                     {row.rsb}
                   </span>
-                  <span style={{ textAlign: "right", color: isSelected ? "#ffffff" : "#d0d0d0", fontWeight: 600 }} title="Width">
+                  <span style={{ textAlign: "right", color: isSelected ? "var(--ink-ff)" : "var(--ink-d0)", fontWeight: 600 }} title="Width">
                     {row.width}
                   </span>
                 </span>
@@ -612,7 +617,7 @@ export function SpacingView() {
             style={{ gridTemplateColumns: "25px minmax(0, 1fr) 55px", paddingRight: 0, cursor: "default" }}
           >
             <span className="ai-term-ln">1</span>
-            <span className="ai-term-label" style={{ color: "#808080" }}>
+            <span className="ai-term-label" style={{ color: "var(--ink-80)" }}>
               no pairs for {activeGlyphName || "glyph"}
             </span>
             <span className="ai-term-rg" />
@@ -630,7 +635,7 @@ export function SpacingView() {
                 <span className="ai-term-ln">{idx + 1}</span>
                 <span
                   className="ai-term-label"
-                  style={{ color: nonZero ? "#ffffff" : "#bdbdbd" }}
+                  style={{ color: nonZero ? "var(--ink-ff)" : "var(--ink-bd)" }}
                 >
                   {highlightText(`${pair.left}  ${pair.right}`, activeQuery)}
                 </span>
@@ -642,7 +647,7 @@ export function SpacingView() {
                       width: "100%",
                       fontSize: 10,
                       textAlign: "right",
-                      color: nonZero ? "#ffffff" : "#909090",
+                      color: nonZero ? "var(--ink-ff)" : "var(--ink-90)",
                       fontWeight: nonZero ? 600 : 400
                     }}
                     value={pair.value}
@@ -722,7 +727,7 @@ export function SpacingView() {
           }}
         >
           <span className="ai-term-ln">{idx + 1}</span>
-          <span className="ai-term-label" style={{ color: "#a8a8a8" }}>
+          <span className="ai-term-label" style={{ color: "var(--ink-a8)" }}>
             {row.key}
           </span>
           <span className="ai-term-rg" style={{ color: row.tone, fontSize: 10 }}>
@@ -867,18 +872,7 @@ export function SpacingView() {
           title="Smart Optical Auto-Space all drawn glyphs"
           aria-label="Auto-Space"
         >
-          <svg
-            width="12"
-            height="12"
-            viewBox="0 0 14 14"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.35"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M2 7h10M4.5 4.5L2 7l2.5 2.5M9.5 4.5L12 7l-2.5 2.5" />
-          </svg>
+          <Icon name="autoSpace" width={12} />
         </button>
 
         <button
@@ -893,33 +887,9 @@ export function SpacingView() {
           aria-label={autoFitArtboard ? "Lock Artboard Width" : "Enable Auto-Fit Artboard"}
         >
           {autoFitArtboard ? (
-            <svg
-              width="12"
-              height="12"
-              viewBox="0 0 14 14"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.35"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <rect x="3" y="6.5" width="8" height="5.5" rx="1" />
-              <path d="M5 6.5V4.5a2 2 0 0 1 3.8-.8" />
-            </svg>
+            <Icon name="unlock" width={12} />
           ) : (
-            <svg
-              width="12"
-              height="12"
-              viewBox="0 0 14 14"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.35"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <rect x="3" y="6.5" width="8" height="5.5" rx="1" />
-              <path d="M5 6.5V4.5a2 2 0 0 1 4 0v2" />
-            </svg>
+            <Icon name="lock" width={12} />
           )}
         </button>
       </div>
@@ -968,7 +938,7 @@ export function SpacingView() {
                 overflow: "hidden"
               }}
             >
-              <div style={{ display: "flex", minHeight: 0, minWidth: 0, borderRight: "1px solid #2b2b2b" }}>
+              <div style={{ display: "flex", minHeight: 0, minWidth: 0, borderRight: "1px solid var(--line-2b)" }}>
                 {renderGlyphsMatrix()}
               </div>
               <div
@@ -976,7 +946,7 @@ export function SpacingView() {
                   display: "flex",
                   minHeight: 0,
                   minWidth: 0,
-                  borderRight: showTelemetry ? "1px solid #2b2b2b" : "none"
+                  borderRight: showTelemetry ? "1px solid var(--line-2b)" : "none"
                 }}
               >
                 {renderKerningInspector()}
@@ -995,7 +965,7 @@ export function SpacingView() {
             </div>
           )}
 
-          <footer className="ai-native-footer" style={{ justifyContent: "space-between", padding: "0 4px" }}>
+          <ToolbarFooter style={{ justifyContent: "space-between", padding: "0 4px" }}>
             <div className="ai-row" style={{ gap: 2 }}>
               <button
                 type="button"
@@ -1009,10 +979,7 @@ export function SpacingView() {
                   })
                 }
               >
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="7" cy="7" r="4.3" />
-                  <line x1="10.3" y1="10.3" x2="13.5" y2="13.5" />
-                </svg>
+                <Icon name="search" />
               </button>
               {!isWide ? (
                 <>
@@ -1023,11 +990,7 @@ export function SpacingView() {
                     aria-label="Glyphs Matrix"
                     onClick={() => setNarrowTab("glyphs")}
                   >
-                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-                      <line x1="3" y1="4.5" x2="13" y2="4.5" />
-                      <line x1="3" y1="8" x2="13" y2="8" />
-                      <line x1="3" y1="11.5" x2="13" y2="11.5" />
-                    </svg>
+                    <Icon name="rows" />
                   </button>
                   <button
                     type="button"
@@ -1036,10 +999,7 @@ export function SpacingView() {
                     aria-label="Kerning Pairs"
                     onClick={() => setNarrowTab("kerning")}
                   >
-                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M2 10.2 L4.3 3.4 L6.6 10.2 M2.8 8 H5.8" />
-                      <path d="M9.4 3.4 L11.7 10.2 L14 3.4" />
-                    </svg>
+                    <Icon name="kerning" />
                   </button>
                   <button
                     type="button"
@@ -1048,11 +1008,7 @@ export function SpacingView() {
                     aria-label="Telemetry"
                     onClick={() => setNarrowTab("telemetry")}
                   >
-                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-                      <circle cx="8" cy="8" r="5.5" />
-                      <line x1="8" y1="7.2" x2="8" y2="11" />
-                      <circle cx="8" cy="4.8" r="0.7" fill="currentColor" stroke="none" />
-                    </svg>
+                    <Icon name="info" />
                   </button>
                 </>
               ) : (
@@ -1063,11 +1019,7 @@ export function SpacingView() {
                   aria-label="Toggle Telemetry Column"
                   onClick={() => setShowTelemetry((v) => !v)}
                 >
-                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="2" y="2.8" width="12" height="10.4" rx="1" />
-                    <line x1="6" y1="2.8" x2="6" y2="13.2" />
-                    <line x1="10" y1="2.8" x2="10" y2="13.2" />
-                  </svg>
+                  <Icon name="columns" />
                 </button>
               )}
             </div>
@@ -1081,11 +1033,7 @@ export function SpacingView() {
                 disabled={currentLsb === null || currentRsb === null}
                 onClick={handleEqualizeSb}
               >
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
-                  <line x1="8" y1="2.5" x2="8" y2="13.5" />
-                  <rect x="3.5" y="4.5" width="9" height="2.6" rx="0.4" />
-                  <rect x="5" y="9" width="6" height="2.6" rx="0.4" />
-                </svg>
+                <Icon name="equalize" />
               </button>
               <button
                 type="button"
@@ -1094,9 +1042,7 @@ export function SpacingView() {
                 aria-label="Auto-Kern"
                 onClick={handleAutoKernAll}
               >
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M2.5 13.5L10 6M10 6l1.5-1.5M8 3.2V1.8M12.8 8h1.4M11.8 4.2l1-1M4.2 8.2l-1-1" />
-                </svg>
+                <Icon name="autoKern" />
               </button>
               <button
                 type="button"
@@ -1105,13 +1051,10 @@ export function SpacingView() {
                 aria-label="Copy Report"
                 onClick={handleCopyReport}
               >
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-                  <rect x="5.5" y="5.5" width="7.5" height="8" rx="1" />
-                  <path d="M10.5 5.5V3.5a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v6.5a1 1 0 0 0 1 1h1.5" />
-                </svg>
+                <Icon name="copy" />
               </button>
             </div>
-          </footer>
+          </ToolbarFooter>
         </>
       )}
     </div>

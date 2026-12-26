@@ -1,6 +1,7 @@
 /** Designspace 5.0 documents, which tie the UFO of each master together. */
 import type { DesignAxis, FontInstance, FontMaster, FontProject, GlyphData } from "@ductus/shared";
 import { defaultMasterId } from "../interpolation/index.js";
+import { denormalize, designValue, mappedAxis, type MappedAxis } from "./axis-map.js";
 import { parseUfo, serializeMasterUfo } from "./font.js";
 import { fileSegment, uniqueNames } from "./names.js";
 import { formatNumber, listOf, parseNumber, parseXml, xmlAttributes, type XmlNode } from "./xml.js";
@@ -11,7 +12,9 @@ type Location = Record<string, number>;
 const COPIED_FROM_DEFAULT = ["lib", "features", "info", "groups"];
 
 function locationLines(axes: DesignAxis[], location: Location): string[] {
-  const dimensions = axes.map(({ tag, name, default: def }) => xmlAttributes({ name, xvalue: formatNumber(location[tag] ?? def) }));
+  const dimensions = axes.map((axis) =>
+    xmlAttributes({ name: axis.name, xvalue: formatNumber(designValue(axis, location[axis.tag] ?? axis.default)) })
+  );
   return [`      <location>`, ...dimensions.map((attrs) => `        <dimension${attrs}/>`), `      </location>`];
 }
 
@@ -23,10 +26,13 @@ interface Source {
 
 function renderDesignspace(project: FontProject, sources: Source[]): string {
   const { axes, instances = [], familyName: familyname } = project;
-  const axisLines = axes.map(
-    ({ tag, name, min, default: def, max }) =>
-      `    <axis${xmlAttributes({ tag, name, minimum: formatNumber(min), default: formatNumber(def), maximum: formatNumber(max) })}/>`
-  );
+  const axisLines = axes.flatMap((axis) => {
+    const { tag, name, min, default: def, max, map } = axis;
+    const attrs = xmlAttributes({ tag, name, minimum: formatNumber(min), default: formatNumber(def), maximum: formatNumber(max) });
+    if (!map) return [`    <axis${attrs}/>`];
+    const pairs = map.map(([from, to]) => xmlAttributes({ input: formatNumber(denormalize(axis, from)), output: formatNumber(denormalize(axis, to)) }));
+    return [`    <axis${attrs}>`, ...pairs.map((pair) => `      <map${pair}/>`), `    </axis>`];
+  });
   const sourceLines = sources.flatMap(({ master, directory, isDefault }) => [
     `    <source${xmlAttributes({ filename: directory, name: master.id, familyname, stylename: master.name })}>`,
     ...(isDefault ? COPIED_FROM_DEFAULT.map((part) => `      <${part} copy="1"/>`) : []),
@@ -77,7 +83,12 @@ export function serializeUfoSources(project: FontProject): Map<string, string> {
   return files;
 }
 
-function parseAxis({ attrs }: XmlNode): DesignAxis {
+function parseAxis(node: XmlNode): MappedAxis {
+  const maps = node.children.filter(({ tag }) => tag === "map");
+  return mappedAxis(parseAxisRange(node), maps.map(({ attrs }) => [parseNumber(attrs.input), parseNumber(attrs.output)] as const));
+}
+
+function parseAxisRange({ attrs }: XmlNode): DesignAxis {
   const tag = attrs.tag ?? "wght";
   const min = parseNumber(attrs.minimum);
   const def = parseNumber(attrs.default, min);
@@ -117,11 +128,17 @@ export function designspaceSources(designspaceXml: string): string[] {
 export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<string, ReadonlyMap<string, string>>): FontProject {
   const root = parseXml(designspaceXml);
   if (root?.tag !== "designspace") throw new Error("Invalid designspace XML: missing <designspace> root element.");
-  const axes = listOf(root, "axes", "axis").map(parseAxis);
-  const tagOf = new Map(axes.map(({ name, tag }) => [name, tag]));
+  const parsedAxes = listOf(root, "axes", "axis").map(parseAxis);
+  const axes = parsedAxes.map(({ axis }) => axis);
+  const byName = new Map(parsedAxes.map((parsed) => [parsed.axis.name, parsed]));
   const locationOf = (node: XmlNode): Location =>
     Object.fromEntries(
-      listOf(node, "location", "dimension").map(({ attrs }) => [tagOf.get(attrs.name ?? "") ?? attrs.name ?? "", parseNumber(attrs.xvalue)])
+      listOf(node, "location", "dimension").map(({ attrs }) => {
+        const parsed = byName.get(attrs.name ?? "");
+        const value = parseNumber(attrs.xvalue);
+        // Design locations go by another scale than the axis when it has a map
+        return parsed ? [parsed.axis.tag, parsed.userValue(value)] : [attrs.name ?? "", value];
+      })
     );
 
   const sources = listOf(root, "sources", "source").flatMap((node): ParsedSource[] => {
@@ -152,7 +169,11 @@ export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<strin
     familyName: base.familyName,
     styleName: base.styleName,
     axes,
-    masters: sources.map(({ id, styleName, location, project }) => ({ id, name: styleName, location, metrics: project.metrics })),
+    masters: sources.map((source): FontMaster => {
+      const { id, styleName, location, project } = source;
+      const isSame = source === base || JSON.stringify(project.kerning) === JSON.stringify(base.project.kerning);
+      return { id, name: styleName, location, metrics: project.metrics, ...(!isSame && { kerning: project.kerning }) };
+    }),
     activeMasterId: base.id,
     ...(instances.length > 0 && { instances }),
     glyphs: mergeGlyphs(sources, base),

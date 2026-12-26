@@ -7,13 +7,16 @@ What Ductus does today, where it does it, and what is not built yet. The interfa
 | Area | What works |
 | :--- | :--- |
 | Glyph sheet | The whole font, the drawn glyphs or one of 21 Unicode ranges, each glyph drawn with its sidebearings and baseline. Any character can be added by typing it, its glyph name or `U+XXXX`, and accented/Turkish composites can be generated in one click (`Build Accents`). |
-| Artboards | Script- and proportion-aware vertical-rectangle artboards, packed in compact rows with metric guides and a faint reference character. Dynamic left/right auto-fit expands artboards as you draw and reflows neighbor artboards without overlap (toggleable via the lock icon). |
+| Artboards | Script- and proportion-aware vertical-rectangle artboards, packed in compact rows with metric guides and a faint reference character in a font that has its script. Dynamic left/right auto-fit expands artboards as you draw and reflows neighbor artboards without overlap (toggleable via the lock icon). |
 | Spacing panel | Detachable `Spacing` CEP panel (`LSB`, `RSB`, `W`) synced live with the active glyph, supporting Glyphs-style metrics keys (`=H`, `=O*0.95`, `=\|n`), one-click optical auto-spacing, and artboard width locking. |
 | Sync & Live type | Paths on visible, unlocked layers are read back every time the document changes, with the artboard's width as the advance width. The font is compiled to Adobe's fonts folder after each sync, so the type tool can set it at once. |
 | Kerning panel | Detachable `Kerning` CEP panel with `Pairs`, functional `Groups` (`@Name` class kerning), one-click optical `Auto Kern`, and live kerning preview in its own Illustrator document. |
 | Masters & Variable | In-panel `Masters & Variable` drawer with native Illustrator sliders (`wght`, `wdth`), adding/switching masters synced to Illustrator layers, live interpolation preview, and compatibility checks. |
+| Outline panel | Stem weight, scale, slant, rotation, alignment, direction and extremes, written to the artboard at once and undone with it. Overlap removal, `Outline Stroke` and `Simplify` are Illustrator's own commands. Stem widths of the glyph beside those usual in the font. |
+| Saving | Kerning, groups, features, names, metrics keys, anchors, composites and other masters are kept in the metadata of the `.ai` file, and are back when it is opened. |
 | Font info & FEA | Names, vertical metrics, editable custom OpenType FEA, and live compiled FEA preview. |
-| Export and preflight | `TTF`, `OTF (CFF)`, `WOFF2`, `Variable TTF`, `.designspace`, opening a UFO, live three-size proof, and preflight diagnostics with one-click `Fix` / `Fix All` outline repair. |
+| AI clients | Through the [MCP server](mcp.md) a client can design a font from nothing, look at it, and draw it on artboards, where it can be edited by hand and read back. |
+| Export and preflight | `TTF`, `OTF (CFF)`, `WOFF2`, `Variable TTF`, `.designspace`, opening fonts and sources, a live proof in which letters that are not drawn yet are light grey, and preflight diagnostics with one-click `Fix` / `Fix All` outline repair. |
 
 ## in the engine and the MCP server
 
@@ -25,17 +28,19 @@ What Ductus does today, where it does it, and what is not built yet. The interfa
 | Composites | Components with any affine transform, accented letters of Latin-1 and Latin Extended-A built from anchors |
 | Design space | Axes, masters and instances, compatibility checks, interpolation as in the compiled font |
 | Features | Generated `locl`, `liga`, `dlig`, `smcp`, `c2sc`, `ss01` to `ss20`, `frac`, `case`, `tnum`, `onum`, `sups`, `subs`, `ordn`, `zero`, `kern`, `mark` and `mkmk`, with hand-written feature code beside them |
-| Fonts | TTF, OTF with CFF outlines, WOFF2, and variable TTF and WOFF2 (`fvar`, `gvar`, `HVAR`, `MVAR`, `STAT`), whole or as a subset, each checked by the built-in validator |
-| Sources | UFO 3 and `.designspace`, read and written |
+| Fonts | TTF, OTF with CFF outlines, WOFF2, and variable TTF and WOFF2 (`fvar`, `avar`, `gvar`, `HVAR`, `MVAR`, `STAT`) with kerning and marks that vary, whole or as a subset, each checked by the built-in validator |
+| Sources | UFO 3, `.designspace` and `.glyphs` (version 3), read and written; `.glyphspackage` and `.glyphs` versions 1 and 2, read |
+| Color fonts | Fill colors as `COLR` version 0 layers with a `CPAL` palette, static and variable |
+| Finished fonts | OTF, TTF, WOFF, WOFF2 and variable fonts open with outlines, components, kerning, anchors, substitutions, names and masters |
 | Preflight | Open contours, direction, extremes, points off the grid, empty segments, self-intersections, missing component bases, masters that do not match |
 
 ## not built yet
 
 - Several masters in the panel: it draws and exports the default master. The engine and the MCP server handle design spaces.
-- Kerning that differs between masters, `avar`, and variable fonts with CFF2 outlines.
-- Hinting of any kind, colour fonts (`COLR`, `SVG `) and vertical metrics.
-- Overlap removal and other boolean operations.
-- Hand-written feature code when a UFO is opened: `features.fea` is written, but not read back into the project.
+- Variable fonts with CFF2 outlines, and a view for kerning other masters in the panel; it comes from opened files and the MCP server.
+- Hinting instructions, gradients in color fonts (`COLR` version 1), `SVG ` glyphs and vertical metrics.
+- Boolean operations outside Illustrator: the panel removes overlaps with Pathfinder, the engine and the MCP server cannot.
+- The closed formats of FontLab, FontForge and FontCreator. What an opened file has beyond a project is listed when it is opened.
 - Contextual alternates and a few other statements of the feature language, listed in the [engine API](engine-api.md).
 
 ## what it builds on
@@ -43,7 +48,6 @@ What Ductus does today, where it does it, and what is not built yet. The interfa
 | Project | Role |
 | :--- | :--- |
 | [glyphometry](https://github.com/artofufuk/glyphometry) | The drawing schema that paths travel in. Its tools read, measure and shape compiled fonts in the tests. |
-| [Spectrum CSS](https://github.com/adobe/spectrum-css) | Adobe's design tokens and controls, in the panel |
 | [React](https://react.dev) and [Vite](https://vite.dev) | The panel and its build |
 | [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) | The protocol of the MCP server |
 | [fontc](https://github.com/googlefonts/fontc) and [fontTools](https://github.com/fonttools/fonttools) | Only when an export allows outside compilers, for what the built-in one cannot do. The tests compare with fontTools and [HarfBuzz](https://github.com/harfbuzz/harfbuzz). |

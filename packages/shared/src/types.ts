@@ -14,6 +14,8 @@ export interface IllustratorPathPoint {
 export interface IllustratorPath {
   closed: boolean;
   reverse?: boolean;
+  /** `#rrggbb`; left out for black. */
+  fill?: string | undefined;
   pathPoints: IllustratorPathPoint[];
 }
 
@@ -42,6 +44,11 @@ export interface GlyphNode {
 export interface GlyphContour {
   closed: boolean;
   nodes: GlyphNode[];
+  /**
+   * `#rrggbb` or `#rrggbbaa` in a color font; without it the contour has the
+   * color of the text. Contours lie one over the other with the first in front.
+   */
+  fill?: string | undefined;
 }
 
 export interface GlyphAnchor {
@@ -131,6 +138,12 @@ export interface DesignAxis {
   min: number;
   default: number;
   max: number;
+  /**
+   * How the axis bends between its ends, as the avar table has it: pairs of
+   * normalized values (-1 to 1), from the even scale of the axis to where the
+   * design is. Master and instance locations are in axis values all the same.
+   */
+  map?: [from: number, to: number][] | undefined;
 }
 
 export interface FontMaster {
@@ -139,6 +152,11 @@ export interface FontMaster {
   illustratorLayerName?: string;
   location: Record<string, number>; // e.g. { wght: 400 }
   metrics: FontVerticalMetrics;
+  /**
+   * Kerning of its own. The default master's is that of the project; another
+   * master without any lies between those that have some.
+   */
+  kerning?: KerningPair[] | undefined;
 }
 
 export interface KerningPair {
@@ -208,7 +226,7 @@ export interface FontProject {
   kerning: KerningPair[];
   kerningClasses: KerningClasses;
   features: OpenTypeFeatureSpec[];
-  rawFeaHeader?: string;
+  rawFeaHeader?: string | undefined;
 }
 
 export type QASeverity = "error" | "warning" | "info";
@@ -263,6 +281,7 @@ export interface BridgeRequest {
     | "illustrator.createGlyphArtboards"
     | "panel.getProject"
     | "panel.setProject"
+    | "panel.drawFont"
     | "panel.notifyProjectUpdated";
   params?: Record<string, unknown> | undefined;
 }

@@ -1,14 +1,21 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { FieldIcon, Icon } from "../components/Icons";
+import { ToolbarFooter } from "../components/ToolbarFooter";
 import { compileTTF } from "@ductus/compiler";
+import { generateFeatures, isColorFont } from "@ductus/font-engine";
 import { useStudio } from "../state/project-store";
+import { glyphOutline } from "../lib/outlines";
 import { StepperField, type StepperPreset } from "../components/StepperField";
 
 const PRESETS: { id: string; label: string; text: string }[] = [
   { id: "ham", label: "Hamburgefonstiv", text: "Hamburgefonstiv\nAVO To Wa Ta Ya" },
   { id: "tr", label: "Türkçe", text: "Pijamalı hasta yağız şoföre çabucak güvendi.\nÇĞİÖŞÜ çğıöşü" },
   { id: "num", label: "0–9", text: "0123456789\n€$£₺ %&@# 2026" },
+  { id: "sp", label: "Spacing (HHOHOO nnonoo)", text: "HHAHHOHH OOAOOHOO\nnnanonn ooaoonoo" },
   { id: "wf", label: "Waterfall", text: "Hamburgefonstiv AVO" }
 ];
+
+const PRESET_KEYS: Record<string, string> = { ham: "Aa", tr: "TR", num: "12", sp: "HO", wf: "WF" };
 
 const SIZE_PRESETS: StepperPreset[] = [
   { label: "18 pt", value: 18 },
@@ -25,6 +32,18 @@ const TRACKING_PRESETS: StepperPreset[] = [
   { label: "100", value: 100 }
 ];
 
+/** Cuts a text where drawn letters and others meet. */
+function splitRuns(text: string, drawn: ReadonlySet<string>): { run: string; isDrawn: boolean }[] {
+  const runs: { run: string; isDrawn: boolean }[] = [];
+  for (const character of text) {
+    const isDrawn = drawn.has(character);
+    const last = runs.at(-1);
+    if (last && last.isDrawn === isDrawn) last.run += character;
+    else runs.push({ run: character, isDrawn });
+  }
+  return runs;
+}
+
 export function ProofView() {
   const { state } = useStudio();
   const { project } = state;
@@ -34,6 +53,7 @@ export function ProofView() {
   const [fontSize, setFontSize] = useState(34);
   const [tracking, setTracking] = useState(0);
   const [inverted, setInverted] = useState(false);
+  const faceRef = useRef<FontFace | null>(null);
   const [fontFamilyCss, setFontFamilyCss] = useState<string>("sans-serif");
 
   const drawnCount = useMemo(
@@ -51,6 +71,7 @@ export function ProofView() {
     const t = window.setTimeout(() => {
       try {
         const { bytes } = compileTTF(project, {
+          features: generateFeatures(project), includeColor: isColorFont(project),
           format: "ttf",
           quadraticTolerance: 1,
           includeKerning: true,
@@ -64,6 +85,8 @@ export function ProofView() {
           .load()
           .then((loaded) => {
             if (cancelled) return;
+            if (faceRef.current) document.fonts.delete(faceRef.current);
+            faceRef.current = loaded;
             document.fonts.add(loaded);
             setFontFamilyCss(`"${fam}", sans-serif`);
           })
@@ -80,6 +103,34 @@ export function ProofView() {
 
   const isWaterfall = presetId === "wf";
 
+  // The preview falls back to a system font for letters that are not drawn yet.
+  // They are set in light grey, so that nobody takes them for the font's own.
+  const drawnCharacters = useMemo(() => {
+    const characters = new Set<string>([" ", "\n"]);
+    for (const g of Object.values(project.glyphs)) {
+      if (glyphOutline(project, g.name).path === "") continue;
+      for (const code of [g.unicode, ...(g.unicodes ?? [])]) {
+        if (code !== null && code !== undefined) characters.add(String.fromCodePoint(code));
+      }
+    }
+    return characters;
+  }, [project]);
+  const marked = (line: string) =>
+    (Array.from(line).length > 0 ? splitRuns(line, drawnCharacters) : []).map(({ run, isDrawn }, i) => (
+      <span key={i} style={isDrawn ? undefined : { color: inverted ? "#5a5a5a" : "#c4c4c4" }}>
+        {run}
+      </span>
+    ));
+
+  const specimenStyle: React.CSSProperties = {
+    fontFamily: fontFamilyCss,
+    fontSize,
+    letterSpacing: `${tracking / 1000}em`,
+    lineHeight: 1.2,
+    whiteSpace: "pre-wrap",
+    overflowWrap: "break-word"
+  };
+
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
       <div className="ai-char-panel" style={{ flex: 1, overflowY: "auto" }}>
@@ -87,10 +138,7 @@ export function ProofView() {
         <div className="ai-char-grid">
           <StepperField
             icon={
-              <svg width="18" height="16" viewBox="0 0 18 16" fill="currentColor">
-                <text x="1" y="13.5" fontSize="10" fontWeight="600" fontFamily="Georgia, serif">T</text>
-                <text x="7.5" y="13.5" fontSize="14.5" fontWeight="700" fontFamily="Georgia, serif">T</text>
-              </svg>
+              <FieldIcon name="fontSize" width={18} height={16} />
             }
             title="Preview Size (pt)"
             value={fontSize}
@@ -103,10 +151,7 @@ export function ProofView() {
           />
           <StepperField
             icon={
-              <svg width="18" height="16" viewBox="0 0 18 16" fill="none" stroke="currentColor" strokeWidth="1.25">
-                <text x="2.5" y="10" fontSize="8.5" fontWeight="600" fontFamily="sans-serif" fill="currentColor" stroke="none">VA</text>
-                <path d="M2 13h14M4 11.4L2 13l2 1.6M14 11.4l2 1.6-2 1.6" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
+              <FieldIcon name="tracking" width={18} height={16} />
             }
             title="Tracking"
             value={tracking}
@@ -124,7 +169,7 @@ export function ProofView() {
             flex: 1,
             minHeight: 190,
             borderRadius: 4,
-            border: "1px solid #575757",
+            border: "1px solid var(--line-57)",
             background: inverted ? "#1b1b1b" : "#ffffff",
             color: inverted ? "#f2f2f2" : "#111111",
             padding: 10,
@@ -147,42 +192,50 @@ export function ProofView() {
                       textOverflow: "ellipsis"
                     }}
                   >
-                    {text}
+                    {marked(text)}
                   </span>
                 </div>
               ))}
             </div>
           ) : (
-            <textarea
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              spellCheck={false}
-              style={{
-                width: "100%",
-                height: "100%",
-                minHeight: 170,
-                border: "none",
-                outline: "none",
-                resize: "none",
-                background: "transparent",
-                color: "inherit",
-                fontFamily: fontFamilyCss,
-                fontSize,
-                letterSpacing: `${tracking / 1000}em`,
-                lineHeight: 1.2
-              }}
-            />
+            <div style={{ position: "relative", minHeight: "100%" }}>
+              {/* The text in its two greys, which also gives the field above it its height */}
+              <div aria-hidden="true" style={{ ...specimenStyle, minHeight: 170 }}>
+                {marked(text)}
+                {"\u200b"}
+              </div>
+              <textarea
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                spellCheck={false}
+                style={{
+                  ...specimenStyle,
+                  position: "absolute",
+                  inset: 0,
+                  width: "100%",
+                  height: "100%",
+                  padding: 0,
+                  border: "none",
+                  outline: "none",
+                  resize: "none",
+                  overflow: "hidden",
+                  background: "transparent",
+                  color: "transparent",
+                  caretColor: inverted ? "#f2f2f2" : "#111111"
+                }}
+              />
+            </div>
           )}
         </div>
       </div>
 
       {/* Exact 26px Native Footer (Presets + Invert) */}
-      <footer className="ai-native-footer">
+      <ToolbarFooter>
         {PRESETS.map((p) => (
           <button
             key={p.id}
             type="button"
-            className={`ai-flat-icon-btn ${presetId === p.id ? "is-active" : ""}`}
+            className={`ai-flat-icon-btn ai-text-btn ${presetId === p.id ? "is-active" : ""}`}
             style={{ width: "auto", padding: "0 5px", fontSize: 10 }}
             title={p.label}
             onClick={() => {
@@ -190,7 +243,7 @@ export function ProofView() {
               setText(p.text);
             }}
           >
-            {p.id === "ham" ? "Aa" : p.id === "tr" ? "TR" : p.id === "num" ? "12" : "WF"}
+            {PRESET_KEYS[p.id]}
           </button>
         ))}
         <button
@@ -199,12 +252,9 @@ export function ProofView() {
           title="Invert Preview Background (Light / Dark)"
           onClick={() => setInverted((v) => !v)}
         >
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
-            <circle cx="8" cy="8" r="5.5" />
-            <path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor" />
-          </svg>
+          <Icon name="invert" width={13} />
         </button>
-      </footer>
+      </ToolbarFooter>
     </div>
   );
 }

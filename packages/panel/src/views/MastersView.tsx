@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { FieldIcon, Icon } from "../components/Icons";
+import { ToolbarFooter } from "../components/ToolbarFooter";
 import {
   autoKernProject,
   autoSpaceProject,
@@ -70,83 +72,6 @@ const DESC_PRESETS: StepperPreset[] = [
   { label: "-200", value: -200 },
   { label: "-250", value: -250 }
 ];
-
-function IconWeight() {
-  return (
-    <svg width="21" height="19" viewBox="0 0 22 20" fill="currentColor">
-      <text x="0.5" y="16.5" fontSize="12" fontWeight="600" fontFamily="Georgia, serif">T</text>
-      <text x="8.5" y="16.5" fontSize="18.5" fontWeight="700" fontFamily="Georgia, serif">T</text>
-    </svg>
-  );
-}
-
-function IconUpm() {
-  return (
-    <svg width="21" height="19" viewBox="0 0 22 20" fill="none" stroke="currentColor" strokeWidth="1.4">
-      <path d="M4 3v14M2 5.2L4 3l2 2.2M2 14.8L4 17l2-2.2" strokeLinecap="round" strokeLinejoin="round" />
-      <text x="9.5" y="9" fontSize="9.5" fontWeight="600" fontFamily="sans-serif" fill="currentColor" stroke="none">A</text>
-      <path d="M8.8 10.5h10" strokeWidth="1.25" />
-      <text x="9.5" y="18" fontSize="9.5" fontWeight="600" fontFamily="sans-serif" fill="currentColor" stroke="none">A</text>
-    </svg>
-  );
-}
-
-function IconCapHeight() {
-  return (
-    <svg width="21" height="19" viewBox="0 0 22 20" fill="none" stroke="currentColor" strokeWidth="1.4">
-      <path d="M4 2.5v15M2 4.8L4 2.5l2 2.3M2 15.2L4 17.5l2-2.3" strokeLinecap="round" strokeLinejoin="round" />
-      <text x="8.8" y="16.8" fontSize="18" fontWeight="700" fontFamily="Georgia, serif" fill="currentColor" stroke="none">T</text>
-    </svg>
-  );
-}
-
-function IconWidth() {
-  return (
-    <svg width="21" height="19" viewBox="0 0 22 20" fill="none" stroke="currentColor" strokeWidth="1.4">
-      <text x="6" y="13.2" fontSize="15" fontWeight="700" fontFamily="Georgia, serif" fill="currentColor" stroke="none">T</text>
-      <path d="M2.5 16.8h17M4.8 14.7l-2.3 2.1 2.3 2.1M17.2 14.7l2.3 2.1-2.3 2.1" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function IconXHeight() {
-  return (
-    <svg width="21" height="19" viewBox="0 0 22 20" fill="none" stroke="currentColor" strokeWidth="1.35">
-      <text x="1.5" y="15.5" fontSize="14" fontWeight="600" fontFamily="sans-serif" fill="currentColor" stroke="none">A</text>
-      <text x="12.8" y="10" fontSize="9.5" fontWeight="600" fontFamily="sans-serif" fill="currentColor" stroke="none">a</text>
-      <path d="M15.4 11.8v5.8M13.3 13.8l2.1-2 2.1 2" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M1.2 17.6h9.2" strokeWidth="1.3" />
-    </svg>
-  );
-}
-
-function IconSlant() {
-  return (
-    <svg width="21" height="19" viewBox="0 0 22 20" fill="none" stroke="currentColor" strokeWidth="1.4">
-      <path d="M11 2.5a7.3 7.3 0 1 1-5.8 2.9" strokeLinecap="round" />
-      <path d="M11 0.8l2.6 2-2.6 2" strokeLinecap="round" strokeLinejoin="round" />
-      <text x="7.2" y="14.2" fontSize="12" fontWeight="700" fontFamily="Georgia, serif" fill="currentColor" stroke="none">T</text>
-    </svg>
-  );
-}
-
-function IconAscender() {
-  return (
-    <svg width="21" height="19" viewBox="0 0 22 20" fill="none" stroke="currentColor" strokeWidth="1.4">
-      <path d="M2.5 3h17" strokeDasharray="2.4 2" />
-      <path d="M11 17V5.8M8 8.8L11 5.8l3 3" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function IconDescender() {
-  return (
-    <svg width="21" height="19" viewBox="0 0 22 20" fill="none" stroke="currentColor" strokeWidth="1.4">
-      <path d="M2.5 17h17" strokeDasharray="2.4 2" />
-      <path d="M11 3v11.2M8 11.2l3 3 3-3" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
 
 export function MastersView() {
   const { state, dispatch } = useStudio();
@@ -356,7 +281,7 @@ export function MastersView() {
       {/* Block 1: 2×2 Variable Axes */}
       <div className="ai-char-grid">
         <StepperField
-          icon={<IconWeight />}
+          icon={<FieldIcon name="weight" width={21} height={19} />}
           title="Weight (wght)"
           value={wghtVal}
           min={100}
@@ -366,7 +291,7 @@ export function MastersView() {
           onChange={(v) => ensureAndSetAxis("wght", v)}
         />
         <StepperField
-          icon={<IconUpm />}
+          icon={<FieldIcon name="em" width={21} height={19} />}
           title="Units Per Em"
           value={project.metrics.unitsPerEm}
           min={256}
@@ -376,7 +301,7 @@ export function MastersView() {
           onChange={(v) => updateActiveMetrics({ unitsPerEm: v })}
         />
         <StepperField
-          icon={<IconWidth />}
+          icon={<FieldIcon name="scaleHorizontal" width={21} height={19} />}
           title="Width (wdth)"
           value={wdthVal}
           min={75}
@@ -387,7 +312,7 @@ export function MastersView() {
           onChange={(v) => ensureAndSetAxis("wdth", v)}
         />
         <StepperField
-          icon={<IconSlant />}
+          icon={<FieldIcon name="italicAngle" width={21} height={19} />}
           title="Slant (slnt)"
           value={slntVal}
           min={-15}
@@ -404,7 +329,7 @@ export function MastersView() {
       {/* Block 2: 2×2 Vertical Metrics */}
       <div className="ai-char-grid">
         <StepperField
-          icon={<IconCapHeight />}
+          icon={<FieldIcon name="capHeight" width={21} height={19} />}
           title="Cap Height"
           value={project.metrics.capHeight}
           min={0}
@@ -414,7 +339,7 @@ export function MastersView() {
           onChange={(v) => updateActiveMetrics({ capHeight: v })}
         />
         <StepperField
-          icon={<IconXHeight />}
+          icon={<FieldIcon name="xHeight" width={21} height={19} />}
           title="x-Height"
           value={project.metrics.xHeight}
           min={0}
@@ -424,7 +349,7 @@ export function MastersView() {
           onChange={(v) => updateActiveMetrics({ xHeight: v })}
         />
         <StepperField
-          icon={<IconAscender />}
+          icon={<FieldIcon name="ascender" width={21} height={19} />}
           title="Ascender"
           value={project.metrics.ascender}
           min={0}
@@ -434,7 +359,7 @@ export function MastersView() {
           onChange={(v) => updateActiveMetrics({ ascender: v })}
         />
         <StepperField
-          icon={<IconDescender />}
+          icon={<FieldIcon name="descender" width={21} height={19} />}
           title="Descender"
           value={project.metrics.descender}
           min={-1000}
@@ -448,17 +373,14 @@ export function MastersView() {
       </div>
 
       {/* Exact same 26px native footer height & 22x20 icon size as left panel */}
-      <footer className="ai-native-footer">
+      <ToolbarFooter>
         <button
           type="button"
           className={`ai-flat-icon-btn ${livePreview ? "is-active" : ""}`}
           title="Live Variable Preview on Artboard"
           onClick={() => setLivePreview((v) => !v)}
         >
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25">
-            <path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z" />
-            <circle cx="8" cy="8" r="2" />
-          </svg>
+          <Icon name="eye" width={13} />
         </button>
         <button
           type="button"
@@ -470,11 +392,7 @@ export function MastersView() {
             }
           }}
         >
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round">
-            <line x1="2" y1="4" x2="14" y2="4" strokeDasharray="2 1.5" />
-            <line x1="2" y1="8" x2="14" y2="8" />
-            <line x1="2" y1="12" x2="14" y2="12" strokeDasharray="2 1.5" />
-          </svg>
+          <Icon name="metricLines" width={13} />
         </button>
         <button
           type="button"
@@ -487,11 +405,7 @@ export function MastersView() {
             }
           }}
         >
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">
-            <line x1="2.5" y1="3" x2="2.5" y2="13" />
-            <line x1="13.5" y1="3" x2="13.5" y2="13" />
-            <path d="M5 8h6M6.6 6.4L5 8l1.6 1.6M9.4 6.4L11 8l-1.6 1.6" />
-          </svg>
+          <Icon name="autoSpace" width={13} />
         </button>
         <button
           type="button"
@@ -504,7 +418,7 @@ export function MastersView() {
             }
           }}
         >
-          <span style={{ fontSize: 10, letterSpacing: "-0.04em", fontWeight: 600 }}>AV</span>
+          <Icon name="autoKern" width={13} />
         </button>
         <button
           type="button"
@@ -512,10 +426,7 @@ export function MastersView() {
           title="Instantiate Static Font at Current Coordinates"
           onClick={handleFreezeInstance}
         >
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="3" y="3" width="10" height="10" rx="1.5" />
-            <path d="M5.8 8.2L7.4 9.8L10.4 6.4" />
-          </svg>
+          <Icon name="instance" width={13} />
         </button>
         <button
           type="button"
@@ -523,12 +434,9 @@ export function MastersView() {
           title="Add New Master"
           onClick={handleAddMaster}
         >
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
-            <line x1="8" y1="3" x2="8" y2="13" />
-            <line x1="3" y1="8" x2="13" y2="8" />
-          </svg>
+          <Icon name="plus" width={13} />
         </button>
-      </footer>
+      </ToolbarFooter>
     </div>
   );
 }

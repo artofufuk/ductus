@@ -1,5 +1,6 @@
 /** Kerning pairs and classes. */
-import type { FontProject } from "@ductus/shared";
+import type { FontProject, KerningPair } from "@ductus/shared";
+import { defaultMasterId } from "./interpolation/masters.js";
 
 export function isLeftClass(name: string): boolean {
   return name.startsWith("@MMK_L_") || name.startsWith("public.kern1.");
@@ -35,10 +36,18 @@ export function getKerningValue(project: FontProject, left: string, right: strin
   return { value: 0, source: "none" };
 }
 
-export function setKerningPair(project: FontProject, left: string, right: string, value: number): FontProject {
-  const kerning = project.kerning.filter((pair) => pair.left !== left || pair.right !== right);
-  if (value !== 0) kerning.push({ left, right, value, exception: !isLeftClass(left) || !isRightClass(right) });
-  return { ...project, kerning };
+/**
+ * Sets a pair, or removes it with a value of 0. For a master other than the
+ * default one this starts its own kerning, from that of the default master.
+ */
+export function setKerningPair(project: FontProject, left: string, right: string, value: number, masterId?: string): FontProject {
+  const withPair = (kerning: readonly KerningPair[]) => {
+    const others = kerning.filter((pair) => pair.left !== left || pair.right !== right);
+    return value === 0 ? others : [...others, { left, right, value, exception: !isLeftClass(left) || !isRightClass(right) }];
+  };
+  if (masterId === undefined || masterId === defaultMasterId(project)) return { ...project, kerning: withPair(project.kerning) };
+  const masters = project.masters.map((master) => (master.id === masterId ? { ...master, kerning: withPair(master.kerning ?? project.kerning) } : master));
+  return { ...project, masters };
 }
 
 /**

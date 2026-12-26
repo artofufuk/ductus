@@ -1,61 +1,59 @@
-import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   addExtremes,
-  auditProject,
+  contoursBounds,
   codepointForGlyphName,
   correctDirection,
   glyphNameForCodepoint,
-  illustratorDrawingToContours,
+  mergeArtboards,
+  onArtboard,
   roundContours
 } from "@ductus/font-engine";
 import {
   autoFitArtboardsInIllustrator,
+  drawGlyphsInIllustrator,
   focusExistingGlyphArtboardInIllustrator,
   getDocumentSignatureFromIllustrator,
   insertLiveTypeSampleInIllustrator,
   isRunningInIllustrator,
+  newDocumentInIllustrator,
   openExportExtension,
   openOrCreateGlyphArtboardInIllustrator,
   openSpacingExtension,
   prepareDocumentInIllustrator,
   pullArtboardsFromIllustrator,
   readAutoFitSetting,
-  resizeCepPanel
+  setAutoFitInIllustrator,
+  TRUSTED_KEY,
+  writeAutoFitSetting,
+  readFontDataFromIllustrator,
+  resizeCepPanel,
+  writeFontDataToIllustrator
 } from "./lib/cep";
 import { defaultAdvanceForGlyph } from "./lib/glyph-metrics";
 import { diagnosticErrorCode } from "./lib/diagnostic-codes";
 import { useIllustratorTheme } from "./lib/use-illustrator-theme";
-import { hotInstallLiveFont } from "./lib/live-font";
+import { auditOnce, glyphOutline } from "./lib/outlines";
+import { useStableCallback } from "./lib/use-stable-callback";
+import { handOver } from "./lib/handover";
+import { decodeFontData, encodeFontData, encodeProject } from "./lib/font-data";
+import { askUser, reasonOf, showAlert } from "./lib/alert";
+import { keepBackup, readBackup } from "./lib/backup";
+import { pickFont } from "./lib/open-font";
+import { onPanelMenu, setPanelMenu, type MenuItem } from "./lib/panel-menu";
+import { changedOutlines, isWritingBack, writeOutlinesBack } from "./lib/write-back";
 import { connectMcpBridge } from "./lib/bridge";
 import { UNICODE_BLOCKS } from "./data/unicode-blocks";
 import {
+  createBlankProject,
   getActiveGlyphLayer,
   StudioProvider,
   updateActiveGlyphLayer,
   useStudio
 } from "./state/project-store";
 import { MenuSelect, type MenuOption } from "./components/MenuSelect";
-import {
-  IconAccents,
-  IconAlternates,
-  IconAnchors,
-  IconDiagnostics,
-  IconExport,
-  IconInfo,
-  IconKerning,
-  IconKernStage,
-  IconMasters,
-  IconMetrics,
-  IconOpenType,
-  IconOutline,
-  IconPlus,
-  IconProof,
-  IconSpacing,
-  IconStageType,
-  IconSync,
-  IconTypeTool,
-  IconUnicode
-} from "./components/Icons";
+import { Icon, SeverityIcon } from "./components/Icons";
+import { ToolbarFooter } from "./components/ToolbarFooter";
 import { GlyphsView, type GlyphSlot } from "./views/GlyphsView";
 
 const KerningView = lazy(() => import("./views/KerningView").then((m) => ({ default: m.KerningView })));
@@ -74,6 +72,64 @@ const AnchorsView = lazy(() => import("./views/AnchorsView").then((m) => ({ defa
 const DiagnosticsView = lazy(() => import("./views/DiagnosticsView").then((m) => ({ default: m.DiagnosticsView })));
 const KerningStage = lazy(() => import("./components/KerningStage").then((m) => ({ default: m.KerningStage })));
 
+/** The font compiler, loaded when the first live font is made. */
+const loadLiveFont = () => import("./lib/live-font");
+
+function slotLabel(slot: GlyphSlot | null): string {
+  if (slot?.unicode !== null && slot?.unicode !== undefined) {
+    return `U+${slot.unicode.toString(16).toUpperCase().padStart(4, "0")}`;
+  }
+  return slot?.name ?? "";
+}
+
+const MESSAGE_MS = 4000;
+
+type HoverListener = (slot: GlyphSlot | null) => void;
+
+/** The code point under the pointer. It holds the hover itself, so that moving over the sheet redraws only this. */
+function CodepointReadout({
+  selectedSlot,
+  message,
+  hoverListener
+}: {
+  selectedSlot: GlyphSlot | null;
+  /** Shown in place of the code point for a few seconds after it changed. */
+  message: string;
+  hoverListener: React.RefObject<HoverListener | null>;
+}) {
+  const [hoveredSlot, setHoveredSlot] = useState<GlyphSlot | null>(null);
+  useEffect(() => {
+    hoverListener.current = setHoveredSlot;
+    return () => {
+      hoverListener.current = null;
+    };
+  }, [hoverListener]);
+  const [shownMessage, setShownMessage] = useState("");
+  useEffect(() => {
+    if (!message) return;
+    setShownMessage(message);
+    const id = window.setTimeout(() => setShownMessage(""), MESSAGE_MS);
+    return () => window.clearTimeout(id);
+  }, [message]);
+  return (
+    <span
+      className="ai-mono"
+      style={{
+        fontSize: 11,
+        color: "var(--ai-text-muted)",
+        flex: "1 1 0",
+        minWidth: 0,
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        whiteSpace: "nowrap"
+      }}
+      title={shownMessage || undefined}
+    >
+      {shownMessage || slotLabel(hoveredSlot ?? selectedSlot)}
+    </span>
+  );
+}
+
 type DrawerTab =
   | "outline"
   | "anchors"
@@ -91,6 +147,24 @@ type DrawerTab =
 const DRAWER_WIDTH = 274;
 const LEFT_DRAWER_WIDTH = 248;
 const BOTTOM_KERN_HEIGHT = 192;
+/** Of an em: how far from the artboard artwork still counts as the glyph's. The host script looks a little further. */
+const FARTHEST_OFF = 0.18;
+const READING_PAUSE_MS = 150;
+const SAVE_DELAY_MS = 900;
+/** Between two copies of the font outside of the document. */
+const BACKUP_INTERVAL_MS = 15_000;
+/** From here on it is asked whether to draw every glyph of a font that is opened. */
+const MANY_GLYPHS = 300;
+/** Measured in Illustrator 2027 on an M2. */
+const GLYPHS_PER_MINUTE = 1100;
+/** Illustrator allows this many in a document. */
+const MAX_ARTBOARDS = 1000;
+/** Latin with its accents, punctuation and currency signs. */
+const isCommonCharacter = (cp: number) => (cp > 0x20 && cp <= 0x17f) || (cp >= 0x2010 && cp <= 0x203a) || (cp >= 0x20a0 && cp <= 0x20bf);
+const DRAW_BATCH = 12;
+/** Adobe takes a moment to notice a new font file. */
+const FONT_WAIT_MS = 900;
+const FONT_TRIES = 4;
 
 function StudioShell() {
   const { state, dispatch } = useStudio();
@@ -119,7 +193,8 @@ function StudioShell() {
     char: "A",
     drawn: true
   });
-  const [hoveredSlot, setHoveredSlot] = useState<GlyphSlot | null>(null);
+  const hoverListener = useRef<HoverListener | null>(null);
+  const handleHoverSlot = useCallback((slot: GlyphSlot | null) => hoverListener.current?.(slot), []);
 
   const lastSigRef = useRef<string>("");
   const warningsRef = useRef<HTMLDivElement | null>(null);
@@ -127,8 +202,242 @@ function StudioShell() {
   const drawerRef = useRef<HTMLElement | null>(null);
   const splitRafRef = useRef<number | null>(null);
   const syncingRef = useRef<boolean>(false);
+  const liveFontRef = useRef<typeof project | null>(null);
+  /** The document that the project belongs to, empty until it is loaded, and what it has saved. */
+  const documentRef = useRef<string>("");
+  const savedDataRef = useRef<string>("");
+  const openDocumentsRef = useRef<string[]>([]);
+  /** What the artboard of a glyph looked like when the glyph was read from it; a changed glyph has none. */
+  const artboardKeysRef = useRef(new WeakMap<object, string>());
+  /** A large font that is still being read: what has come so far, shown when it is whole. */
+  const partlyReadRef = useRef<{ base: typeof project; read: typeof project } | null>(null);
   const projectRef = useRef(project);
   projectRef.current = project;
+  const backupTimeRef = useRef(0);
+  const openingRef = useRef(false);
+  const [autoFit, setAutoFit] = useState(readAutoFitSetting);
+
+  const report = (message: string) => dispatch({ type: "SET_STATUS", message });
+
+  const saveFont = async () => {
+    // Illustrator does one thing at a time
+    while (syncingRef.current) await new Promise((resolve) => window.setTimeout(resolve, 100));
+    await saveFontNow();
+  };
+
+  const saveFontNow = async () => {
+    const document = documentRef.current;
+    if (!document) return;
+    const data = encodeFontData(projectRef.current);
+    if (data === savedDataRef.current) return;
+    savedDataRef.current = data;
+    if (Date.now() - backupTimeRef.current > BACKUP_INTERVAL_MS) {
+      backupTimeRef.current = Date.now();
+      keepBackup(document, encodeProject(projectRef.current));
+    }
+    try {
+      const { written } = await writeFontDataToIllustrator({ document, data });
+      if (!written && documentRef.current === document) savedDataRef.current = "";
+    } catch (error) {
+      // Tried again with the next change; the copy has it until then
+      if (documentRef.current === document) savedDataRef.current = "";
+      keepBackup(document, encodeProject(projectRef.current));
+      report(`Not saved in the document yet: ${reasonOf(error)}`);
+    }
+  };
+
+  /** After a crash: the copy of the font, if the document that Illustrator brought back has less. */
+  const recovered = async (document: string, data: string, artboards: string[]) => {
+    const isRecovered = /\[[^\]]+\]/.test(document.split("#")[0]);
+    if (data !== "" && !isRecovered) return null;
+    const copy = decodeFontData(readBackup(document) ?? "");
+    if (!copy || !artboards.some((name) => copy.glyphs[name])) return null;
+    if (encodeFontData(copy) === data) return null;
+    const question = `Ductus kept a copy of the kerning, features and names of "${copy.familyName}". Do you want to use it with this document?`;
+    return (await askUser("Font Data Recovered", question)) ? copy : null;
+  };
+
+  /** Goes over to the font of `document`: what it has saved, or a new one. */
+  const loadFontOf = async (document: string, mayBeRenamed: boolean) => {
+    if (!mayBeRenamed) await saveFont().catch(() => {});
+    const { data, artboards } = await readFontDataFromIllustrator();
+    const hasOurGlyphs = artboards.some((name) => projectRef.current.glyphs[name]);
+    if (!(mayBeRenamed && hasOurGlyphs)) {
+      const loaded = (await recovered(document, data, artboards)) ?? decodeFontData(data) ?? createBlankProject();
+      projectRef.current = loaded;
+      savedDataRef.current = encodeFontData(loaded);
+      dispatch({ type: "LOAD_PROJECT", project: loaded });
+    } else {
+      savedDataRef.current = "";
+    }
+    documentRef.current = document;
+  };
+
+  /** Takes over a font from an MCP client and draws it, a few glyphs at a time so that Illustrator stays responsive. */
+  const drawFont = async (next: typeof project, names?: string[], newDocument = false) => {
+    if (!isRunningInIllustrator()) {
+      dispatch({ type: "COMMIT_PROJECT", project: next, message: `Received '${next.familyName}'` });
+      return { drawn: 0, note: "The panel runs outside Illustrator; the project was taken over." };
+    }
+    while (syncingRef.current) await new Promise((resolve) => window.setTimeout(resolve, 50));
+    syncingRef.current = true;
+    try {
+      if (newDocument) {
+        // What was not saved yet belongs to the document in front now
+        await saveFontNow();
+        await newDocumentInIllustrator({ title: next.familyName });
+      }
+      const layerName = next.masters.find((m) => m.id === next.activeMasterId)?.illustratorLayerName;
+      await prepareDocumentInIllustrator({ familyName: next.familyName, layerName });
+      documentRef.current = (await readFontDataFromIllustrator()).document;
+      projectRef.current = next;
+      dispatch({ type: "COMMIT_PROJECT", project: next });
+      const { unitsPerEm, descender } = next.metrics;
+      const wanted = names && new Set(names);
+      const boxes = new Map(
+        Object.values(next.glyphs).flatMap((g) => {
+          const { advanceWidth, contours } = getActiveGlyphLayer(next, g);
+          const box = contours.length > 0 && (!wanted || wanted.has(g.name)) ? contoursBounds(contours) : null;
+          // Far off its artboard it would not be found again; it stays in the font without one
+          const gap = box ? Math.max(descender - box.yMax, box.yMin - descender - unitsPerEm, -box.xMax, box.xMin - advanceWidth) : 0;
+          return box && gap < FARTHEST_OFF * unitsPerEm ? [[g.name, box] as const] : [];
+        })
+      );
+      const drawable = [...boxes.keys()].map((name) => next.glyphs[name]);
+      // Read back it would be the same, and that takes far longer than drawing it
+      const placed = { ...next, glyphs: { ...next.glyphs, ...Object.fromEntries(drawable.map((g) => [g.name, onArtboard(g)])) } };
+      const trustArtboards = () => {
+        for (const { name } of drawable) artboardKeysRef.current.set(placed.glyphs[name], TRUSTED_KEY);
+        projectRef.current = placed;
+        dispatch({ type: "REPLACE_PROJECT_TRANSIENT", project: placed });
+      };
+      const outside = (by: (box: NonNullable<ReturnType<typeof contoursBounds>>) => number) =>
+        [...boxes.values()].reduce((most, box) => Math.max(most, by(box)), 0);
+      const above = outside((box) => box.yMax - (descender + unitsPerEm));
+      const below = outside((box) => descender - box.yMin);
+      let artboards = 0;
+      for (let i = 0; i < drawable.length; i += DRAW_BATCH) {
+        const batch = drawable.slice(i, i + DRAW_BATCH);
+        const result = await drawGlyphsInIllustrator({
+          glyphs: batch.map((g) => {
+            const { advanceWidth, contours } = getActiveGlyphLayer(next, g);
+            const box = boxes.get(g.name);
+            const room = { above, below, left: Math.max(0, -(box?.xMin ?? 0)), right: Math.max(0, (box?.xMax ?? 0) - advanceWidth) };
+            return { glyphName: g.name, advanceWidth, contours, room };
+          }),
+          metrics: next.metrics,
+          layerName,
+          isNew: newDocument,
+          isLast: i + DRAW_BATCH >= drawable.length
+        });
+        artboards = result.artboards;
+        dispatch({
+          type: "SET_STATUS",
+          message: `Drawing ${Math.min(i + DRAW_BATCH, drawable.length)} of ${drawable.length}`
+        });
+      }
+      trustArtboards();
+      dispatch({ type: "SET_STATUS", message: `'${next.familyName}' is on ${artboards} artboards` });
+      return { drawn: drawable.length, artboards, document: documentRef.current };
+    } finally {
+      syncingRef.current = false;
+    }
+  };
+
+  /** File > Open for fonts: into a new document, with every letter on an artboard. */
+  const handleOpenFont = async () => {
+    if (openingRef.current) return;
+    openingRef.current = true;
+    let fileName = "";
+    try {
+      const picked = pickFont();
+      if (!picked) return;
+      ({ fileName } = picked);
+      const { project: opened, warnings } = picked;
+      const drawable = Object.values(opened.glyphs).filter((glyph) => getActiveGlyphLayer(opened, glyph).contours.length > 0);
+      let names: string[] | undefined;
+      if (drawable.length > MANY_GLYPHS) {
+        const minutes = Math.max(1, Math.round(drawable.length / GLYPHS_PER_MINUTE));
+        const tooMany = drawable.length > MAX_ARTBOARDS;
+        const all =
+          !tooMany &&
+          (await askUser(
+            `"${opened.familyName}" Has ${drawable.length} Glyphs`,
+            `Drawing all of them takes about ${minutes} ${minutes === 1 ? "minute" : "minutes"}. Choose No to draw letters, figures and punctuation only. The other glyphs stay in the font, and get an artboard when you double-click them.`
+          ));
+        if (!all) names = drawable.filter(({ unicode }) => unicode !== null && isCommonCharacter(unicode)).map(({ name }) => name).slice(0, MAX_ARTBOARDS);
+      }
+      await drawFont(opened, names, true);
+      report(`Opened '${opened.familyName}'`);
+      if (warnings.length > 0) {
+        await showAlert(`Parts of "${fileName}" Were Not Read`, `The font is open. These parts are missing from it:\n\n${warnings.map((line) => `• ${line}`).join("\n")}`, false);
+      }
+    } catch (error) {
+      await showAlert(fileName ? `"${fileName}" Could Not Be Drawn` : "The Font Could Not Be Opened", reasonOf(error));
+    } finally {
+      openingRef.current = false;
+    }
+  };
+
+  const handleExport = () => {
+    if (!hasOpenGlyphs) {
+      void showAlert("There Is Nothing to Export", "Draw a letter on an artboard first, or open a font.", false);
+      return;
+    }
+    handOver(projectRef.current);
+    // Not before the click is over: the panel stands still while the dialog is open
+    if (isRunningInIllustrator()) window.setTimeout(openExportExtension, 0);
+    else toggleDrawer("export");
+  };
+
+  const toggleAutoFit = () => {
+    writeAutoFitSetting(!autoFit);
+    setAutoFit(!autoFit);
+    setAutoFitInIllustrator(!autoFit).catch(() => {});
+  };
+
+  const toggleStageType = () => {
+    if (bottomKernOpen && stageTypeMode) {
+      setStageTypeMode(false);
+    } else {
+      setStageTypeMode(true);
+      if (!bottomKernOpen) openBottomKern();
+    }
+  };
+
+  const menuActions: Record<string, () => void> = {
+    stageType: toggleStageType,
+    open: () => void handleOpenFont(),
+    export: () => handleExport(),
+    add: () => setShowAddBar(true),
+    sync: () => void handleSyncFromIllustrator(),
+    spacing: () => void openSpacingExtension(),
+    autofit: toggleAutoFit,
+    problems: () => toggleDrawer("diagnostics"),
+    info: () => toggleDrawer("opentype")
+  };
+  const menuActionsRef = useRef(menuActions);
+  menuActionsRef.current = menuActions;
+  useEffect(() => onPanelMenu((id) => menuActionsRef.current[id]?.()), []);
+
+  // Kerning, features and names are kept in the document, a moment after the last edit
+  useEffect(() => {
+    if (!isRunningInIllustrator()) return;
+    const id = window.setTimeout(() => void saveFont().catch(() => {}), SAVE_DELAY_MS);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project]);
+
+  // Undo and redo change outlines that the artboards have, too
+  const beforeHistoryRef = useRef(project);
+  const lastHistoryStepsRef = useRef(state.historySteps);
+  useEffect(() => {
+    if (lastHistoryStepsRef.current !== state.historySteps) {
+      lastHistoryStepsRef.current = state.historySteps;
+      writeOutlinesBack(project, changedOutlines(beforeHistoryRef.current, project));
+    }
+    beforeHistoryRef.current = project;
+  }, [project, state.historySteps]);
 
   useEffect(() => {
     if (!isRunningInIllustrator()) return;
@@ -140,19 +449,45 @@ function StudioShell() {
       familyName: projectRef.current.familyName,
       layerName: activeMaster?.illustratorLayerName
     })
-      .then(() => syncFromIllustrator(true))
+      .then(async () => {
+        const { document } = await readFontDataFromIllustrator();
+        await loadFontOf(document, false);
+        // Read before the sync, so that the first tick of the timer does not repeat it
+        const { sig } = await getDocumentSignatureFromIllustrator().catch(() => ({ sig: "" }));
+        lastSigRef.current = sig;
+        await syncFromIllustrator(true);
+      })
       .catch(() => {});
 
+    let isAsking = false;
+    let nextAsk = 0;
     const interval = window.setInterval(async () => {
-      if (syncingRef.current) return;
+      // A busy Illustrator answers late; asking again meanwhile only makes a queue
+      if (syncingRef.current || isAsking || Date.now() < nextAsk) return;
+      isAsking = true;
+      const asked = Date.now();
       try {
-        const { sig } = await getDocumentSignatureFromIllustrator();
-        if (sig && sig !== lastSigRef.current) {
+        if (isWritingBack()) return;
+        const { sig, document, open = [] } = await getDocumentSignatureFromIllustrator();
+        if (sig && sig !== lastSigRef.current && !isWritingBack()) {
           lastSigRef.current = sig;
+          if (document && document !== documentRef.current) {
+            // Saved under a (new) name, and not another document
+            const renamed =
+              !open.includes(documentRef.current) &&
+              !openDocumentsRef.current.includes(document) &&
+              open.length === openDocumentsRef.current.length;
+            await loadFontOf(document, renamed);
+          }
+          openDocumentsRef.current = open;
           await syncFromIllustrator(true);
         }
       } catch {
         // Ignore transient busy states while user is mid-drag in Illustrator
+      } finally {
+        isAsking = false;
+        // Illustrator stands still while it answers, longer the larger the font: never for more than a tenth of the time
+        nextAsk = Date.now() + (Date.now() - asked) * 9;
       }
     }, 1200);
 
@@ -163,27 +498,46 @@ function StudioShell() {
   }, []);
 
   useEffect(() => {
+    const byAi = (next: typeof project) => ({
+      ...next,
+      aiAssisted: true,
+      aiTool: next.aiTool || "Ductus MCP",
+      aiTimestamp: next.aiTimestamp || new Date().toISOString().slice(0, 10)
+    });
     return connectMcpBridge({
       getProject: () => projectRef.current,
       setProject: (next) =>
-        dispatch({
-          type: "COMMIT_PROJECT",
-          project: {
-            ...next,
-            aiAssisted: true,
-            aiTool: next.aiTool || "Ductus MCP",
-            aiTimestamp: next.aiTimestamp || new Date().toISOString().slice(0, 10)
-          },
-          message: "Synced from MCP"
-        }),
-      onStatusChange: setMcpConnected
+        dispatch({ type: "COMMIT_PROJECT", project: byAi(next), message: "Synced from MCP" }),
+      drawFont: (next, names) => drawFont(byAi(next), names),
+      onStatusChange: (connected) => {
+        setMcpConnected(connected);
+        if (connected) dispatch({ type: "SET_STATUS", message: "AI client connected" });
+      }
     });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatch]);
 
   const hasOpenGlyphs = useMemo(
     () => Object.keys(project.glyphs).some((k) => k !== ".notdef" && k !== "space"),
     [project.glyphs]
   );
+
+  useEffect(() => {
+    const items: (MenuItem | null)[] = [
+      { id: "open", label: "Open Font…" },
+      { id: "export", label: "Export Font…", disabled: !hasOpenGlyphs },
+      null,
+      { id: "add", label: "Add Character…" },
+      { id: "sync", label: "Read Artboards Again", disabled: !hasOpenGlyphs },
+      { id: "autofit", label: "Fit Artboards to Glyphs", checked: autoFit },
+      null,
+      { id: "spacing", label: "Spacing…", disabled: !hasOpenGlyphs },
+      { id: "stageType", label: "Type in the Kerning Stage", disabled: !hasOpenGlyphs, checked: bottomKernOpen && stageTypeMode },
+      { id: "problems", label: "Problems", checked: drawerTab === "diagnostics" },
+      { id: "info", label: "Font Info", checked: drawerTab === "opentype" }
+    ];
+    setPanelMenu(items);
+  }, [hasOpenGlyphs, autoFit, bottomKernOpen, stageTypeMode, drawerTab]);
 
   useEffect(() => {
     if (!hasOpenGlyphs) {
@@ -481,6 +835,9 @@ function StudioShell() {
     }
   };
 
+  const stableActivateSlot = useStableCallback((slot: GlyphSlot) => void handleActivateSlot(slot));
+  const stableMultiSelectSlot = useStableCallback(handleMultiSelectSlot);
+
   const handleAddAnyCharacter = async () => {
     const raw = anyCharInput.trim();
     if (!raw) return;
@@ -528,53 +885,43 @@ function StudioShell() {
       if (readAutoFitSetting()) {
         await autoFitArtboardsInIllustrator({ padPt: 10, gapX: 24 }).catch(() => {});
       }
-      const curr = projectRef.current;
-      const { artboards } = await pullArtboardsFromIllustrator({
+      const partly = partlyReadRef.current;
+      const curr = partly?.base === projectRef.current ? partly.read : projectRef.current;
+      const known: Record<string, string> = {};
+      for (const [name, glyph] of Object.entries(curr.glyphs)) {
+        const key = artboardKeysRef.current.get(glyph);
+        if (key) known[name] = key;
+      }
+      const { artboards, pending } = await pullArtboardsFromIllustrator({
         unitsPerEm: curr.metrics.unitsPerEm,
-        descender: curr.metrics.descender
+        descender: curr.metrics.descender,
+        known
       });
 
-      const nextGlyphs: typeof curr.glyphs = {
-        space: curr.glyphs.space ?? {
-          name: "space",
-          unicode: 0x0020,
-          character: " ",
-          status: "approved",
-          advanceWidth: 260,
-          contours: [],
-          anchors: [],
-          components: []
-        }
-      };
-
-      let drawnCount = 0;
-      for (const ab of artboards) {
-        const contours =
-          ab.drawing.paths.length > 0 ? illustratorDrawingToContours(ab.drawing, true) : [];
-        if (contours.length > 0) drawnCount++;
-        const existing = curr.glyphs[ab.glyphName];
-        const cp = existing?.unicode ?? codepointForGlyphName(ab.glyphName);
-        nextGlyphs[ab.glyphName] = {
-          name: ab.glyphName,
-          unicode: cp,
-          character: cp !== null ? String.fromCodePoint(cp) : existing?.character,
-          status: contours.length > 0 ? "review" : "draft",
-          advanceWidth: Math.round(ab.advanceWidthPt * ab.drawing.unitsPerPoint),
-          contours,
-          anchors: existing?.anchors ?? [],
-          components: existing?.components ?? [],
-          sourceDrawing: ab.drawing
-        };
+      const { project: synced, drawnCount, changed } = mergeArtboards(curr, artboards);
+      for (const { glyphName, key } of artboards) {
+        const glyph = synced.glyphs[glyphName];
+        if (glyph && key) artboardKeysRef.current.set(glyph, key);
+      }
+      if (pending > 0) {
+        partlyReadRef.current = { base: projectRef.current, read: synced };
+        // The rest of a large font, after Illustrator had time for the user
+        report(`Reading ${artboards.length - pending} of ${artboards.length}`);
+        window.setTimeout(() => void syncFromIllustrator(silent), READING_PAUSE_MS);
+        return;
+      }
+      partlyReadRef.current = null;
+      if (changed || synced !== projectRef.current) {
+        projectRef.current = synced;
+        dispatch({ type: "REPLACE_PROJECT_TRANSIENT", project: synced });
       }
 
-      const updatedProject = { ...curr, glyphs: nextGlyphs };
-      dispatch({
-        type: "REPLACE_PROJECT_TRANSIENT",
-        project: updatedProject
-      });
-
       if (drawnCount > 0) {
-        const liveRes = hotInstallLiveFont(updatedProject);
+        // Adobe's fonts folder has this very font already
+        if (silent && liveFontRef.current === synced) return;
+        const { hotInstallLiveFont } = await loadLiveFont();
+        const liveRes = hotInstallLiveFont(synced);
+        liveFontRef.current = liveRes.ok ? synced : null;
         if (!silent) {
           dispatch({
             type: "SET_STATUS",
@@ -601,36 +948,47 @@ function StudioShell() {
   const handleSyncFromIllustrator = () => syncFromIllustrator(false);
 
   const handleLiveTypeOnArtboard = async () => {
+    const { hotInstallLiveFont } = await loadLiveFont();
     const res = hotInstallLiveFont(project);
     if (!res.ok) {
       dispatch({ type: "SET_STATUS", message: res.error ?? "Live font install failed." });
       return;
     }
     dispatch({ type: "SET_STATUS", message: `Loading '${res.familyName}'...` });
-    window.setTimeout(async () => {
-      try {
-        const ins = await insertLiveTypeSampleInIllustrator({
+    // Only letters that the font has: others would show as empty boxes
+    const drawn = Object.values(project.glyphs)
+      .filter((g) => g.character && g.character.trim() && glyphOutline(project, g.name).path !== "")
+      .map((g) => g.character)
+      .slice(0, 12)
+      .join("");
+    if (!drawn) {
+      dispatch({ type: "SET_STATUS", message: "Draw a glyph first" });
+      return;
+    }
+    try {
+      for (let attempt = 0; attempt < FONT_TRIES; attempt++) {
+        await new Promise((resolve) => window.setTimeout(resolve, FONT_WAIT_MS));
+        const { foundFont } = await insertLiveTypeSampleInIllustrator({
           postscriptName: res.postscriptName,
           familyName: res.familyName,
-          text: "AVO HOT"
+          text: drawn
         });
-        dispatch({
-          type: "SET_STATUS",
-          message: ins.foundFont
-            ? `Typing live with '${res.familyName}'`
-            : `Installed '${res.familyName}' in Adobe Fonts`
-        });
-      } catch (err) {
-        dispatch({
-          type: "SET_STATUS",
-          message: err instanceof Error ? err.message : String(err)
-        });
+        if (foundFont) {
+          dispatch({ type: "SET_STATUS", message: `Typing live with '${res.familyName}'` });
+          return;
+        }
       }
-    }, 900);
+      dispatch({ type: "SET_STATUS", message: `Illustrator has not loaded '${res.familyName}' yet` });
+    } catch (err) {
+      dispatch({
+        type: "SET_STATUS",
+        message: err instanceof Error ? err.message : String(err)
+      });
+    }
   };
 
   const warnings = useMemo(() => {
-    const raw = auditProject(project).filter(
+    const raw = auditOnce(project).filter(
       (d) => d.severity === "error" || d.severity === "warning"
     );
     // Deduplicate repetitive node-level diagnostics per glyph+code so counts stay crisp and actionable
@@ -663,6 +1021,7 @@ function StudioShell() {
       }));
     }
     if (fixableGlyphs.size > 0) {
+      writeOutlinesBack(next, fixableGlyphs);
       dispatch({
         type: "COMMIT_PROJECT",
         project: next,
@@ -768,7 +1127,7 @@ function StudioShell() {
         <>
           <aside ref={leftDrawerRef} className="ai-side-drawer" style={{ width: leftWidth }}>
             <div className="ai-native-topbar ai-drawer-topbar">
-              <span style={{ fontSize: 11, fontWeight: 600, color: "#e6e6e6" }}>
+              <span style={{ fontSize: 11, fontWeight: 600, color: "var(--ink-e6)" }}>
                 Unicode
               </span>
               <button
@@ -777,18 +1136,7 @@ function StudioShell() {
                 title="Close"
                 aria-label="Close"
               >
-                <svg
-                  width="10"
-                  height="10"
-                  viewBox="0 0 12 12"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                >
-                  <line x1="2.5" y1="2.5" x2="9.5" y2="9.5" />
-                  <line x1="9.5" y1="2.5" x2="2.5" y2="9.5" />
-                </svg>
+                <Icon name="close" width={10} />
               </button>
             </div>
             <div className="ai-main" style={{ borderTop: "none", borderBottom: "none" }}>
@@ -825,21 +1173,13 @@ function StudioShell() {
               onChange={setBlockId}
               width={148}
             />
-            <span className="ai-mono" style={{ fontSize: 11, color: "var(--ai-text-muted)" }}>
-              {(() => {
-                const active = hoveredSlot ?? selectedSlot;
-                if (active?.unicode !== null && active?.unicode !== undefined) {
-                  return `U+${active.unicode.toString(16).toUpperCase().padStart(4, "0")}`;
-                }
-                return active?.name ?? "";
-              })()}
-            </span>
+            <CodepointReadout selectedSlot={selectedSlot} message={state.statusMessage} hoverListener={hoverListener} />
           </div>
 
           {warnings.length > 0 && (() => {
             const hasErrors = warnings.some((w) => w.severity === "error");
-            const triFill = hasErrors ? "#e5534b" : "#f5a623";
-            const triFg = hasErrors ? "#ffffff" : "#232323";
+            const triFill = hasErrors ? "var(--ink-ff)" : "var(--ink-b4)";
+            const triFg = "#2b2b2b";
             return (
             <div ref={warningsRef} className="ai-warning-wrap">
               <button
@@ -848,15 +1188,8 @@ function StudioShell() {
                 onClick={() => setWarningsOpen((v) => !v)}
                 title={hasErrors ? "View font errors & warnings" : "View font preflight warnings"}
               >
-                <svg width="13" height="12" viewBox="0 0 16 14" aria-hidden="true">
-                  <path
-                    d="M7.15 1.15a1 1 0 0 1 1.7 0l6.25 10.9A1 1 0 0 1 14.25 13.5H1.75a1 1 0 0 1-.85-1.45L7.15 1.15Z"
-                    fill={triFill}
-                  />
-                  <rect x="7.25" y="4.8" width="1.5" height="4.4" rx="0.6" fill={triFg} />
-                  <circle cx="8" cy="11.1" r="0.9" fill={triFg} />
-                </svg>
-                <span className="ai-warning-text" style={hasErrors ? { color: "#ff9b96" } : undefined}>
+                <SeverityIcon fill={triFill} mark={triFg} width={13} height={12} />
+                <span className="ai-warning-text" style={hasErrors ? { color: "var(--ink-ff)" } : undefined}>
                   {warnings.length} {hasErrors ? (warnings.length === 1 ? "Error" : "Issues") : (warnings.length === 1 ? "Warning" : "Warnings")}
                 </span>
               </button>
@@ -883,7 +1216,7 @@ function StudioShell() {
                         <span
                           className="ai-warning-glyph ai-mono"
                           style={{
-                            color: w.severity === "error" ? "#ff7b72" : "#f5a623",
+                            color: w.severity === "error" ? "var(--ink-ff)" : "var(--ink-cf)",
                             minWidth: 32
                           }}
                         >
@@ -950,100 +1283,82 @@ function StudioShell() {
           search={anyCharInput}
           selectedSlot={selectedSlot}
           multiSelectedNames={multiSelectedNames}
-          onActivateSlot={handleActivateSlot}
-          onMultiSelectSlot={handleMultiSelectSlot}
-          onHoverSlot={setHoveredSlot}
+          onActivateSlot={stableActivateSlot}
+          onMultiSelectSlot={stableMultiSelectSlot}
+          onHoverSlot={handleHoverSlot}
         />
 
         {/* Clean Native Illustrator Borderless Footer (Uniform 14px Vector Icons) */}
-        <footer className="ai-native-footer">
+        <ToolbarFooter>
+          {/* In the order of the work: which letters, their shapes, the room between them, trying them, the font as a whole, out */}
           <button
             className={`ai-flat-icon-btn ${leftOpen ? "is-active" : ""}`}
-            style={{ marginRight: "auto" }}
             disabled={!hasOpenGlyphs}
             onClick={toggleLeftDrawer}
             title={hasOpenGlyphs ? "Unicode List (Added Glyphs)" : "Unicode List (add a glyph first)"}
             aria-label="Unicode List"
           >
-            <IconUnicode size={14} />
+            <Icon name="unicode" />
           </button>
           <button
             className={`ai-flat-icon-btn ${showAddBar ? "is-active" : ""}`}
             onClick={() => setShowAddBar((v) => !v)}
-            title="Add Character (U+XXXX)"
+            title="Add a Character (letter, name or U+XXXX)"
             aria-label="Add Character"
           >
-            <IconPlus size={14} />
+            <Icon name="plus" />
           </button>
           <button
-            className="ai-flat-icon-btn"
-            disabled={!hasOpenGlyphs}
-            onClick={handleSyncFromIllustrator}
-            title="Sync Artboards from Illustrator"
-            aria-label="Sync"
+            className={`ai-flat-icon-btn ${drawerTab === "accents" ? "is-active" : ""}`}
+            onClick={() => toggleDrawer("accents")}
+            title="Diacritics: Accented Letters from Anchors"
+            aria-label="Accents"
           >
-            <IconSync size={14} />
+            <Icon name="accents" />
           </button>
           <button
-            className="ai-flat-icon-btn"
-            disabled={!hasOpenGlyphs}
-            onClick={handleLiveTypeOnArtboard}
-            title="Live Type on Illustrator Artboard (T)"
-            aria-label="Live Type"
+            className={`ai-flat-icon-btn ${drawerTab === "alternates" ? "is-active" : ""}`}
+            onClick={() => toggleDrawer("alternates")}
+            title="Ligatures and Alternates"
+            aria-label="Ligatures & Alternates"
           >
-            <IconTypeTool size={14} />
+            <Icon name="alternates" />
           </button>
           <button
-            className={`ai-flat-icon-btn ${bottomKernOpen && stageTypeMode ? "is-active" : ""}`}
-            disabled={!hasOpenGlyphs}
-            onClick={() => {
-              if (bottomKernOpen && stageTypeMode) {
-                setStageTypeMode(false);
-              } else {
-                setStageTypeMode(true);
-                if (!bottomKernOpen) openBottomKern();
-              }
-            }}
-            title="Live Type Directly in Bottom Kerning Stage"
-            aria-label="Live Type in Stage"
-          >
-            <IconStageType size={14} />
-          </button>
-          <button
-            className="ai-flat-icon-btn"
-            disabled={!hasOpenGlyphs}
-            onClick={() => openSpacingExtension()}
-            title="Spacing Bar (LSB / RSB / Width)"
-            aria-label="Spacing"
-          >
-            <IconSpacing size={14} />
-          </button>
-          <button
-            className={`ai-flat-icon-btn ${drawerTab === "outline" ? "is-active" : ""}`}
+            className={`ai-flat-icon-btn is-group-start ${drawerTab === "outline" ? "is-active" : ""}`}
             disabled={!hasOpenGlyphs}
             onClick={() => toggleDrawer("outline")}
-            title="Outline Weight, Cleanup & Transform"
+            title="Outline: Weight, Cleanup and Transform"
             aria-label="Outline"
           >
-            <IconOutline size={14} />
+            <Icon name="outline" />
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "anchors" ? "is-active" : ""}`}
             disabled={!hasOpenGlyphs}
             onClick={() => toggleDrawer("anchors")}
-            title="Mark Anchors (top / bottom)"
+            title="Anchors for Marks (top / bottom)"
             aria-label="Anchors"
           >
-            <IconAnchors size={14} />
+            <Icon name="anchors" />
+          </button>
+          <button
+            className="ai-flat-icon-btn is-group-start"
+            disabled={!hasOpenGlyphs}
+            onClick={() => openSpacingExtension()}
+            title="Spacing Panel (LSB / RSB / Width)"
+            aria-label="Spacing"
+          >
+            <Icon name="spacing" />
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "metrics" ? "is-active" : ""}`}
             disabled={!hasOpenGlyphs}
             onClick={() => toggleDrawer("metrics")}
-            title="Optical Auto-Spacing & Metrics Keys"
+            title="Metrics: Optical Spacing and Metrics Keys"
             aria-label="Metrics"
           >
-            <IconMetrics size={14} />
+            <Icon name="metrics" />
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "kerning" ? "is-active" : ""}`}
@@ -1052,7 +1367,7 @@ function StudioShell() {
             title={hasOpenGlyphs ? "Kerning Pairs List" : "Kerning (open a glyph first)"}
             aria-label="Kerning"
           >
-            <IconKerning size={14} />
+            <Icon name="kerning" />
           </button>
           <button
             className={`ai-flat-icon-btn ${bottomKernOpen ? "is-active" : ""}`}
@@ -1061,85 +1376,96 @@ function StudioShell() {
             title={hasOpenGlyphs ? "Toggle Bottom Kerning Panel" : "Kerning Panel (open a glyph first)"}
             aria-label="Kerning Stage"
           >
-            <IconKernStage size={14} active={bottomKernOpen} />
+            <Icon name={bottomKernOpen ? "kernStageOpen" : "kernStage"} />
+          </button>
+          <button
+            className={`ai-flat-icon-btn is-group-start ${bottomKernOpen && stageTypeMode ? "is-active" : ""}`}
+            disabled={!hasOpenGlyphs}
+            onClick={toggleStageType}
+            title="Type in the Kerning Stage"
+            aria-label="Live Type in Stage"
+            data-overflow={5}
+          >
+            <Icon name="stageType" />
+          </button>
+          <button
+            className="ai-flat-icon-btn"
+            disabled={!hasOpenGlyphs}
+            onClick={handleLiveTypeOnArtboard}
+            title="Live Type on the Artboard"
+            aria-label="Live Type"
+          >
+            <Icon name="typeTool" />
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "proof" ? "is-active" : ""}`}
             disabled={!hasOpenGlyphs}
             onClick={() => toggleDrawer("proof")}
-            title="Live Type Tester & Waterfall"
+            title="Proof: Text in Your Font"
             aria-label="Type Tester"
           >
-            <IconProof size={14} />
+            <Icon name="proof" />
           </button>
           <button
-            className={`ai-flat-icon-btn ${drawerTab === "accents" ? "is-active" : ""}`}
-            onClick={() => toggleDrawer("accents")}
-            title="Accents & Composites"
-            aria-label="Accents"
-          >
-            <IconAccents size={14} />
-          </button>
-          <button
-            className={`ai-flat-icon-btn ${drawerTab === "alternates" ? "is-active" : ""}`}
-            onClick={() => toggleDrawer("alternates")}
-            title="Ligatures & Alternates"
-            aria-label="Ligatures & Alternates"
-          >
-            <IconAlternates size={14} />
-          </button>
-          <button
-            className={`ai-flat-icon-btn ${drawerTab === "masters" ? "is-active" : ""}`}
+            className={`ai-flat-icon-btn is-group-start ${drawerTab === "masters" ? "is-active" : ""}`}
             onClick={() => toggleDrawer("masters")}
-            title="Masters & Variable"
+            title="Masters and Variable Font"
             aria-label="Masters"
           >
-            <IconMasters size={14} />
+            <Icon name="masters" />
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "ot" ? "is-active" : ""}`}
             onClick={() => toggleDrawer("ot")}
-            title="OpenType Features & FEA"
+            title="OpenType Features"
             aria-label="OpenType"
           >
-            <IconOpenType size={14} />
+            <Icon name="openType" />
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "opentype" ? "is-active" : ""}`}
             onClick={() => toggleDrawer("opentype")}
-            title="Metadata"
+            title="Metadata: Names, Credits and License"
             aria-label="Metadata"
+            data-overflow={4}
           >
-            <IconInfo size={14} />
+            <Icon name="info" />
           </button>
           <button
-            className={`ai-flat-icon-btn ${drawerTab === "diagnostics" ? "is-active" : ""}`}
+            className={`ai-flat-icon-btn is-group-start ${drawerTab === "diagnostics" ? "is-active" : ""}`}
             onClick={() => toggleDrawer("diagnostics")}
             title={warnings.length > 0 ? `Problems Log (${warnings.length})` : "Problems & Warnings Log"}
             aria-label="Problems Log"
-            style={
-              warnings.some((w) => w.severity === "error")
-                ? { color: "#e5534b" }
-                : warnings.length > 0
-                  ? { color: "#f5a623" }
-                  : undefined
-            }
+            data-overflow={3}
+            style={{
+              marginLeft: "auto",
+              ...(warnings.some((w) => w.severity === "error") && { color: "var(--ink-ff)" })
+            }}
           >
-            <IconDiagnostics size={14} />
+            <Icon name="problems" />
+          </button>
+          <button
+            className="ai-flat-icon-btn"
+            disabled={!hasOpenGlyphs}
+            onClick={handleSyncFromIllustrator}
+            title="Read the Artboards Again"
+            aria-label="Sync"
+            data-overflow={2}
+          >
+            <Icon name="sync" />
+          </button>
+          <button className="ai-flat-icon-btn" onClick={() => void handleOpenFont()} title="Open Font…" aria-label="Open Font" data-overflow={1}>
+            <Icon name="open" />
           </button>
           <button
             className={`ai-flat-icon-btn ${drawerTab === "export" ? "is-active" : ""}`}
-            onClick={() => {
-              if (!openExportExtension()) {
-                toggleDrawer("export");
-              }
-            }}
+            onClick={handleExport}
             title="Export Font…"
             aria-label="Export"
           >
-            <IconExport size={14} />
+            <Icon name="export" />
           </button>
-        </footer>
+        </ToolbarFooter>
       </div>
 
       {/* DRAGGABLE CENTER DIVIDER + RIGHT-EXPANDING NATIVE DRAWER */}
@@ -1152,7 +1478,7 @@ function StudioShell() {
           />
           <aside ref={drawerRef} className="ai-side-drawer" style={{ width: drawerWidth }}>
           <div className="ai-native-topbar ai-drawer-topbar">
-            <span style={{ fontSize: 11, fontWeight: 600, color: "#e6e6e6" }}>
+            <span style={{ fontSize: 11, fontWeight: 600, color: "var(--ink-e6)" }}>
               {drawerTab === "outline" && "Outline"}
               {drawerTab === "anchors" && "Anchors"}
               {drawerTab === "metrics" && "Metrics"}
@@ -1172,18 +1498,7 @@ function StudioShell() {
               title="Close"
               aria-label="Close"
             >
-              <svg
-                width="10"
-                height="10"
-                viewBox="0 0 12 12"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-              >
-                <line x1="2.5" y1="2.5" x2="9.5" y2="9.5" />
-                <line x1="9.5" y1="2.5" x2="2.5" y2="9.5" />
-              </svg>
+              <Icon name="close" width={10} />
             </button>
           </div>
 

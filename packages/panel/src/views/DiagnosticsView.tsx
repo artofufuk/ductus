@@ -1,11 +1,14 @@
 import React, { useMemo, useState } from "react";
+import { Icon, SeverityIcon } from "../components/Icons";
+import { ToolbarFooter } from "../components/ToolbarFooter";
 import {
   addExtremes,
-  auditProject,
   correctDirection,
   roundContours
 } from "@ductus/font-engine";
 import { diagnosticErrorCode } from "../lib/diagnostic-codes";
+import { auditOnce } from "../lib/outlines";
+import { changedOutlines, writeOutlinesBack } from "../lib/write-back";
 import { updateActiveGlyphLayer, useStudio } from "../state/project-store";
 
 interface DiagnosticsViewProps {
@@ -36,20 +39,13 @@ function highlightText(text: string, query: string): React.ReactNode {
 function SeverityTriangle({ severity }: { severity: "error" | "warning" | "info" }) {
   const fill =
     severity === "error"
-      ? "#e5534b"
+      ? "var(--ink-ff)"
       : severity === "warning"
-        ? "#f5a623"
-        : "#8a8a8a";
-  const fg = severity === "error" ? "#ffffff" : "#232323";
+        ? "var(--ink-b4)"
+        : "var(--ink-7e)";
+  const fg = "#2b2b2b";
   return (
-    <svg width="12" height="11" viewBox="0 0 16 14" aria-label={severity}>
-      <path
-        d="M7.15 1.15a1 1 0 0 1 1.7 0l6.25 10.9A1 1 0 0 1 14.25 13.5H1.75a1 1 0 0 1-.85-1.45L7.15 1.15Z"
-        fill={fill}
-      />
-      <rect x="7.25" y="4.8" width="1.5" height="4.4" rx="0.6" fill={fg} />
-      <circle cx="8" cy="11.1" r="0.9" fill={fg} />
-    </svg>
+    <SeverityIcon fill={fill} mark={fg} width={12} height={11} label={severity} />
   );
 }
 
@@ -64,7 +60,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
   const [selectedIdx, setSelectedIdx] = useState<number>(0);
 
   const issues = useMemo(() => {
-    const raw = auditProject(project).filter((i) => i.code !== "EMPTY_GLYPH");
+    const raw = auditOnce(project).filter((i) => i.code !== "EMPTY_GLYPH");
     return [...raw].sort(
       (a, b) => (SEVERITY_RANK[a.severity] ?? 3) - (SEVERITY_RANK[b.severity] ?? 3)
     );
@@ -97,6 +93,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
         contours: roundContours(addExtremes(correctDirection(layer.contours)))
       };
     });
+    writeOutlinesBack(next, [targetName]);
     dispatch({
       type: "COMMIT_PROJECT",
       project: next,
@@ -117,6 +114,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
       fixed++;
     }
     if (fixed > 0) {
+      writeOutlinesBack(next, changedOutlines(project, next));
       dispatch({
         type: "COMMIT_PROJECT",
         project: next,
@@ -186,7 +184,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
               }}
             >
               <span className="ai-term-ln">1</span>
-              <span className="ai-term-label" style={{ color: "#888888" }}>
+              <span className="ai-term-label" style={{ color: "var(--ink-88)" }}>
                 0 problems detected
               </span>
             </div>
@@ -196,10 +194,10 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
               const isSelected = selectedIdx === idx;
               const codeColor =
                 issue.severity === "error"
-                  ? "#ff7b72"
+                  ? "var(--ink-ff)"
                   : issue.severity === "warning"
-                    ? "#f5a623"
-                    : "#9a9a9a";
+                    ? "var(--ink-cf)"
+                    : "var(--ink-9a)";
               return (
                 <div
                   key={`${issue.code}-${issue.glyphName ?? idx}-${idx}`}
@@ -232,7 +230,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
                     style={{
                       paddingLeft: 3,
                       paddingRight: 3,
-                      color: isSelected ? "#ffffff" : codeColor,
+                      color: isSelected ? "var(--ink-ff)" : codeColor,
                       fontWeight: 600,
                       fontSize: 10
                     }}
@@ -243,7 +241,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
                     className="ai-term-label"
                     style={{
                       paddingLeft: 2,
-                      color: isSelected ? "#ffffff" : "#d0d0d0"
+                      color: isSelected ? "var(--ink-ff)" : "var(--ink-d0)"
                     }}
                   >
                     {highlightText(issue.message, activeQuery)}
@@ -272,7 +270,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
       </div>
 
       {/* Uniform 26px Native Footer (Filter, Fix Selected, Fix All, Copy Log) */}
-      <footer className="ai-native-footer">
+      <ToolbarFooter>
         <button
           type="button"
           className={`ai-flat-icon-btn ${showFilter ? "is-active" : ""}`}
@@ -285,10 +283,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
             })
           }
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="7" cy="7" r="4.3" />
-            <line x1="10.3" y1="10.3" x2="13.5" y2="13.5" />
-          </svg>
+          <Icon name="search" />
         </button>
         <button
           type="button"
@@ -298,9 +293,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
           disabled={items.length === 0}
           onClick={handleFixSelected}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <polyline points="3,8.5 6.5,12 13,4.5" />
-          </svg>
+          <Icon name="check" />
         </button>
         <button
           type="button"
@@ -310,9 +303,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
           disabled={items.length === 0}
           onClick={handleFixAll}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M2.5 13.5L10 6M10 6l1.5-1.5M8 3.2V1.8M12.8 8h1.4M11.8 4.2l1-1M4.2 8.2l-1-1" />
-          </svg>
+          <Icon name="checkAll" />
         </button>
         <button
           type="button"
@@ -321,12 +312,9 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
           aria-label="Copy Log"
           onClick={handleCopyLog}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="5.5" y="5.5" width="7.5" height="8" rx="1" />
-            <path d="M10.5 5.5V3.5a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v6.5a1 1 0 0 0 1 1h1.5" />
-          </svg>
+          <Icon name="copy" />
         </button>
-      </footer>
+      </ToolbarFooter>
     </div>
   );
 }

@@ -10,19 +10,11 @@
  */
 import { BinaryWriter, concatBytes } from "../binary.js";
 import { readSfntTables, type TableEntry } from "../sfnt.js";
+import { KNOWN_TAGS } from "./tags.js";
 import { GlyfTransformError, transformGlyf, type TransformedGlyf } from "./glyf.js";
 
 const SIGNATURE = 0x774f4632; // wOF2
 const HEADER_SIZE = 48;
-
-/** Known table tags, indexed by the WOFF2 flags byte (spec section 5.2). */
-const KNOWN_TAGS = [
-  "cmap", "head", "hhea", "hmtx", "maxp", "name", "OS/2", "post", "cvt ", "fpgm", "glyf", "loca", "prep",
-  "CFF ", "VORG", "EBDT", "EBLC", "gasp", "hdmx", "kern", "LTSH", "PCLT", "VDMX", "vhea", "vmtx", "BASE",
-  "GDEF", "GPOS", "GSUB", "EBSC", "JSTF", "MATH", "CBDT", "CBLC", "COLR", "CPAL", "SVG ", "sbix", "acnt",
-  "avar", "bdat", "bloc", "bsln", "cvar", "fdsc", "feat", "fmtx", "fvar", "gvar", "hsty", "just", "lcar",
-  "mort", "morx", "opbd", "prop", "trak", "Zapf", "Silf", "Glat", "Gloc", "Feat", "Sill",
-];
 
 /** Directory flags of a tag outside KNOWN_TAGS, which is then spelled out. */
 const ARBITRARY_TAG = 63;

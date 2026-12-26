@@ -6,6 +6,8 @@ import {
   addExtremes,
   auditGlyph,
   contourArea,
+  contourNestingDepths,
+  contourNestingDepthsTS,
   contoursBounds,
   correctDirection,
   deleteNode,
@@ -18,6 +20,18 @@ import {
 import { makeGlyph, rectCCW, rectCW } from "./helpers.js";
 
 describe("outline geometry", () => {
+  it("does not take overlapping parts of a letter for counters", () => {
+    const stems = [rectCCW(80, 0, 170, 700), rectCCW(470, 0, 560, 700)];
+    const bar = rectCCW(120, 310, 520, 390); // starts inside one stem and ends inside the other
+    for (const contours of [[...stems, bar], [bar, ...stems], [...stems, bar].map(reverseContour)]) {
+      assert.deepEqual(contourNestingDepths(contours), [0, 0, 0]);
+      assert.deepEqual(contourNestingDepthsTS(contours), [0, 0, 0]);
+      assert.ok(correctDirection(contours).every((contour) => contourArea(contour) > 0));
+    }
+    // A counter may touch the outline that it is in.
+    assert.deepEqual(contourNestingDepths([rectCCW(0, 0, 500, 700), rectCCW(0, 100, 400, 600)]), [0, 1]);
+  });
+
   it("computes signed area and corrects nested PostScript winding direction", () => {
     const outerWrong = rectCW(0, 0, 500, 700); // CW, should become CCW
     const holeWrong = rectCCW(100, 100, 400, 600); // CCW, should become CW

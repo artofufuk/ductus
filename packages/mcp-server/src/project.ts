@@ -12,7 +12,7 @@ const METRICS: FontVerticalMetrics = {
   lineGap: 0,
 };
 
-const UNTITLED: FontProject = {
+export const UNTITLED: FontProject = {
   schemaVersion: "1.0",
   id: "untitled-typeface",
   familyName: "Untitled Sans",

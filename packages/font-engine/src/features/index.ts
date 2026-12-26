@@ -33,6 +33,30 @@ function manualFeature({ tag, code }: OpenTypeFeatureSpec): string[] {
   return section([`feature ${tag} {`, ...source.split(/\r?\n/).map((line) => `  ${line}`), `} ${tag};`]);
 }
 
+export interface FeatureSource {
+  tag: string;
+  /** The rules, without the feature block around them. */
+  code: string;
+  enabled: boolean;
+}
+
+/**
+ * The substitutions of a project one feature at a time, for formats that keep
+ * them apart: generated ones first, then hand-written ones. Kerning and marks
+ * are not among them, since such formats have those as data.
+ */
+export function featureSources(project: FontProject): { header: string; features: FeatureSource[] } {
+  const exported = new Set(Object.keys(project.glyphs).filter((name) => project.glyphs[name].export !== false));
+  const generated = SUBSTITUTIONS.flatMap(([tag, rules]): FeatureSource[] => {
+    const spec = project.features.find((feature) => feature.tag === tag);
+    if (spec && !(spec.enabled && spec.autoGenerate)) return [];
+    const code = featureBlock(tag, rules(exported)).slice(1, -2).map((line) => line.trim()).join("\n");
+    return code === "" ? [] : [{ tag, code, enabled: true }];
+  });
+  const written = project.features.filter(({ autoGenerate, code }) => !autoGenerate && code.trim() !== "");
+  return { header: project.rawFeaHeader?.trim() ?? "", features: [...generated, ...written.map(({ tag, code, enabled }) => ({ tag, code: code.trim(), enabled }))] };
+}
+
 /**
  * Generates complete, valid Adobe OpenType Feature File (FEA) source for a FontProject:
  * languagesystems, kerning classes, kern, mark/mkmk, locl (TRK/AZE), liga, dlig,

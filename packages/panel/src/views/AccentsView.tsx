@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from "react";
+import { Icon } from "../components/Icons";
+import { ToolbarFooter } from "../components/ToolbarFooter";
 import { buildAllComposites } from "@ductus/font-engine";
 import { useStudio } from "../state/project-store";
 
@@ -142,7 +144,7 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
                 <span className="ai-term-ln">{idx + 1}</span>
                 <span
                   className="ai-term-label"
-                  style={{ color: drawn || isSelected ? "#ffffff" : "#d0d0d0" }}
+                  style={{ color: drawn || isSelected ? "var(--ink-ff)" : "var(--ink-d0)" }}
                 >
                   {highlightText(row.name, activeQuery)}
                 </span>
@@ -170,7 +172,7 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
       </div>
 
       {/* Uniform 26px Native Footer (Filter + Copy + Build All) */}
-      <footer className="ai-native-footer">
+      <ToolbarFooter>
         <button
           type="button"
           className={`ai-flat-icon-btn ${showFilter ? "is-active" : ""}`}
@@ -183,10 +185,7 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
             })
           }
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="7" cy="7" r="4.3" />
-            <line x1="10.3" y1="10.3" x2="13.5" y2="13.5" />
-          </svg>
+          <Icon name="search" />
         </button>
         <button
           type="button"
@@ -195,10 +194,7 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
           aria-label="Copy Recipes"
           onClick={handleCopyRecipes}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="5.5" y="5.5" width="7.5" height="8" rx="1" />
-            <path d="M10.5 5.5V3.5a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v6.5a1 1 0 0 0 1 1h1.5" />
-          </svg>
+          <Icon name="copy" />
         </button>
         <button
           type="button"
@@ -207,11 +203,9 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
           aria-label="Build All"
           onClick={handleBuildAll}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M8 3V13M3 8H13" />
-          </svg>
+          <Icon name="plus" />
         </button>
-      </footer>
+      </ToolbarFooter>
     </div>
   );
 }

@@ -1,6 +1,8 @@
 /** UFO v3 directories, as maps from file path to text. */
 import type { FontMaster, FontProject, FontVerticalMetrics, GlyphData, KerningPair } from "@ductus/shared";
 import { generateFeatures } from "../features/index.js";
+import { parseFeatureCode } from "../features/parse.js";
+import { asOpened } from "../import/opened.js";
 import { masterLayer } from "../interpolation/index.js";
 import { isLeftClass, isRightClass } from "../kerning.js";
 import { parseGlifXml, renderGlifXml } from "./glif.js";
@@ -32,6 +34,9 @@ const INFO_METRICS = {
 
 /** fontinfo.plist keys for the line gap, in the order in which they are read. */
 const LINE_GAP_KEYS = ["openTypeHheaLineGap", "openTypeOS2TypoLineGap"];
+
+/** lib.plist key for which features are generated and which are written by hand, as JSON. */
+const FEATURES = "com.ductus.features";
 
 /** lib.plist key for the metrics keys of glyphs, by glyph name. */
 const METRICS_KEYS = "com.ductus.metricsKeys";
@@ -68,12 +73,14 @@ function exportedGlyphNames({ glyphs, glyphOrder = [] }: FontProject): string[] 
   return names.filter((name) => glyphs[name] && glyphs[name].export !== false);
 }
 
+const featureSettings = ({ features, rawFeaHeader = "" }: Pick<FontProject, "features" | "rawFeaHeader">) => JSON.stringify({ features, rawFeaHeader });
+
 function lib(project: FontProject, glyphOrder: string[]): PlistDict {
   const metricsKeys = glyphOrder.flatMap((name) => {
     const keys = present(METRICS_KEY_FIELDS.map(([side, field]) => [side, project.glyphs[name][field]]));
     return Object.keys(keys).length > 0 ? [[name, keys] as const] : [];
   });
-  return { "public.glyphOrder": glyphOrder, ...(metricsKeys.length > 0 && { [METRICS_KEYS]: Object.fromEntries(metricsKeys) }) };
+  return { "public.glyphOrder": glyphOrder, [FEATURES]: featureSettings(project), ...(metricsKeys.length > 0 && { [METRICS_KEYS]: Object.fromEntries(metricsKeys) }) };
 }
 
 function groups({ kerningClasses: { left, right } }: FontProject): PlistDict {
@@ -81,9 +88,9 @@ function groups({ kerningClasses: { left, right } }: FontProject): PlistDict {
   return Object.fromEntries(all.map(([name, members]) => [ufoGroupName(name), members]));
 }
 
-function kerning(project: FontProject): PlistDict {
+function kerning(pairs: readonly KerningPair[]): PlistDict {
   const byLeft: Record<string, Record<string, number>> = {};
-  for (const pair of project.kerning) {
+  for (const pair of pairs) {
     const value = Math.round(pair.value);
     if (value === 0) continue;
     (byLeft[isLeftClass(pair.left) ? ufoGroupName(pair.left) : pair.left] ??= {})[
@@ -109,7 +116,7 @@ export function serializeMasterUfo(project: FontProject, master: FontMaster, isD
     ["layercontents.plist", serializePlist([["public.default", "glyphs"]])],
     ["lib.plist", serializePlist(lib(project, glyphOrder))],
     ["groups.plist", serializePlist(groups(project))],
-    ["kerning.plist", serializePlist(kerning(project))],
+    ["kerning.plist", serializePlist(kerning(isDefault ? project.kerning : (master.kerning ?? project.kerning)))],
     ["features.fea", generateFeatures(project)],
   ]);
   for (const [name, file] of fileNames) {
@@ -163,7 +170,7 @@ export function parseUfo(files: ReadonlyMap<string, string>): FontProject {
     metrics[field as keyof typeof INFO_METRICS] = numberOr(info[field], fallback);
   }
 
-  const { "public.glyphOrder": order, [METRICS_KEYS]: metricsKeys } = plist("lib.plist");
+  const { "public.glyphOrder": order, [METRICS_KEYS]: metricsKeys, [FEATURES]: settings } = plist("lib.plist");
   const glyphs = parseGlyphs(files);
   for (const [name, keys] of Object.entries(isDict(metricsKeys) ? metricsKeys : {})) {
     const glyph = glyphs[name];
@@ -178,7 +185,7 @@ export function parseUfo(files: ReadonlyMap<string, string>): FontProject {
     Array.isArray(members) ? [[name, strings(members)] as const] : []
   );
   const masterId = fileSegment(styleName);
-  return {
+  const project: FontProject = {
     schemaVersion: "1.0",
     id: fileSegment(`${familyName}-${styleName}`).toLowerCase(),
     familyName,
@@ -200,4 +207,24 @@ export function parseUfo(files: ReadonlyMap<string, string>): FontProject {
     },
     features: [],
   };
+  return withFeatures(project, files.get("features.fea"), settings);
+}
+
+/**
+ * Gives `project` the features of its UFO. A UFO that was written here says
+ * which of them are generated; that holds as long as nobody has changed the
+ * feature file.
+ */
+function withFeatures(project: FontProject, code: string | undefined, settings: PlistValue | undefined): FontProject {
+  if (code === undefined || code.trim() === "") return typeof settings === "string" || code === undefined ? project : asOpened(project);
+  if (typeof settings === "string") {
+    try {
+      const own: FontProject = { ...project, ...(JSON.parse(settings) as Pick<FontProject, "features" | "rawFeaHeader">) };
+      if (Array.isArray(own.features) && generateFeatures(own) === code) return own;
+    } catch {
+      // Damaged settings: the feature file has it all
+    }
+  }
+  const { header, features } = parseFeatureCode(code);
+  return asOpened({ ...project, features, ...(header && { rawFeaHeader: header }) });
 }

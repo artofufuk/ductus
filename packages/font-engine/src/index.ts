@@ -7,10 +7,21 @@ export * from "./metrics/index.js";
 export * from "./kerning.js";
 export * from "./interpolation/index.js";
 export * from "./features/index.js";
+export * from "./features/edit.js";
+export { parseFeatureCode } from "./features/parse.js";
 export * from "./audit.js";
 export * from "./ufo/index.js";
 export * from "./convert.js";
+export { openBinaryFont } from "./import/binary.js";
+export { serializeGlyphs } from "./glyphs-app/write.js";
+export { parseGlyphs, parseGlyphsPackage } from "./glyphs-app/read.js";
+export { FONT_EXTENSIONS, openFont } from "./import/open.js";
+export type { FontFiles } from "./import/open.js";
+export type { OpenedFont } from "./import/opened.js";
 export * from "./glyph-names.js";
 
 // Start loading the C++ kernels (wasm) early; geometry checks use them once ready.
 preloadNativeCore();
+export * from "./sync.js";
+export * from "./stems.js";
+export * from "./svg-path.js";
