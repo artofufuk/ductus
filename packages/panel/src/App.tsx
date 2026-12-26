@@ -20,6 +20,7 @@ import {
   newDocumentInIllustrator,
   openExportExtension,
   openOrCreateGlyphArtboardInIllustrator,
+  openPanelExtension,
   openSpacingExtension,
   prepareDocumentInIllustrator,
   pullArtboardsFromIllustrator,
@@ -44,6 +45,9 @@ import { pickFont } from "./lib/open-font";
 import { onPanelMenu, setPanelMenu, type MenuItem } from "./lib/panel-menu";
 import { changedOutlines, isWritingBack, writeOutlinesBack } from "./lib/write-back";
 import { connectMcpBridge } from "./lib/bridge";
+import { onPanelMessage, type PanelMessage } from "./lib/panel-messages";
+import { useDrawers, type Side } from "./lib/use-drawers";
+import { useStageSequence } from "./lib/use-stage-sequence";
 import { UNICODE_BLOCKS } from "./data/unicode-blocks";
 import {
   createBlankProject,
@@ -54,23 +58,15 @@ import {
 } from "./state/project-store";
 import { MenuSelect, type MenuOption } from "./components/MenuSelect";
 import { Icon, SeverityIcon } from "./components/Icons";
+import type { ToolIconName } from "./components/icon-paths";
+import { DrawerHeader } from "./components/DrawerHeader";
 import { ToolbarFooter } from "./components/ToolbarFooter";
+import { isPanelView, PanelContent, panelOf, type PanelActions, type PanelView } from "./panels";
 import { GlyphsView, type GlyphSlot } from "./views/GlyphsView";
 
-const KerningView = lazy(() => import("./views/KerningView").then((m) => ({ default: m.KerningView })));
-const MastersView = lazy(() => import("./views/MastersView").then((m) => ({ default: m.MastersView })));
-const FeaturesView = lazy(() => import("./views/FeaturesView").then((m) => ({ default: m.FeaturesView })));
-const OpenTypeView = lazy(() => import("./views/OpenTypeView").then((m) => ({ default: m.OpenTypeView })));
 const ExportView = lazy(() => import("./views/ExportView").then((m) => ({ default: m.ExportView })));
-const ProofView = lazy(() => import("./views/ProofView").then((m) => ({ default: m.ProofView })));
-const AccentsView = lazy(() => import("./views/AccentsView").then((m) => ({ default: m.AccentsView })));
-const AlternatesView = lazy(() => import("./views/AlternatesView").then((m) => ({ default: m.AlternatesView })));
 const SpacingView = lazy(() => import("./views/SpacingView").then((m) => ({ default: m.SpacingView })));
-const UnicodeView = lazy(() => import("./views/UnicodeView").then((m) => ({ default: m.UnicodeView })));
-const MetricsView = lazy(() => import("./views/MetricsView").then((m) => ({ default: m.MetricsView })));
-const OutlineView = lazy(() => import("./views/OutlineView").then((m) => ({ default: m.OutlineView })));
-const AnchorsView = lazy(() => import("./views/AnchorsView").then((m) => ({ default: m.AnchorsView })));
-const DiagnosticsView = lazy(() => import("./views/DiagnosticsView").then((m) => ({ default: m.DiagnosticsView })));
+const DetachedPanel = lazy(() => import("./views/DetachedPanel").then((m) => ({ default: m.DetachedPanel })));
 const KerningStage = lazy(() => import("./components/KerningStage").then((m) => ({ default: m.KerningStage })));
 
 /** The font compiler, loaded when the first live font is made. */
@@ -131,22 +127,15 @@ function CodepointReadout({
   );
 }
 
-type DrawerTab =
-  | "outline"
-  | "anchors"
-  | "metrics"
-  | "kerning"
-  | "masters"
-  | "proof"
-  | "accents"
-  | "alternates"
-  | "ot"
-  | "opentype"
-  | "diagnostics"
-  | "export";
+const SIDES = ["left", "right"] as const;
 
-const DRAWER_WIDTH = 274;
-const LEFT_DRAWER_WIDTH = 248;
+interface PanelButtonExtra {
+  isGroupStart?: boolean;
+  /** Buttons with a higher number leave the bar first when it is narrow. */
+  overflow?: number;
+  style?: React.CSSProperties;
+}
+
 const BOTTOM_KERN_HEIGHT = 192;
 /** An em on the artboards, in points. */
 const ARTBOARD_EM = 180;
@@ -175,17 +164,10 @@ function StudioShell() {
   useIllustratorTheme();
 
   const [blockId, setBlockId] = useState<string>("entire");
-  const [leftOpen, setLeftOpen] = useState<boolean>(false);
-  const [leftWidth, setLeftWidth] = useState<number>(LEFT_DRAWER_WIDTH);
-  const [drawerTab, setDrawerTab] = useState<DrawerTab | null>(null);
-  const [drawerWidth, setDrawerWidth] = useState<number>(DRAWER_WIDTH);
+  const drawers = useDrawers((view) => (view === "unicode" ? "left" : "right"));
+  const [exportOpen, setExportOpen] = useState(false);
   const [bottomKernOpen, setBottomKernOpen] = useState<boolean>(false);
-  const [stageTypeMode, setStageTypeMode] = useState<boolean>(false);
-  const [stageTypedText, setStageTypedText] = useState<string>("");
-  const [multiSelectedNames, setMultiSelectedNames] = useState<string[]>([]);
-  const [kernPair, setKernPair] = useState<[string, string] | null>(null);
-  const [activePairIndex, setActivePairIndex] = useState<number>(0);
-  const [draggingSplit, setDraggingSplit] = useState<boolean>(false);
+  const stage = useStageSequence(project);
   const [warningsOpen, setWarningsOpen] = useState(false);
   const [showAddBar, setShowAddBar] = useState(false);
   const [anyCharInput, setAnyCharInput] = useState("");
@@ -201,9 +183,6 @@ function StudioShell() {
 
   const lastSigRef = useRef<string>("");
   const warningsRef = useRef<HTMLDivElement | null>(null);
-  const leftDrawerRef = useRef<HTMLElement | null>(null);
-  const drawerRef = useRef<HTMLElement | null>(null);
-  const splitRafRef = useRef<number | null>(null);
   const syncingRef = useRef<boolean>(false);
   const liveFontRef = useRef<typeof project | null>(null);
   /** The document that the project belongs to, empty until it is loaded, and what it has saved. */
@@ -392,7 +371,7 @@ function StudioShell() {
     handOver(projectRef.current);
     // Not before the click is over: the panel stands still while the dialog is open
     if (isRunningInIllustrator()) window.setTimeout(openExportExtension, 0);
-    else toggleDrawer("export");
+    else setExportOpen(true);
   };
 
   const toggleAutoFit = () => {
@@ -402,10 +381,10 @@ function StudioShell() {
   };
 
   const toggleStageType = () => {
-    if (bottomKernOpen && stageTypeMode) {
-      setStageTypeMode(false);
+    if (bottomKernOpen && stage.isTyping) {
+      stage.setTyping(false);
     } else {
-      setStageTypeMode(true);
+      stage.setTyping(true);
       if (!bottomKernOpen) openBottomKern();
     }
   };
@@ -418,8 +397,8 @@ function StudioShell() {
     sync: () => void handleSyncFromIllustrator(),
     spacing: () => void openSpacingExtension(),
     autofit: toggleAutoFit,
-    problems: () => toggleDrawer("diagnostics"),
-    info: () => toggleDrawer("opentype")
+    problems: () => drawers.toggle("problems"),
+    info: () => drawers.toggle("info")
   };
   const menuActionsRef = useRef(menuActions);
   menuActionsRef.current = menuActions;
@@ -503,20 +482,14 @@ function StudioShell() {
   }, []);
 
   useEffect(() => {
-    const byAi = (next: typeof project) => ({
-      ...next,
-      aiAssisted: true,
-      aiTool: next.aiTool || "Ductus MCP",
-      aiTimestamp: next.aiTimestamp || new Date().toISOString().slice(0, 10)
-    });
     return connectMcpBridge({
       getProject: () => projectRef.current,
       setProject: (next) =>
-        dispatch({ type: "COMMIT_PROJECT", project: byAi(next), message: "Synced from MCP" }),
-      drawFont: (next, names) => drawFont(byAi(next), names),
+        dispatch({ type: "COMMIT_PROJECT", project: next, message: "Synced from MCP" }),
+      drawFont: (next, names) => drawFont(next, names),
       onStatusChange: (connected) => {
         setMcpConnected(connected);
-        if (connected) dispatch({ type: "SET_STATUS", message: "AI client connected" });
+        if (connected) dispatch({ type: "SET_STATUS", message: "MCP client connected" });
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -537,50 +510,25 @@ function StudioShell() {
       { id: "autofit", label: "Fit Artboards to Glyphs", checked: autoFit },
       null,
       { id: "spacing", label: "Spacing…", disabled: !hasOpenGlyphs },
-      { id: "stageType", label: "Type in the Kerning Stage", disabled: !hasOpenGlyphs, checked: bottomKernOpen && stageTypeMode },
-      { id: "problems", label: "Problems", checked: drawerTab === "diagnostics" },
-      { id: "info", label: "Font Info", checked: drawerTab === "opentype" }
+      { id: "stageType", label: "Type in the Kerning Stage", disabled: !hasOpenGlyphs, checked: bottomKernOpen && stage.isTyping },
+      { id: "problems", label: "Problems", checked: drawers.sideOf("problems") !== null },
+      { id: "info", label: "Font Info", checked: drawers.sideOf("info") !== null }
     ];
     setPanelMenu(items);
-  }, [hasOpenGlyphs, autoFit, bottomKernOpen, stageTypeMode, drawerTab]);
+  }, [hasOpenGlyphs, autoFit, bottomKernOpen, stage.isTyping, drawers]);
 
   useEffect(() => {
-    if (!hasOpenGlyphs) {
-      if (leftOpen) closeLeftDrawer();
-      if (
-        drawerTab === "kerning" ||
-        drawerTab === "outline" ||
-        drawerTab === "anchors" ||
-        drawerTab === "metrics" ||
-        drawerTab === "proof"
-      ) {
-        closeDrawer();
-      }
+    if (hasOpenGlyphs) return;
+    for (const side of SIDES) {
+      const view = drawers.open[side];
+      if (view && !panelOf(view).worksWithoutGlyphs) drawers.close(side);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasOpenGlyphs, drawerTab, leftOpen]);
+  }, [hasOpenGlyphs, drawers.open]);
 
-  // Keep drawer width safely bounded proportionally so neither side ever collapses too small
-  useEffect(() => {
-    const onResize = () => {
-      const minMainW = Math.max(280, Math.round(window.innerWidth * 0.46));
-      setDrawerWidth((w) => {
-        const leftReserve = leftOpen ? leftWidth : 0;
-        const maxW = Math.max(236, Math.min(420, window.innerWidth - minMainW - leftReserve));
-        return Math.max(236, Math.min(w, maxW));
-      });
-      setLeftWidth((w) => {
-        const rightReserve = drawerTab ? drawerWidth : 0;
-        const maxW = Math.max(216, Math.min(340, window.innerWidth - minMainW - rightReserve));
-        return Math.max(216, Math.min(w, maxW));
-      });
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [leftOpen, leftWidth, drawerTab, drawerWidth]);
-
-  const baseWidthRef = useRef<number | null>(null);
   const baseHeightRef = useRef<number | null>(null);
+  const drawersRef = useRef(drawers);
+  drawersRef.current = drawers;
 
   // Guard against Illustrator restoring an old expanded drawer width on startup,
   // and always collapse back to compact size on unload so Illustrator never caches expanded drawers.
@@ -590,10 +538,10 @@ function StudioShell() {
       resizeCepPanel(380, Math.min(window.innerHeight || 480, 520));
     }
     const onBeforeUnload = () => {
-      const targetW = baseWidthRef.current ?? window.innerWidth;
-      const targetH = baseHeightRef.current ?? window.innerHeight;
-      if (baseWidthRef.current !== null || baseHeightRef.current !== null) {
-        resizeCepPanel(targetW, targetH);
+      const { open, widths } = drawersRef.current;
+      const extra = SIDES.reduce((sum, side) => sum + (open[side] ? widths[side] : 0), 0);
+      if (extra > 0 || baseHeightRef.current !== null) {
+        resizeCepPanel(Math.max(320, window.innerWidth - extra), baseHeightRef.current ?? window.innerHeight);
       }
     };
     window.addEventListener("beforeunload", onBeforeUnload);
@@ -620,62 +568,8 @@ function StudioShell() {
     resizeCepPanel(window.innerWidth, targetH);
     window.requestAnimationFrame(() => {
       setBottomKernOpen(false);
-      setMultiSelectedNames([]);
+      stage.setChosenNames([]);
     });
-  };
-
-  const toggleLeftDrawer = () => {
-    const currentW = Math.max(320, Math.round(window.innerWidth || 380));
-    if (leftOpen) {
-      const targetW = Math.max(320, currentW - leftWidth);
-      resizeCepPanel(targetW, window.innerHeight);
-      window.requestAnimationFrame(() => setLeftOpen(false));
-    } else {
-      resizeCepPanel(currentW + leftWidth, window.innerHeight);
-      window.requestAnimationFrame(() => setLeftOpen(true));
-    }
-  };
-
-  const closeLeftDrawer = () => {
-    if (!leftOpen) return;
-    const currentW = Math.max(320, Math.round(window.innerWidth || 628));
-    resizeCepPanel(Math.max(320, currentW - leftWidth), window.innerHeight);
-    window.requestAnimationFrame(() => setLeftOpen(false));
-  };
-
-  const handleStartLeftSplitDrag = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startW = leftWidth;
-    setDraggingSplit(true);
-    const onMove = (ev: MouseEvent) => {
-      const dx = ev.clientX - startX;
-      const rightReserve = drawerTab ? drawerWidth : 0;
-      const minMainW = Math.max(280, Math.round(window.innerWidth * 0.46));
-      const maxW = Math.max(216, Math.min(340, window.innerWidth - minMainW - rightReserve));
-      const nextW = Math.max(216, Math.min(maxW, Math.round(startW + dx)));
-      if (splitRafRef.current !== null) {
-        window.cancelAnimationFrame(splitRafRef.current);
-      }
-      splitRafRef.current = window.requestAnimationFrame(() => {
-        splitRafRef.current = null;
-        setLeftWidth(nextW);
-        if (leftDrawerRef.current) {
-          void leftDrawerRef.current.offsetWidth;
-        }
-      });
-    };
-    const onUp = () => {
-      if (splitRafRef.current !== null) {
-        window.cancelAnimationFrame(splitRafRef.current);
-        splitRafRef.current = null;
-      }
-      setDraggingSplit(false);
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
   };
 
   const toggleBottomKern = () => {
@@ -683,73 +577,14 @@ function StudioShell() {
     else openBottomKern();
   };
 
-  const toggleDrawer = (tab: DrawerTab) => {
-    if (drawerTab === tab) {
-      closeDrawer();
-      return;
-    }
-    if (drawerTab === null) {
-      const currentW = Math.max(320, Math.round(window.innerWidth || 380));
-      baseWidthRef.current = currentW;
-      resizeCepPanel(currentW + drawerWidth, window.innerHeight);
-      window.requestAnimationFrame(() => setDrawerTab(tab));
-    } else {
-      setDrawerTab(tab);
-    }
-  };
-
-  const closeDrawer = () => {
-    if (drawerTab === null) return;
-    const currentW = Math.round(window.innerWidth || 654);
-    const derivedBase = Math.max(320, currentW - drawerWidth);
-    const targetW =
-      baseWidthRef.current !== null && Math.abs(derivedBase - baseWidthRef.current) < 24
-        ? baseWidthRef.current
-        : derivedBase;
-    baseWidthRef.current = null;
-    resizeCepPanel(targetW, window.innerHeight);
-    window.requestAnimationFrame(() => setDrawerTab(null));
-  };
-
-  const handleStartSplitDrag = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startW = drawerWidth;
-    setDraggingSplit(true);
-    const onMove = (ev: MouseEvent) => {
-      const dx = startX - ev.clientX;
-      const leftReserve = leftOpen ? leftWidth : 0;
-      const minMainW = Math.max(280, Math.round(window.innerWidth * 0.46));
-      const maxW = Math.max(236, Math.min(420, window.innerWidth - minMainW - leftReserve));
-      const nextW = Math.max(236, Math.min(maxW, Math.round(startW + dx)));
-      if (splitRafRef.current !== null) {
-        window.cancelAnimationFrame(splitRafRef.current);
-      }
-      splitRafRef.current = window.requestAnimationFrame(() => {
-        splitRafRef.current = null;
-        setDrawerWidth(nextW);
-        // Force CEF Chromium compositor to re-rasterize scroll containers cleanly without horizontal smearing
-        if (drawerRef.current) {
-          void drawerRef.current.offsetWidth;
-        }
-      });
-    };
-    const onUp = () => {
-      if (splitRafRef.current !== null) {
-        window.cancelAnimationFrame(splitRafRef.current);
-        splitRafRef.current = null;
-      }
-      setDraggingSplit(false);
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+  const detachStage = () => {
+    closeBottomKern();
+    openPanelExtension("stage");
   };
 
   const handleMultiSelectSlot = (slot: GlyphSlot, mode: "toggle" | "range") => {
     setSelectedSlot(slot);
-    setMultiSelectedNames((prev) => {
+    stage.setChosenNames((prev) => {
       let next: string[];
       if (prev.length === 0) {
         if (mode === "range" && selectedSlot && selectedSlot.name !== slot.name) {
@@ -766,7 +601,7 @@ function StudioShell() {
       }
 
       if (next.length >= 2) {
-        setActivePairIndex(next.length - 2);
+        stage.setPairIndex(next.length - 2);
         if (!bottomKernOpen) {
           openBottomKern();
         }
@@ -776,7 +611,7 @@ function StudioShell() {
   };
 
   const handleActivateSlot = async (slot: GlyphSlot) => {
-    if (multiSelectedNames.length > 0) setMultiSelectedNames([]);
+    if (stage.chosenNames.length > 0) stage.setChosenNames([]);
     setSelectedSlot(slot);
     const existing = project.glyphs[slot.name];
     const activeMaster = project.masters.find((m) => m.id === project.activeMasterId);
@@ -1060,115 +895,71 @@ function StudioShell() {
     []
   );
 
-  const activeKernSequence = useMemo(() => {
-    if (stageTypeMode && stageTypedText.trim().length > 0) {
-      const chars = Array.from(stageTypedText);
-      const resolved: string[] = [];
-      for (const ch of chars) {
-        if (ch === " ") {
-          resolved.push("space");
-          continue;
-        }
-        const byChar = Object.values(project.glyphs).find((g) => g.character === ch);
-        if (byChar) {
-          resolved.push(byChar.name);
-          continue;
-        }
-        const cp = ch.codePointAt(0);
-        const name = cp !== undefined ? glyphNameForCodepoint(cp) : ch;
-        resolved.push(name);
-      }
-      if (resolved.length >= 2) return resolved;
-      if (resolved.length === 1) return [resolved[0], resolved[0]];
-    }
-    if (multiSelectedNames.length >= 2) return multiSelectedNames;
-    if (kernPair) return [kernPair[0], kernPair[1]];
-    const open = Object.keys(project.glyphs).filter((k) => k !== ".notdef" && k !== "space");
-    if (open.length >= 2) return [open[0], open[1]];
-    if (open.length === 1) return [open[0], open[0]];
-    return ["A", "V"];
-  }, [stageTypeMode, stageTypedText, multiSelectedNames, kernPair, project.glyphs]);
-
-  const allGlobalPairs = useMemo<Array<[string, string]>>(() => {
-    const pairs: Array<[string, string]> = [];
-    const seen = new Set<string>();
-    for (const p of project.kerning) {
-      const k = `${p.left}|${p.right}`;
-      if (!seen.has(k)) {
-        seen.add(k);
-        pairs.push([p.left, p.right]);
-      }
-    }
-    const open = Object.keys(project.glyphs)
-      .filter((k) => k !== ".notdef" && k !== "space")
-      .sort((a, b) => a.localeCompare(b));
-    for (let i = 0; i < open.length && pairs.length < 300; i++) {
-      for (let j = 0; j < open.length && pairs.length < 300; j++) {
-        const k = `${open[i]}|${open[j]}`;
-        if (!seen.has(k)) {
-          seen.add(k);
-          pairs.push([open[i], open[j]]);
-        }
-      }
-    }
-    return pairs;
-  }, [project.glyphs, project.kerning]);
-
-  const handleStepGlobalPair = (dir: -1 | 1) => {
-    if (allGlobalPairs.length === 0) return;
-    const curL = activeKernSequence[0];
-    const curR = activeKernSequence[1];
-    const idx = allGlobalPairs.findIndex(([l, r]) => l === curL && r === curR);
-    const nextIdx =
-      idx < 0
-        ? 0
-        : (idx + dir + allGlobalPairs.length) % allGlobalPairs.length;
-    setKernPair(allGlobalPairs[nextIdx]);
-    setActivePairIndex(0);
+  const panelActions: PanelActions = {
+    openGlyph: (name, char, unicode) => void handleActivateSlot({ name, unicode, char, drawn: Boolean(project.glyphs[name]?.contours.length) }),
+    showGlyph: (name) => {
+      dispatch({ type: "SELECT_GLYPH", name });
+      focusExistingGlyphArtboardInIllustrator(name);
+    },
+    selectPair: stage.showPair,
+    chosenNames: stage.chosenNames
   };
+
+  // Panels that stand on their own ask here for what only this one does
+  const onMessage = useStableCallback((message: PanelMessage) => {
+    if (message.type === "openGlyph") panelActions.openGlyph(message.name, message.character, message.unicode);
+    else if (message.type === "selectPair") stage.showPair(message.left, message.right);
+    else if (message.view === "stage") openBottomKern();
+    else if (isPanelView(message.view)) drawers.dock(message.view);
+  });
+  useEffect(() => onPanelMessage(onMessage), [onMessage]);
+
+  const drawer = (side: Side) => {
+    const view = drawers.open[side];
+    if (!view) return null;
+    const handle = (
+      <div
+        className={`ai-drawer-resizer ${drawers.resizing ? "is-dragging" : ""}`}
+        onPointerDown={(e) => drawers.startResize(side, e)}
+        title="Drag to change the width"
+      />
+    );
+    return (
+      <>
+        {side === "right" && handle}
+        <aside className="ai-side-drawer" style={{ width: drawers.widths[side] }} aria-label={panelOf(view).title}>
+          <DrawerHeader
+            title={panelOf(view).title}
+            onClose={() => drawers.close(side)}
+            onDetach={() => drawers.detach(view)}
+            onMove={(to) => drawers.move(side, to)}
+          />
+          <PanelContent view={view} actions={panelActions} />
+        </aside>
+        {side === "left" && handle}
+      </>
+    );
+  };
+
+  /** A button of the bar at the bottom that opens a panel. */
+  const panelButton = (view: PanelView, icon: ToolIconName, title: string, label: string, extra: PanelButtonExtra = {}) => (
+    <button
+      className={`ai-flat-icon-btn ${extra.isGroupStart ? "is-group-start" : ""} ${drawers.sideOf(view) ? "is-active" : ""}`}
+      disabled={!hasOpenGlyphs && !panelOf(view).worksWithoutGlyphs}
+      onClick={() => drawers.toggle(view)}
+      title={title}
+      aria-label={label}
+      data-overflow={extra.overflow}
+      style={extra.style}
+    >
+      <Icon name={icon} />
+    </button>
+  );
 
   return (
     <div className="ai-root-col">
-    <div className={`ai-split-shell ${draggingSplit ? "is-dragging" : ""}`}>
-      {/* LEFT-EXPANDING UNICODE DRAWER (Added Glyphs & Codepoints) */}
-      {leftOpen && (
-        <>
-          <aside ref={leftDrawerRef} className="ai-side-drawer" style={{ width: leftWidth }}>
-            <div className="ai-native-topbar ai-drawer-topbar">
-              <span style={{ fontSize: 11, fontWeight: 600, color: "var(--ink-e6)" }}>
-                Unicode
-              </span>
-              <button
-                className="ai-flat-icon-btn ai-drawer-close-btn"
-                onClick={closeLeftDrawer}
-                title="Close"
-                aria-label="Close"
-              >
-                <Icon name="close" width={10} />
-              </button>
-            </div>
-            <div className="ai-main" style={{ borderTop: "none", borderBottom: "none" }}>
-              <Suspense fallback={null}>
-                <UnicodeView
-                  onOpenGlyph={(name, char, unicode) =>
-                    handleActivateSlot({
-                      name,
-                      unicode,
-                      char,
-                      drawn: Boolean(project.glyphs[name]?.contours.length)
-                    })
-                  }
-                />
-              </Suspense>
-            </div>
-          </aside>
-          <div
-            className={`ai-drawer-resizer ${draggingSplit ? "is-dragging" : ""}`}
-            onMouseDown={handleStartLeftSplitDrag}
-            title="Drag to resize Unicode panel"
-          />
-        </>
-      )}
+    <div className={`ai-split-shell ${drawers.resizing ? "is-dragging" : ""}`}>
+      {drawer("left")}
 
       {/* MAIN PANEL: Pure Native Illustrator Glyphs Panel (No inner tab bar) */}
       <div className="ai-main-col">
@@ -1218,7 +1009,7 @@ function StudioShell() {
                             dispatch({ type: "SELECT_GLYPH", name: w.glyphName });
                             focusExistingGlyphArtboardInIllustrator(w.glyphName);
                           }
-                          if (drawerTab !== "diagnostics") toggleDrawer("diagnostics");
+                          drawers.show("problems");
                         }}
                       >
                         <span
@@ -1248,7 +1039,7 @@ function StudioShell() {
                       className="ai-warning-link"
                       onClick={() => {
                         setWarningsOpen(false);
-                        if (drawerTab !== "diagnostics") toggleDrawer("diagnostics");
+                        drawers.show("problems");
                       }}
                     >
                       Problems Log…
@@ -1290,7 +1081,7 @@ function StudioShell() {
           blockId={blockId}
           search={anyCharInput}
           selectedSlot={selectedSlot}
-          multiSelectedNames={multiSelectedNames}
+          multiSelectedNames={stage.chosenNames}
           onActivateSlot={stableActivateSlot}
           onMultiSelectSlot={stableMultiSelectSlot}
           onHoverSlot={handleHoverSlot}
@@ -1299,15 +1090,7 @@ function StudioShell() {
         {/* Clean Native Illustrator Borderless Footer (Uniform 14px Vector Icons) */}
         <ToolbarFooter>
           {/* In the order of the work: which letters, their shapes, the room between them, trying them, the font as a whole, out */}
-          <button
-            className={`ai-flat-icon-btn ${leftOpen ? "is-active" : ""}`}
-            disabled={!hasOpenGlyphs}
-            onClick={toggleLeftDrawer}
-            title={hasOpenGlyphs ? "Unicode List (Added Glyphs)" : "Unicode List (add a glyph first)"}
-            aria-label="Unicode List"
-          >
-            <Icon name="unicode" />
-          </button>
+          {panelButton("unicode", "unicode", "Unicode List (Added Glyphs)", "Unicode List")}
           <button
             className={`ai-flat-icon-btn ${showAddBar ? "is-active" : ""}`}
             onClick={() => setShowAddBar((v) => !v)}
@@ -1316,40 +1099,10 @@ function StudioShell() {
           >
             <Icon name="plus" />
           </button>
-          <button
-            className={`ai-flat-icon-btn ${drawerTab === "accents" ? "is-active" : ""}`}
-            onClick={() => toggleDrawer("accents")}
-            title="Diacritics: Accented Letters from Anchors"
-            aria-label="Accents"
-          >
-            <Icon name="accents" />
-          </button>
-          <button
-            className={`ai-flat-icon-btn ${drawerTab === "alternates" ? "is-active" : ""}`}
-            onClick={() => toggleDrawer("alternates")}
-            title="Ligatures and Alternates"
-            aria-label="Ligatures & Alternates"
-          >
-            <Icon name="alternates" />
-          </button>
-          <button
-            className={`ai-flat-icon-btn is-group-start ${drawerTab === "outline" ? "is-active" : ""}`}
-            disabled={!hasOpenGlyphs}
-            onClick={() => toggleDrawer("outline")}
-            title="Outline: Weight, Cleanup and Transform"
-            aria-label="Outline"
-          >
-            <Icon name="outline" />
-          </button>
-          <button
-            className={`ai-flat-icon-btn ${drawerTab === "anchors" ? "is-active" : ""}`}
-            disabled={!hasOpenGlyphs}
-            onClick={() => toggleDrawer("anchors")}
-            title="Anchors for Marks (top / bottom)"
-            aria-label="Anchors"
-          >
-            <Icon name="anchors" />
-          </button>
+          {panelButton("accents", "accents", "Diacritics: Accented Letters from Anchors", "Accents")}
+          {panelButton("alternates", "alternates", "Ligatures and Alternates", "Ligatures & Alternates")}
+          {panelButton("outline", "outline", "Outline: Weight, Cleanup and Transform", "Outline", { isGroupStart: true })}
+          {panelButton("anchors", "anchors", "Anchors for Marks (top / bottom)", "Anchors")}
           <button
             className="ai-flat-icon-btn is-group-start"
             disabled={!hasOpenGlyphs}
@@ -1359,24 +1112,8 @@ function StudioShell() {
           >
             <Icon name="spacing" />
           </button>
-          <button
-            className={`ai-flat-icon-btn ${drawerTab === "metrics" ? "is-active" : ""}`}
-            disabled={!hasOpenGlyphs}
-            onClick={() => toggleDrawer("metrics")}
-            title="Metrics: Optical Spacing and Metrics Keys"
-            aria-label="Metrics"
-          >
-            <Icon name="metrics" />
-          </button>
-          <button
-            className={`ai-flat-icon-btn ${drawerTab === "kerning" ? "is-active" : ""}`}
-            disabled={!hasOpenGlyphs}
-            onClick={() => toggleDrawer("kerning")}
-            title={hasOpenGlyphs ? "Kerning Pairs List" : "Kerning (open a glyph first)"}
-            aria-label="Kerning"
-          >
-            <Icon name="kerning" />
-          </button>
+          {panelButton("metrics", "metrics", "Metrics: Optical Spacing and Metrics Keys", "Metrics")}
+          {panelButton("kerning", "kerning", "Kerning Pairs List", "Kerning")}
           <button
             className={`ai-flat-icon-btn ${bottomKernOpen ? "is-active" : ""}`}
             disabled={!hasOpenGlyphs}
@@ -1387,7 +1124,7 @@ function StudioShell() {
             <Icon name={bottomKernOpen ? "kernStageOpen" : "kernStage"} />
           </button>
           <button
-            className={`ai-flat-icon-btn is-group-start ${bottomKernOpen && stageTypeMode ? "is-active" : ""}`}
+            className={`ai-flat-icon-btn is-group-start ${bottomKernOpen && stage.isTyping ? "is-active" : ""}`}
             disabled={!hasOpenGlyphs}
             onClick={toggleStageType}
             title="Type in the Kerning Stage"
@@ -1405,53 +1142,15 @@ function StudioShell() {
           >
             <Icon name="typeTool" />
           </button>
-          <button
-            className={`ai-flat-icon-btn ${drawerTab === "proof" ? "is-active" : ""}`}
-            disabled={!hasOpenGlyphs}
-            onClick={() => toggleDrawer("proof")}
-            title="Proof: Text in Your Font"
-            aria-label="Type Tester"
-          >
-            <Icon name="proof" />
-          </button>
-          <button
-            className={`ai-flat-icon-btn is-group-start ${drawerTab === "masters" ? "is-active" : ""}`}
-            onClick={() => toggleDrawer("masters")}
-            title="Masters and Variable Font"
-            aria-label="Masters"
-          >
-            <Icon name="masters" />
-          </button>
-          <button
-            className={`ai-flat-icon-btn ${drawerTab === "ot" ? "is-active" : ""}`}
-            onClick={() => toggleDrawer("ot")}
-            title="OpenType Features"
-            aria-label="OpenType"
-          >
-            <Icon name="openType" />
-          </button>
-          <button
-            className={`ai-flat-icon-btn ${drawerTab === "opentype" ? "is-active" : ""}`}
-            onClick={() => toggleDrawer("opentype")}
-            title="Metadata: Names, Credits and License"
-            aria-label="Metadata"
-            data-overflow={4}
-          >
-            <Icon name="info" />
-          </button>
-          <button
-            className={`ai-flat-icon-btn is-group-start ${drawerTab === "diagnostics" ? "is-active" : ""}`}
-            onClick={() => toggleDrawer("diagnostics")}
-            title={warnings.length > 0 ? `Problems Log (${warnings.length})` : "Problems & Warnings Log"}
-            aria-label="Problems Log"
-            data-overflow={3}
-            style={{
-              marginLeft: "auto",
-              ...(warnings.some((w) => w.severity === "error") && { color: "var(--ink-ff)" })
-            }}
-          >
-            <Icon name="problems" />
-          </button>
+          {panelButton("proof", "proof", "Proof: Text in Your Font", "Type Tester")}
+          {panelButton("masters", "masters", "Masters and Variable Font", "Masters", { isGroupStart: true })}
+          {panelButton("features", "openType", "OpenType Features", "OpenType")}
+          {panelButton("info", "info", "Metadata: Names, Credits and License", "Metadata", { overflow: 4 })}
+          {panelButton("problems", "problems", warnings.length > 0 ? `Problems Log (${warnings.length})` : "Problems & Warnings Log", "Problems Log", {
+            isGroupStart: true,
+            overflow: 3,
+            style: { marginLeft: "auto", ...(warnings.some((w) => w.severity === "error") && { color: "var(--ink-ff)" }) }
+          })}
           <button
             className="ai-flat-icon-btn"
             disabled={!hasOpenGlyphs}
@@ -1466,7 +1165,7 @@ function StudioShell() {
             <Icon name="open" />
           </button>
           <button
-            className={`ai-flat-icon-btn ${drawerTab === "export" ? "is-active" : ""}`}
+            className={`ai-flat-icon-btn ${exportOpen ? "is-active" : ""}`}
             onClick={handleExport}
             title="Export Font…"
             aria-label="Export"
@@ -1476,117 +1175,23 @@ function StudioShell() {
         </ToolbarFooter>
       </div>
 
-      {/* DRAGGABLE CENTER DIVIDER + RIGHT-EXPANDING NATIVE DRAWER */}
-      {drawerTab && (
-        <>
-          <div
-            className={`ai-drawer-resizer ${draggingSplit ? "is-dragging" : ""}`}
-            onMouseDown={handleStartSplitDrag}
-            title="Drag to resize right panel"
-          />
-          <aside ref={drawerRef} className="ai-side-drawer" style={{ width: drawerWidth }}>
+      {exportOpen ? (
+        // Illustrator has a dialog for it; this is for the browser
+        <aside className="ai-side-drawer" style={{ width: 274 }} aria-label="Export">
           <div className="ai-native-topbar ai-drawer-topbar">
-            <span style={{ fontSize: 11, fontWeight: 600, color: "var(--ink-e6)" }}>
-              {drawerTab === "outline" && "Outline"}
-              {drawerTab === "anchors" && "Anchors"}
-              {drawerTab === "metrics" && "Metrics"}
-              {drawerTab === "kerning" && "Kerning"}
-              {drawerTab === "proof" && "Proof"}
-              {drawerTab === "accents" && "Diacritics"}
-              {drawerTab === "alternates" && "Ligatures"}
-              {drawerTab === "masters" && "Masters"}
-              {drawerTab === "ot" && "OpenType"}
-              {drawerTab === "opentype" && "Metadata"}
-              {drawerTab === "diagnostics" && "Problems"}
-              {drawerTab === "export" && "Export"}
-            </span>
-            <button
-              className="ai-flat-icon-btn ai-drawer-close-btn"
-              onClick={closeDrawer}
-              title="Close"
-              aria-label="Close"
-            >
+            <span className="ai-drawer-title">Export</span>
+            <button className="ai-flat-icon-btn ai-drawer-close-btn" onClick={() => setExportOpen(false)} title="Close" aria-label="Close">
               <Icon name="close" width={10} />
             </button>
           </div>
-
           <div className="ai-main" style={{ borderTop: "none", borderBottom: "none" }}>
             <Suspense fallback={null}>
-              {drawerTab === "outline" && <OutlineView />}
-              {drawerTab === "anchors" && <AnchorsView />}
-              {drawerTab === "metrics" && <MetricsView />}
-              {drawerTab === "kerning" && (
-                <KerningView
-                  selectedSequence={multiSelectedNames}
-                  onSelectPair={(left, right) => {
-                    if (multiSelectedNames.length >= 2) {
-                      const idx = multiSelectedNames.findIndex(
-                        (n, i) => n === left && multiSelectedNames[i + 1] === right
-                      );
-                      if (idx >= 0) setActivePairIndex(idx);
-                    } else {
-                      setKernPair([left, right]);
-                      setActivePairIndex(0);
-                    }
-                  }}
-                />
-              )}
-              {drawerTab === "proof" && <ProofView />}
-              {drawerTab === "accents" && (
-                <AccentsView
-                  onOpenGlyph={(name, char, unicode) =>
-                    handleActivateSlot({
-                      name,
-                      unicode,
-                      char,
-                      drawn: Boolean(project.glyphs[name]?.contours.length)
-                    })
-                  }
-                />
-              )}
-              {drawerTab === "alternates" && (
-                <AlternatesView
-                  onOpenGlyph={(name, char, unicode) =>
-                    handleActivateSlot({
-                      name,
-                      unicode,
-                      char,
-                      drawn: Boolean(project.glyphs[name]?.contours.length)
-                    })
-                  }
-                />
-              )}
-              {drawerTab === "masters" && <MastersView />}
-              {drawerTab === "ot" && <OpenTypeView />}
-              {drawerTab === "opentype" && <FeaturesView />}
-              {drawerTab === "diagnostics" && (
-                <DiagnosticsView
-                  onSelectGlyph={(name) => {
-                    dispatch({ type: "SELECT_GLYPH", name });
-                    focusExistingGlyphArtboardInIllustrator(name);
-                  }}
-                />
-              )}
-              {drawerTab === "export" && (
-                <ExportView
-                  mcpConnected={mcpConnected}
-                  onSelectGlyph={(name) => {
-                    const g = project.glyphs[name];
-                    if (g) {
-                      handleActivateSlot({
-                        name: g.name,
-                        unicode: g.unicode,
-                        char: g.character ?? g.name,
-                        drawn: g.contours.length > 0
-                      });
-                    }
-                  }}
-                />
-              )}
+              <ExportView mcpConnected={mcpConnected} onSelectGlyph={(name) => project.glyphs[name] && panelActions.showGlyph(name)} />
             </Suspense>
           </div>
-          </aside>
-        </>
+        </aside>
+      ) : (
+        drawer("right")
       )}
     </div>
 
@@ -1594,23 +1199,24 @@ function StudioShell() {
     {bottomKernOpen && (
       <Suspense fallback={null}>
         <KerningStage
-          sequence={activeKernSequence}
-          activePairIndex={activePairIndex}
-          typeMode={stageTypeMode}
-          typedText={stageTypedText}
-          onChangeTypedText={(t) => {
-            setStageTypedText(t);
-            setActivePairIndex(0);
+          sequence={stage.sequence}
+          activePairIndex={stage.pairIndex}
+          typeMode={stage.isTyping}
+          typedText={stage.typedText}
+          onChangeTypedText={(text) => {
+            stage.setTypedText(text);
+            stage.setPairIndex(0);
           }}
-          onToggleTypeMode={() => setStageTypeMode((v) => !v)}
-          onSelectPairIndex={setActivePairIndex}
-          onStepGlobalPair={handleStepGlobalPair}
+          onToggleTypeMode={() => stage.setTyping((typing) => !typing)}
+          onSelectPairIndex={stage.setPairIndex}
+          onStepGlobalPair={stage.stepPair}
           onClearSequence={() => {
-            setMultiSelectedNames([]);
-            setStageTypedText("");
+            stage.setChosenNames([]);
+            stage.setTypedText("");
           }}
+          onDetach={detachStage}
           onClose={() => {
-            setStageTypeMode(false);
+            stage.setTyping(false);
             closeBottomKern();
           }}
         />
@@ -1635,6 +1241,10 @@ export function App() {
       ) : view === "export" ? (
         <Suspense fallback={null}>
           <ExportView standalone />
+        </Suspense>
+      ) : view === "stage" || isPanelView(view) ? (
+        <Suspense fallback={null}>
+          <DetachedPanel view={view} />
         </Suspense>
       ) : (
         <StudioShell />

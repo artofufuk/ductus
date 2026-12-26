@@ -33,7 +33,9 @@ interface KerningStageProps {
   onSelectPairIndex: (idx: number) => void;
   onStepGlobalPair?: (dir: -1 | 1) => void;
   onClearSequence?: () => void;
-  onClose: () => void;
+  /** Neither is there when the stage is a panel of its own. */
+  onDetach?: () => void;
+  onClose?: () => void;
 }
 
 type ContextMode = "none" | "H" | "O" | "n" | "o";
@@ -54,6 +56,7 @@ export function KerningStage({
   onSelectPairIndex,
   onStepGlobalPair,
   onClearSequence,
+  onDetach,
   onClose
 }: KerningStageProps) {
   const { state, dispatch } = useStudio();
@@ -482,15 +485,18 @@ export function KerningStage({
             : "Click a glyph to inspect LSB/W/RSB/Unicode · Drag or ←/→ to kern"
         }
       >
-        <button
-          type="button"
-          className="ai-flat-icon-btn ai-drawer-close-btn ai-bottom-kern-float-close"
-          onClick={onClose}
-          title="Close"
-          aria-label="Close"
-        >
-          <Icon name="close" width={10} />
-        </button>
+        <div className="ai-stage-corner">
+          {onDetach && (
+            <button type="button" className="ai-flat-icon-btn ai-drawer-close-btn" onClick={onDetach} title="Open as a Panel of Its Own" aria-label="Open Stage as a Panel">
+              <Icon name="detach" />
+            </button>
+          )}
+          {onClose && (
+            <button type="button" className="ai-flat-icon-btn ai-drawer-close-btn" onClick={onClose} title="Close" aria-label="Close">
+              <Icon name="close" width={10} />
+            </button>
+          )}
+        </div>
 
         <svg
           viewBox={`${vbX} ${vbY} ${vbW} ${vbH}`}
@@ -510,7 +516,7 @@ export function KerningStage({
                 y1={asc}
                 x2={vbX + vbW + 200}
                 y2={asc}
-                stroke={darkStage ? "#5e5e5e" : "#c4c4c4"}
+                stroke="var(--stage-baseline)"
                 strokeWidth={5}
               />
               <line
@@ -518,7 +524,7 @@ export function KerningStage({
                 y1={asc - xh}
                 x2={vbX + vbW + 200}
                 y2={asc - xh}
-                stroke={darkStage ? "#3c3c3c" : "#ebebeb"}
+                stroke="var(--stage-guide)"
                 strokeWidth={4}
                 strokeDasharray="16 14"
               />
@@ -527,7 +533,7 @@ export function KerningStage({
                 y1={asc - cap}
                 x2={vbX + vbW + 200}
                 y2={asc - cap}
-                stroke={darkStage ? "#444444" : "#e0e0e0"}
+                stroke="var(--stage-guide)"
                 strokeWidth={4}
                 strokeDasharray="16 14"
               />
@@ -542,13 +548,8 @@ export function KerningStage({
             const kv = item.kernBefore;
             const gapX = kv < 0 ? item.x : item.x - kv;
             const gapW = Math.max(Math.abs(kv), 20);
-            const fill = !showGuides
-              ? "transparent"
-              : kv === 0 && !isActive
-                ? "transparent"
-                : `rgba(${darkStage ? "255, 255, 255" : "0, 0, 0"}, ${
-                    kv === 0 ? 0.06 : (kv < 0 ? 0.22 : 0.12) * (isActive ? 1 : 0.45)
-                  })`;
+            const isShown = showGuides && (kv !== 0 || isActive);
+            const tone = kv < 0 ? "is-tight" : kv > 0 ? "is-loose" : "is-none";
             return (
               <g
                 key={`gap-${dPairIdx}`}
@@ -560,7 +561,8 @@ export function KerningStage({
                   y={-40}
                   width={gapW}
                   height={asc - desc + 80}
-                  fill={fill}
+                  className={isShown ? `ai-kern-band ${tone} ${isActive ? "is-active" : ""}` : undefined}
+                  fill="transparent"
                 />
                 {showGuides && isActive && (
                   <line
@@ -568,7 +570,7 @@ export function KerningStage({
                     y1={-40}
                     x2={item.x}
                     y2={asc - desc + 40}
-                    stroke={darkStage ? "#d4d4d4" : "#5a5a5a"}
+                    stroke="var(--stage-mark)"
                     strokeWidth={5}
                     strokeDasharray="14 12"
                   />
@@ -581,14 +583,6 @@ export function KerningStage({
           {layout.items.map((item, idx) => {
             const dPairIdx = idx > 0 ? idx - 1 : 0;
             const isClickedGlyph = idx === clampedGlyphIdx;
-            const ink = item.isContext
-              ? darkStage
-                ? "#7a7a7a"
-                : "#9a9a9a"
-              : darkStage
-                ? "#f0f0f0"
-                : "#111111";
-            const ghost = darkStage ? "#5c5c5c" : "#bcbcbc";
             return (
               <g
                 key={`g-${item.name}-${idx}`}
@@ -608,8 +602,8 @@ export function KerningStage({
                       y={0}
                       width={item.advance}
                       height={asc - desc}
-                      fill={darkStage ? "rgba(255, 255, 255, 0.05)" : "rgba(0, 0, 0, 0.03)"}
-                      stroke={darkStage ? "#8a8a8a" : "#a0a0a0"}
+                      fill="var(--stage-box)"
+                      stroke="var(--stage-box-edge)"
                       strokeWidth={3.5}
                       strokeDasharray="16 14"
                     />
@@ -622,7 +616,7 @@ export function KerningStage({
                       y1={-20}
                       x2={0}
                       y2={asc - desc + 20}
-                      stroke={darkStage ? "#555555" : "#d0d0d0"}
+                      stroke="var(--stage-side)"
                       strokeWidth={4}
                     />
                     <line
@@ -630,13 +624,13 @@ export function KerningStage({
                       y1={-20}
                       x2={item.advance}
                       y2={asc - desc + 20}
-                      stroke={darkStage ? "#555555" : "#d0d0d0"}
+                      stroke="var(--stage-side)"
                       strokeWidth={4}
                     />
                   </>
                 )}
                 {item.hasOutline ? (
-                  <path d={item.pathD} fill={ink} fillRule="nonzero" />
+                  <path d={item.pathD} fill={item.isContext ? "var(--stage-context)" : "var(--stage-ink)"} fillRule="nonzero" />
                 ) : (
                   <text
                     x={item.advance / 2}
@@ -644,7 +638,7 @@ export function KerningStage({
                     textAnchor="middle"
                     fontSize={cap * 1.05}
                     fontFamily="-apple-system, BlinkMacSystemFont, sans-serif"
-                    fill={ghost}
+                    fill="var(--stage-ghost)"
                   >
                     {item.char}
                   </text>
@@ -659,7 +653,7 @@ export function KerningStage({
               y1={Math.max(40, asc - cap - 40)}
               x2={layout.totalWidth + 18}
               y2={asc + 60}
-              stroke={darkStage ? "#f0f0f0" : "#111111"}
+              stroke="var(--stage-ink)"
               strokeWidth={10}
               strokeLinecap="round"
             />
