@@ -146,7 +146,7 @@ export const TOOL_ICONS = {
   grid: { line: "M4.5 0v13M8.5 0v13M0 4.5h13M0 8.5h13", fill: `${node(7, 3)}` },
   flipHorizontal: { line: "M.5 2.5v8l4-4z", dash: "M6.5 1v11", fill: "M13 1.5v10l-5-5z" },
   flipVertical: { line: "M2.5 12.5h8l-4-4z", dash: "M1 6.5h11", fill: "M1.5 0h10l-5 5z" },
-  unite: { line: "M8.5 4.5V1.5h-7v7h3v3h7v-7z" },
+  unite: { fill: "M1.5 1h7q.5 0 .5.5V4h2.5q.5 0 .5.5v7q0 .5-.5.5h-7q-.5 0-.5-.5V9H1.5Q1 9 1 8.5v-7q0-.5.5-.5z" },
   outlineStroke: { line: "M.7 9.3L9.3.7M3.7 12.3l8.6-8.6", dash: "M2.2 10.8l8.6-8.6" },
   simplify: { line: "M2.5 10C2.5 5.5 5.5 2.5 10 2.5", fill: `${node(1, 9)}${node(9, 1)}` },
 
@@ -156,7 +156,7 @@ export const TOOL_ICONS = {
 
   // lists and forms
   search: { line: LENS, fill: LENS_HANDLE },
-  copy: { line: "M5 4.5h6q.5 0 .5.5v6q0 .5-.5.5H5q-.5 0-.5-.5V5q0-.5.5-.5zM8.5 4V2q0-.5-.5-.5H2q-.5 0-.5.5v6q0 .5.5.5h2" },
+  copy: { fill: `${box(4, 4, 8, 8)}M1.5 1h6q.5 0 .5.5V3H3.5q-.5 0-.5.5V8H1.5Q1 8 1 7.5v-6q0-.5.5-.5z` },
   trash: { line: "M1 3.5h11M4.5 3V2q0-.5.5-.5h3q.5 0 .5.5v1M2.5 4l.4 7.6q.1.9 1 .9h5.2q.9 0 1-.9l.4-7.6M5.5 5.5v5M7.5 5.5v5" },
   check: { line: "M1.7 6.8L5 10l6.4-7.4" },
   checkAll: { line: "M4.5 4V1.5h7v7H9M1.5 4.5h7v7h-7zM3 8l1.7 1.7L7.5 6" },
@@ -164,6 +164,9 @@ export const TOOL_ICONS = {
   lock: { line: "M4.5 6V4.5a2 2 0 0 1 4 0V6", fill: PADLOCK },
   unlock: { line: "M4.5 6V3.5a2 2 0 0 1 4 0V4", fill: PADLOCK },
   clear: { line: "M2.7 2.7l7.6 7.6M10.3 2.7l-7.6 7.6" },
+  browser: { line: "M.5 2.5h12v9H.5zM1 5.5h11", fill: "M2 3.5h1v1H2zM4 3.5h1v1H4zM6 3.5h1v1H6z" },
+  languages: { line: "M11.5 6.5a5 5 0 1 1-10 0 5 5 0 0 1 10 0zM1.5 6.5h10M6.5 1.5c-3 2.6-3 7.4 0 10M6.5 1.5c3 2.6 3 7.4 0 10" },
+  detach: { line: "M7 2.5H2q-.5 0-.5.5v7.5q0 .5.5.5h7.5q.5 0 .5-.5V6.5M5.5 7.5l5-5", fill: "M7.7.8h4.5v4.5z" },
   close: { line: "M3.2 3.2l6.6 6.6M9.8 3.2L3.2 9.8" }
 } satisfies Record<string, IconDrawing>;
 

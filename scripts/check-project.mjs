@@ -5,6 +5,7 @@
 //     the root package.json, and the changelog has a section for it;
 //   - TypeScript modules are named in kebab case, React components in Pascal
 //     case and C++ files in snake case;
+//   - every panel has an extension of its own, and every extension its icons;
 //   - relative links in the documentation, and the paths of this repository
 //     that it names in code, lead to something.
 import { execFileSync } from "node:child_process";
@@ -33,6 +34,18 @@ for (const path of files) {
   }
 }
 if (!read("CHANGELOG.md").includes(`\n## ${version}`)) problems.push(`CHANGELOG.md: has no section for ${version}`);
+
+// Every panel can be taken out of its drawer, for which it has to be an extension with icons.
+const manifest = read("cep/CSXS/manifest.xml");
+const registry = /export const PANELS = \{([^]*?)\n\}/.exec(read("packages/panel/src/panels.tsx"))?.[1] ?? "";
+for (const [, view, title] of registry.matchAll(/^ {2}(\w+): \{ title: "([^"]+)"/gm)) {
+  const own = manifest.split(`<Extension Id="com.artofufuk.ductus.${view}">`)[1]?.split("</Extension>")[0];
+  if (!own?.includes(`?view=${view}<`)) problems.push(`cep/CSXS/manifest.xml: has no extension for the panel ${view}`);
+  else if (!own.includes(`<Menu>${title}</Menu>`)) problems.push(`cep/CSXS/manifest.xml: the panel ${view} is not named ${title}`);
+}
+for (const [, path] of manifest.matchAll(/<Icon Type="\w+">\.\/([^<]+)</g)) {
+  if (!existsSync(join(root, "cep", path))) problems.push(`cep/CSXS/manifest.xml: ${path} is not there`);
+}
 
 const NAMES = [
   [/\.(ts|mjs|js|jsx)$/, /^[a-z0-9]+(-[a-z0-9]+)*(\.(test|config|generated))?\.\w+$/, "kebab case"],

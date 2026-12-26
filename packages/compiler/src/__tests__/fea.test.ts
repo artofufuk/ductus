@@ -69,10 +69,10 @@ describe("feature code compiler", () => {
     assert.deepEqual(res.unsupported, []);
     assert.equal(res.gsub, null);
     assert.equal(res.gposLookups, 1);
-    assert.equal(res.gpos.encode(0)[0].type, 2);
+    assert.equal(res.gpos.encode((index) => index)[0].type, 2);
     // Glyph pairs (format 1) and one class subtable (format 2).
     assert.deepEqual(
-      res.gpos.encode(0)[0].subtables.map((t) => (t[0] << 8) | t[1]),
+      res.gpos.encode((index) => index)[0].subtables.map((t) => (t[0] << 8) | t[1]),
       [1, 2]
     );
     assert.deepEqual([...res.gpos.features.keys()], ["dist"]);
@@ -84,10 +84,10 @@ describe("feature code compiler", () => {
     // [a b] and [a d] overlap: one subtable over refined classes.
     const merged = compileFeaLayout("feature cpsp { pos [a b] c -10; pos [a d] c -20; pos [a b] e -30; } cpsp;", ids);
     assert.deepEqual(merged.unsupported, []);
-    assert.equal(merged.gpos.encode(0)[0].subtables.length, 1);
+    assert.equal(merged.gpos.encode((index) => index)[0].subtables.length, 1);
     // [c d] and [d e] overlap on the right only: two batches, two subtables.
     const apart = compileFeaLayout("feature cpsp { pos [a b] [c d] -10; pos [f g] [d e] -20; } cpsp;", ids);
-    assert.equal(apart.gpos.encode(0)[0].subtables.length, 2);
+    assert.equal(apart.gpos.encode((index) => index)[0].subtables.length, 2);
   });
 
   it("reports what it cannot compile instead of guessing", () => {
@@ -180,7 +180,7 @@ describe("feature code compiler", () => {
         else toks[i] = vocab[Math.floor(r() * vocab.length)];
       }
       const fea = toks.join(" ");
-      assert.doesNotThrow(() => compileFeaLayout(fea, ids, { positioningFromData: [] }).gpos.encode(0), fea);
+      assert.doesNotThrow(() => compileFeaLayout(fea, ids, { positioningFromData: [] }).gpos.encode((index) => index), fea);
       if (k % 10 === 0) assert.doesNotThrow(() => compileTTF(p, { features: fea, includeKerning: false, includeMarks: false }), fea);
     }
   });
@@ -199,7 +199,7 @@ describe("feature code compiler", () => {
     assert.deepEqual(res.unsupported, []);
     assert.deepEqual(res.warnings, []);
     // RAISE, cpsp's single positioning, dist's chain and the single positioning its inline values use.
-    const lookups = res.gpos.encode(3);
+    const lookups = res.gpos.encode((index) => index + 3);
     assert.deepEqual(lookups.map((l) => l.type), [1, 1, 8, 1]);
     // The chain calls RAISE and the inline lookup at their indices in a lookup list that starts at 3.
     const chain = lookups[2].subtables;
@@ -414,7 +414,7 @@ describe("mark and cursive attachment from feature code", () => {
     assert.deepEqual(res.unsupported, []);
     assert.deepEqual(res.warnings, []);
     // mark: one MarkBase and one MarkLig lookup (a new type starts a lookup); mkmk; curs.
-    assert.deepEqual(res.gpos.encode(0).map((l) => l.type), [4, 5, 6, 3]);
+    assert.deepEqual(res.gpos.encode((index) => index).map((l) => l.type), [4, 5, 6, 3]);
     assert.equal(res.maxContext, 2);
     // Bases 1, ligatures 2, marks 3, as feaLib infers GDEF classes.
     const g = (n: string) => markIds.get(n)!;

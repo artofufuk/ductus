@@ -1,7 +1,7 @@
 /** What every compiled font shares: one master's outlines, layout and metadata as SFNT tables. */
 import type { FontProject } from "@ductus/shared";
 import { colorLayers, colorTables, type ColorLayers } from "./color.js";
-import { compileFeaLayout, type FeaLayout } from "./fea/index.js";
+import { compileFeaLayout, type FeaLayout, type LayoutAxis } from "./fea/index.js";
 import type { CompiledOutlines } from "./glyphs/extents.js";
 import { withinLimits } from "./limits.js";
 import type { CompileOTFOptions, CompileReport } from "./options.js";
@@ -27,6 +27,8 @@ export interface StaticFontOptions extends CompileOTFOptions {
   colors?: ColorLayers | null | undefined;
   /** Anchors that move between the masters of a variable font. */
   layoutVariations?: LayoutVariations | undefined;
+  /** The axes of a variable font, for substitutions in a part of its design space. */
+  axes?: readonly LayoutAxis[] | undefined;
 }
 
 /** The subset `options` ask for, if any. */
@@ -49,7 +51,7 @@ export function buildStaticFont<O extends CompiledOutlines>(
 
   const outlines = compileOutlines(project, warnings);
   const sources = positioningSources(options);
-  const layout = compileFeatures(features, outlines, sources, subset?.omitted ?? [], warnings);
+  const layout = compileFeatures(features, outlines, sources, subset?.omitted ?? [], warnings, options.axes);
   const { gdef, gpos, kerningPairs } = buildPositioning(project, outlines, sources, layout, options.layoutVariations);
 
   const codepoints = collectCodepointMap(outlines.glyphs, warnings);
@@ -92,11 +94,12 @@ function compileFeatures(
   { glyphIds }: CompiledOutlines,
   sources: PositioningSources,
   omitGlyphs: string[],
-  warnings: string[]
+  warnings: string[],
+  axes: readonly LayoutAxis[] | undefined
 ): FeaLayout | null {
   if (features === undefined) return null;
   const positioningFromData = Object.entries(sources).flatMap(([tag, fromData]) => (fromData ? tag : []));
-  const layout = compileFeaLayout(features, glyphIds, { positioningFromData, omitGlyphs });
+  const layout = compileFeaLayout(features, glyphIds, { positioningFromData, omitGlyphs, axes });
   warnings.push(...layout.warnings);
   return layout;
 }

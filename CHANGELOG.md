@@ -4,6 +4,13 @@
 
 ### compiler
 
+- Positioning of every script is read: marks of Indic scripts, cursive joining, marks on ligatures and rules with a context come back as feature code, and glyph classes with them. Of 119 fonts of macOS for scripts of the whole world, 93 set random text exactly as before; the others differ in unusual piles of marks.
+- Letters that change at a weight or width: `conditionset` and `variation` blocks compile to `FeatureVariations` and are read back. A glyph named `dollar.wght600` takes the place of `dollar` from 600 upwards, and alternate layers of Glyphs files open as such glyphs.
+- Kerning from right to left moves the letter as well as its advance. In Arabic and Hebrew the wrong gap changed.
+- Kerning and marks are registered for every script that a font has letters of. HarfBuzz placed no Hebrew marks without that, and a font with rules for one script had no kerning in it.
+- Anchors of variable fonts are read with their movement between the masters.
+- Rules with a context share tables of classes. Large fonts such as Noto Nastaliq did not fit before.
+- Two records of a feature for one language are read as one, which Urdu and Persian need in some fonts. Fonts with an empty `GSUB` are no longer taken for damaged, and glyph names that feature code cannot refer to are made plain.
 - TTF, OTF with CFF outlines, WOFF2 and variable TTF and WOFF2 come from the built-in compiler. fontc and fontTools run only when a caller allows them with `externalForUnsupportedFeatures: true`.
 - Outline conversion, `glyf` and CFF encoding, geometry checks and the optimization of `gvar` deltas run in a C++20 core compiled to WebAssembly, with TypeScript versions that give the same bytes.
 - Variable fonts have IUP-optimized `gvar` deltas, `HVAR`, `MVAR` and `STAT`, and marks that move with their bases.
@@ -18,6 +25,15 @@
 
 ### panel
 
+- Every drawer can be a panel of its own in Illustrator, to float or to be docked beside Ductus: drag its title out, or use the button beside it. `Dock in Ductus` in its menu brings it back. Dragged to the other side of the panel it stays there. The kerning stage can be taken out too.
+- Artboards show the whole glyph. Commas, accents on capitals and marks stood out of them; now the artboard is as large as the drawing, and guides keep the width and origin of the glyph.
+- The faint reference character stands on its own baseline: a comma, a p and a cedilla reach below it, and an accent stands high.
+- A panel that was opened for the first time could stay without a size, where nobody saw it. It is opened again by itself, and starts with a size of its own.
+- The kerning list and stage begin with letters, not with signs and marks.
+- `Languages` says which of 292 languages the font supports, in which countries they are official, and which letters are missing for each. A click on a missing letter makes its artboard.
+- `Web Test` in the proof opens a page in the browser with the font in it: every size from 8 to 160 pixels, running text, small interface sizes, its languages, characters and kerning, with its features and axes to try, in light and dark. Font families are exported with this page.
+- The bands of the kerning stage are light, and letters from right to left stand in their order.
+- The panel has no menu, keys or zoom of a browser, and a dropped file does not replace it. The ports for debugging are installed only with `install-cep.sh --debug`.
 - `Open Font…` opens OTF, TTF, WOFF, WOFF2, Glyphs, UFO and designspace files into a new document, with a list of what could not be read.
 - The export dialog writes `.glyphs` files and variable web fonts, too.
 - Messages that need an answer, or that say why something did not work, are windows of Illustrator. A panel that cannot be drawn says so instead of staying empty.

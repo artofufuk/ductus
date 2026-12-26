@@ -286,7 +286,7 @@ feature test { lookupflag UseMarkFilteringSet [grave]; sub a by b; } test;
     const direct = compileFeaLayout(source(["acute", "tilde"]), ids, { positioningFromData: [] });
     assert.equal(direct.gposLookups, 1);
     assert.deepEqual(subset.warnings, []);
-    assert.deepEqual(subset.gpos.encode(0), direct.gpos.encode(0));
+    assert.deepEqual(subset.gpos.encode((index) => index), direct.gpos.encode((index) => index));
   });
 
   it("finds a character by any of the code points of the space glyph", () => {

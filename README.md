@@ -18,8 +18,10 @@ Ductus is a plugin for drawing typefaces in Adobe Illustrator. Each glyph has an
 - **Fonts without other tools:** glyphs, kerning, marks and OpenType features compile in `@ductus/compiler`, with no Python and no dependencies. Exports can be cut down to the characters a page needs, and every font passes a built-in validator.
 - **Variable fonts:** from any number of axes and masters, through the engine and the MCP server.
 - **Fast paths in C++:** outline conversion, table encoding and geometry checks run as WebAssembly, with TypeScript versions that give the same bytes.
-- **Open to AI:** through a local [MCP server](docs/mcp.md) a client can design a font, see it and draw it on artboards. [Mühür](examples/muhur/muhur.mjs) was made in this way.
+- **Open to other programs:** through a local [MCP server](docs/mcp.md) a client can design a font, see it and draw it on artboards. [Mühür](examples/muhur/muhur.mjs) was made in this way.
 - **Open sources:** projects read and write as UFO 3, `.designspace` and `.glyphs`. Finished fonts open too: OTF, TTF, WOFF and WOFF2, variable ones with their masters.
+- **Languages:** a list of 292 languages from the Unicode CLDR says which ones a font supports and what is missing for the others.
+- **Web test:** a page with the font in it, for a browser: all sizes, texts, features and axes.
 - **Preflight:** open contours, direction, extremes, points off the grid, self-intersections and masters that do not match.
 
 ## repository
@@ -56,7 +58,7 @@ npm run check   # boundaries, names, versions, embedded wasm, build, types and t
 ./scripts/install-cep.sh
 ```
 
-Restart Illustrator (2020 or later) and open `Window > Extensions > Ductus`.
+Restart Illustrator (2020 or later) and open `Window > Extensions > Ductus`. With `--debug` the panels can be inspected in a browser, at the ports in `cep/.debug`.
 
 ### panel in a browser
 

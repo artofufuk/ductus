@@ -9,13 +9,13 @@ What Ductus does today, where it does it, and what is not built yet. The interfa
 | Glyph sheet | The whole font, the drawn glyphs or one of 21 Unicode ranges, each glyph drawn with its sidebearings and baseline. Any character can be added by typing it, its glyph name or `U+XXXX`, and accented/Turkish composites can be generated in one click (`Build Accents`). |
 | Artboards | Script- and proportion-aware vertical-rectangle artboards, packed in compact rows with metric guides and a faint reference character in a font that has its script. Dynamic left/right auto-fit expands artboards as you draw and reflows neighbor artboards without overlap (toggleable via the lock icon). |
 | Spacing panel | Detachable `Spacing` CEP panel (`LSB`, `RSB`, `W`) synced live with the active glyph, supporting Glyphs-style metrics keys (`=H`, `=O*0.95`, `=\|n`), one-click optical auto-spacing, and artboard width locking. |
-| Sync & Live type | Paths on visible, unlocked layers are read back every time the document changes, with the artboard's width as the advance width. The font is compiled to Adobe's fonts folder after each sync, so the type tool can set it at once. |
+| Sync & Live type | Paths on visible, unlocked layers are read back every time the document changes, with the width that its baseline guide gives. The font is compiled to Adobe's fonts folder after each sync, so the type tool can set it at once. |
 | Kerning panel | Detachable `Kerning` CEP panel with `Pairs`, functional `Groups` (`@Name` class kerning), one-click optical `Auto Kern`, and live kerning preview in its own Illustrator document. |
 | Masters & Variable | In-panel `Masters & Variable` drawer with native Illustrator sliders (`wght`, `wdth`), adding/switching masters synced to Illustrator layers, live interpolation preview, and compatibility checks. |
 | Outline panel | Stem weight, scale, slant, rotation, alignment, direction and extremes, written to the artboard at once and undone with it. Overlap removal, `Outline Stroke` and `Simplify` are Illustrator's own commands. Stem widths of the glyph beside those usual in the font. |
 | Saving | Kerning, groups, features, names, metrics keys, anchors, composites and other masters are kept in the metadata of the `.ai` file, and are back when it is opened. |
 | Font info & FEA | Names, vertical metrics, editable custom OpenType FEA, and live compiled FEA preview. |
-| AI clients | Through the [MCP server](mcp.md) a client can design a font from nothing, look at it, and draw it on artboards, where it can be edited by hand and read back. |
+| Automation | Through the [MCP server](mcp.md) a client can design a font from nothing, look at it, and draw it on artboards, where it can be edited by hand and read back. |
 | Export and preflight | `TTF`, `OTF (CFF)`, `WOFF2`, `Variable TTF`, `.designspace`, opening fonts and sources, a live proof in which letters that are not drawn yet are light grey, and preflight diagnostics with one-click `Fix` / `Fix All` outline repair. |
 
 ## in the engine and the MCP server
