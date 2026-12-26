@@ -34,11 +34,12 @@ export interface SyncResult {
 function sameContours(a: GlyphContour[], b: GlyphContour[]): boolean {
   return (
     a.length === b.length &&
-    a.every(({ closed, nodes, fill }, i) => {
+    a.every(({ closed, nodes, fill, gradient }, i) => {
       const other = b[i];
       return (
         closed === other.closed &&
         fill === other.fill &&
+        JSON.stringify(gradient) === JSON.stringify(other.gradient) &&
         nodes.length === other.nodes.length &&
         nodes.every((node, k) => {
           const { x, y, inX, inY, outX, outY, degree, smooth } = other.nodes[k];

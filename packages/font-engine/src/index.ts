@@ -23,6 +23,7 @@ export * from "./glyph-names.js";
 // Start loading the C++ kernels (wasm) early; geometry checks use them once ready.
 preloadNativeCore();
 export * from "./sync.js";
+export * from "./hinting.js";
 export * from "./stems.js";
 export * from "./svg-path.js";
 export { rightToLeftGlyphs } from "@ductus/compiler";

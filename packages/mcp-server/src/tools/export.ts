@@ -7,6 +7,8 @@ import { compileAllFormats, compileStaticFont, compileWithFontc, writeUfoSources
 import type { Workspace } from "../project.js";
 import { json } from "./result.js";
 
+const autohint = z.boolean().default(true).describe("Hint static fonts for small sizes, with zones and stems measured from the letters");
+
 export function registerExportTools(server: McpServer, workspace: Workspace): void {
   server.registerTool(
     "studio_export_ufo",
@@ -24,11 +26,12 @@ export function registerExportTools(server: McpServer, workspace: Workspace): vo
       inputSchema: {
         outputPath: z.string().min(1),
         quadraticTolerance: z.number().positive().default(1),
+        autohint,
       },
     },
-    async ({ outputPath, quadraticTolerance }) => {
+    async ({ outputPath, quadraticTolerance, autohint }) => {
       const resolved = path.resolve(outputPath);
-      const { bytes, report } = compileStaticFont(workspace.project, "ttf", { quadraticTolerance });
+      const { bytes, report } = compileStaticFont(workspace.project, "ttf", { quadraticTolerance, autohint });
       await fs.mkdir(path.dirname(resolved), { recursive: true });
       await fs.writeFile(resolved, bytes);
       return json({ outputPath: resolved, byteLength: bytes.byteLength, report });
@@ -44,10 +47,11 @@ export function registerExportTools(server: McpServer, workspace: Workspace): vo
         formats: z
           .array(z.enum(["ttf", "otf", "woff2", "variable-ttf", "variable-woff2", "ufo", "glyphs"]))
           .default(["ttf", "otf", "woff2", "variable-ttf", "ufo"]),
+        autohint,
       },
     },
-    async ({ outputDir, formats }) => {
-      const results = await compileAllFormats(workspace.project, path.resolve(outputDir), formats);
+    async ({ outputDir, formats, autohint }) => {
+      const results = await compileAllFormats(workspace.project, path.resolve(outputDir), formats, { autohint });
       return json(results, results.some(({ ok }) => !ok));
     }
   );

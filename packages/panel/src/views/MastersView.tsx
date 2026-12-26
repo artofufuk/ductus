@@ -6,6 +6,7 @@ import {
   checkCompatibility,
   defaultMasterId,
   draftGlyphs,
+  hintingOf,
   interpolateGlyph,
   ITALIC_ANGLE,
   masterPlace,
@@ -15,6 +16,7 @@ import {
   renameMaster,
   restyleMaster,
   setAxis,
+  setHinting,
   setMaster,
   setMasterPlace,
   sortedStyles,
@@ -28,19 +30,22 @@ import type { DesignAxis, FontInstance, FontProject, FontVerticalMetrics } from 
 import React, { useEffect, useMemo, useState } from "react";
 import { FieldIcon, Icon } from "../components/Icons";
 import type { FieldIconName } from "../components/icon-paths";
+import { HintingEditor } from "../components/HintingEditor";
 import { MenuSelect, type MenuOption } from "../components/MenuSelect";
+import { NumberInput } from "../components/NumberInput";
 import { StepperField, type StepperPreset } from "../components/StepperField";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import { askUser, reasonOf, showAlert } from "../lib/alert";
+import { ALL_MASTERS, showBehind, useBehind } from "../lib/behind";
 import { isRunningInIllustrator, previewVariableGlyphInIllustrator, syncGuidesInIllustrator } from "../lib/cep";
 import type { PanelActions } from "../panels";
 import { contoursToSvgPath } from "../lib/svg-path";
 import { isDrawn, useStudio } from "../state/project-store";
 
 type Place = { wght: number; wdth: number; slnt: number };
-type Tab = "master" | "axes" | "styles";
+type Tab = "master" | "axes" | "styles" | "hinting";
 
-const TABS: readonly [Tab, string][] = [["master", "Master"], ["axes", "Axes"], ["styles", "Styles"]];
+const TABS: readonly [Tab, string][] = [["master", "Master"], ["axes", "Axes"], ["styles", "Styles"], ["hinting", "Hinting"]];
 
 const WEIGHT_PRESETS: StepperPreset[] = WEIGHTS.map(({ value, name }) => ({ label: `${value} ${name}`, value }));
 const WIDTH_PRESETS: StepperPreset[] = WIDTHS.map(({ value, name }) => ({ label: `${value}% ${name}`, value }));
@@ -74,32 +79,6 @@ function shortPlace(location: Record<string, number>, axes: readonly DesignAxis[
       return tag === "wdth" ? `${value}%` : tag === "slnt" ? `${-value}°` : String(value);
     })
     .join("  ");
-}
-
-/** A number that counts when it is left, so that an axis does not jump while it is typed. */
-function AxisInput({ value, title, onCommit }: { value: number; title: string; onCommit: (value: number) => void }) {
-  const [draft, setDraft] = useState(String(value));
-  useEffect(() => setDraft(String(value)), [value]);
-  const commit = () => {
-    const next = Number(draft);
-    if (draft.trim() !== "" && Number.isFinite(next) && next !== value) onCommit(next);
-    else setDraft(String(value));
-  };
-  return (
-    <input
-      type="text"
-      className="ai-kern-val ai-mono"
-      title={title}
-      aria-label={title}
-      value={draft}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-        if (e.key === "Escape") setDraft(String(value));
-      }}
-    />
-  );
 }
 
 function NameInput({ value, title, onCommit, autoFocus = false, onLeave }: { value: string; title: string; onCommit: (name: string) => void; autoFocus?: boolean; onLeave?: () => void }) {
@@ -235,6 +214,15 @@ export function MastersView({ onMaster }: { onMaster: PanelActions["master"] }) 
       setAdding(false);
       setTab("master");
     });
+
+  // Shown behind the letters
+  const behind = useBehind();
+  const others = sortedStyles(masters).filter(({ id }) => id !== master.id);
+  const behindOptions: MenuOption[] = [
+    { value: "", label: "Nothing Behind" },
+    ...others.map(({ name }, i) => ({ value: name, label: `${name} Behind`, dividerBefore: i === 0 })),
+    ...(others.length > 1 ? [{ value: ALL_MASTERS, label: "All Masters Behind", dividerBefore: true }] : [])
+  ];
 
   const masterOptions: MenuOption[] = [
     ...sortedStyles(masters).map(({ id, name }) => ({ value: id, label: name || id })),
@@ -379,6 +367,16 @@ export function MastersView({ onMaster }: { onMaster: PanelActions["master"] }) 
             ))}
             <StepperField icon={<FieldIcon name="em" width={21} height={19} />} title="Units per Em, of All Masters" value={unitsPerEm} min={256} max={4096} step={100} presets={[1000, 1024, 2048].map((value) => ({ label: String(value), value }))} onChange={(value) => changeMetrics({ unitsPerEm: value })} />
           </div>
+          {others.length > 0 && (
+            <MenuSelect
+              className="ai-menu-select--char"
+              width="100%"
+              direction="up"
+              value={behindOptions.some(({ value }) => value === behind) ? behind : ""}
+              options={behindOptions}
+              onChange={showBehind}
+            />
+          )}
           {undrawn.length > 0 && (
             <button type="button" className="ai-dialog-button ai-master-wide" title={undrawn.slice(0, 40).join(" ")} onClick={() => commit(draftGlyphs(project, master.id, undrawn), `Drafted ${undrawn.length} letters`, true)}>
               Draft {undrawn.length} Missing {undrawn.length === 1 ? "Letter" : "Letters"}
@@ -390,6 +388,8 @@ export function MastersView({ onMaster }: { onMaster: PanelActions["master"] }) 
             </p>
           )}
         </div>
+      ) : tab === "hinting" ? (
+        <HintingEditor project={project} master={master} onChange={commit} />
       ) : tab === "axes" ? (
         <div className="ai-char-panel" style={{ flex: 1, overflowY: "auto" }}>
           {axes.length > 0 && (
@@ -405,7 +405,7 @@ export function MastersView({ onMaster }: { onMaster: PanelActions["master"] }) 
             <div key={axis.tag} className="ai-axis-row">
               <span className="ai-axis-name" title={`${axis.name} (${axis.tag})`}>{axis.name}</span>
               {(["min", "default", "max"] as const).map((end) => (
-                <AxisInput key={end} title={`${axis.name}: ${end}`} value={axis[end]} onCommit={(value) => commit(setAxis(project, axis.tag, { [end]: value }), `${axis.name}: ${value}`)} />
+                <NumberInput key={end} title={`${axis.name}: ${end}`} value={axis[end]} onCommit={(value) => commit(setAxis(project, axis.tag, { [end]: value }), `${axis.name}: ${value}`)} />
               ))}
               <button type="button" className="ai-flat-icon-btn" title={`Delete ${axis.name}`} aria-label={`Delete ${axis.name}`} onClick={() => void deleteAxis(axis)}>
                 <Icon name="trash" />
@@ -479,6 +479,21 @@ export function MastersView({ onMaster }: { onMaster: PanelActions["master"] }) 
               </button>
               <button type="button" className="ai-flat-icon-btn" title="Delete Style" aria-label="Delete Style" disabled={!chosen} onClick={() => setStyles(styles.filter((style) => style !== chosen), `Deleted ${chosen?.name}`)}>
                 <Icon name="trash" />
+              </button>
+            </>
+          ) : tab === "hinting" ? (
+            <>
+              <button type="button" className="ai-flat-icon-btn" title="Measure Zones and Stems Again" aria-label="Measure Hinting" disabled={!master.hinting} onClick={() => commit(setHinting(project, master.id, undefined), "Measured")}>
+                <Icon name="reset" />
+              </button>
+              <button
+                type="button"
+                className="ai-flat-icon-btn"
+                title="Add Alignment Zone"
+                aria-label="Add Zone"
+                onClick={() => commit(setHinting(project, master.id, { ...master.hinting, zones: [...hintingOf(project, master.id).zones, { position: master.metrics.ascender, overshoot: Math.round(unitsPerEm * 0.012) }] }), "Added a zone")}
+              >
+                <Icon name="plus" />
               </button>
             </>
           ) : (

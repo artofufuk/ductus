@@ -4,6 +4,8 @@
 
 ### compiler
 
+- `autohint: true` hints static fonts. CFF fonts get stem hints with hint replacement, alignment zones and standard stems; TrueType fonts get instructions that set heads, feet and level strokes on whole pixels and move nothing sideways. In Arial and Georgia at 9 to 24 pixels the ends of letters are 72 to 99 percent of full black with hints, and 36 to 74 percent without. Variable fonts are not hinted.
+- Gradients are written as `COLR` version 1, with plain colors beside them for programs that know version 0 only, and are read back with the transforms that other tools use. Sweeping gradients and blending are not read. In a variable font a gradient stays where the default master has it.
 - Fonts are named for the menus of all programs: Regular, Italic, Bold and Bold Italic are linked, and every other weight and width has a family of its own beside the typographic names. Weight and width classes follow the style name or `weightClass` and `widthClass` of the project; the width was always normal before.
 - Positioning of every script is read: marks of Indic scripts, cursive joining, marks on ligatures and rules with a context come back as feature code, and glyph classes with them. Of 119 fonts of macOS for scripts of the whole world, 93 set random text exactly as before; the others differ in unusual piles of marks.
 - Letters that change at a weight or width: `conditionset` and `variation` blocks compile to `FeatureVariations` and are read back. A glyph named `dollar.wght600` takes the place of `dollar` from 600 upwards, and alternate layers of Glyphs files open as such glyphs.
@@ -28,6 +30,10 @@
 
 ### panel
 
+- Other masters can be shown behind the letters, one of them or all, faint and out of the way: `Regular Behind` in `Masters`. They follow every edit, and are neither printed nor read.
+- `Hinting` in `Masters` has the alignment zones and stems of each master. They are measured from the letters until somebody changes them. `Autohint` in the export dialog, on by default, hints static fonts.
+- Gradients of Illustrator, linear and radial, are part of the font: with their stops, midpoints and transparency, wherever they lie. They lean and widen with a draft, and are drawn again where they were.
+- A change of color alone is noticed, and so is an edit in the first moments after a font was opened, which could be lost.
 - `Masters` is new. A master of any weight, width or italic angle begins as a draft made from the letters that are drawn: strokes become thicker or thinner, counters stay open, heights stay, and every point stays, so that the masters fit together. It can be a copy instead.
 - The artboards show the master that is chosen, and drawing changes that one. Each master has a layer of its own in the document, with whatever else its letters are drawn on. Letters are not lost when such a layer is hidden or locked.
 - A master has a weight, a width, an italic angle that slants its letters, the thickness of its stems, and vertical metrics of its own. Letters that one master lacks are drafted from another. Axes have editable ends and defaults, also for width, slant, italic and optical size.

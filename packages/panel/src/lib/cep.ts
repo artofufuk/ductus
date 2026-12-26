@@ -1,5 +1,6 @@
 import type {
   FontVerticalMetrics,
+  Gradient,
   GlyphContour,
   IllustratorDocumentStatus,
   IllustratorDrawing,
@@ -383,6 +384,11 @@ export async function showMasterInIllustrator(opts: { layerName: string; more: s
   return evalIllustratorScript<{ hidden: string[] }>(`DuctusHost.showMaster(${JSON.stringify(opts)})`);
 }
 
+/** Letters of other masters behind those on the artboards, in parts of which the first clears the last ones. */
+export async function showBehindInIllustrator(opts: { glyphs: { glyphName: string; contours: GlyphContour[] }[]; isFirst: boolean; unitsPerEm: number; descender: number }): Promise<{ shown: number }> {
+  return evalIllustratorScript<{ shown: number }>(`DuctusHost.showBehind(${JSON.stringify(opts)})`);
+}
+
 export async function removeMasterLayerInIllustrator(layerName: string): Promise<{ removed: boolean }> {
   return evalIllustratorScript<{ removed: boolean }>(`DuctusHost.removeMasterLayer(${JSON.stringify({ layerName })})`);
 }
@@ -472,10 +478,11 @@ const READING_MS = 800;
 interface FlatPath {
   closed: boolean;
   fill?: string;
+  gradient?: Gradient;
   points: number[];
 }
 
-function unpackPath({ closed, fill, points }: FlatPath): IllustratorPath {
+function unpackPath({ closed, fill, gradient, points }: FlatPath): IllustratorPath {
   const pathPoints: IllustratorPathPoint[] = [];
   for (let i = 0; i + 7 <= points.length; i += 7) {
     pathPoints.push({
@@ -485,7 +492,7 @@ function unpackPath({ closed, fill, points }: FlatPath): IllustratorPath {
       pointType: points[i + 6] ? "smooth" : "corner"
     });
   }
-  return { closed, ...(fill && { fill }), pathPoints };
+  return { closed, ...(fill && { fill }), ...(gradient && { gradient }), pathPoints };
 }
 
 export async function pullArtboardsFromIllustrator(opts: {

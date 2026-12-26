@@ -3,6 +3,7 @@ import type { FontProject } from "@ductus/shared";
 import { colorLayers, colorTables, type ColorLayers } from "./color.js";
 import { compileFeaLayout, type FeaLayout, type LayoutAxis } from "./fea/index.js";
 import type { CompiledOutlines } from "./glyphs/extents.js";
+import { resolveHinting, type Hinting } from "./hinting/zones.js";
 import { withinLimits } from "./limits.js";
 import type { CompileOTFOptions, CompileReport } from "./options.js";
 import { buildPositioning, type LayoutVariations, type PositioningSources } from "./positioning/index.js";
@@ -40,7 +41,7 @@ export function requestedSubset(project: FontProject, options: CompileOTFOptions
 export function buildStaticFont<O extends CompiledOutlines>(
   source: FontProject,
   options: StaticFontOptions,
-  compileOutlines: (project: FontProject, warnings: string[]) => O
+  compileOutlines: (project: FontProject, warnings: string[], hinting: Hinting | null, unhinted: ReadonlySet<string>) => O
 ): StaticFont<O> {
   const subset = options.subsetResult ?? requestedSubset(source, options);
   const features = subset ? subset.features : options.features;
@@ -49,7 +50,9 @@ export function buildStaticFont<O extends CompiledOutlines>(
   const colors = options.colors !== undefined ? options.colors : options.includeColor === false ? null : colorLayers(plain);
   const project = options.colors ? plain : (colors?.project ?? plain);
 
-  const outlines = compileOutlines(project, warnings);
+  // The layers of a color glyph have to fit each other, and hints would move them apart
+  const unhinted = new Set([...(colors?.layers ?? [])].flatMap(([name, layers]) => [name, ...layers.map(({ glyph }) => glyph)]));
+  const outlines = compileOutlines(project, warnings, options.autohint ? resolveHinting(plain) : null, unhinted);
   const sources = positioningSources(options);
   const layout = compileFeatures(features, outlines, sources, subset?.omitted ?? [], warnings, options.axes);
   const { gdef, gpos, kerningPairs } = buildPositioning(project, outlines, sources, layout, options.layoutVariations);

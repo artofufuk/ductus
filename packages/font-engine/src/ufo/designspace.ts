@@ -174,7 +174,8 @@ export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<strin
     axes,
     masters: sources.map((source): FontMaster => {
       const { id, styleName, location, project } = source;
-      return { id, name: styleName, location, metrics: project.metrics, ...(isKerningVaried && source !== base && { kerning: project.kerning }) };
+      const [{ hinting }] = project.masters;
+      return { id, name: styleName, location, metrics: project.metrics, ...(hinting && { hinting }), ...(isKerningVaried && source !== base && { kerning: project.kerning }) };
     }),
     activeMasterId: base.id,
     ...(instances.length > 0 && { instances }),

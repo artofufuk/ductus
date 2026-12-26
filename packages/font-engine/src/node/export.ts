@@ -41,6 +41,8 @@ export interface CompileAllFormatsOptions {
    * font.
    */
   subset?: SubsetOptions;
+  /** Hint the letters of static fonts for small sizes. Default false. */
+  autohint?: boolean;
 }
 
 type VariableFormat = "variable-ttf" | "variable-woff2";
@@ -55,8 +57,8 @@ function outputName(project: FontProject, format: CompiledFormat): string {
   return `${safe(project.postscriptName)}.${format}`;
 }
 
-function compile(project: FontProject, format: CompiledFormat, subset: SubsetOptions | undefined): CompiledFont {
-  if (!isVariable(format)) return compileStaticFont(project, format, { subset });
+function compile(project: FontProject, format: CompiledFormat, subset: SubsetOptions | undefined, autohint: boolean): CompiledFont {
+  if (!isVariable(format)) return compileStaticFont(project, format, { subset, autohint });
   const font = compileVariableFont(project, { subset });
   return format === "variable-ttf" ? font : { ...font, bytes: encodeWoff2(font.bytes, woff2Brotli) };
 }
@@ -100,14 +102,15 @@ async function exportFormat(
   sources: Sources,
   outputPath: string,
   subset: SubsetOptions | undefined,
-  allowExternal: boolean
+  allowExternal: boolean,
+  autohint: boolean
 ): Promise<MultiFormatExportResult> {
   const result = { format, outputPath };
   const variable = isVariable(format);
   let built: CompiledFont | null = null;
   let reason = "";
   try {
-    built = compile(project, format, subset);
+    built = compile(project, format, subset, autohint);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const why = variable ? firstLines(message) : message;
@@ -146,7 +149,7 @@ export async function compileAllFormats(
   project: FontProject,
   outputDir: string,
   formats: ExportFormat[],
-  { externalForUnsupportedFeatures = false, subset }: CompileAllFormatsOptions = {}
+  { externalForUnsupportedFeatures = false, subset, autohint = false }: CompileAllFormatsOptions = {}
 ): Promise<MultiFormatExportResult[]> {
   const { designspacePath, ufoDirs } = await writeUfoSources(project, outputDir);
   const defaultIndex = project.masters.findIndex(({ id }) => id === defaultMasterId(project));
@@ -165,7 +168,7 @@ export async function compileAllFormats(
       continue;
     }
     const outputPath = path.join(outputDir, outputName(project, format));
-    results.push(await exportFormat(project, format, sources, outputPath, subset, allowExternal));
+    results.push(await exportFormat(project, format, sources, outputPath, subset, allowExternal, autohint));
   }
   return results;
 }

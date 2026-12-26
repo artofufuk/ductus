@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { describe, it } from "node:test";
-import type { FontProject, GlyphContour } from "@ductus/shared";
+import type { FontProject, GlyphContour, Gradient } from "@ductus/shared";
 import { compileOTF, compileTTF, compileVariableTTF, readFont, readSfntTables } from "../index.js";
 import { glyph, needsFontTools, project, rect } from "./helpers.js";
 
@@ -70,5 +70,57 @@ print(json.dumps([["text" if l.colorID==0xffff else "#%02x%02x%02x%02x"%(p[l.col
     const layers = JSON.parse(execFileSync("python3", ["-c", script, file], { encoding: "utf8" }));
     rmSync(file);
     assert.deepEqual(layers, [["text", "#ff0000ff", "#ffffffff"], ["text", "#00ff0080"]]);
+  });
+
+  /** A bar from red to blue, a leaning ellipse with its light off the center, and plain parts. */
+  function gradients(): FontProject {
+    const linear: Gradient = { type: "linear", stops: [{ offset: 0, color: "#ff0000" }, { offset: 0.4, color: "#00ff0080" }, { offset: 1, color: "#0000ff" }], start: [100, 0], end: [100, 700], side: [-600, 0] };
+    const radial: Gradient = { type: "radial", stops: [{ offset: 0, color: "#ffffff" }, { offset: 1, color: "#202020" }], start: [300, 300], end: [500, 380], side: [260, 400], focus: [0.25, -0.5] };
+    const circle: Gradient = { ...radial, start: [50, 50], end: [100, 50], side: [50, 100], focus: undefined };
+    return project([
+      glyph("A", 0x41, [{ ...rect(200, 200, 400, 400), fill: "#808080", gradient: radial }, { ...rect(100, 0, 500, 700), fill: "#112233", gradient: linear }, rect(90, -20, 520, 680)]),
+      glyph("B", 0x42, [{ ...rect(50, 0, 500, 700), fill: "#abcdef" }, rect(20, -20, 520, 680)]),
+      glyph("dot", 0x2d9, [{ ...rect(0, 0, 100, 100), fill: "#909090", gradient: circle }], { advanceWidth: 100 }),
+      glyph("Bdot", 0x1e02, [], { components: [{ baseGlyph: "B", xOffset: 0, yOffset: 0 }, { baseGlyph: "dot", xOffset: 200, yOffset: 800, xScale: 2, yScale: 1 }] }),
+    ]);
+  }
+  const close = (a: Gradient, b: Gradient) => {
+    assert.equal(a.type, b.type);
+    a.stops.forEach(({ offset, color }, i) => assert.ok(Math.abs(offset - b.stops[i].offset) < 0.001 && color === b.stops[i].color, `${offset} ${color}`));
+    for (const key of ["start", "end", "side"] as const) for (const axis of [0, 1]) assert.ok(Math.abs(a[key][axis] - b[key][axis]) < 0.6, `${key}: ${a[key]} and ${b[key]}`);
+    (b.focus ?? [0, 0]).forEach((value, axis) => assert.ok(Math.abs((a.focus ?? [0, 0])[axis] - value) < 0.002));
+  };
+
+  for (const [name, compile] of [["TrueType", compileTTF], ["CFF", compileOTF]] as const) {
+    it(`writes gradients as version 1 and reads them again (${name})`, () => {
+      const source = gradients();
+      const { bytes, report } = compile(source);
+      assert.equal(report.validation?.ok, true);
+      const { project: read, warnings } = readFont(bytes);
+      assert.deepEqual(warnings, []);
+      const [radial, linear, shadow] = read.glyphs.A.contours;
+      close(radial.gradient!, source.glyphs.A.contours[0].gradient!);
+      close(linear.gradient!, source.glyphs.A.contours[1].gradient!);
+      assert.deepEqual([shadow.gradient, shadow.fill], [undefined, undefined]);
+      assert.deepEqual(drawing(read, "B"), [["#abcdef", 50, 0], ["text", 20, -20]]);
+      // The scale of the component makes an ellipse of the circle
+      close(read.glyphs.Bdot.contours[0].gradient!, { ...source.glyphs.dot.contours[0].gradient!, start: [300, 850], end: [400, 850], side: [300, 900] });
+    });
+  }
+
+  it("is read the same way by fontTools, with plain colors beside the gradients", needsFontTools, () => {
+    const file = join(tmpdir(), `ductus-gradient-${process.pid}.ttf`);
+    writeFileSync(file, compileTTF(gradients()).bytes);
+    const script = `import sys,json
+from fontTools.ttLib import TTFont
+from fontTools.colorLib.unbuilder import unbuildColrV1
+f=TTFont(sys.argv[1]);c=f["COLR"].table
+v1=unbuildColrV1(c.LayerList,c.BaseGlyphList)
+def kinds(p): return [kinds(l) for l in p["Layers"]] if p["Format"]==1 else [int(p["Format"]),p["Glyph"],int(p["Paint"]["Format"])]
+print(json.dumps([c.Version,sorted(v1),kinds(v1["A"]),[r.BaseGlyph for r in c.BaseGlyphRecordArray.BaseGlyphRecord],v1["A"]["Layers"][1]["Paint"]["y1"]]))`;
+    const [version, painted, kinds, plain, end] = JSON.parse(execFileSync("python3", ["-c", script, file], { encoding: "utf8" }));
+    rmSync(file);
+    assert.deepEqual([version, painted, plain, end], [1, ["A", "Bdot", "dot"], ["A", "B", "dot", "Bdot"].filter((name) => plain.includes(name)), 700]);
+    assert.deepEqual(kinds.map(([format, , fill]: [number, string, number]) => [format, fill]), [[10, 2], [10, 4], [10, 12]]);
   });
 });

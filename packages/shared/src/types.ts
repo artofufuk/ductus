@@ -16,6 +16,8 @@ export interface IllustratorPath {
   reverse?: boolean;
   /** `#rrggbb`; left out for black. */
   fill?: string | undefined;
+  /** In the coordinates of the drawing. */
+  gradient?: Gradient | undefined;
   pathPoints: IllustratorPathPoint[];
 }
 
@@ -49,6 +51,25 @@ export interface GlyphContour {
    * color of the text. Contours lie one over the other with the first in front.
    */
   fill?: string | undefined;
+  /** A gradient in place of one color; `fill` then says what programs show that have none. */
+  gradient?: Gradient | undefined;
+}
+
+/**
+ * Colors from `start` to `end`. In a linear gradient a color goes on in the
+ * direction from `start` to `side`; in a radial one `start` is the center, and
+ * `end` and `side` are where the two axes of the ellipse end. So any affine
+ * change of the three points changes the gradient as it does the outline.
+ */
+export interface Gradient {
+  type: "linear" | "radial";
+  /** From 0 to 1, with colors as in `fill`. */
+  stops: { offset: number; color: string }[];
+  start: Point2D;
+  end: Point2D;
+  side: Point2D;
+  /** Where a radial gradient begins, in parts of the two axes; at the center unless said otherwise. */
+  focus?: Point2D | undefined;
 }
 
 export interface GlyphAnchor {
@@ -146,6 +167,22 @@ export interface DesignAxis {
   map?: [from: number, to: number][] | undefined;
 }
 
+/** A height at which many letters end. Letters that end within it are set on one line of pixels. */
+export interface AlignmentZone {
+  /** Where flat letters end. */
+  position: number;
+  /** How far round ones go beyond it: negative below the letters, positive above. */
+  overshoot: number;
+}
+
+/** What letters are hinted with. Values that are left out are measured. */
+export interface MasterHinting {
+  zones?: AlignmentZone[] | undefined;
+  /** Thickness of level strokes, the usual one first. */
+  horizontalStems?: number[] | undefined;
+  verticalStems?: number[] | undefined;
+}
+
 export interface FontMaster {
   id: string;
   name: string;
@@ -159,6 +196,7 @@ export interface FontMaster {
    * master without any lies between those that have some.
    */
   kerning?: KerningPair[] | undefined;
+  hinting?: MasterHinting | undefined;
 }
 
 export interface KerningPair {

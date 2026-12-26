@@ -1,6 +1,8 @@
 /** PostScript outlines: the CFF and maxp tables. */
 import type { FontProject } from "@ductus/shared";
 import { BinaryWriter } from "../binary.js";
+import { charstringHints, privateHints } from "../hinting/postscript.js";
+import type { Hinting } from "../hinting/zones.js";
 import { buildCffTable } from "../tables/cff.js";
 import { underlineMetrics, unitsPerEmOf } from "../tables/metrics.js";
 import { buildCharstring } from "./charstring.js";
@@ -15,12 +17,14 @@ function encodeMaxp(glyphCount: number): Uint8Array {
 }
 
 /** Compiles a project's glyphs with their components drawn out and cubic curves kept as they are. */
-export function compileCffOutlines(project: FontProject, warnings: string[]): CompiledOutlines {
+export function compileCffOutlines(project: FontProject, warnings: string[], hinting: Hinting | null = null, unhinted: ReadonlySet<string> = new Set()): CompiledOutlines {
   const order = orderGlyphs(project, warnings);
+  const unitsPerEm = unitsPerEmOf(project.metrics);
   const metrics = new MetricsBuilder(order);
   const charstrings = order.glyphs.map((glyph) => {
     const advance = Math.round(glyph.advanceWidth || 0);
-    const built = buildCharstring(decomposedContours(glyph, order.byName, warnings), advance);
+    const contours = decomposedContours(glyph, order.byName, warnings);
+    const built = buildCharstring(contours, advance, hinting && !unhinted.has(glyph.name) ? charstringHints(contours, hinting, unitsPerEm) : null);
     warnOutlineStatus(glyph.name, built.status, built.firstBadContour, warnings);
     metrics.add(glyph, advance, built.bbox);
     return built.bytes;
@@ -34,13 +38,14 @@ export function compileCffOutlines(project: FontProject, warnings: string[]): Co
     familyName: project.familyName,
     weight: project.styleName,
     copyright: project.copyright,
-    unitsPerEm: unitsPerEmOf(project.metrics),
+    unitsPerEm,
     italicAngle: project.metrics.italicAngle || 0,
     underlinePosition: underline.position,
     underlineThickness: underline.thickness,
     fontBBox: extents.bbox,
     glyphNames: order.fontNames,
     charstrings,
+    hints: hinting && privateHints(hinting),
   });
   return {
     glyphs,
