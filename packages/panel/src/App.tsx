@@ -209,6 +209,8 @@ function StudioShell() {
   const openDocumentsRef = useRef<string[]>([]);
   /** What the artboard of a glyph looked like when the glyph was read from it; a changed glyph has none. */
   const artboardKeysRef = useRef(new WeakMap<object, string>());
+  /** A large font that is still being read: what has come so far, shown when it is whole. */
+  const partlyReadRef = useRef<{ base: typeof project; read: typeof project } | null>(null);
   const projectRef = useRef(project);
   projectRef.current = project;
   const backupTimeRef = useRef(0);
@@ -883,7 +885,8 @@ function StudioShell() {
       if (readAutoFitSetting()) {
         await autoFitArtboardsInIllustrator({ padPt: 10, gapX: 24 }).catch(() => {});
       }
-      const curr = projectRef.current;
+      const partly = partlyReadRef.current;
+      const curr = partly?.base === projectRef.current ? partly.read : projectRef.current;
       const known: Record<string, string> = {};
       for (const [name, glyph] of Object.entries(curr.glyphs)) {
         const key = artboardKeysRef.current.get(glyph);
@@ -900,15 +903,17 @@ function StudioShell() {
         const glyph = synced.glyphs[glyphName];
         if (glyph && key) artboardKeysRef.current.set(glyph, key);
       }
-      if (changed) {
-        projectRef.current = synced;
-        dispatch({ type: "REPLACE_PROJECT_TRANSIENT", project: synced });
-      }
       if (pending > 0) {
+        partlyReadRef.current = { base: projectRef.current, read: synced };
         // The rest of a large font, after Illustrator had time for the user
         report(`Reading ${artboards.length - pending} of ${artboards.length}`);
         window.setTimeout(() => void syncFromIllustrator(silent), READING_PAUSE_MS);
         return;
+      }
+      partlyReadRef.current = null;
+      if (changed || synced !== projectRef.current) {
+        projectRef.current = synced;
+        dispatch({ type: "REPLACE_PROJECT_TRANSIENT", project: synced });
       }
 
       if (drawnCount > 0) {

@@ -72,7 +72,7 @@ Export:
 
 Large fonts:
 
-- 600 glyphs are drawn in about seven seconds; a quarter of that took two minutes. Outlines are read back in short parts, so that Illustrator does not stand still.
+- A font of 600 glyphs opens in under three seconds. It took minutes, as every step looked at the whole document again and the outlines just drawn were read back. Outlines are read in short parts, so that Illustrator does not stand still.
 - After an edit only the artboard that changed is read. With 65 glyphs Illustrator and the panel stood still for 1.4 seconds after every edit.
 - Saving the font in the document took seven seconds for a font with two masters, and takes less than a tenth of one.
 
