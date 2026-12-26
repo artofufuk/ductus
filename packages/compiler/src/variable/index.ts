@@ -41,7 +41,7 @@ import { encodeGvar, optimizeTuple, type TupleVariation } from "./gvar.js";
 import { encodeHvar, encodeMvar } from "./item-variations.js";
 import { IncompatibleMastersError, masterProjects, resolveDesignSpace, throwIfAny, type DesignSpace } from "./masters.js";
 import { metricVariations } from "./metrics.js";
-import { VariationModel, type RegionDelta } from "./model.js";
+import { mapValue, normalizeValue, quantize, VariationModel, type RegionDelta } from "./model.js";
 import { buildAxisTables } from "./names.js";
 
 export interface VariableCompileOptions extends Omit<CompileOptions, "format"> {
@@ -94,6 +94,7 @@ export function compileVariableTTF(source: FontProject, options: VariableCompile
       ...options,
       subsetResult: subset && { ...subset, project: defaultProject },
       layoutVariations: variations,
+      axes: space.axes.map(({ tag, min, max, default: initial, map }) => ({ tag, min, max, normalize: (value) => quantize(mapValue(map, normalizeValue(value, min, initial, max))) })),
       colors,
     },
     (project, warnings) => compileTrueTypeOutlines(project, tolerance, warnings, keepAll)

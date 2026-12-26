@@ -56,6 +56,9 @@ export class LookupBuilder {
   /** Feature tag -> language system -> lookup indices. */
   readonly features: Record<LayoutTable, Map<string, Registrations>> = { GSUB: new Map(), GPOS: new Map() };
 
+  /** Substitutions that `variation` blocks add, by condition set and feature tag. */
+  readonly conditional = new Map<string, Map<string, Registrations>>();
+
   /**
    * The lookup a rule of `kind` goes into: the current one when kind and flag
    * match and `accepts` agrees, or a new one. Null when a named block would
@@ -115,6 +118,14 @@ export class LookupBuilder {
     }
   }
 
+  /** Ends a `variation` block, whose rules hold only where the condition set does. */
+  endVariation(tag: string, conditions: string, scope: Scope): void {
+    const features = this.conditional.get(conditions) ?? new Map<string, Registrations>();
+    const merged: Registrations = features.get(tag) ?? new Map();
+    for (const [key, indices] of scope.registrations.GSUB) append(merged, key, indices);
+    this.conditional.set(conditions, features.set(tag, merged));
+  }
+
   /** Puts lookups in front of every other GSUB lookup and renumbers all references. */
   prependSubstitutions(added: Lookup[]): void {
     const shift = added.length;
@@ -122,7 +133,7 @@ export class LookupBuilder {
       if (lookup.kind !== "chainsubst") continue;
       for (const rule of lookup.rules) for (const ref of rule.lookups) ref.lookup += shift;
     }
-    for (const registrations of this.features.GSUB.values()) {
+    for (const registrations of [...this.features.GSUB.values(), ...[...this.conditional.values()].flatMap((features) => [...features.values()])]) {
       for (const [key, indices] of registrations) registrations.set(key, indices.map((i) => i + shift));
     }
     this.lookups.GSUB.unshift(...added);

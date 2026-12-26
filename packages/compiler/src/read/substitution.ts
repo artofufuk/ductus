@@ -14,7 +14,10 @@ export interface FeatureSource {
 /** Built again from the other features when a font is compiled. */
 const isRead = (tag: string) => tag !== "aalt";
 
-export function readSubstitutions(table: LayoutTable, names: GlyphNames, classes: ClassNames): FeatureSource {
+/** An axis by its place in the font: its tag, and the value for one on the scale from -1 to 1. */
+export type AxisValue = (axis: number, normalized: number) => { tag: string; value: number };
+
+export function readSubstitutions(table: LayoutTable, names: GlyphNames, classes: ClassNames, axisValue?: AxisValue): FeatureSource {
   const writer = new LookupWriter(table.lookups, names, classes, ({ type, subtables }, _, own) => [subtables.flatMap((t) => rulesOf(type, t, own))], {
     prefix: "sub",
     title: "Substitution",
@@ -26,6 +29,20 @@ export function readSubstitutions(table: LayoutTable, names: GlyphNames, classes
     const code = featureCode(table.uses.filter((use) => use.tag === tag), (index) => writer.write(index));
     return code === "" ? [] : [{ tag, title: tag, enabled: true, autoGenerate: false, code }];
   });
+  if (axisValue) {
+    table.conditional.forEach(({ ranges, uses }, i) => {
+      const name = `where_${i + 1}`;
+      const lines = ranges.map(({ axis, min, max }) => {
+        const [from, to] = [axisValue(axis, min), axisValue(axis, max)];
+        return `  ${from.tag} ${from.value} ${to.value};`;
+      });
+      const variations = [...new Set(uses.map(({ tag }) => tag))].flatMap((tag) => {
+        const code = featureCode(uses.filter((use) => use.tag === tag), (index) => writer.write(index));
+        return code === "" ? [] : [`variation ${tag} ${name} {\n${code.replace(/^/gm, "  ")}\n} ${tag};`];
+      });
+      if (variations.length > 0) writer.blocks.push(`conditionset ${name} {\n${lines.join("\n")}\n} ${name};`, ...variations);
+    });
+  }
   return { header: writer.blocks.join("\n\n"), features, warnings: writer.warnings };
 }
 
