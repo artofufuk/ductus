@@ -2,7 +2,7 @@
   "name": "@ductus/mcp-server",
   "version": "0.2.0",
   "description": "Local MCP server for Ductus projects and the Illustrator panel",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/artofufuk/ductus.git",

@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "description": "Type design in Adobe Illustrator: a panel, a font compiler and a local MCP server",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "homepage": "https://github.com/artofufuk/ductus#readme",
   "repository": {
     "type": "git",

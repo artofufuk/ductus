@@ -89,4 +89,4 @@ ctest --test-dir packages/native-bridge/build --output-on-failure
 
 ## license
 
-MIT, see [LICENSE](LICENSE).
+Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).
