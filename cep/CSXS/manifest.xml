@@ -16,6 +16,7 @@
     <Extension Id="com.artofufuk.ductus.anchors" Version="0.2.0"/>
     <Extension Id="com.artofufuk.ductus.accents" Version="0.2.0"/>
     <Extension Id="com.artofufuk.ductus.alternates" Version="0.2.0"/>
+    <Extension Id="com.artofufuk.ductus.languages" Version="0.2.0"/>
     <Extension Id="com.artofufuk.ductus.unicode" Version="0.2.0"/>
     <Extension Id="com.artofufuk.ductus.masters" Version="0.2.0"/>
     <Extension Id="com.artofufuk.ductus.features" Version="0.2.0"/>
@@ -450,6 +451,48 @@
             <Icon Type="RollOver">./icons/alternates-light.png</Icon>
             <Icon Type="DarkNormal">./icons/alternates-dark.png</Icon>
             <Icon Type="DarkRollOver">./icons/alternates-dark.png</Icon>
+          </Icons>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+
+    <Extension Id="com.artofufuk.ductus.languages">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/index.html?view=languages</MainPath>
+          <ScriptPath>./host/index.jsx</ScriptPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+            <Parameter>--allow-file-access-from-files</Parameter>
+            <Parameter>--disable-site-isolation-trials</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>false</AutoVisible>
+        </Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Languages</Menu>
+          <Geometry>
+            <Size>
+              <Height>420</Height>
+              <Width>280</Width>
+            </Size>
+            <MinSize>
+              <Height>200</Height>
+              <Width>236</Width>
+            </MinSize>
+            <MaxSize>
+              <Height>2000</Height>
+              <Width>1400</Width>
+            </MaxSize>
+          </Geometry>
+          <Icons>
+            <Icon Type="Normal">./icons/languages-light.png</Icon>
+            <Icon Type="RollOver">./icons/languages-light.png</Icon>
+            <Icon Type="DarkNormal">./icons/languages-dark.png</Icon>
+            <Icon Type="DarkRollOver">./icons/languages-dark.png</Icon>
           </Icons>
         </UI>
       </DispatchInfo>

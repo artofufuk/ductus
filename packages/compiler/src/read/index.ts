@@ -3,7 +3,7 @@
  * CFF2 outlines, WOFF and WOFF2. Of a variable font every place that its
  * outlines have deltas for becomes a master.
  */
-import type { FontMaster, FontProject, FontVerticalMetrics, GlyphAnchor, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
+import type { FontMaster, FontProject, FontVerticalMetrics, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
 import { OutOfBounds, View } from "../validate/context.js";
 import { decomposedContours } from "../glyphs/components.js";
 import { cffOutlines } from "./cff.js";
@@ -12,7 +12,10 @@ import { fontTables, type FontDecoders } from "./container.js";
 import { trueTypeOutlines, type OutlineReader } from "./glyf.js";
 import { list16, membersOf, readClasses, readCoverage, readLayout } from "./layout.js";
 import { nameFields, readCmap, readNames, readPostNames } from "./names.js";
-import { kerningVaries, readAnchors, readKerning } from "./positioning.js";
+import { anchorAt, kerningVaries, readAnchors, readKerning, type ReadAnchor } from "./positioning.js";
+import { GLYPH_CLASS } from "../otl/gdef.js";
+import { readPositionRules } from "./position-rules.js";
+import { ClassNames, type GlyphNames } from "./rules.js";
 import { readSubstitutions } from "./substitution.js";
 import { advanceDeltas, readAxes, VariationStore, type FontAxes, type Place } from "./variations.js";
 
@@ -31,8 +34,6 @@ export interface ReadFontResult {
 
 /** More places than this are taken for rounding, not for masters. */
 const MAX_MASTERS = 64;
-/** Positioning that comes back from the kerning and the anchors. */
-const POSITIONING_READ = new Set(["kern", "mark", "mkmk", "size"]);
 /** Tables that a compiled font would lose. */
 const TABLES_LOST: Record<string, string> = {
   "SVG ": "SVG color glyphs",
@@ -41,6 +42,9 @@ const TABLES_LOST: Record<string, string> = {
   EBDT: "bitmap glyphs",
   MATH: "math layout",
   VARC: "variable components",
+  morx: "letter shaping in Apple's own tables (AAT)",
+  mort: "letter shaping in Apple's own tables (AAT)",
+  kerx: "kerning in Apple's own tables (AAT)",
 };
 
 const viewOf = (data: Uint8Array | undefined): View | undefined =>
@@ -97,32 +101,42 @@ function read(bytes: Uint8Array, options: ReadFontOptions): ReadFontResult {
   const longCount = Math.max(1, needed("hhea").u16(34));
   const hvar = table("HVAR");
   const advanceDelta = hvar && advanceDeltas(hvar);
-  const layerOf = (gid: number, place: Place, anchors: GlyphAnchor[]): GlyphLayer => {
+  const gdef = table("GDEF");
+  const storeAt = gdef && gdef.u32(0) >= 0x00010003 ? gdef.u32(14) : 0;
+  const store = storeAt !== 0 ? new VariationStore(gdef!.part(storeAt, gdef!.length - storeAt)) : null;
+  const layerOf = (gid: number, place: Place, anchors: ReadAnchor[]): GlyphLayer => {
     const { contours, components, advanceDelta: own } = outlineOf(gid, place);
     const delta = place.some((v) => v !== 0) ? (own ?? advanceDelta?.(gid, place) ?? 0) : 0;
     return {
       advanceWidth: Math.round(hmtx.u16(Math.min(gid, longCount - 1) * 4) + delta),
       contours,
-      anchors: anchors.map((anchor) => ({ ...anchor })),
+      anchors: anchors.map((anchor) => anchorAt(anchor, store && place.some((v) => v !== 0) ? (outer, inner) => store.delta(outer, inner, place) : undefined)),
       components,
     };
   };
 
   // Layout
   const gpos = readLayout(table("GPOS"), "GPOS");
-  const positioned = [...new Set(gpos.uses.map(({ tag }) => tag))].filter((tag) => !POSITIONING_READ.has(tag));
-  if (positioned.length > 0) warnings.push(`Positioning that was not read: ${positioned.join(", ")}`);
   const anchors = readAnchors(gpos, (gid) => codepoints.get(gid)?.[0]);
-  const gdef = table("GDEF");
   const markClasses = gdef ? membersOf(readClasses(gdef, gdef.u16(10))) : new Map<number, number[]>();
   const setsAt = gdef && gdef.u32(0) >= 0x00010002 ? gdef.u16(12) : 0;
-  const substitutions = readSubstitutions(readLayout(table("GSUB"), "GSUB"), {
+  const ruleNames: GlyphNames = {
     nameOf,
     glyphCount,
     markClass: (value) => markClasses.get(value) ?? [],
     markSet: (index) => (setsAt === 0 ? [] : readCoverage(gdef!.part(setsAt, gdef!.length - setsAt), gdef!.u32(setsAt + 4 + index * 4))),
+  };
+  const classNames = new ClassNames(nameOf);
+  const substitutions = readSubstitutions(readLayout(table("GSUB"), "GSUB"), ruleNames, classNames);
+  const positions = readPositionRules(gpos, ruleNames, classNames);
+  warnings.push(...substitutions.warnings, ...positions.warnings);
+  let featureHeader = [substitutions.header, positions.header].filter(Boolean).join("\n\n");
+  // Some tags are in both tables, and are one feature here
+  const features = substitutions.features.map((feature) => {
+    const more = positions.features.find(({ tag }) => tag === feature.tag);
+    return more ? { ...feature, code: `${feature.code}\n${more.code}` } : feature;
   });
-  warnings.push(...substitutions.warnings);
+  features.push(...positions.features.filter(({ tag }) => !features.some((feature) => feature.tag === tag)));
 
   const familyName = names.get(16) ?? names.get(1) ?? "Untitled";
   const styleName = names.get(17) ?? names.get(2) ?? "Regular";
@@ -195,18 +209,26 @@ function read(bytes: Uint8Array, options: ReadFontOptions): ReadFontResult {
   }
   if ((colr?.u16(0) ?? 0) > 0) warnings.push("Gradients and other effects of the color glyphs were not read");
   // The glyphs of the layers are made again when the font is compiled
-  const code = `${substitutions.header} ${substitutions.features.map((feature) => feature.code).join(" ")}`;
+  const code = `${featureHeader} ${features.map((feature) => feature.code).join(" ")}`;
   const mentioned = new Set(code.match(/[A-Za-z0-9._-]+/g));
   const inUse = new Set(Object.values(glyphs).flatMap(({ name, components }) => (layerNames.has(name) ? [] : components.map(({ baseGlyph }) => baseGlyph))));
   for (const name of layerNames) {
     if (glyphs[name].unicode === null && !mentioned.has(name) && !inUse.has(name)) delete glyphs[name];
   }
+  // Glyphs that the rules skip or stop at, where the anchors do not tell: a dot without an anchor, a filler
+  const classOf = gdef && gdef.u16(4) !== 0 ? readClasses(gdef, gdef.u16(4)) : new Map<number, number>();
+  const marks = [...classOf].filter(([, value]) => value === GLYPH_CLASS.mark).map(([gid]) => gid);
+  if (marks.some((gid) => !anchors.get(gid)?.some(({ name }) => name.startsWith("_")))) {
+    const members = Object.values(GLYPH_CLASS).map((value) => {
+      const own = [...classOf].filter(([gid, cls]) => cls === value && glyphs[nameOf(gid)]).map(([gid]) => nameOf(gid));
+      return own.length > 0 ? ` [${own.join(" ")}]` : "";
+    });
+    featureHeader = [featureHeader, `table GDEF {\n  GlyphClassDef${members.join(",")};\n} GDEF;`].filter(Boolean).join("\n\n");
+  }
   if (damaged.length > 0) warnings.push(`Outlines that could not be read: ${[...new Set(damaged)].slice(0, 8).join(", ")}`);
 
   const { kerning, kerningClasses } = readKerning(gpos, table("kern"), nameOf);
-  const gdefStore = gdef && gdef.u32(0) >= 0x00010003 ? gdef.u32(14) : 0;
-  if (gdefStore !== 0 && kerningVaries(gpos)) {
-    const store = new VariationStore(gdef!.part(gdefStore, gdef!.length - gdefStore));
+  if (store && kerningVaries(gpos)) {
     places.slice(1).forEach((place, i) => {
       const own = readKerning(gpos, undefined, nameOf, (outer, inner) => store.delta(outer, inner, place));
       masters[i + 1].kerning = own.kerning;
@@ -236,8 +258,8 @@ function read(bytes: Uint8Array, options: ReadFontOptions): ReadFontResult {
     glyphs,
     kerning,
     kerningClasses,
-    features: substitutions.features,
-    ...(substitutions.header && { rawFeaHeader: substitutions.header }),
+    features,
+    ...(featureHeader && { rawFeaHeader: featureHeader }),
   };
   if (project.metrics.capHeight === 0) project.metrics.capHeight = topOf(glyphs.H) ?? 700;
   if (project.metrics.xHeight === 0) project.metrics.xHeight = topOf(glyphs.x) ?? 500;
@@ -250,11 +272,14 @@ function topOf(glyph: GlyphData | undefined): number | undefined {
 }
 
 /** One name per glyph: that of the font, one by the character, or a number. */
+/** Some fonts have names that feature code cannot refer to, such as `uni0750;` in Times New Roman. */
+const plainName = (name: string) => name.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^(?=[0-9-])/, "_");
+
 function nameGlyphs(count: number, own: (string | undefined)[], codepoints: Map<number, number[]>, nameFor: ReadFontOptions["glyphNameFor"]): string[] {
   const used = new Set<string>();
   return Array.from({ length: count }, (_, gid) => {
     const cp = codepoints.get(gid)?.[0];
-    const base = (gid === 0 ? ".notdef" : own[gid]) || (cp !== undefined && nameFor?.(cp)) || `glyph${String(gid).padStart(5, "0")}`;
+    const base = (gid === 0 ? ".notdef" : own[gid] && plainName(own[gid])) || (cp !== undefined && nameFor?.(cp)) || `glyph${String(gid).padStart(5, "0")}`;
     let name = base;
     for (let n = 1; used.has(name); n++) name = `${base}.alt${n}`;
     used.add(name);

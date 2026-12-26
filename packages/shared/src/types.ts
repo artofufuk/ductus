@@ -211,10 +211,6 @@ export interface FontProject {
   description?: string;
   sampleText?: string;
   note?: string;
-  /** Immutable provenance stamp set automatically whenever an AI/MCP agent edits this font */
-  aiAssisted?: boolean;
-  aiTool?: string;
-  aiTimestamp?: string;
   instances?: FontInstance[] | undefined;
   /** Explicit glyph order for export; defaults to `.notdef`, `space`, then insertion order */
   glyphOrder?: string[] | undefined;

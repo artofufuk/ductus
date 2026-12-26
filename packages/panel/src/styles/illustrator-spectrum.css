@@ -3248,3 +3248,53 @@ input[type="number"] {
 .ai-crash-title {
   font-weight: 600;
 }
+
+/* Languages: what is missing, as letters to click */
+.ai-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--ai-border);
+}
+
+.ai-language-sum {
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--ink-b4);
+  border-bottom: 1px solid var(--ai-border);
+}
+
+.ai-language-detail {
+  padding: 4px 8px 8px 33px;
+  font-family: var(--ai-font, inherit);
+  font-size: 11px;
+  color: var(--ink-c4);
+}
+
+.ai-language-detail p {
+  margin: 3px 0;
+  line-height: 1.45;
+}
+
+.ai-language-letters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.ai-language-letters button {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 3px;
+  border: 1px solid var(--line-5e);
+  border-radius: 2px;
+  background: var(--face-47);
+  color: var(--ink-f0);
+  font: 13px system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.ai-language-letters button:hover {
+  background: var(--face-5c);
+}

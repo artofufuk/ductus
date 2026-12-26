@@ -12,6 +12,7 @@ const ProofView = lazyView(() => import("./views/ProofView"), "ProofView");
 const AccentsView = lazyView(() => import("./views/AccentsView"), "AccentsView");
 const AlternatesView = lazyView(() => import("./views/AlternatesView"), "AlternatesView");
 const UnicodeView = lazyView(() => import("./views/UnicodeView"), "UnicodeView");
+const LanguagesView = lazyView(() => import("./views/LanguagesView"), "LanguagesView");
 const MetricsView = lazyView(() => import("./views/MetricsView"), "MetricsView");
 const OutlineView = lazyView(() => import("./views/OutlineView"), "OutlineView");
 const AnchorsView = lazyView(() => import("./views/AnchorsView"), "AnchorsView");
@@ -38,6 +39,7 @@ export const PANELS = {
   unicode: { title: "Unicode", render: ({ openGlyph }) => <UnicodeView onOpenGlyph={openGlyph} /> },
   accents: { title: "Diacritics", render: ({ openGlyph }) => <AccentsView onOpenGlyph={openGlyph} />, worksWithoutGlyphs: true },
   alternates: { title: "Ligatures", render: ({ openGlyph }) => <AlternatesView onOpenGlyph={openGlyph} />, worksWithoutGlyphs: true },
+  languages: { title: "Languages", render: ({ openGlyph }) => <LanguagesView onOpenGlyph={openGlyph} />, worksWithoutGlyphs: true },
   outline: { title: "Outline", render: () => <OutlineView /> },
   anchors: { title: "Anchors", render: () => <AnchorsView /> },
   metrics: { title: "Metrics", render: () => <MetricsView /> },

@@ -15,7 +15,7 @@ What Ductus does today, where it does it, and what is not built yet. The interfa
 | Outline panel | Stem weight, scale, slant, rotation, alignment, direction and extremes, written to the artboard at once and undone with it. Overlap removal, `Outline Stroke` and `Simplify` are Illustrator's own commands. Stem widths of the glyph beside those usual in the font. |
 | Saving | Kerning, groups, features, names, metrics keys, anchors, composites and other masters are kept in the metadata of the `.ai` file, and are back when it is opened. |
 | Font info & FEA | Names, vertical metrics, editable custom OpenType FEA, and live compiled FEA preview. |
-| AI clients | Through the [MCP server](mcp.md) a client can design a font from nothing, look at it, and draw it on artboards, where it can be edited by hand and read back. |
+| Automation | Through the [MCP server](mcp.md) a client can design a font from nothing, look at it, and draw it on artboards, where it can be edited by hand and read back. |
 | Export and preflight | `TTF`, `OTF (CFF)`, `WOFF2`, `Variable TTF`, `.designspace`, opening fonts and sources, a live proof in which letters that are not drawn yet are light grey, and preflight diagnostics with one-click `Fix` / `Fix All` outline repair. |
 
 ## in the engine and the MCP server

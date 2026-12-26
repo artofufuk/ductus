@@ -2,7 +2,7 @@
 import { BinaryWriter, concatBytes } from "../binary.js";
 import { encodeClassDef, encodeCoverage, type CoverageEncoder } from "./coverage.js";
 import { offsetsFrom, splitBySize, u16 } from "./layout.js";
-import { valueBytes, valueFormat, writeValue, X_ADVANCE, X_ADVANCE_DEVICE, type ValueRecord } from "./values.js";
+import { valueBytes, valueFormat, writeValue, X_ADVANCE, X_ADVANCE_DEVICE, X_PLACEMENT_DEVICE, type ValueRecord } from "./values.js";
 
 /**
  * A value of a pair as feaLib makes it: null when none is given or it is
@@ -10,7 +10,8 @@ import { valueBytes, valueFormat, writeValue, X_ADVANCE, X_ADVANCE_DEVICE, type 
  * all are zero. A subtable's value format is the union of its values' formats,
  * and a second value format other than 0 makes the shaper skip the second
  * glyph. `vary` is the VariationIndex of an x advance that differs between
- * masters; its format has X_ADVANCE_DEVICE.
+ * masters; its format has X_ADVANCE_DEVICE, and X_PLACEMENT_DEVICE as well
+ * where the placement goes along with it, from right to left.
  */
 export type PairValue = { format: number; v: ValueRecord; vary?: number | undefined } | null;
 
@@ -69,7 +70,10 @@ const DEVICE_BYTES = 6;
 
 function writePairValues(w: BinaryWriter, { f1, f2 }: Formats, values: PairValues | undefined, devices: DeviceTables): void {
   writeValue(w, f1, values?.v1?.v);
-  if (f1 & X_ADVANCE_DEVICE) w.uint16(values?.v1?.vary === undefined ? 0 : devices.offset(values.v1.vary));
+  const { vary, format = 0 } = values?.v1 ?? {};
+  for (const field of [X_PLACEMENT_DEVICE, X_ADVANCE_DEVICE]) {
+    if (f1 & field) w.uint16(vary === undefined || !(format & field) ? 0 : devices.offset(vary));
+  }
   writeValue(w, f2, values?.v2?.v);
 }
 

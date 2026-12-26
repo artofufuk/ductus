@@ -5,6 +5,7 @@ import { compileTTF } from "@ductus/compiler";
 import { generateFeatures, isColorFont } from "@ductus/font-engine";
 import { useStudio } from "../state/project-store";
 import { glyphOutline } from "../lib/outlines";
+import { reasonOf, showAlert } from "../lib/alert";
 import { StepperField, type StepperPreset } from "../components/StepperField";
 
 const PRESETS: { id: string; label: string; text: string }[] = [
@@ -12,7 +13,7 @@ const PRESETS: { id: string; label: string; text: string }[] = [
   { id: "tr", label: "Türkçe", text: "Pijamalı hasta yağız şoföre çabucak güvendi.\nÇĞİÖŞÜ çğıöşü" },
   { id: "num", label: "0–9", text: "0123456789\n€$£₺ %&@# 2026" },
   { id: "sp", label: "Spacing (HHOHOO nnonoo)", text: "HHAHHOHH OOAOOHOO\nnnanonn ooaoonoo" },
-  { id: "wf", label: "Waterfall", text: "Hamburgefonstiv AVO" }
+  { id: "wf", label: "Waterfall: All Sizes", text: "Hamburgefonstiv AVO" }
 ];
 
 const PRESET_KEYS: Record<string, string> = { ham: "Aa", tr: "TR", num: "12", sp: "HO", wf: "WF" };
@@ -24,6 +25,8 @@ const SIZE_PRESETS: StepperPreset[] = [
   { label: "48 pt", value: 48 },
   { label: "64 pt", value: 64 }
 ];
+
+const WATERFALL_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 80, 96];
 
 const TRACKING_PRESETS: StepperPreset[] = [
   { label: "-50", value: -50 },
@@ -100,6 +103,15 @@ export function ProofView() {
       window.clearTimeout(t);
     };
   }, [drawnCount, project]);
+
+  const handleWebTest = async () => {
+    try {
+      const { openWebTest } = await import("../lib/web-test");
+      openWebTest(project);
+    } catch (error) {
+      await showAlert("The Web Test Could Not Be Opened", reasonOf(error));
+    }
+  };
 
   const isWaterfall = presetId === "wf";
 
@@ -178,7 +190,7 @@ export function ProofView() {
         >
           {isWaterfall ? (
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              {[14, 18, 24, 32, 44].map((sz) => (
+              {WATERFALL_SIZES.map((sz) => (
                 <div key={sz} style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
                   <span style={{ fontSize: 9, color: "#888", width: 18, flexShrink: 0 }}>{sz}</span>
                   <span
@@ -253,6 +265,16 @@ export function ProofView() {
           onClick={() => setInverted((v) => !v)}
         >
           <Icon name="invert" width={13} />
+        </button>
+        <button
+          type="button"
+          className="ai-flat-icon-btn"
+          disabled={drawnCount === 0}
+          title="Web Test: All Sizes, Texts and Languages in Your Browser"
+          aria-label="Web Test"
+          onClick={() => void handleWebTest()}
+        >
+          <Icon name="browser" />
         </button>
       </ToolbarFooter>
     </div>
