@@ -23,9 +23,23 @@ var measuresByDocument = {};
 function useMeasuresOf(doc) {
   var key = "_" + documentKey(doc);
   var own = measuresByDocument[key];
-  if (!own) own = measuresByDocument[key] = { fitted: {}, widths: {}, lefts: {}, last: null, canvas: null };
+  if (!own) {
+    forgetClosedDocuments();
+    own = measuresByDocument[key] = { fitted: {}, widths: {}, lefts: {}, last: null, canvas: null };
+  }
   measuresInUse = own;
   useMeasures(own);
+}
+
+/** Drops the measures of documents that are no longer open. Illustrator runs for days, and those of a large font are megabytes. */
+function forgetClosedDocuments() {
+  var open = {};
+  try {
+    for (var i = 0; i < app.documents.length; i++) open["_" + documentKey(app.documents[i])] = true;
+  } catch (_busy) {
+    return;
+  }
+  for (var key in measuresByDocument) if (measuresByDocument.hasOwnProperty(key) && !open[key]) delete measuresByDocument[key];
 }
 
 /** Goes over to other measures of the document in use, as it had them when it looked like now. */
