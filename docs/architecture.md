@@ -43,14 +43,17 @@ Each package uses only the ones above it in this list, through their entry point
 | `mcp-server` | `bridge`, `project`, `tools/` | The WebSocket to the panel, the active project, the tools |
 | `panel` | `lib/cep`, `lib/bridge` | Calls into Illustrator, and the WebSocket to the MCP server |
 | | `state/`, `views/`, `components/`, `data/` | The project and its history, the parts of the panel, character ranges |
-| `host-jsx` | `src/index.jsx` | The script inside Illustrator: artboards, guides, paths, the kerning document |
+| `host-jsx` | `belongings`, `placement`, `reflow` | Which path belongs to which artboard, places for new ones, and artboards that move apart |
+| | `guides`, `layers`, `drawing`, `colors`, `paths` | Metric guides and the frame of a glyph, layers of masters, outlines and what they are painted with |
+| | `reading`, `metadata`, `documents` | Artboards that are read back, the font data in the document, and the document of the font |
+| | `specimens` | Reference characters, the kerning document and the live sample |
 | `native-bridge` | `include/ductus/bridge.hpp` | Illustrator's coordinates to font units in C++, for native plugins; nothing else uses it yet |
 
 ## coordinates
 
 Illustrator measures in points from the artboard's origin; fonts measure in units (1000 or 2048 to the em) with y pointing up from the baseline.
 
-`packages/host-jsx/src/index.jsx` returns the paths of an artboard as an `IllustratorDrawing`: the origin on the baseline, `unitsPerPoint`, and the points with their handles. `packages/font-engine/src/convert.ts` makes contours of them in PostScript direction, outer contours counter-clockwise and holes clockwise. For TrueType the compiler converts cubic curves to quadratic ones and reverses the direction; for CFF it keeps them. The [native core](native-core.md) does both when it is loaded.
+The files of `packages/host-jsx/src`, which `npm run build` puts into one script, return the paths of an artboard as an `IllustratorDrawing`: the origin on the baseline, `unitsPerPoint`, and the points with their handles. `packages/font-engine/src/convert.ts` makes contours of them in PostScript direction, outer contours counter-clockwise and holes clockwise. For TrueType the compiler converts cubic curves to quadratic ones and reverses the direction; for CFF it keeps them. The [native core](native-core.md) does both when it is loaded.
 
 ## artboards
 

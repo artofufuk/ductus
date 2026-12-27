@@ -20,7 +20,7 @@ mkdirSync(join(target, "host"), { recursive: true });
 
 cpSync(join(root, "cep", "CSXS", "manifest.xml"), join(target, "CSXS", "manifest.xml"));
 cpSync(join(root, "cep", "icons"), join(target, "icons"), { recursive: true });
-cpSync(join(root, "packages", "host-jsx", "src", "index.jsx"), join(target, "host", "index.jsx"));
+cpSync(join(root, "packages", "host-jsx", "dist", "index.jsx"), join(target, "host", "index.jsx"));
 cpSync(panelDist, join(target, "client"), {
   recursive: true,
   filter: (source) => !source.endsWith(".map"),

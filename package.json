@@ -20,7 +20,7 @@
     "packages/panel"
   ],
   "scripts": {
-    "build": "npm run build --workspace=@ductus/shared && npm run build --workspace=@ductus/native-core && npm run build --workspace=@ductus/compiler && npm run build --workspace=@ductus/font-engine && npm run build --workspace=@ductus/mcp-server && npm run build --workspace=@ductus/panel",
+    "build": "npm run build --workspace=@ductus/shared && npm run build --workspace=@ductus/native-core && npm run build --workspace=@ductus/compiler && npm run build --workspace=@ductus/font-engine && npm run build --workspace=@ductus/mcp-server && npm run build --workspace=@ductus/host-jsx && npm run build --workspace=@ductus/panel",
     "test": "npm run test --workspace=@ductus/native-core && npm run test --workspace=@ductus/compiler && npm run test --workspace=@ductus/font-engine && npm run test --workspace=@ductus/mcp-server && npm run test --workspace=@ductus/host-jsx && npm run test --workspace=@ductus/panel",
     "check": "npm run check:boundaries && npm run check:project && npm run check:wasm --workspace=@ductus/native-core && npm run build && npm run typecheck && npm test",
     "check:boundaries": "node scripts/check-boundaries.mjs",

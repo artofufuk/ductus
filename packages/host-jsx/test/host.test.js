@@ -5,9 +5,10 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import ts from "typescript";
+import { bundle } from "../scripts/build.mjs";
 
 const read = (path) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
-const source = read("../src/index.jsx");
+const source = bundle();
 
 /** Syntax that came after ES3, which ExtendScript does not parse. */
 function modernSyntax(node) {

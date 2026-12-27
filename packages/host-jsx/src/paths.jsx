@@ -1,0 +1,196 @@
+/** Paths of Illustrator, as data and as text. */
+
+function collectPathItems(item, out) {
+  if (!item) return;
+  try {
+    if (item.guides || item.clipping || item.hidden) return;
+  } catch (_empty) {
+    return; // a compound path without paths has no answer, only an error
+  }
+  if (item.typename === "PathItem") {
+    if (item.pathPoints && item.pathPoints.length >= 2) {
+      out.push(item);
+    }
+  } else if (item.typename === "CompoundPathItem") {
+    for (var i = 0; i < item.pathItems.length; i++) {
+      collectPathItems(item.pathItems[i], out);
+    }
+  } else if (item.typename === "GroupItem") {
+    for (var j = 0; j < item.pageItems.length; j++) {
+      collectPathItems(item.pageItems[j], out);
+    }
+  }
+}
+
+function pathItemToData(item) {
+  var pts = [];
+  for (var k = 0; k < item.pathPoints.length; k++) {
+    var pt = item.pathPoints[k];
+    // Each of these asks Illustrator, so none is asked for twice
+    var anchor = pt.anchor;
+    var left = pt.leftDirection;
+    var right = pt.rightDirection;
+    pts.push({
+      anchor: [anchor[0], anchor[1]],
+      leftDirection: [left[0], left[1]],
+      rightDirection: [right[0], right[1]],
+      pointType: pt.pointType === PointType.SMOOTH ? "smooth" : "corner"
+    });
+  }
+  return {
+    closed: Boolean(item.closed),
+    pathPoints: pts
+  };
+}
+
+// The same as text and as one list of numbers: anchor, left and right handle and
+// 1 for a smooth point, seven for each. A large font has ten thousands of
+// points, and as many objects bring ExtendScript to a halt.
+function pathItemToText(item) {
+  var points = item.pathPoints;
+  var values = [];
+  for (var k = 0, n = points.length; k < n; k++) {
+    var pt = points[k];
+    var anchor = pt.anchor;
+    var left = pt.leftDirection;
+    var right = pt.rightDirection;
+    values.push(anchor[0], anchor[1], left[0], left[1], right[0], right[1], pt.pointType === PointType.SMOOTH ? 1 : 0);
+  }
+  var gradient = gradientOf(item);
+  var fill = gradient ? "" : fillOf(item);
+  var blend = blendOf(item);
+  return '{"closed":' + (item.closed ? "true" : "false") + (fill ? ',"fill":"' + fill + '"' : "") + (gradient ? ',"gradient":' + gradient : "") + (blend ? ',"blend":"' + blend + '"' : "") + ',"points":[' + values.join(",") + "]}";
+}
+
+function placePoint(point, node, frame) {
+  point.anchor = [frame.x + node.x * frame.scale, frame.y + node.y * frame.scale];
+  point.leftDirection = [frame.x + node.inX * frame.scale, frame.y + node.inY * frame.scale];
+  point.rightDirection = [frame.x + node.outX * frame.scale, frame.y + node.outY * frame.scale];
+  point.pointType = node.smooth ? PointType.SMOOTH : PointType.CORNER;
+}
+
+function hasSamePoints(paths, contours) {
+  if (paths.length !== contours.length) return false;
+  for (var i = 0; i < paths.length; i++) {
+    if (paths[i].pathPoints.length !== contours[i].nodes.length) return false;
+  }
+  return true;
+}
+
+function isInPlace(paths, contours, frame) {
+  function isNear(point, x, y) {
+    return Math.abs(point[0] - frame.x - x * frame.scale) < 0.01 && Math.abs(point[1] - frame.y - y * frame.scale) < 0.01;
+  }
+  for (var i = 0; i < paths.length; i++) {
+    var points = paths[i].pathPoints;
+    for (var k = 0; k < points.length; k++) {
+      var node = contours[i].nodes[k];
+      if (!isNear(points[k].anchor, node.x, node.y) || !isNear(points[k].leftDirection, node.inX, node.inY) || !isNear(points[k].rightDirection, node.outX, node.outY)) return false;
+    }
+  }
+  return true;
+}
+
+expose({
+  pullSelection: function (opts) {
+    try {
+      if (app.documents.length === 0) return fail("No active Illustrator document.");
+      var doc = app.activeDocument;
+      if (!doc.selection || doc.selection.length === 0) {
+        return fail("Select one or more vector paths in Illustrator first.");
+      }
+
+      var unitsPerEm = opts && opts.unitsPerEm ? opts.unitsPerEm : 1000;
+      var descender = opts && opts.descender !== undefined ? opts.descender : -200;
+      var ab = doc.artboards[doc.artboards.getActiveArtboardIndex()];
+      var abRect = ab.artboardRect;
+      var frame = glyphFrame(doc, abRect, unitsPerEm, descender);
+
+      var pathItems = [];
+      for (var i = 0; i < doc.selection.length; i++) {
+        collectPathItems(doc.selection[i], pathItems);
+      }
+      if (pathItems.length === 0) {
+        return fail("No vector path items found in current selection.");
+      }
+
+      var paths = [];
+      for (var pIdx = 0; pIdx < pathItems.length; pIdx++) {
+        paths.push(pathItemToData(pathItems[pIdx]));
+      }
+
+      return ok({
+        origin: [frame.x, frame.y],
+        unitsPerPoint: 1 / frame.scale,
+        yDown: false,
+        paths: paths
+      });
+    } catch (e) {
+      return fail(e);
+    }
+  },
+
+  // Illustrator's own path commands, on the artboards of the glyphs given:
+  // Pathfinder > Add, Object > Path > Outline Stroke, Object > Path > Simplify
+  runPathCommand: function (opts) {
+    try {
+      var doc = fontDocument();
+      if (!doc) return ok({ changed: 0 });
+      doc.activate();
+      var command = String(opts.command);
+      var glyphs = opts.glyphs || [];
+      var changed = 0;
+      var survey = surveyDocument(doc);
+
+      if (command === "simplify") {
+        var picked = [];
+        for (var s = 0; s < glyphs.length; s++) {
+          var place = surveyedRect(survey, String(glyphs[s].glyphName));
+          if (place) picked = picked.concat(drawnPathsOn(place, survey));
+        }
+        if (picked.length === 0) return ok({ changed: 0 });
+        doc.selection = picked;
+        app.executeMenuCommand("simplify menu item");
+        return ok({ changed: glyphs.length });
+      }
+
+      return withoutAlerts(function () {
+        for (var i = 0; i < glyphs.length; i++) {
+          var rect = surveyedRect(survey, String(glyphs[i].glyphName));
+          if (!rect) continue;
+          if (command === "outlineStroke") {
+            var stroked = [];
+            var paths = drawnPathsOn(rect, survey);
+            for (var p = 0; p < paths.length; p++) {
+              if (paths[p].stroked && paths[p].strokeWidth > 0) stroked.push(paths[p]);
+            }
+            if (stroked.length === 0) continue;
+            app.redraw();
+            doc.selection = stroked;
+            app.executeMenuCommand("OffsetPath v22");
+          } else if (command === "unite") {
+            if (!glyphs[i].contours || glyphs[i].contours.length === 0) continue;
+            // Pathfinder takes groups only, and has to know which contours are counters
+            var compound = (replaceOutline(doc, glyphs[i], opts, true, survey) || [])[0];
+            if (!compound) continue;
+            app.redraw();
+            doc.selection = [compound];
+            app.executeMenuCommand("group");
+            app.redraw();
+            app.executeMenuCommand("Live Pathfinder Add");
+            app.redraw();
+            app.executeMenuCommand("expandStyle");
+            app.redraw();
+            app.executeMenuCommand("ungroup");
+          }
+          changed++;
+        }
+        doc.selection = null;
+        app.redraw();
+        return ok({ changed: changed });
+      });
+    } catch (e) {
+      return fail(e);
+    }
+  }
+});

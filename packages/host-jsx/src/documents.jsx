@@ -1,0 +1,216 @@
+/** The document of the font, and what is remembered about it between two calls. */
+
+/** A key for artwork that the panel has drawn itself and need not read back. */
+var TRUSTED = "drawn";
+
+// The left and right edge of the artwork on each artboard when auto-fit last
+// looked. Artwork that stands out of its artboard on purpose, like the tail of a
+// Q or a mark, is only fitted when somebody draws on it.
+// Each document has its own: two fonts have letters of the same name.
+var fittedArtwork = {};
+
+/** Where the box of each glyph was when auto-fit first saw it: it widens for artwork and comes back to that. */
+var initialWidths = {};
+
+var initialLefts = {};
+
+var guidesSeen = null;
+
+var measuresInUse = null;
+
+var measuresByDocument = {};
+
+function useMeasuresOf(doc) {
+  var key = "_" + documentKey(doc);
+  var own = measuresByDocument[key];
+  if (!own) own = measuresByDocument[key] = { fitted: {}, widths: {}, lefts: {}, last: null, canvas: null };
+  fittedArtwork = own.fitted;
+  initialWidths = own.widths;
+  initialLefts = own.lefts;
+  measuresInUse = own;
+}
+
+var autoFitEnabled = true;
+
+function isKerningDocument(doc) {
+  return String(doc.name).indexOf("Ductus_Kerning") === 0;
+}
+
+// The document of the font: the active one, unless that is the kerning preview
+function fontDocument() {
+  if (app.documents.length === 0) return null;
+  var found = isKerningDocument(app.activeDocument) ? null : app.activeDocument;
+  for (var i = 0; !found && i < app.documents.length; i++) {
+    if (!isKerningDocument(app.documents[i])) found = app.documents[i];
+  }
+  if (found) useMeasuresOf(found);
+  return found;
+}
+
+// What a document is known by: its path, or its name and number until it is
+// saved. The name alone is given again when a document is closed.
+function documentKey(doc) {
+  try {
+    if (doc.path && String(doc.path) !== "") return String(doc.fullName);
+  } catch (_unsaved) {}
+  var name = String(doc.name);
+  // The number is in the metadata, which for a large font are megabytes. As long
+  // as nothing else has changed about the document it is the same one
+  var state = app.documents.length + "|" + (doc.artboards ? doc.artboards.length : 0);
+  var known = largeKeys["_" + name];
+  if (known && known.state === state) return known.key;
+  var xmp = String(doc.XMPString || "");
+  var id = /xmpMM:DocumentID(?:="([^"]*)"|>([^<]*)<)/.exec(xmp.length > LONG_XMP ? xmp.substr(0, LONG_XMP) : xmp) || /xmpMM:DocumentID(?:="([^"]*)"|>([^<]*)<)/.exec(xmp);
+  var key = name + (id ? "#" + (id[1] || id[2]) : "");
+  if (xmp.length > LONG_XMP) largeKeys["_" + name] = { state: state, key: key };
+  else delete largeKeys["_" + name];
+  return key;
+}
+
+var LONG_XMP = 100000;
+
+var largeKeys = {};
+
+function addFontDocument(title) {
+  var preset = new DocumentPreset();
+  preset.title = title;
+  preset.width = 119;
+  preset.height = 180;
+  preset.colorMode = DocumentColorSpace.RGB;
+  preset.units = RulerUnits.Points;
+  try {
+    preset.scaleFactor = 1;
+  } catch (_sf) {}
+  largeKeys = {};
+  var doc = app.documents.addDocument("Print", preset);
+  useMeasuresOf(doc);
+  return doc;
+}
+
+/** Runs `action` with messages on, whatever a script before it has set. */
+function withAlerts(action) {
+  var level = app.userInteractionLevel;
+  try {
+    app.userInteractionLevel = UserInteractionLevel.DISPLAYALERTS;
+    return action();
+  } catch (e) {
+    return fail(e);
+  } finally {
+    app.userInteractionLevel = level;
+  }
+}
+
+// Commands of Illustrator that would ask something would wait for an answer
+// that nobody sees, and the panel with them.
+function withoutAlerts(action) {
+  var level = app.userInteractionLevel;
+  app.userInteractionLevel = UserInteractionLevel.DONTDISPLAYALERTS;
+  try {
+    return action();
+  } finally {
+    app.userInteractionLevel = level;
+  }
+}
+
+function documentWith(key) {
+  for (var i = 0; i < app.documents.length; i++) if (documentKey(app.documents[i]) === key) return app.documents[i];
+  return null;
+}
+
+expose({
+  getStatus: function () {
+    try {
+      if (app.documents.length === 0) {
+        return ok({
+          connected: true,
+          appVersion: app.version,
+          selectionCount: 0,
+          layers: [],
+          guidesFound: {}
+        });
+      }
+      var doc = app.activeDocument;
+      var abIndex = doc.artboards.getActiveArtboardIndex();
+      var ab = doc.artboards[abIndex];
+      var abRect = ab.artboardRect;
+      var layerNames = [];
+      for (var i = 0; i < doc.layers.length; i++) {
+        layerNames.push(doc.layers[i].name);
+      }
+      return ok({
+        connected: true,
+        appVersion: app.version,
+        documentName: doc.name,
+        artboardName: ab.name,
+        artboardBounds: [abRect[0], abRect[1], abRect[2], abRect[3]],
+        selectionCount: doc.selection ? doc.selection.length : 0,
+        layers: layerNames,
+        guidesFound: (function () {
+          var found = {};
+          var guides = metricGuides(doc);
+          for (var g = 0; g < guides.length; g++) if (rectsIntersect(measureGuide(guides[g]), abRect)) found[guides[g].name] = guides[g].y;
+          return found;
+        })()
+      });
+    } catch (e) {
+      return fail(e);
+    }
+  },
+
+  setAutoFit: function (opts) {
+    autoFitEnabled = Boolean(opts && opts.enabled);
+    return ok({ enabled: autoFitEnabled });
+  },
+
+  // A font that is opened gets a document of its own, as files do
+  newDocument: function (opts) {
+    try {
+      var doc = addFontDocument(String(opts.title || "Font"));
+      return ok({ document: documentKey(doc) });
+    } catch (e) {
+      return fail(e);
+    }
+  },
+
+  // Illustrator's own message windows
+  showAlert: function (opts) {
+    return withAlerts(function () {
+      alert(String(opts.message), String(opts.title), Boolean(opts.isError));
+      return ok({});
+    });
+  },
+
+  askUser: function (opts) {
+    return withAlerts(function () {
+      return ok({ yes: Boolean(confirm(String(opts.title) + "\n\n" + String(opts.message), false, String(opts.title))) });
+    });
+  },
+
+  prepareDocument: function (opts) {
+    try {
+      var doc;
+      var createdDoc = false;
+      if (app.documents.length === 0) {
+        doc = addFontDocument(opts && opts.familyName ? String(opts.familyName) + " (Ductus)" : "Ductus Font");
+        createdDoc = true;
+      } else {
+        doc = app.activeDocument;
+      }
+
+      var guideLayer = getOrCreateLayer(doc, "Ductus_Metrics");
+      guideLayer.locked = true;
+      var drawLayerName = (opts && opts.layerName) ? String(opts.layerName) : "Master_Regular";
+      var drawLayer = getOrCreateLayer(doc, drawLayerName);
+      drawLayer.locked = false;
+      doc.activeLayer = drawLayer;
+
+      return ok({
+        createdDoc: createdDoc,
+        documentName: doc.name,
+        artboardCount: doc.artboards.length
+      });
+    } catch (e) {
+      return fail(e);
+    }
+  }
+});
