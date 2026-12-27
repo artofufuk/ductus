@@ -6,12 +6,13 @@ import { ToolbarFooter } from "../components/ToolbarFooter";
 import {
   addExtremes,
   correctDirection,
+  hasOutline,
   roundContours
 } from "@ductus/font-engine";
 import { diagnosticErrorCode } from "../lib/diagnostic-codes";
 import { useAudit } from "../lib/outlines";
 import { writeChangesBack } from "../lib/write-back";
-import { updateActiveGlyphLayer, useStudio } from "../state/project-store";
+import { updateActiveGlyphLayer, updateActiveGlyphLayers, useStudio } from "../state/project-store";
 
 interface DiagnosticsViewProps {
   onSelectGlyph: (name: string) => void;
@@ -86,17 +87,14 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
   };
 
   const handleFixAll = () => {
-    let next = project;
-    let fixed = 0;
-    for (const g of Object.values(project.glyphs)) {
-      if (g.name === ".notdef" || g.name === "space") continue;
-      if (g.contours.length === 0) continue;
-      next = updateActiveGlyphLayer(next, g.name, (layer) => ({
-        ...layer,
-        contours: roundContours(addExtremes(correctDirection(layer.contours)))
-      }));
-      fixed++;
-    }
+    const names = Object.values(project.glyphs)
+      .filter((g) => g.name !== ".notdef" && g.name !== "space" && hasOutline(g))
+      .map(({ name }) => name);
+    const next = updateActiveGlyphLayers(project, names, (layer) => ({
+      ...layer,
+      contours: roundContours(addExtremes(correctDirection(layer.contours)))
+    }));
+    const fixed = names.length;
     if (fixed > 0) {
       writeChangesBack(project, next);
       dispatch({

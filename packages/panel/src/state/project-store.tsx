@@ -1,7 +1,7 @@
 import { verticalFields } from "@ductus/compiler";
 import React, { createContext, useContext, useEffect, useReducer, useRef } from "react";
 import type { FontProject, GlyphData, GlyphLayer } from "@ductus/shared";
-import { correctDirection, defaultMasterId } from "@ductus/font-engine";
+import { correctDirection, defaultLayer, defaultMasterId, hasOutline, withLayer } from "@ductus/font-engine";
 import { DEMO_PROJECT } from "../data/demo-project";
 import {
   broadcastProjectSync,
@@ -230,69 +230,37 @@ const OTHER_MASTER_FIRST = "Choose another master first";
 /** Whether the glyph has an outline or parts in the master that is worked on. */
 export function isDrawn(project: FontProject, glyph: GlyphData): boolean {
   const layer = project.activeMasterId === defaultMasterId(project) ? glyph : glyph.layers?.[project.activeMasterId];
-  return Boolean(layer && (layer.contours.length > 0 || (layer.components?.length ?? 0) > 0));
+  return Boolean(layer && (hasOutline(layer) || (layer.components?.length ?? 0) > 0));
 }
 
-export function getActiveGlyphLayer(
-  project: FontProject,
-  glyph: GlyphData
-): GlyphLayer {
-  const defId = defaultMasterId(project);
-  if (project.activeMasterId === defId || !glyph.layers?.[project.activeMasterId]) {
-    return {
-      advanceWidth: glyph.advanceWidth,
-      ...verticalFields(glyph),
-      contours: glyph.contours,
-      anchors: glyph.anchors,
-      components: glyph.components
-    };
-  }
-  return glyph.layers[project.activeMasterId];
+/** What holds the drawing that is worked on: the layer of the active master, or the glyph itself for the default one. */
+export function activeDrawing(project: FontProject, glyph: GlyphData): GlyphData | GlyphLayer {
+  return (project.activeMasterId !== defaultMasterId(project) && glyph.layers?.[project.activeMasterId]) || glyph;
 }
 
-export function updateActiveGlyphLayer(
-  project: FontProject,
-  glyphName: string,
-  updater: (layer: GlyphLayer) => GlyphLayer
-): FontProject {
-  const glyph = project.glyphs[glyphName];
-  if (!glyph) return project;
-  const defId = defaultMasterId(project);
-  const current = getActiveGlyphLayer(project, glyph);
-  const nextLayer = updater(current);
+export function getActiveGlyphLayer(project: FontProject, glyph: GlyphData): GlyphLayer {
+  const drawing = activeDrawing(project, glyph);
+  return drawing === glyph ? defaultLayer(glyph) : drawing;
+}
 
-  if (project.activeMasterId === defId) {
-    // A place in vertical text that is as usual is left out
-    const { advanceHeight: _height, verticalOrigin: _origin, ...plain } = glyph;
-    return {
-      ...project,
-      glyphs: {
-        ...project.glyphs,
-        [glyphName]: {
-          ...plain,
-          ...verticalFields(nextLayer),
-          advanceWidth: nextLayer.advanceWidth,
-          contours: nextLayer.contours,
-          anchors: nextLayer.anchors,
-          components: nextLayer.components ?? glyph.components
-        }
-      }
-    };
+export function updateActiveGlyphLayer(project: FontProject, glyphName: string, updater: (layer: GlyphLayer) => GlyphLayer): FontProject {
+  return updateActiveGlyphLayers(project, [glyphName], updater);
+}
+
+/** Many letters at once. One by one each would copy the list of all glyphs. A letter whose layer comes back as it was stays the same object. */
+export function updateActiveGlyphLayers(project: FontProject, glyphNames: Iterable<string>, updater: (layer: GlyphLayer, glyph: GlyphData) => GlyphLayer): FontProject {
+  const glyphs = { ...project.glyphs };
+  let isChanged = false;
+  for (const name of glyphNames) {
+    const glyph = glyphs[name];
+    if (!glyph) continue;
+    const layer = getActiveGlyphLayer(project, glyph);
+    const next = updater(layer, glyph);
+    if (next === layer) continue;
+    glyphs[name] = withLayer(project, glyph, project.activeMasterId, next);
+    isChanged = true;
   }
-
-  return {
-    ...project,
-    glyphs: {
-      ...project.glyphs,
-      [glyphName]: {
-        ...glyph,
-        layers: {
-          ...(glyph.layers ?? {}),
-          [project.activeMasterId]: nextLayer
-        }
-      }
-    }
-  };
+  return isChanged ? { ...project, glyphs } : project;
 }
 
 /** A large font goes to the other panels in a file, and only the news of it in an event. */

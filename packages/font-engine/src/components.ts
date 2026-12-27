@@ -1,4 +1,5 @@
 /** Components: resolving them to outlines, and building accented letters from them. */
+import { hasOutline } from "./packed-glyph.js";
 import { smartLayer } from "@ductus/compiler";
 import type { FontProject, GlyphComponent, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
 import { DIACRITIC_RECIPES, type DiacriticRecipe } from "./diacritics.js";
@@ -183,8 +184,8 @@ export function buildAllComposites(
   return { project: { ...project, glyphs }, built, skipped };
 }
 
-const hasDrawing = ({ contours, components, layers = {} }: GlyphData): boolean =>
-  [{ contours, components }, ...Object.values(layers)].some((layer) => layer.contours.length > 0 || (layer.components?.length ?? 0) > 0);
+const hasDrawing = (glyph: GlyphData): boolean =>
+  [glyph, ...Object.values(glyph.layers ?? {})].some((layer) => hasOutline(layer) || (layer.components?.length ?? 0) > 0);
 
 /** Draws the parts of a glyph out in every master, so that it can be changed by itself. */
 export function drawOutComponents(project: FontProject, glyphName: string): FontProject {

@@ -1,3 +1,9 @@
+import type { GlyphData } from "@ductus/shared";
+import { hasSameOutline, withOutline } from "@ductus/font-engine";
+
+/** Whether two glyphs are the same. Outlines that are kept as text are compared as such. */
+export const isEqualGlyph = (a: GlyphData, b: GlyphData): boolean => a === b || (hasSameOutline(a, b, isEqual) && isEqual(withOutline(a, []), withOutline(b, [])));
+
 /** Whether two values would be the same JSON, whatever the order of their keys. */
 export function isEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;

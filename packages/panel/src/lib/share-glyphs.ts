@@ -1,5 +1,5 @@
 import type { FontProject } from "@ductus/shared";
-import { isEqual } from "./is-equal";
+import { isEqualGlyph } from "./is-equal";
 
 /**
  * `next`, with the glyphs of `previous` that are the same. A font that came from
@@ -10,7 +10,7 @@ export function shareGlyphs(previous: FontProject, next: FontProject): FontProje
   const glyphs: FontProject["glyphs"] = {};
   for (const [name, glyph] of Object.entries(next.glyphs)) {
     const known = previous.glyphs[name];
-    glyphs[name] = known && isEqual(known, glyph) ? known : glyph;
+    glyphs[name] = known && isEqualGlyph(known, glyph) ? known : glyph;
   }
   return { ...next, glyphs };
 }

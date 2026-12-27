@@ -3,11 +3,13 @@ import { sideBounds } from "../lib/outlines";
 import React, { useMemo, useState } from "react";
 import { FieldIcon, Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
-import { applyMetricsKeys, autoSpaceProject } from "@ductus/font-engine";
+import { applyMetricsKeys, autoSpaceProject, hasOutline } from "@ductus/font-engine";
 import { shiftContoursX } from "../lib/glyph-metrics";
 import {
+  activeDrawing,
   getActiveGlyphLayer,
   updateActiveGlyphLayer,
+  updateActiveGlyphLayers,
   useStudio
 } from "../state/project-store";
 import { writeChangesBack } from "../lib/write-back";
@@ -108,8 +110,7 @@ export function MetricsView() {
     const names: string[] = [];
     for (const g of Object.values(project.glyphs)) {
       if (g.name === ".notdef" || g.name === "space") continue;
-      const layer = getActiveGlyphLayer(project, g);
-      if (layer.contours.length === 0) continue;
+      if (!hasOutline(activeDrawing(project, g))) continue;
       if (scope === "selected") {
         if (g.name === selectedGlyphName) names.push(g.name);
         continue;
@@ -140,17 +141,12 @@ export function MetricsView() {
     if (targetNames.length === 0) return;
     const snapStep = params.step ?? gridStep;
     const snap = (v: number) => (snapStep > 1 ? Math.round(v / snapStep) * snapStep : Math.round(v));
-    let next = project;
     const touched: string[] = [];
-
-    for (const name of targetNames) {
-      const g = next.glyphs[name];
-      if (!g) continue;
-      const layer = getActiveGlyphLayer(next, g);
+    const next = updateActiveGlyphLayers(project, targetNames, (layer, g) => {
       const bounds = sideBounds(project, layer.contours);
-      if (!bounds) continue;
+      if (!bounds) return layer;
 
-      const ch = g.character ?? name;
+      const ch = g.character ?? g.name;
       const lFactor = ROUND_LEFT.has(ch)
         ? params.round / 100
         : DIAG_LEFT.has(ch)
@@ -169,13 +165,9 @@ export function MetricsView() {
       const nextWidth = Math.max(20, snap(glyphW + targetLsb + targetRsb));
       const dx = Math.round(targetLsb - bounds.minX);
 
-      next = updateActiveGlyphLayer(next, name, (l) => ({
-        ...l,
-        advanceWidth: nextWidth,
-        contours: dx !== 0 ? shiftContoursX(l.contours, dx) : l.contours
-      }));
-      touched.push(name);
-    }
+      touched.push(g.name);
+      return { ...layer, advanceWidth: nextWidth, contours: dx !== 0 ? shiftContoursX(layer.contours, dx) : layer.contours };
+    });
 
     const cascaded = applyMetricsKeys(next, undefined, project.activeMasterId);
     const allChanged = Array.from(new Set([...touched, ...cascaded.changed]));
@@ -204,23 +196,14 @@ export function MetricsView() {
 
   const handleEqualizeSidebearings = () => {
     if (targetNames.length === 0) return;
-    let next = project;
-    for (const name of targetNames) {
-      const g = next.glyphs[name];
-      if (!g) continue;
-      const layer = getActiveGlyphLayer(next, g);
+    const next = updateActiveGlyphLayers(project, targetNames, (layer) => {
       const b = sideBounds(project, layer.contours);
-      if (!b) continue;
+      if (!b) return layer;
       const totalSb = Math.max(0, layer.advanceWidth - (b.maxX - b.minX));
       const targetLsb = Math.round(totalSb / 2);
       const dx = Math.round(targetLsb - b.minX);
-      if (dx !== 0) {
-        next = updateActiveGlyphLayer(next, name, (l) => ({
-          ...l,
-          contours: shiftContoursX(l.contours, dx)
-        }));
-      }
-    }
+      return dx !== 0 ? { ...layer, contours: shiftContoursX(layer.contours, dx) } : layer;
+    });
     commit(next, `Centered ${targetNames.length} glyph(s)`);
   };
 

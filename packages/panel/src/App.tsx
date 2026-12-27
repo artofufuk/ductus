@@ -5,18 +5,20 @@ import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useStat
 import {
   addExtremes,
   artboardMasterId,
-  withoutDrawings,
   type BoundingBox,
-  defaultMasterId,
-  masterLayer,
-  removeMaster,
-  contoursBounds,
   codepointForGlyphName,
+  contoursBounds,
   correctDirection,
+  defaultMasterId,
   glyphNameForCodepoint,
+  hasOutline,
+  masterLayer,
   mergeArtboards,
   onArtboard,
-  roundContours
+  outlineOf,
+  removeMaster,
+  roundContours,
+  withoutDrawings
 } from "@ductus/font-engine";
 import {
   autoFitArtboardsInIllustrator,
@@ -70,10 +72,11 @@ import { useStageSequence } from "./lib/use-stage-sequence";
 import { UNICODE_BLOCKS } from "./data/unicode-blocks";
 import {
   createBlankProject,
+  activeDrawing,
   getActiveGlyphLayer,
   isDrawn,
   StudioProvider,
-  updateActiveGlyphLayer,
+  updateActiveGlyphLayers,
   useStudio
 } from "./state/project-store";
 import { type MenuOption } from "./components/MenuSelect";
@@ -310,14 +313,15 @@ function StudioShell() {
       projectRef.current = next;
       partsRef.current = null;
       savedFontRef.current = null;
-      dispatch({ type: "COMMIT_PROJECT", project: next });
+      // Edit > Undo does not lead to the font of another document
+      dispatch(newDocument ? { type: "LOAD_PROJECT", project: next } : { type: "COMMIT_PROJECT", project: next });
       chooseKernMaster("");
       const { unitsPerEm } = next.metrics;
       const wanted = names && new Set(names);
       const boxes = new Map(
         Object.values(next.glyphs).flatMap((g) => {
-          const { contours } = getActiveGlyphLayer(next, g);
-          const box = contours.length > 0 && (!wanted || wanted.has(g.name)) ? contoursBounds(contours) : null;
+          const drawing = activeDrawing(next, g);
+          const box = hasOutline(drawing) && (!wanted || wanted.has(g.name)) ? contoursBounds(outlineOf(drawing)) : null;
           return box ? [[g.name, box] as const] : [];
         })
       );
@@ -457,15 +461,11 @@ function StudioShell() {
     openingRef.current = true;
     let fileName = "";
     try {
-      const picked = await pickFont(async (name) => {
-        report(`Opening '${name}'`);
-        // Once on the screen before the work begins
-        await new Promise((resolve) => window.requestAnimationFrame(() => window.setTimeout(resolve, 0)));
-      });
+      const picked = await pickFont((name, done) => report(done > 0 ? `Opening '${name}': ${Math.round(done * 100)}%` : `Opening '${name}'`));
       if (!picked) return;
       ({ fileName } = picked);
       const { project: opened, warnings } = picked;
-      const drawable = Object.values(opened.glyphs).filter((glyph) => getActiveGlyphLayer(opened, glyph).contours.length > 0);
+      const drawable = Object.values(opened.glyphs).filter((glyph) => hasOutline(activeDrawing(opened, glyph)));
       const isTooMany = drawable.length > MOST_ARTBOARDS;
       let names: string[] | undefined;
       if (drawable.length > MANY_GLYPHS) {
@@ -981,9 +981,9 @@ function StudioShell() {
     dispatch({ type: "SET_STATUS", message: `Loading '${res.familyName}'...` });
     // Only letters that the font has: others would show as empty boxes
     const drawn = Object.values(project.glyphs)
-      .filter((g) => g.character && g.character.trim() && glyphOutline(project, g.name).path !== "")
-      .map((g) => g.character)
+      .filter((g) => g.character?.trim() && (hasOutline(g) || g.components.length > 0))
       .slice(0, 12)
+      .map((g) => g.character)
       .join("");
     if (!drawn) {
       dispatch({ type: "SET_STATUS", message: "Draw a glyph first" });
@@ -1027,7 +1027,6 @@ function StudioShell() {
   }, [findings]);
 
   const handleAutoFixWarnings = () => {
-    let next = project;
     const fixableGlyphs = new Set(
       warnings
         .filter((w) =>
@@ -1038,13 +1037,11 @@ function StudioShell() {
         )
         .map((w) => w.glyphName!)
     );
-    for (const gName of fixableGlyphs) {
-      next = updateActiveGlyphLayer(next, gName, (layer) => ({
-        ...layer,
-        advanceWidth: Math.max(0, layer.advanceWidth),
-        contours: roundContours(correctDirection(addExtremes(layer.contours)))
-      }));
-    }
+    const next = updateActiveGlyphLayers(project, fixableGlyphs, (layer) => ({
+      ...layer,
+      advanceWidth: Math.max(0, layer.advanceWidth),
+      contours: roundContours(correctDirection(addExtremes(layer.contours)))
+    }));
     if (fixableGlyphs.size > 0) {
       writeChangesBack(project, next);
       dispatch({
@@ -1082,7 +1079,7 @@ function StudioShell() {
   );
 
   const panelActions: PanelActions = {
-    openGlyph: (name, char, unicode) => void handleActivateSlot({ name, unicode, char, drawn: Boolean(project.glyphs[name]?.contours.length) }),
+    openGlyph: (name, char, unicode) => void handleActivateSlot({ name, unicode, char, drawn: Boolean(project.glyphs[name] && hasOutline(project.glyphs[name])) }),
     showGlyph: (name) => {
       dispatch({ type: "SELECT_GLYPH", name });
       focusExistingGlyphArtboardInIllustrator(name);

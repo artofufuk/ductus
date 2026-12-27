@@ -1,6 +1,7 @@
 /** Changing the size, the place or the slant of many letters at once. */
 import { verticalFields } from "@ductus/compiler";
 import type { FontProject, FontVerticalMetrics, GlyphComponent, GlyphContour, GlyphData, GlyphLayer, KerningPair, MasterHinting } from "@ductus/shared";
+import { withOutline } from "./packed-glyph.js";
 import { componentMatrix, decomposeGlyph, matrixAfter } from "./components.js";
 import { defaultLayer, defaultMasterId, masterLayer } from "./interpolation/index.js";
 import { contoursBounds, roundContours, transformContours, type BoundingBox, type Matrix } from "./outline/index.js";
@@ -59,8 +60,8 @@ function changedLayer(layer: GlyphLayer, matrix: Matrix, reshape: GlyphChange["r
 export function withLayer(project: FontProject, glyph: GlyphData, masterId: string, layer: GlyphLayer): GlyphData {
   if (masterId !== defaultMasterId(project)) return { ...glyph, layers: { ...glyph.layers, [masterId]: layer } };
   // A place in vertical text that is as usual is left out
-  const { advanceHeight: _height, verticalOrigin: _origin, ...plain } = glyph;
-  return { ...plain, ...verticalFields(layer), advanceWidth: layer.advanceWidth, contours: layer.contours, anchors: layer.anchors, components: layer.components ?? glyph.components };
+  const { advanceHeight: _height, verticalOrigin: _origin, ...plain } = withOutline(glyph, layer.contours);
+  return { ...plain, ...verticalFields(layer), advanceWidth: layer.advanceWidth, anchors: layer.anchors, components: layer.components ?? glyph.components };
 }
 
 /**

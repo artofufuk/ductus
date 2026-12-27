@@ -1,4 +1,5 @@
 /** Which languages a font can set, by the letters that the Unicode CLDR gives for each. */
+import { hasOutline } from "../packed-glyph.js";
 import type { FontProject } from "@ductus/shared";
 import { LANGUAGE_ROWS } from "./languages.generated.js";
 import { SAMPLE_TEXTS } from "./samples.js";
@@ -62,7 +63,7 @@ const JOINING_FEATURES = ["init", "medi", "fina"];
 export function drawnCharacters(project: FontProject): Set<number> {
   const characters = new Set<number>();
   for (const glyph of Object.values(project.glyphs)) {
-    if (glyph.contours.length === 0 && (glyph.components ?? []).length === 0) continue;
+    if (!hasOutline(glyph) && (glyph.components ?? []).length === 0) continue;
     for (const cp of [glyph.unicode, ...(glyph.unicodes ?? [])]) if (typeof cp === "number") characters.add(cp);
   }
   return characters;

@@ -6,6 +6,7 @@ import {
   checkCompatibility,
   defaultMasterId,
   draftGlyphs,
+  hasOutline,
   hintingOf,
   interpolateGlyph,
   ITALIC_ANGLE,
@@ -17,8 +18,9 @@ import {
   restyleMaster,
   setAxis,
   setHinting,
-  setMaster, setUnitsPerEm,
+  setMaster,
   setMasterPlace,
+  setUnitsPerEm,
   sortedStyles,
   STANDARD_AXES,
   styleNameAt,
@@ -246,8 +248,8 @@ export function MastersView({ onMaster }: { onMaster: PanelActions["master"] }) 
     if (tab !== "styles") return null;
     const byCharacter = new Map(Object.values(project.glyphs).map((glyph) => [glyph.character, glyph.name]));
     const inSample = [...SAMPLE].flatMap((character) => byCharacter.get(character) ?? []);
-    const drawn = Object.values(project.glyphs).filter((glyph) => glyph.contours.length > 0).map(({ name }) => name);
-    const names = (inSample.filter((name) => project.glyphs[name].contours.length > 0).length >= 3 ? inSample.filter((name) => project.glyphs[name].contours.length > 0) : drawn).slice(0, 12);
+    const drawn = Object.values(project.glyphs).filter(hasOutline).map(({ name }) => name);
+    const names = (inSample.filter((name) => hasOutline(project.glyphs[name])).length >= 3 ? inSample.filter((name) => hasOutline(project.glyphs[name])) : drawn).slice(0, 12);
     let x = 0;
     const letters = names.flatMap((name) => {
       const layer = interpolateGlyph(project, name, at);

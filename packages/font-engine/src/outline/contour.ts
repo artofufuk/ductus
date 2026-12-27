@@ -1,6 +1,7 @@
 /** Measuring and transforming whole contours. */
 import { moveGradient } from "@ductus/compiler";
-import type { FontProject, GlyphContour, GlyphNode } from "@ductus/shared";
+import type { GlyphContour, GlyphNode } from "@ductus/shared";
+import { compactContours } from "./compact.js";
 import { pointAt, segmentExtrema, segmentPoints, type Point } from "./bezier.js";
 
 /** 2D affine matrix [a, b, c, d, e, f]: x' = a*x + c*y + e, y' = b*x + d*y + f */
@@ -49,7 +50,7 @@ export function transformContours(contours: GlyphContour[], [a, b, c, d, e, f]: 
 /** Rounds all node coordinates and handles to integer UPM values. */
 export function roundContours(contours: GlyphContour[]): GlyphContour[] {
   // Adding 0 turns the -0 that Math.round() gives small negative values into 0.
-  return mapPoints(contours, (x, y) => [Math.round(x) + 0, Math.round(y) + 0]);
+  return compactContours(mapPoints(contours, (x, y) => [Math.round(x) + 0, Math.round(y) + 0]));
 }
 
 /** Exact curve bounding box across all contours (including cubic/quadratic extrema). */
@@ -133,11 +134,3 @@ export function flattenContour({ nodes, closed }: GlyphContour, stepsPerCurve = 
   });
 }
 
-/**
- * Whether the drawings are meant as a color font: some glyph has parts in
- * different colors. A single one is more likely a sketch in blue, and white on
- * black a counter that somebody drew instead of cutting it out.
- */
-export function isColorFont({ glyphs }: Pick<FontProject, "glyphs">): boolean {
-  return Object.values(glyphs).some(({ contours }) => contours.some(({ gradient }) => gradient) || new Set(contours.map(({ fill }) => fill ?? "").filter((fill) => fill.toLowerCase() !== "#ffffff")).size > 1);
-}

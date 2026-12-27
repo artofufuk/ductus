@@ -1,5 +1,5 @@
 /** File > Open for fonts: the dialog of the system, and the font in the file. */
-import { FONT_EXTENSIONS, openFont, type OpenedFont } from "@ductus/font-engine";
+import { FONT_EXTENSIONS, openFontInSteps, type OpenedFont } from "@ductus/font-engine";
 import { askWhatToOpen, fontFiles, nodeSystem } from "./system";
 
 const LAST_DIRECTORY_KEY = "ductus.open.directory";
@@ -16,10 +16,10 @@ export interface PickedFont extends OpenedFont {
 
 /**
  * Null when the dialog was cancelled. Throws with a sentence that says why a
- * file cannot be opened. `onPicked` runs before the file is read, which takes
- * seconds for a large one.
+ * file cannot be opened. `tell` runs before the file is read and now and then
+ * meanwhile, with how much is done, from 0 to 1: a large one takes seconds.
  */
-export async function pickFont(onPicked: (fileName: string) => Promise<void>): Promise<PickedFont | null> {
+export async function pickFont(tell: (fileName: string, done: number) => void): Promise<PickedFont | null> {
   const system = nodeSystem();
   if (!system) throw new Error("Fonts can be opened in Illustrator only");
   const start = window.localStorage.getItem(LAST_DIRECTORY_KEY) || system.path.join(system.os.homedir(), "Desktop");
@@ -28,6 +28,29 @@ export async function pickFont(onPicked: (fileName: string) => Promise<void>): P
   const path = sourceFolder(picked);
   window.localStorage.setItem(LAST_DIRECTORY_KEY, system.path.dirname(path));
   const fileName = system.path.basename(path);
-  await onPicked(fileName);
-  return { ...openFont(path, fontFiles(system)), fileName };
+  tell(fileName, 0);
+  await untilPainted();
+  const steps = openFontInSteps(path, fontFiles(system));
+  for (let pause = Date.now() + SLICE_MS; ; ) {
+    const { done, value } = steps.next();
+    if (done) return { ...value, fileName };
+    if (Date.now() < pause) continue;
+    tell(fileName, value);
+    await untilPainted();
+    pause = Date.now() + SLICE_MS;
+  }
+}
+
+/** The panel stands still for so long while it reads, and then shows how far it is. */
+const SLICE_MS = 40;
+
+/** After what has changed is on the screen. A panel that nobody sees paints nothing, and does not wait for long. */
+function untilPainted(): Promise<void> {
+  return new Promise((resolve) => {
+    const late = window.setTimeout(resolve, 100);
+    window.requestAnimationFrame(() => {
+      window.clearTimeout(late);
+      window.setTimeout(resolve, 0);
+    });
+  });
 }

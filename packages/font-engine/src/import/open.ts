@@ -4,8 +4,8 @@ import type { FontProject } from "@ductus/shared";
 import { parseGlyphs, parseGlyphsPackage } from "../glyphs-app/read.js";
 import { designspaceSources, parseDesignspace } from "../ufo/designspace.js";
 import { parseUfo } from "../ufo/font.js";
-import { openBinaryFont } from "./binary.js";
-import type { OpenedFont } from "./opened.js";
+import { openBinaryFontInSteps } from "./binary.js";
+import { drained, withCompactOutlines, type OpenedFont } from "./opened.js";
 
 /** What reading needs of the system; the panel and Node bring their own. */
 export interface FontFiles extends FontDecoders {
@@ -40,6 +40,15 @@ function directoryFiles(files: FontFiles, directory: string): Map<string, string
 }
 
 export function openFont(path: string, files: FontFiles): OpenedFont {
+  return drained(openFontInSteps(path, files));
+}
+
+/** Like openFont(), with pauses while a large font is read; each gives how much is done, from 0 to 1. */
+export function* openFontInSteps(path: string, files: FontFiles): Generator<number, OpenedFont> {
+  return withCompactOutlines(yield* readFontFile(path, files));
+}
+
+function* readFontFile(path: string, files: FontFiles): Generator<number, OpenedFont> {
   const clean = path.replace(/[\\/]+$/, "");
   const extension = /\.([^./\\]+)$/.exec(clean)?.[1].toLowerCase() ?? "";
   const plain = (project: FontProject): OpenedFont => ({ project, warnings: [] });
@@ -50,7 +59,7 @@ export function openFont(path: string, files: FontFiles): OpenedFont {
     case "otc":
     case "woff":
     case "woff2":
-      return openBinaryFont(files.readBytes(clean), files);
+      return yield* openBinaryFontInSteps(files.readBytes(clean), files);
     case "glyphs":
       return parseGlyphs(files.readText(clean));
     case "glyphspackage":

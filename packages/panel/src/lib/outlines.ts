@@ -1,7 +1,8 @@
-import type { FontProject, GlyphContour, QADiagnostic } from "@ductus/shared";
+import type { FontProject, GlyphContour, GlyphData, GlyphLayer, QADiagnostic } from "@ductus/shared";
 import { useEffect, useMemo, useReducer, useRef } from "react";
-import { createOutlineResolver, createProjectAuditor, masterMetrics, upright } from "@ductus/font-engine";
+import { createOutlineResolver, createProjectAuditor, isPacked, masterMetrics, outlineOf, upright } from "@ductus/font-engine";
 import { getContoursHorizontalBounds } from "./glyph-metrics";
+import { inSlices, timeFor } from "./slices";
 import { contoursToSvgPath } from "./svg-path";
 
 /** Preflight findings, shared by every view so that an edit is audited once. */
@@ -9,29 +10,13 @@ const audit = createProjectAuditor();
 
 /** So long a change of the font may wait for its audit; the rest is done in between. */
 const AT_ONCE_MS = 24;
-const SLICE_MS = 10;
-const PAUSE_MS = 16;
-
-const timeFor = (ms: number) => {
-  const end = performance.now() + ms;
-  return () => performance.now() < end;
-};
 
 /** The findings of `project`. Those of a large font come later, and until then the last ones stay. */
 export function useAudit(project: FontProject): readonly QADiagnostic[] {
   const [, showFindings] = useReducer((count: number) => count + 1, 0);
   const last = useRef<readonly QADiagnostic[]>([]);
   const isDone = useMemo(() => audit.advance(project, timeFor(AT_ONCE_MS)), [project]);
-  useEffect(() => {
-    if (isDone) return;
-    let timer = 0;
-    const goOn = () => {
-      if (audit.advance(project, timeFor(SLICE_MS))) showFindings();
-      else timer = window.setTimeout(goOn, PAUSE_MS);
-    };
-    timer = window.setTimeout(goOn, PAUSE_MS);
-    return () => window.clearTimeout(timer);
-  }, [project, isDone]);
+  useEffect(() => (isDone ? undefined : inSlices((hasTime) => audit.advance(project, hasTime), showFindings)), [project, isDone]);
   if (audit.advance(project, () => false)) last.current = audit(project);
   return last.current;
 }
@@ -47,18 +32,26 @@ export interface GlyphOutline {
 const NO_OUTLINE: GlyphOutline = { path: "", bounds: null };
 const outlines = new WeakMap<GlyphContour[], { key: string; outline: GlyphOutline }>();
 
-/** The sides that a letter is spaced by, in the active master: along the slope of an italic. */
-export function sideBounds(project: FontProject, contours: GlyphContour[]): { minX: number; maxX: number } | null {
+type Sides = { minX: number; maxX: number } | null;
+
+/** By outline, or by the glyph whose outline is a text, for the tables that list every letter. */
+const sides = new WeakMap<object, { italicAngle: number; xHeight: number; bounds: Sides }>();
+
+function sidesOnce(project: FontProject, of: object, contours: () => GlyphContour[]): Sides {
   const metrics = masterMetrics(project, project.activeMasterId);
-  const known = sides.get(contours);
+  const known = sides.get(of);
   if (known && known.italicAngle === metrics.italicAngle && known.xHeight === metrics.xHeight) return known.bounds;
-  const bounds = getContoursHorizontalBounds(upright(contours, metrics));
-  sides.set(contours, { italicAngle: metrics.italicAngle, xHeight: metrics.xHeight, bounds });
+  const bounds = getContoursHorizontalBounds(upright(contours(), metrics));
+  sides.set(of, { italicAngle: metrics.italicAngle, xHeight: metrics.xHeight, bounds });
   return bounds;
 }
 
-/** By outline, for the tables that list every letter. */
-const sides = new WeakMap<GlyphContour[], { italicAngle: number; xHeight: number; bounds: { minX: number; maxX: number } | null }>();
+/** The sides that a letter is spaced by, in the active master: along the slope of an italic. */
+export const sideBounds = (project: FontProject, contours: GlyphContour[]): Sides => sidesOnce(project, contours, () => contours);
+
+/** The same for the drawing of a glyph, whose points do not stay in memory for it. */
+export const sideBoundsOf = (project: FontProject, drawing: GlyphData | GlyphLayer): Sides =>
+  isPacked(drawing) ? sidesOnce(project, drawing, () => outlineOf(drawing)) : sideBounds(project, drawing.contours);
 
 /**
  * The outline of a glyph in the active master, with its components, or that of

@@ -2,9 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { FieldIcon, Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import { compileTTF } from "@ductus/compiler";
-import { generateFeatures, isColorFont } from "@ductus/font-engine";
+import { generateFeatures, hasOutline, isColorFont } from "@ductus/font-engine";
 import { useStudio } from "../state/project-store";
-import { glyphOutline } from "../lib/outlines";
+import { drawnCharacters } from "@ductus/font-engine/languages";
 import { reasonOf, showAlert } from "../lib/alert";
 import { StepperField, type StepperPreset } from "../components/StepperField";
 
@@ -67,7 +67,7 @@ export function ProofView() {
   const drawnCount = useMemo(
     () =>
       Object.values(project.glyphs).filter(
-        (g) => g.name !== ".notdef" && g.name !== "space" && g.contours.length > 0
+        (g) => g.name !== ".notdef" && g.name !== "space" && hasOutline(g)
       ).length,
     [project.glyphs]
   );
@@ -130,18 +130,13 @@ export function ProofView() {
 
   // The preview falls back to a system font for letters that are not drawn yet.
   // They are set in light grey, so that nobody takes them for the font's own.
-  const drawnCharacters = useMemo(() => {
+  const shownCharacters = useMemo(() => {
     const characters = new Set<string>([" ", "\n"]);
-    for (const g of Object.values(project.glyphs)) {
-      if (glyphOutline(project, g.name).path === "") continue;
-      for (const code of [g.unicode, ...(g.unicodes ?? [])]) {
-        if (code !== null && code !== undefined) characters.add(String.fromCodePoint(code));
-      }
-    }
+    for (const code of drawnCharacters(project)) characters.add(String.fromCodePoint(code));
     return characters;
   }, [project]);
   const marked = (line: string) =>
-    (Array.from(line).length > 0 ? splitRuns(line, drawnCharacters) : []).map(({ run, isDrawn }, i) => (
+    (Array.from(line).length > 0 ? splitRuns(line, shownCharacters) : []).map(({ run, isDrawn }, i) => (
       <span key={i} style={isDrawn ? undefined : { color: inverted ? "#5a5a5a" : "#c4c4c4" }}>
         {run}
       </span>

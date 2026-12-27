@@ -26,6 +26,8 @@ export type { FontDecoders } from "./container.js";
 export interface ReadFontOptions extends FontDecoders {
   /** A name for a glyph that the font gives none, by its character. */
   glyphNameFor?: (codepoint: number) => string;
+  /** Takes each glyph as it was read, and gives back the one for the project. */
+  keep?: (glyph: GlyphData, count: number) => GlyphData;
 }
 
 export interface ReadFontResult {
@@ -52,16 +54,28 @@ const TABLES_LOST: Record<string, string> = {
 const viewOf = (data: Uint8Array | undefined): View | undefined =>
   data && new View(new DataView(data.buffer, data.byteOffset, data.byteLength), 0, data.length);
 
+/** So many glyphs are read between two steps. */
+const GLYPHS_PER_STEP = 128;
+
 export function readFont(bytes: Uint8Array, options: ReadFontOptions = {}): ReadFontResult {
+  const steps = readFontInSteps(bytes, options);
+  for (;;) {
+    const { done, value } = steps.next();
+    if (done) return value;
+  }
+}
+
+/** Like readFont(), with a pause now and then for whoever has something else to do; each gives how much is done, from 0 to 1. */
+export function* readFontInSteps(bytes: Uint8Array, options: ReadFontOptions = {}): Generator<number, ReadFontResult> {
   try {
-    return read(bytes, options);
+    return yield* read(bytes, options);
   } catch (error) {
     if (error instanceof OutOfBounds || error instanceof RangeError) throw new Error("The font file is damaged");
     throw error;
   }
 }
 
-function read(bytes: Uint8Array, options: ReadFontOptions): ReadFontResult {
+function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, ReadFontResult> {
   const tables = fontTables(bytes, options);
   const table = (tag: string) => viewOf(tables.get(tag));
   const needed = (tag: string): View => {
@@ -146,34 +160,35 @@ function read(bytes: Uint8Array, options: ReadFontOptions): ReadFontResult {
   const styleName = names.get(17) ?? names.get(2) ?? "Regular";
   const masters = places.map((place, i) => masterAt(place, i, space, styleName, metrics));
   const damaged: string[] = [];
-  const glyphs = Object.fromEntries(
-    glyphNames.map((name, gid): [string, GlyphData] => {
-      const [unicode = null, ...unicodes] = codepoints.get(gid) ?? [];
-      const layer = (place: Place): GlyphLayer => {
-        try {
-          return layerOf(gid, place, anchors.get(gid) ?? []);
-        } catch {
-          damaged.push(name);
-          return { advanceWidth: hmtx.u16(Math.min(gid, longCount - 1) * 4), contours: [], anchors: [], components: [] };
-        }
-      };
-      const own = layer(places[0]);
-      const others = places.slice(1).map((place, i) => [masters[i + 1].id, layer(place)] as const);
-      return [
-        name,
-        {
-          name,
-          unicode,
-          ...(unicodes.length > 0 && { unicodes }),
-          ...(unicode !== null && { character: String.fromCodePoint(unicode) }),
-          status: "draft",
-          ...own,
-          components: own.components ?? [],
-          ...(others.length > 0 && { layers: Object.fromEntries(others) }),
-        },
-      ];
-    })
-  );
+  const readGlyph = (name: string, gid: number): GlyphData => {
+    const [unicode = null, ...unicodes] = codepoints.get(gid) ?? [];
+    const layer = (place: Place): GlyphLayer => {
+      try {
+        return layerOf(gid, place, anchors.get(gid) ?? []);
+      } catch {
+        damaged.push(name);
+        return { advanceWidth: hmtx.u16(Math.min(gid, longCount - 1) * 4), contours: [], anchors: [], components: [] };
+      }
+    };
+    const own = layer(places[0]);
+    const others = places.slice(1).map((place, i) => [masters[i + 1].id, layer(place)] as const);
+    return {
+      name,
+      unicode,
+      ...(unicodes.length > 0 && { unicodes }),
+      ...(unicode !== null && { character: String.fromCodePoint(unicode) }),
+      status: "draft",
+      ...own,
+      components: own.components ?? [],
+      ...(others.length > 0 && { layers: Object.fromEntries(others) }),
+    };
+  };
+  const keep = options.keep ?? ((glyph) => glyph);
+  const glyphs: Record<string, GlyphData> = {};
+  for (const [gid, name] of glyphNames.entries()) {
+    if (gid % GLYPHS_PER_STEP === 0) yield gid / glyphNames.length;
+    glyphs[name] = keep(readGlyph(name, gid), glyphNames.length);
+  }
   // Color glyphs as contours with a fill, the front layer first
   const colr = table("COLR");
   const byName = new Map(Object.entries(glyphs));

@@ -4,6 +4,7 @@ import type { FontProject, GlyphContour, GlyphData, GlyphNode, QADiagnostic } fr
 import { checkCompatibility, defaultMasterId } from "./interpolation/index.js";
 import { findSelfIntersections } from "./intersections.js";
 import { axisExtrema, pointAt, segmentPoints, type Point } from "./outline/bezier.js";
+import { hasOutline, outlineOf, withOutline } from "./packed-glyph.js";
 import { contourArea, contourNestingDepths } from "./outline/index.js";
 
 /** A diagnostic without the name of the glyph it is about. */
@@ -21,7 +22,7 @@ function glyphFindings(glyph: GlyphData): Finding[] {
   if (glyph.advanceWidth < 0) {
     findings.push({ code: "NEGATIVE_ADVANCE", severity: "error", message: `Advance width (${glyph.advanceWidth}) cannot be negative.` });
   }
-  if (glyph.contours.length === 0 && glyph.components.length === 0 && !isWhitespace(glyph)) {
+  if (!hasOutline(glyph) && glyph.components.length === 0 && !isWhitespace(glyph)) {
     findings.push({ code: "EMPTY_GLYPH", severity: "info", message: `Glyph '${glyph.name}' has no contours or components.` });
   }
   return findings;
@@ -241,7 +242,8 @@ export function createProjectAuditor(): ProjectAuditor {
 
   const audit = (glyph: GlyphData): QADiagnostic[] => {
     let findings = glyphs.get(glyph);
-    if (!findings) glyphs.set(glyph, (findings = auditGlyph(glyph)));
+    // All glyphs are looked at once, and not all of their points are to stay in memory
+    if (!findings) glyphs.set(glyph, (findings = auditGlyph(withOutline(glyph, outlineOf(glyph)))));
     return findings;
   };
   const betweenMasters = (project: FontProject, glyphName: string): QADiagnostic[] => {

@@ -1,7 +1,7 @@
 /** Conversion between Illustrator drawings and glyph contours. */
 import type { GlyphContour, GlyphNode, IllustratorDrawing, IllustratorPath, IllustratorPathPoint, Point2D } from "@ductus/shared";
 import { moveGradient, plainColor } from "@ductus/compiler";
-import { correctDirection } from "./outline/index.js";
+import { compactContours, correctDirection } from "./outline/index.js";
 
 function near([ax, ay]: Point2D, [bx, by]: Point2D): boolean {
   return Math.abs(ax - bx) <= 1e-4 && Math.abs(ay - by) <= 1e-4;
@@ -44,7 +44,7 @@ export function illustratorDrawingToContours(drawing: IllustratorDrawing, roundT
     const up = (y - originY) * scale;
     return [Math.round((x - originX) * scale * 10) / 10 + 0, Math.round((drawing.yDown ? -up : up) * 10) / 10 + 0];
   };
-  return correctDirection(drawing.paths.map((path) => pathToContour(path, map, place)));
+  return compactContours(correctDirection(drawing.paths.map((path) => pathToContour(path, map, place))));
 }
 
 /** The handles of `node` for cubic curves on both sides; a line has them on the point. */

@@ -19,7 +19,7 @@ export { privateHints } from "./hinting/postscript.js";
 export { kernsMarks } from "./positioning/index.js";
 export { pairDirection, rightToLeftGlyphs } from "./positioning/direction.js";
 export { readSfntTables } from "./sfnt.js";
-export { readFont } from "./read/index.js";
+export { readFont, readFontInSteps } from "./read/index.js";
 export type { FontDecoders, ReadFontOptions, ReadFontResult } from "./read/index.js";
 export { encodeWoff2 } from "./woff2/index.js";
 export type { BrotliCompress, Woff2Options } from "./woff2/index.js";

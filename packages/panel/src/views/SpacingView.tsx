@@ -3,7 +3,7 @@ import { PairTable } from "./spacing/PairTable";
 import { FactTable } from "./spacing/FactTable";
 import { SpacingStrip } from "./spacing/SpacingStrip";
 import { SpacingTools } from "./spacing/SpacingTools";
-import { sideBounds } from "../lib/outlines";
+import { sideBounds, sideBoundsOf } from "../lib/outlines";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { settlePanel } from "../lib/panel-window";
 import { useKernMaster } from "../lib/kern-master";
@@ -32,6 +32,7 @@ import {
 } from "../lib/glyph-metrics";
 import { useIllustratorTheme } from "../lib/use-illustrator-theme";
 import {
+  activeDrawing,
   getActiveGlyphLayer,
   updateActiveGlyphLayer,
   useStudio
@@ -289,9 +290,9 @@ export function SpacingView() {
     const list = Object.values(project.glyphs)
       .filter((g) => g.name !== ".notdef" && g.name !== "space")
       .map((g) => {
-        const layer = getActiveGlyphLayer(project, g);
-        const bounds = sideBounds(project, layer.contours);
-        const width = Math.round(layer.advanceWidth);
+        const drawing = activeDrawing(project, g);
+        const bounds = sideBoundsOf(project, drawing);
+        const width = Math.round(drawing.advanceWidth);
         const defSb = defaultSidebearingsForGlyph(
           g.character ?? g.name,
           g.unicode,

@@ -1,6 +1,6 @@
 import type { FontProject, GlyphData } from "@ductus/shared";
 import { GLYPHS_PER_PART, packGlyphs, packProject, unpackGlyphs, unpackProject, withoutDrawings } from "@ductus/font-engine";
-import { isEqual } from "./is-equal";
+import { isEqualGlyph } from "./is-equal";
 import { nodeModule } from "./node";
 
 interface Zlib {
@@ -204,5 +204,5 @@ export function isSameFont(a: FontProject, b: FontProject): boolean {
   const names = Object.keys(one.glyphs);
   if (names.length !== Object.keys(other.glyphs).length) return false;
   if (JSON.stringify({ ...one, glyphs: {} }) !== JSON.stringify({ ...other, glyphs: {} })) return false;
-  return names.every((name) => isEqual(one.glyphs[name], other.glyphs[name]));
+  return names.every((name) => other.glyphs[name] && isEqualGlyph(one.glyphs[name], other.glyphs[name]));
 }

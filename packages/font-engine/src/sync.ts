@@ -2,6 +2,7 @@
 import { verticalFields } from "@ductus/compiler";
 import type { FontProject, GlyphContour, GlyphData, IllustratorDrawing } from "@ductus/shared";
 import { illustratorDrawingToContours } from "./convert.js";
+import { hasOutline, withOutline } from "./packed-glyph.js";
 import { isPart } from "./part-names.js";
 import { codepointForGlyphName } from "./glyph-names.js";
 import { defaultLayer, defaultMasterId } from "./interpolation/masters.js";
@@ -130,8 +131,8 @@ export function artboardMasterId(project: FontProject): string {
 }
 
 /** Whether a glyph is built from others and was never on an artboard, so that a missing artboard says nothing about it. */
-function isComposite({ components, contours, sourceDrawing }: GlyphData): boolean {
-  return components.length > 0 && contours.length === 0 && !sourceDrawing;
+function isComposite(glyph: GlyphData): boolean {
+  return glyph.components.length > 0 && !hasOutline(glyph) && !glyph.sourceDrawing;
 }
 
 /**
@@ -185,7 +186,7 @@ function withoutDrawing(glyph: GlyphData, isDefault: boolean): GlyphData {
   const known = undrawn.get(glyph);
   if (known?.isDefault === isDefault) return known.glyph;
   // The artboards have one master only, and the others are nowhere else than here
-  const own: GlyphData = { ...glyph, ...(isDefault && { contours: [] }), sourceDrawing: ON_ARTBOARD };
+  const own: GlyphData = { ...(isDefault ? withOutline(glyph, []) : glyph), sourceDrawing: ON_ARTBOARD };
   undrawn.set(glyph, { isDefault, glyph: own });
   return own;
 }

@@ -3,7 +3,7 @@ import React, { useMemo, useState } from "react";
 import { Icon } from "../components/Icons";
 import { ComponentParts } from "../components/ComponentParts";
 import { ToolbarFooter } from "../components/ToolbarFooter";
-import { buildAllComposites, DIACRITIC_RECIPES } from "@ductus/font-engine";
+import { buildAllComposites, DIACRITIC_RECIPES, hasOutline } from "@ductus/font-engine";
 import { useStudio } from "../state/project-store";
 
 interface AccentsViewProps {
@@ -113,7 +113,7 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
           {visibleRows.map((row, idx) => {
             const g = project.glyphs[row.name];
             const drawn = Boolean(
-              g && (g.contours.length > 0 || (g.components?.length ?? 0) > 0)
+              g && (hasOutline(g) || (g.components?.length ?? 0) > 0)
             );
             const isSelected = selectedGlyphName === row.name;
             return (

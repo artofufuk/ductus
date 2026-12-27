@@ -15,6 +15,7 @@ import {
   type StemWidths
 } from "@ductus/font-engine";
 import {
+  activeDrawing,
   getActiveGlyphLayer,
   isDrawn,
   updateActiveGlyphLayer,
@@ -166,7 +167,7 @@ export function OutlineView() {
     // Of a large font a part of the letters, evenly spread, says the same
     const glyphs = Object.values(project.glyphs);
     const step = Math.max(1, Math.floor(glyphs.length / STEM_SAMPLE));
-    const all = glyphs.filter((_, i) => i % step === 0).map((g) => measureOnce(getActiveGlyphLayer(project, g).contours));
+    const all = glyphs.filter((_, i) => i % step === 0).map((g) => measureOnce(activeDrawing(project, g).contours));
     return {
       own,
       font: { vertical: median(all.map((s) => s.vertical)), horizontal: median(all.map((s) => s.horizontal)) }
