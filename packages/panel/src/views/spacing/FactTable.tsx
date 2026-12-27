@@ -1,18 +1,19 @@
 
 import React from "react";
+import type { FactRow } from "./rows";
 
 interface FactTableProps {
-  techRows: { key: string; val: string; tone: string; }[];
+  rows: FactRow[];
 }
 
 /** What there is to know about the letter that is worked on. */
-export function FactTable({ techRows }: FactTableProps) {
+export function FactTable({ rows }: FactTableProps) {
   return (
     <div
       className="ai-term-box ai-term-box--right-gutter ai-mono"
       style={{ ["--rg-w" as string]: "86px" }}
     >
-      {techRows.map((row, idx) => (
+      {rows.map((row, idx) => (
         <div
           key={row.key}
           className="ai-term-row"

@@ -5,20 +5,20 @@ import { KernMasterSelect } from "../../components/KernMasterSelect";
 import { kernPair } from "@ductus/font-engine";
 import React from "react";
 import { Windowed } from "../../components/Windowed";
+import { emptyLinesAfter, type PairRow } from "./rows";
 
 interface PairTableProps {
   activeGlyphName: string;
-  activeGlyphPairs: { left: string; right: string; value: number; isExplicit: boolean; }[];
+  rows: PairRow[];
   activeQuery: string;
   dispatch: React.Dispatch<StudioAction>;
-  emptyCount: number;
   labelOf: (name: string) => string;
   masterId: string;
   project: FontProject;
 }
 
 /** The pairs of the letter that is worked on. */
-export function PairTable({ activeGlyphName, activeGlyphPairs, activeQuery, dispatch, emptyCount, labelOf, masterId, project }: PairTableProps) {
+export function PairTable({ activeGlyphName, rows, activeQuery, dispatch, labelOf, masterId, project }: PairTableProps) {
   return (
     <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
     <KernMasterSelect className="ai-kern-master" />
@@ -26,7 +26,7 @@ export function PairTable({ activeGlyphName, activeGlyphPairs, activeQuery, disp
       className="ai-term-box ai-term-box--right-gutter ai-mono"
       style={{ ["--rg-w" as string]: "54px" }}
     >
-      {activeGlyphPairs.length === 0 ? (
+      {rows.length === 0 ? (
         <div
           className="ai-term-row"
           style={{ gridTemplateColumns: "25px minmax(0, 1fr) 55px", paddingRight: 0, cursor: "default" }}
@@ -38,7 +38,7 @@ export function PairTable({ activeGlyphName, activeGlyphPairs, activeQuery, disp
           <span className="ai-term-rg" />
         </div>
       ) : (
-        <Windowed items={activeGlyphPairs}>{(pair, idx) => {
+        <Windowed items={rows}>{(pair, idx) => {
           const nonZero = pair.value !== 0;
           return (
             <div
@@ -108,7 +108,7 @@ export function PairTable({ activeGlyphName, activeGlyphPairs, activeQuery, disp
           );
         }}</Windowed>
       )}
-      {Array.from({ length: emptyCount }, (_, i) => (
+      {Array.from({ length: emptyLinesAfter(rows.length) }, (_, i) => (
         <div
           key={`kp-empty-${i}`}
           className="ai-term-row"
@@ -119,7 +119,7 @@ export function PairTable({ activeGlyphName, activeGlyphPairs, activeQuery, disp
             pointerEvents: "none"
           }}
         >
-          <span className="ai-term-ln">{Math.max(1, activeGlyphPairs.length) + i + 1}</span>
+          <span className="ai-term-ln">{Math.max(1, rows.length) + i + 1}</span>
           <span className="ai-term-label" />
           <span className="ai-term-rg" />
         </div>

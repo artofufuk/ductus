@@ -3,23 +3,23 @@ import { highlightText } from "../../lib/highlight";
 import { focusExistingGlyphArtboardInIllustrator } from "../../lib/illustrator";
 import React from "react";
 import { Windowed } from "../../components/Windowed";
+import { emptyLinesAfter, type LetterRow } from "./rows";
 
 interface LetterTableProps {
   activeGlyphName: string;
   activeQuery: string;
-  allGlyphRows: { name: string; char: string; uHex: string; lsb: number; rsb: number; width: number; hasOutline: boolean; pairs: number; }[];
+  rows: LetterRow[];
   dispatch: React.Dispatch<StudioAction>;
-  emptyCount: number;
 }
 
 /** The metrics of all letters. */
-export function LetterTable({ activeGlyphName, activeQuery, allGlyphRows, dispatch, emptyCount }: LetterTableProps) {
+export function LetterTable({ activeGlyphName, activeQuery, rows, dispatch }: LetterTableProps) {
   return (
     <div
       className="ai-term-box ai-term-box--right-gutter ai-mono"
       style={{ ["--rg-w" as string]: "118px" }}
     >
-      {allGlyphRows.length === 0 ? (
+      {rows.length === 0 ? (
         <div
           className="ai-term-row"
           style={{ gridTemplateColumns: "25px minmax(0, 1fr) 119px", paddingRight: 0, cursor: "default" }}
@@ -31,7 +31,7 @@ export function LetterTable({ activeGlyphName, activeQuery, allGlyphRows, dispat
           <span className="ai-term-rg" />
         </div>
       ) : (
-        <Windowed items={allGlyphRows}>{(row, idx) => {
+        <Windowed items={rows}>{(row, idx) => {
           const isSelected = row.name === activeGlyphName;
           return (
             <div
@@ -88,7 +88,7 @@ export function LetterTable({ activeGlyphName, activeQuery, allGlyphRows, dispat
           );
         }}</Windowed>
       )}
-      {Array.from({ length: emptyCount }, (_, i) => (
+      {Array.from({ length: emptyLinesAfter(rows.length) }, (_, i) => (
         <div
           key={`gm-empty-${i}`}
           className="ai-term-row"
@@ -99,7 +99,7 @@ export function LetterTable({ activeGlyphName, activeQuery, allGlyphRows, dispat
             pointerEvents: "none"
           }}
         >
-          <span className="ai-term-ln">{Math.max(1, allGlyphRows.length) + i + 1}</span>
+          <span className="ai-term-ln">{Math.max(1, rows.length) + i + 1}</span>
           <span className="ai-term-label" />
           <span className="ai-term-rg" />
         </div>
