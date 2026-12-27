@@ -26,4 +26,6 @@ cpSync(panelDist, join(target, "client"), {
   filter: (source) => !source.endsWith(".map"),
 });
 
+for (const name of ["LICENSE", "NOTICE"]) cpSync(join(root, name), join(target, name));
+
 console.log(`stage-cep: staged extension in ${target}`);

@@ -10,7 +10,7 @@ fi
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 STAGED_DIR="$1"
 OUTPUT_PKG="$2"
-VERSION="$(node -p "JSON.parse(require('node:fs').readFileSync('$REPO_ROOT/package.json','utf8')).version")"
+VERSION="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).version' "$REPO_ROOT/package.json")"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
@@ -22,11 +22,14 @@ rm -rf "/Library/Application Support/Adobe/CEP/extensions/com.artofufuk.ductus"
 exit 0
 EOF
 
+# Illustrator loads panels without a developer certificate only for users who
+# have CEP's debug mode on, which is a setting of each user and version of CEP. A
+# copy in the user's own folder (scripts/install-cep.sh) would hide this one.
 cat > "$WORK_DIR/scripts/postinstall" <<'EOF'
 #!/bin/sh
 CONSOLE_USER="$(stat -f '%Su' /dev/console 2>/dev/null || true)"
 if [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != "root" ] && [ "$CONSOLE_USER" != "loginwindow" ]; then
-  USER_HOME="$(dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
+  USER_HOME="$(dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory 2>/dev/null | sed -e 's/^NFSHomeDirectory://' -e 's/^ *//' | tr -d '\n')"
   CONSOLE_UID="$(id -u "$CONSOLE_USER" 2>/dev/null || true)"
   if [ -n "$USER_HOME" ]; then
     rm -rf "$USER_HOME/Library/Application Support/Adobe/CEP/extensions/com.artofufuk.ductus"
@@ -43,11 +46,11 @@ EOF
 
 chmod +x "$WORK_DIR/scripts/preinstall" "$WORK_DIR/scripts/postinstall"
 
-cat > "$WORK_DIR/resources/welcome.html" <<'EOF'
+cat > "$WORK_DIR/resources/welcome.html" <<EOF
 <!doctype html>
 <html>
   <body style="font-family: -apple-system, sans-serif; font-size: 13px;">
-    <p>This installs Ductus for Adobe Illustrator 2021 or later.</p>
+    <p>This installs Ductus $VERSION for Adobe Illustrator 2021 to 2027.</p>
     <p>If an older version is installed, it will be replaced.</p>
   </body>
 </html>
@@ -68,8 +71,8 @@ cat > "$WORK_DIR/Distribution.xml" <<EOF
 <installer-gui-script minSpecVersion="2">
   <title>Ductus</title>
   <options customize="never" require-scripts="false" hostArchitectures="x86_64,arm64"/>
-  <welcome file="welcome.html"/>
-  <conclusion file="conclusion.html"/>
+  <welcome file="welcome.html" mime-type="text/html"/>
+  <conclusion file="conclusion.html" mime-type="text/html"/>
   <choices-outline>
     <line choice="default">
       <line choice="com.artofufuk.ductus.pkg"/>

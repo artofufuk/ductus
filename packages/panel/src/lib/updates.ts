@@ -6,20 +6,20 @@ import { nodeSystem } from "./system";
 declare const __DUCTUS_VERSION__: string;
 
 const RELEASE_API = "https://api.github.com/repos/artofufuk/ductus/releases/latest";
-const RELEASES_PAGE = "https://github.com/artofufuk/ductus/releases/latest";
+const REPOSITORY = "https://github.com/artofufuk/ductus/";
+const RELEASES_PAGE = `${REPOSITORY}releases/latest`;
 
 interface ReleaseAsset {
   name?: string;
   browser_download_url?: string;
 }
 
-interface LatestRelease {
+export interface LatestRelease {
   tag_name?: string;
-  html_url?: string;
   assets?: ReleaseAsset[];
 }
 
-function isNewer(latest: string, current: string): boolean {
+export function isNewer(latest: string, current: string): boolean {
   const a = latest.replace(/^v/, "").split(".").map((n) => parseInt(n, 10) || 0);
   const b = current.replace(/^v/, "").split(".").map((n) => parseInt(n, 10) || 0);
   const length = Math.max(a.length, b.length);
@@ -29,6 +29,21 @@ function isNewer(latest: string, current: string): boolean {
     if (left !== right) return left > right;
   }
   return false;
+}
+
+/** What to tell when GitHub answers, but not with a release. */
+export function refusalOf(status: number): string {
+  if (status === 404) return "There is no release yet.";
+  // Without an account it takes 60 questions an hour from one address, which an office shares
+  if (status === 403 || status === 429) return "GitHub takes no more questions from this network for now. Try again in an hour.";
+  return `GitHub answered with an error (${status}). Try again later.`;
+}
+
+/** The installer for this system. Null while the release does not have it yet. */
+export function installerOf({ assets = [] }: LatestRelease, platform: string | undefined): string | null {
+  const wanted = platform === "darwin" ? "Ductus-macOS.pkg" : "Ductus-Windows.exe";
+  const url = assets.find(({ name }) => name === wanted)?.browser_download_url;
+  return url?.startsWith(REPOSITORY) ? url : null;
 }
 
 function openInBrowser(url: string): void {
@@ -56,7 +71,10 @@ export async function checkForUpdates(): Promise<void> {
       headers: { Accept: "application/vnd.github+json" },
       signal: controller.signal
     });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!response.ok) {
+      await showAlert("Cannot Check for Updates", refusalOf(response.status));
+      return;
+    }
     release = (await response.json()) as LatestRelease;
   } catch {
     await showAlert("Cannot Check for Updates", "GitHub could not be reached. Check your connection and try again.");
@@ -71,10 +89,9 @@ export async function checkForUpdates(): Promise<void> {
     return;
   }
 
-  const wanted = nodeSystem()?.os.platform() === "darwin" ? "Ductus-macOS.pkg" : "Ductus-Windows.exe";
-  const asset = release.assets?.find((item) => item.name === wanted && item.browser_download_url);
-  const url = asset?.browser_download_url || release.html_url || RELEASES_PAGE;
-  if (await askUser("Update Available", `Ductus ${latest} is out (you have ${__DUCTUS_VERSION__}). Download the installer?`)) {
-    openInBrowser(url);
+  const url = installerOf(release, nodeSystem()?.os.platform());
+  const question = url ? "Download the installer?" : "Its installer for this computer is not there yet. Open the page of the release?";
+  if (await askUser("Update Available", `Ductus ${latest} is out (you have ${__DUCTUS_VERSION__}). ${question}`)) {
+    openInBrowser(url ?? RELEASES_PAGE);
   }
 }
