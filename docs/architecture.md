@@ -39,14 +39,20 @@ Each package uses only the ones above it in this list, through their entry point
 | `font-engine` | `outline/`, `intersections`, `components`, `diacritics`, `glyph-names`, `convert` | Contour geometry, composites, Illustrator drawings |
 | | `metrics/`, `kerning`, `features/`, `interpolation/` | Spacing, kerning classes, generated feature code, design space |
 | | `ufo/`, `node/` | UFO and designspace as text, and on disk with the exporters |
+| | `packed-glyph`, `outline-text`, `storage` | Outlines of large fonts as text until their points are needed, and fonts as text for documents and other panels |
+| | `transform`, `sync` | Scaling and slanting of whole letters, and drawings that come from artboards |
 | | `audit` | Preflight checks |
 | `mcp-server` | `bridge`, `project`, `tools/` | The WebSocket to the panel, the active project, the tools |
-| `panel` | `lib/cep`, `lib/bridge` | Calls into Illustrator, and the WebSocket to the MCP server |
-| | `state/`, `views/`, `components/`, `data/` | The project and its history, the parts of the panel, character ranges |
+| `panel` | `session/` | The main panel and its document: `artboard-session` draws, reads and changes masters, `font-keeper` saves, `live-font` installs the font to type with |
+| | `lib/cep`, `lib/illustrator`, `lib/bridge` | What CEP does for a panel, the calls into Illustrator, and the WebSocket to the MCP server |
+| | `lib/write-back`, `lib/merge-reading` | Edits of all panels on their way to the artboards, one after the other, and what was read meanwhile |
+| | `state/`, `lib/history` | The project, and what undo and redo go back to |
+| | `views/`, `components/`, `data/` | The parts of the panel, character ranges |
 | `host-jsx` | `belongings`, `placement`, `reflow` | Which path belongs to which artboard, places for new ones, and artboards that move apart |
+| | `artwork`, `changes`, `homes` | The paths of a document, how letters were changed together, and which letter each path was a part of before |
 | | `guides`, `layers`, `drawing`, `colors`, `paths` | Metric guides and the frame of a glyph, layers of masters, outlines and what they are painted with |
 | | `reading`, `metadata`, `documents` | Artboards that are read back, the font data in the document, and the document of the font |
-| | `specimens` | Reference characters, the kerning document and the live sample |
+| | `specimens` | Reference characters and the live sample |
 | `native-bridge` | `include/ductus/bridge.hpp` | Illustrator's coordinates to font units in C++, for native plugins; nothing else uses it yet |
 
 ## coordinates
@@ -60,5 +66,6 @@ The files of `packages/host-jsx/src`, which `npm run build` puts into one script
 - An artboard is as large as what is drawn on it, at least from the descender to a little above the capitals. The note of its baseline guide says how high an em is and, where the artboard is wider than the glyph, where the glyph starts and how wide it is; two upright guides show it. Without such a note the artboard is the box of the glyph.
 - A click in the glyph sheet goes to the artboard of that glyph, or makes one after the last: rows start at the top left of Illustrator's canvas of 16383 pt, go to its right edge and on from the left below, with the letters of a row on one baseline. Where the canvas lies is found out by trying, as no property tells. A letter that finds no place, because the canvas is full or has the 1000 artboards that Illustrator allows, stays in the font, and the panel names it.
 - Metric guides are on the locked layer `Ductus_Metrics`, the faint reference character on `Ductus_Ghost`. Neither is read back as a drawing.
+- The script remembers for a few states of the document which letter each path belongs to. When many letters change at once, and some lie over their neighbors, `changes` finds how each letter was changed as a whole, and `homes` which one it is; the same states tell that `Edit > Undo` has taken something back.
+- An edit in any panel goes through one queue (`lib/write-back`), a few letters at a time. Until it is done no panel reads the artboards.
 - The panel asks for a signature of the document (`getDocumentSignature`) every 1.2 seconds and reads the artboards again when it changes. In a large document it looks for 60 ms at a time.
-- Kerning is drawn into a document of its own, `Ductus_Kerning`, which is never read as the font.

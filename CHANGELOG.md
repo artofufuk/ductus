@@ -5,15 +5,28 @@
 ### panel
 
 - The panel opens in Illustrator 2021 to 2027. It was empty where the browser of Illustrator (Chromium 74 and 88, up to Illustrator 29.5.0) refuses modules that are opened from a file: it is one plain script now. In Illustrator 25.0 to 25.2 the glyph sheet had no height and buttons no gaps between them.
-- Large fonts. In Chromium 99 with a stand-in for Illustrator, Noto Sans CJK SC with 65,535 glyphs opened with the panel standing still for 7 seconds in place of 33, and moving a point took 1.6 seconds in place of 40; with 9,182 glyphs it was 1.2 seconds in place of 11, and a quarter of a second in place of 6.
+- Large fonts. In Chromium 99 with a stand-in for Illustrator, Noto Sans CJK SC with 65,535 glyphs opened with the panel standing still for 2 seconds in all, and 0.6 at a time, in place of 33; moving a point took 0.8 seconds in place of 40.
   - A font of 2000 glyphs or more is kept in the document in parts, of which an edit writes one: 160 KB in place of 62 MB. Its data in the document is a third as long.
   - Lists, the glyph sheet and the kerning tables draw only the rows that are in view, and the audit measures a font bit by bit.
   - The live font of a large font has the letters that are on artboards, and is made when the hand rests, not with every stroke.
   - Illustrator is asked bit by bit whether something was drawn, and stands still for 60 ms at most.
   - Panels tell each other what has changed, and not the whole font with every edit.
+- Memory. The outlines of a font with 2000 glyphs or more are short texts until somebody needs their points, and points are whole numbers for the browser. The main panel took 86 MB with 65,535 glyphs in place of 575, and 22 MB with 5,000 in place of 82; a second panel 59 MB in place of 233.
+  - Undo and redo keep what an edit has changed, a hundred steps for every font, and about 64 MB of old outlines at the most. Scaling all letters again and again filled the memory.
+  - A font that is opened begins a history of its own. The fonts before it stayed in memory, and `Undo` led to the font of another document.
+  - What was known in Illustrator about a document goes when that is closed.
 - Of a font with more than 1000 letters, the most artboards that Illustrator allows, the Latin ones are drawn, or else the first 300. All others are in the font and get an artboard with a double click.
 - Every icon is in the exact middle of its box and on whole pixels. 48 of 107 were up to 2 pixels off, and some were cut off at the edge. The icon of `Proof` is a new Aa.
 - `Check for Updates…` says when GitHub refuses to answer, when there is no release, and when a release has no installer for the system yet. It blamed the connection.
+
+### many letters at once
+
+- Letters that are scaled, slanted or spaced together stay the letters they are. With `All` in the Outline panel at 150 percent, 12 of 201 letters of DejaVu Sans went to other artboards, and 189 kept the width that they had. Now the widths, anchors, accents and kerning go along, back at 100 percent everything is as before, and `Edit > Undo` in Illustrator is recognized.
+- Slanting goes to the side. It went along the line, up and down.
+- Alignment moves each letter by its own box, not by that of the letter that is chosen. `All` in the Metrics panel spaces each letter as it is drawn.
+- Another size of the em in the Masters panel scales the letters with it.
+- Edits of all panels go to the artboards one after the other, and nothing is read back in between.
+- A font that was recovered after a crash is saved in its document at once, not only with the next edit.
 
 ### artboards
 
@@ -27,7 +40,7 @@
 
 ### tests
 
-The panel has tests of its own: icons are measured, the build is checked for modules and newer syntax, and fonts go through the parts that documents and panels get.
+The panel has tests of its own: icons are measured, the build is checked for modules and newer syntax, fonts go through the parts that documents and panels get, and the main panel opens, reads and saves fonts with a stand-in for Illustrator. Limits hold the memory of points, of large fonts and of the history.
 
 Documents with fonts of 2000 glyphs or more that this version has saved do not open their font data in 0.2.0.
 

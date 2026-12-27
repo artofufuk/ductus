@@ -218,7 +218,7 @@ expose({
     try {
       if (app.documents.length === 0) return fail("No active Illustrator document.");
       var doc = app.activeDocument;
-      if (String(doc.name).indexOf("Ductus_Kerning") === 0) {
+      if (isKerningDocument(doc)) {
         return ok({ artboards: [] });
       }
       useMeasuresOf(doc);
