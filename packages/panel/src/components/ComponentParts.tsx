@@ -2,7 +2,7 @@ import { smartAxes } from "@ductus/compiler";
 import { addComponent, drawOutComponents, isPart, moveComponent, removeComponent } from "@ductus/font-engine";
 import type { FontProject } from "@ductus/shared";
 import React from "react";
-import { writeOutlinesBack } from "../lib/write-back";
+import { writeChangesBack } from "../lib/write-back";
 import { Icon } from "./Icons";
 import { MenuSelect } from "./MenuSelect";
 import { NumberInput } from "./NumberInput";
@@ -22,9 +22,9 @@ export function ComponentParts({ project, glyphName, canAdd = false, onChange }:
   if (!glyph || (parts.length === 0 && available.length === 0)) return null;
   const decompose = () => {
     const next = drawOutComponents(project, glyphName);
-    onChange(next, `${glyphName} is drawn out`);
     // Its artboard is empty until now, and would empty the letter when it is read
-    writeOutlinesBack(next, [glyphName]);
+    writeChangesBack(project, next);
+    onChange(next, `${glyphName} is drawn out`);
   };
   const plainName = (name: string) => project.glyphs[name]?.character ?? name.replace(/^_(part|smart)\./, "");
   return (

@@ -1,21 +1,22 @@
-import { offsetContourAnisotropic } from "../lib/offset-contour";
 import { WEIGHT_PRESETS, SCALE_PRESETS, SLANT_PRESETS, ROTATE_PRESETS, SHIFT_PRESETS, WIDTH_PRESETS, HEIGHT_PRESETS, MARK_PRESETS } from "./outline/presets";
 import { OutlineActions } from "./outline/OutlineActions";
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { FontProject, GlyphContour } from "@ductus/shared";
 import { FieldIcon } from "../components/Icons";
 import { isRunningInIllustrator, runPathCommandInIllustrator, type PathCommand } from "../lib/cep";
-import { changedOutlines, writeOutlinesBack } from "../lib/write-back";
+import { hasSameOutlines, transformedBy, type TransformFields } from "../lib/transform-fields";
+import { writeChangesBack } from "../lib/write-back";
 import {
   contoursBounds,
-  correctDirection,
   measureStems,
-  roundContours,
   transformContours,
+  transformGlyphs,
+  type GlyphChange,
   type StemWidths
 } from "@ductus/font-engine";
 import {
   getActiveGlyphLayer,
+  isDrawn,
   updateActiveGlyphLayer,
   useStudio
 } from "../state/project-store";
@@ -63,12 +64,10 @@ export function OutlineView() {
   const [markX, setMarkX] = useState(0);
   const [markY, setMarkY] = useState(0);
 
-  const baseSnapshotRef = useRef<Record<string, GlyphContour[]> | null>(null);
+  /** The font as it was when the transform fields left 100% and 0, and as they have left it. */
+  const sessionRef = useRef<{ from: FontProject; made: FontProject } | null>(null);
   const activeGlyph = selectedGlyphName ? project.glyphs[selectedGlyphName] : undefined;
   const activeLayer = activeGlyph ? getActiveGlyphLayer(project, activeGlyph) : null;
-
-  const cap = project.metrics.capHeight || 720;
-  const adv = activeLayer?.advanceWidth || 600;
 
   const stats = useMemo(() => {
     if (!activeLayer || activeLayer.contours.length === 0) {
@@ -89,58 +88,25 @@ export function OutlineView() {
       return activeLayer && activeLayer.contours.length > 0 && activeGlyph ? [activeGlyph.name] : [];
     }
     return Object.values(project.glyphs)
-      .filter((g) => g.name !== ".notdef" && g.name !== "space" && getActiveGlyphLayer(project, g).contours.length > 0)
+      .filter((g) => g.name !== ".notdef" && g.name !== "space" && isDrawn(project, g))
       .map((g) => g.name);
   }, [scope, project, activeGlyph, activeLayer]);
 
-  const applyLiveParams = (p: {
-    wh: number;
-    wv: number;
-    sx: number;
-    sy: number;
-    sl: number;
-    rot: number;
-    dx: number;
-    dy: number;
-  }) => {
+  // The fields say how the letters differ from how they were. That holds for these
+  // letters only, and until somebody edits them elsewhere or takes the change back
+  useEffect(() => {
+    const session = sessionRef.current;
+    if (!session || project === session.made) return;
+    if (hasSameOutlines(project, session.made, targetNames)) session.made = project;
+    else resetInputs();
+  });
+
+  const applyLiveParams = (p: TransformFields) => {
     if (targetNames.length === 0) return;
-    if (!baseSnapshotRef.current) {
-      const snap: Record<string, GlyphContour[]> = {};
-      for (const name of targetNames) {
-        const g = project.glyphs[name];
-        if (g) snap[name] = getActiveGlyphLayer(project, g).contours;
-      }
-      baseSnapshotRef.current = snap;
-    }
-
-    const sx = p.sx / 100;
-    const sy = p.sy / 100;
-    const skew = Math.tan((p.sl * Math.PI) / 180);
-    const rad = (p.rot * Math.PI) / 180;
-    const cos = Math.cos(rad);
-    const sin = Math.sin(rad);
-
-    let next = project;
-    for (const name of targetNames) {
-      const orig = baseSnapshotRef.current[name];
-      if (!orig) continue;
-      let out = correctDirection(orig);
-      if (p.wh !== 0 || p.wv !== 0) {
-        out = offsetContourAnisotropic(out, p.wh, p.wv);
-      }
-      if (sx !== 1 || sy !== 1 || skew !== 0 || rad !== 0 || p.dx !== 0 || p.dy !== 0) {
-        const a = sx * cos - skew * sy * sin;
-        const b = sx * sin + skew * sy * cos;
-        const c = -sy * sin;
-        const d = sy * cos;
-        out = transformContours(out, [a, b, c, d, p.dx, p.dy]);
-      }
-      next = updateActiveGlyphLayer(next, name, (layer) => ({
-        ...layer,
-        contours: roundContours(out)
-      }));
-    }
-    writeOutlinesBack(next, targetNames);
+    const from = sessionRef.current?.from ?? project;
+    const next = transformedBy(project, from, targetNames, scope === "all", p);
+    sessionRef.current = { from, made: next };
+    writeChangesBack(project, next);
     dispatch({ type: "COMMIT_PROJECT", project: next });
   };
 
@@ -151,7 +117,7 @@ export function OutlineView() {
   };
 
   const resetInputs = () => {
-    baseSnapshotRef.current = null;
+    sessionRef.current = null;
     setWeightH(0);
     setWeightV(0);
     setScaleX(100);
@@ -162,17 +128,11 @@ export function OutlineView() {
     setShiftY(0);
   };
 
-  const applyOp = (label: string, fn: (contours: GlyphContour[]) => GlyphContour[]) => {
+  const applyChange = (label: string, change: GlyphChange) => {
     if (targetNames.length === 0) return;
     resetInputs();
-    let next = project;
-    for (const name of targetNames) {
-      next = updateActiveGlyphLayer(next, name, (layer) => ({
-        ...layer,
-        contours: fn(layer.contours)
-      }));
-    }
-    writeOutlinesBack(next, targetNames);
+    const next = transformGlyphs(project, targetNames, change, { masterId: project.activeMasterId });
+    writeChangesBack(project, next);
     dispatch({
       type: "COMMIT_PROJECT",
       project: next,
@@ -231,7 +191,7 @@ export function OutlineView() {
           value={scope}
           options={SCOPE_OPTIONS}
           onChange={(v) => {
-            baseSnapshotRef.current = null;
+            resetInputs();
             setScope(v as OutlineScope);
           }}
           className="ai-menu-select--char"
@@ -371,14 +331,7 @@ export function OutlineView() {
             onChange={(targetW) => {
               if (targetW <= 0 || stats.width <= 0) return;
               const factor = targetW / stats.width;
-              applyOp(`Scaled Width to ${targetW}`, (cs) => {
-                const b = contoursBounds(cs);
-                if (!b) return cs;
-                const ox = b.xMin;
-                return roundContours(
-                  transformContours(cs, [factor, 0, 0, 1, ox * (1 - factor), 0])
-                );
-              });
+              applyChange(`Scaled Width to ${targetW}`, { matrix: [factor, 0, 0, 1, 0, 0] });
             }}
           />
           <StepperField
@@ -392,14 +345,7 @@ export function OutlineView() {
             onChange={(targetH) => {
               if (targetH <= 0 || stats.height <= 0) return;
               const factor = targetH / stats.height;
-              applyOp(`Scaled Height to ${targetH}`, (cs) => {
-                const b = contoursBounds(cs);
-                if (!b) return cs;
-                const oy = b.yMin;
-                return roundContours(
-                  transformContours(cs, [1, 0, 0, factor, 0, oy * (1 - factor)])
-                );
-              });
+              applyChange(`Scaled Height to ${targetH}`, { matrix: [1, 0, 0, factor, 0, 0] });
             }}
           />
           <StepperField
@@ -434,7 +380,7 @@ export function OutlineView() {
                 }
                 return layer;
               });
-              writeOutlinesBack(next, changedOutlines(project, next));
+              writeChangesBack(project, next);
               dispatch({ type: "COMMIT_PROJECT", project: next });
             }}
           />
@@ -470,7 +416,7 @@ export function OutlineView() {
                 }
                 return layer;
               });
-              writeOutlinesBack(next, changedOutlines(project, next));
+              writeChangesBack(project, next);
               dispatch({ type: "COMMIT_PROJECT", project: next });
             }}
           />
@@ -500,10 +446,8 @@ export function OutlineView() {
 
       {/* Uniform 26px Native Footer (Align L/C/R/Base, Winding, Extrema, Round Grid, Reverse, Flip H/V) */}
       <OutlineActions
-        adv={adv}
-        applyOp={applyOp}
+        applyChange={applyChange}
         canRunPathCommands={canRunPathCommands}
-        cap={cap}
         runPathCommand={runPathCommand}
         targetNames={targetNames}
       />

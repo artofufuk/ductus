@@ -1,7 +1,7 @@
 import type { FontProject, Gradient } from "@ductus/shared";
 import React from "react";
 import { getActiveGlyphLayer, updateActiveGlyphLayer } from "../state/project-store";
-import { writeOutlinesBack } from "../lib/write-back";
+import { writeChangesBack } from "../lib/write-back";
 
 const KINDS = [
   ["radial", "Radial"],
@@ -18,8 +18,8 @@ export function GradientKind({ project, glyphName, onChange }: { project: FontPr
       ...layer,
       contours: layer.contours.map((contour) => (contour.gradient && contour.gradient.type !== "linear" ? { ...contour, gradient: { ...contour.gradient, type } } : contour))
     }));
+    writeChangesBack(project, next);
     onChange(next, `${type === "sweep" ? "Sweeping" : "Radial"} gradient`);
-    writeOutlinesBack(next, [glyphName]);
   };
   return (
     <>

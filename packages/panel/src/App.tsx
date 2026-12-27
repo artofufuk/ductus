@@ -58,7 +58,9 @@ import { lettersToBeginWith, MOST_ARTBOARDS, SHEET_FILTERS } from "./lib/letters
 import { pickFont } from "./lib/open-font";
 import { onPanelMenu, setPanelMenu, type MenuItem } from "./lib/panel-menu";
 import { checkForUpdates } from "./lib/updates";
-import { changedOutlines, isWritingBack, writeOutlinesBack } from "./lib/write-back";
+import type { FontProject, FontVerticalMetrics } from "@ductus/shared";
+import { mergeReading } from "./lib/merge-reading";
+import { isWritingBack, onCrowdedCanvas, writeChangesBack } from "./lib/write-back";
 import { connectMcpBridge } from "./lib/bridge";
 import { chooseKernMaster, tellKernMaster } from "./lib/kern-master";
 import { onPanelMessage, tellPanels, type PanelMessage } from "./lib/panel-messages";
@@ -282,8 +284,7 @@ function StudioShell() {
     }
     documentRef.current = document;
     const font = projectRef.current;
-    const metrics = font.masters.find(({ id }) => id === artboardMasterId(font))?.metrics ?? font.metrics;
-    if (artboards.length > 0) await syncGuidesInIllustrator(metrics, true).catch(() => {});
+    if (artboards.length > 0) await syncGuidesInIllustrator(metricsOnArtboards(font), true).catch(() => {});
   };
 
   /** Takes over a font from an MCP client and draws it, a few glyphs at a time so that Illustrator stays responsive. */
@@ -562,6 +563,8 @@ function StudioShell() {
     };
   }, [saveBeforeLeaving]);
 
+  useEffect(() => onCrowdedCanvas(() => report("The canvas is full: some artboards lie on others. A smaller scale makes room again")), []);
+
   // Undo and redo change outlines that the artboards have, too
   const beforeHistoryRef = useRef(project);
   const lastHistoryStepsRef = useRef(state.historySteps);
@@ -569,11 +572,9 @@ function StudioShell() {
     if (lastHistoryStepsRef.current !== state.historySteps) {
       lastHistoryStepsRef.current = state.historySteps;
       const before = beforeHistoryRef.current;
-      const widthOf = (font: typeof project, name: string) => font.glyphs[name] && getActiveGlyphLayer(font, font.glyphs[name]).advanceWidth;
-      // Artboards that become wider or narrower make room for each other
-      const isRespaced = Object.keys(project.glyphs).some((name) => before.glyphs[name] !== project.glyphs[name] && widthOf(before, name) !== widthOf(project, name));
-      if (isRespaced && isRunningInIllustrator()) void showMaster(project.activeMasterId, true);
-      else writeOutlinesBack(project, changedOutlines(before, project));
+      writeChangesBack(before, project);
+      const now = metricsOnArtboards(project);
+      if (metricsOnArtboards(before) !== now && isRunningInIllustrator()) syncGuidesInIllustrator(now).catch(() => {});
     }
     beforeHistoryRef.current = project;
   }, [project, state.historySteps]);
@@ -894,6 +895,7 @@ function StudioShell() {
     if (syncingRef.current) return;
     syncingRef.current = true;
     try {
+      while (isWritingBack()) await new Promise((resolve) => window.setTimeout(resolve, 100));
       // The rest of a large font that was not read whole
       const isMore = partlyReadRef.current !== null;
       if (readAutoFitSetting() && !isMore) {
@@ -901,7 +903,8 @@ function StudioShell() {
         await autoFitArtboardsInIllustrator({ padPt: 10, gapX: 24, unitsPerEm, descender }).catch(() => {});
       }
       const partly = partlyReadRef.current;
-      const curr = partly?.base === projectRef.current ? partly.read : projectRef.current;
+      const start = projectRef.current;
+      const curr = partly?.base === start ? partly.read : start;
       const known: Record<string, string> = {};
       for (const [name, glyph] of Object.entries(curr.glyphs)) {
         const key = artboardKeysRef.current.get(glyph);
@@ -915,11 +918,8 @@ function StudioShell() {
         isMore
       });
 
-      const { project: synced, drawnCount, changed } = mergeArtboards(curr, artboards);
-      for (const { glyphName, key } of artboards) {
-        const glyph = synced.glyphs[glyphName];
-        if (glyph && key) artboardKeysRef.current.set(glyph, key);
-      }
+      const { project: synced, drawnCount, changed, keys } = mergeReading(start, curr, projectRef.current, artboards);
+      for (const [name, key] of keys) if (synced.glyphs[name]) artboardKeysRef.current.set(synced.glyphs[name], key);
       if (pending > 0) {
         partlyReadRef.current = { base: projectRef.current, read: synced };
         // The rest of a large font, after Illustrator had time for the user
@@ -1046,7 +1046,7 @@ function StudioShell() {
       }));
     }
     if (fixableGlyphs.size > 0) {
-      writeOutlinesBack(next, fixableGlyphs);
+      writeChangesBack(project, next);
       dispatch({
         type: "COMMIT_PROJECT",
         project: next,
@@ -1279,6 +1279,9 @@ function StudioShell() {
     </div>
   );
 }
+
+/** The heights that the guides show. */
+const metricsOnArtboards = (font: FontProject): FontVerticalMetrics => font.masters.find(({ id }) => id === artboardMasterId(font))?.metrics ?? font.metrics;
 
 export function App() {
   const view =

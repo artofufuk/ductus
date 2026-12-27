@@ -17,7 +17,7 @@ import {
   restyleMaster,
   setAxis,
   setHinting,
-  setMaster,
+  setMaster, setUnitsPerEm,
   setMasterPlace,
   sortedStyles,
   STANDARD_AXES,
@@ -168,10 +168,13 @@ export function MastersView({ onMaster }: { onMaster: PanelActions["master"] }) 
       if (tag === "slnt" && !slants && isRunningInIllustrator()) syncGuidesInIllustrator(master.metrics).catch(() => {});
     });
 
-  const changeMetrics = (metrics: Partial<FontVerticalMetrics>) => {
-    commit(setMaster(project, master.id, { metrics }), Object.entries(metrics).map(([, value]) => String(value)).join());
+  const changeMetrics = (metrics: Partial<Omit<FontVerticalMetrics, "unitsPerEm">>) => {
+    commit(setMaster(project, master.id, { metrics }), Object.values(metrics).join());
     if (isRunningInIllustrator()) syncGuidesInIllustrator({ ...master.metrics, ...metrics }).catch(() => {});
   };
+
+  // On the artboards nothing moves: letters and guides have other numbers, and the same size
+  const changeEm = (value: number) => commit(setUnitsPerEm(project, value), String(value));
 
   const deleteMaster = async () => {
     if (isDefault) return;
@@ -365,7 +368,7 @@ export function MastersView({ onMaster }: { onMaster: PanelActions["master"] }) 
                 onChange={(value) => changeMetrics({ [field]: value })}
               />
             ))}
-            <StepperField icon={<FieldIcon name="em" width={21} height={19} />} title="Units per Em, of All Masters" value={unitsPerEm} min={256} max={4096} step={100} presets={[1000, 1024, 2048].map((value) => ({ label: String(value), value }))} onChange={(value) => changeMetrics({ unitsPerEm: value })} />
+            <StepperField icon={<FieldIcon name="em" width={21} height={19} />} title="Units per Em, of All Masters" value={unitsPerEm} min={256} max={4096} step={100} presets={[1000, 1024, 2048].map((value) => ({ label: String(value), value }))} onChange={changeEm} />
           </div>
           {others.length > 0 && (
             <MenuSelect

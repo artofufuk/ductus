@@ -4,16 +4,13 @@ import React, { useMemo, useState } from "react";
 import { FieldIcon, Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import { applyMetricsKeys, autoSpaceProject } from "@ductus/font-engine";
-import {
-  isRunningInIllustrator,
-  updateGlyphArtboardMetricsInIllustrator
-} from "../lib/cep";
 import { shiftContoursX } from "../lib/glyph-metrics";
 import {
   getActiveGlyphLayer,
   updateActiveGlyphLayer,
   useStudio
 } from "../state/project-store";
+import { writeChangesBack } from "../lib/write-back";
 import { MenuSelect, type MenuOption } from "../components/MenuSelect";
 import { StepperField, type StepperPreset } from "../components/StepperField";
 
@@ -126,19 +123,9 @@ export function MetricsView() {
     return names;
   }, [project, scope, selectedGlyphName]);
 
-  const syncArtboards = (nextProj: typeof project, glyphNames: string[]) => {
-    if (!isRunningInIllustrator()) return;
-    for (const name of glyphNames) {
-      const g = nextProj.glyphs[name];
-      if (!g) continue;
-      const layer = getActiveGlyphLayer(nextProj, g);
-      updateGlyphArtboardMetricsInIllustrator({
-        glyphName: name,
-        advanceWidth: layer.advanceWidth,
-        deltaLsb: 0,
-        unitsPerEm: nextProj.metrics.unitsPerEm
-      }).catch(() => {});
-    }
+  const commit = (next: typeof project, message?: string) => {
+    writeChangesBack(project, next);
+    dispatch({ type: "COMMIT_PROJECT", project: next, ...(message !== undefined && { message }) });
   };
 
   const applyLiveOpticalSpacing = (params: {
@@ -192,12 +179,7 @@ export function MetricsView() {
 
     const cascaded = applyMetricsKeys(next, undefined, project.activeMasterId);
     const allChanged = Array.from(new Set([...touched, ...cascaded.changed]));
-    dispatch({
-      type: "COMMIT_PROJECT",
-      project: cascaded.project,
-      message: `Spaced ${allChanged.length} glyph(s)`
-    });
-    syncArtboards(cascaded.project, allChanged);
+    commit(cascaded.project, `Spaced ${allChanged.length} glyph(s)`);
   };
 
   const handleUpdateMetricKey = (
@@ -217,8 +199,7 @@ export function MetricsView() {
       }
     };
     const cascaded = applyMetricsKeys(withKey, undefined, project.activeMasterId);
-    dispatch({ type: "COMMIT_PROJECT", project: cascaded.project });
-    syncArtboards(cascaded.project, cascaded.changed);
+    commit(cascaded.project);
   };
 
   const handleEqualizeSidebearings = () => {
@@ -240,12 +221,7 @@ export function MetricsView() {
         }));
       }
     }
-    dispatch({
-      type: "COMMIT_PROJECT",
-      project: next,
-      message: `Centered ${targetNames.length} glyph(s)`
-    });
-    syncArtboards(next, targetNames);
+    commit(next, `Centered ${targetNames.length} glyph(s)`);
   };
 
   const handleCycleGridSnap = () => {
@@ -277,18 +253,12 @@ export function MetricsView() {
 
   const handleApplyKeysOnly = () => {
     const res = applyMetricsKeys(project, undefined, project.activeMasterId);
-    if (res.changed.length > 0) {
-      dispatch({ type: "COMMIT_PROJECT", project: res.project });
-      syncArtboards(res.project, res.changed);
-    }
+    if (res.changed.length > 0) commit(res.project);
   };
 
   const handleAutoSpaceAll = () => {
     const res = autoSpaceProject(project, { masterId: project.activeMasterId });
-    if (res.spaced.length > 0) {
-      dispatch({ type: "COMMIT_PROJECT", project: res.project });
-      syncArtboards(res.project, res.spaced);
-    }
+    if (res.spaced.length > 0) commit(res.project);
   };
 
   return (
@@ -459,8 +429,7 @@ export function MetricsView() {
                 ...l,
                 advanceWidth: clamped
               }));
-              dispatch({ type: "COMMIT_PROJECT", project: next });
-              syncArtboards(next, [activeGlyph.name]);
+              commit(next);
             }}
           />
         </div>

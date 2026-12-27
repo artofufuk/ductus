@@ -10,7 +10,7 @@ import {
 } from "@ductus/font-engine";
 import { diagnosticErrorCode } from "../lib/diagnostic-codes";
 import { useAudit } from "../lib/outlines";
-import { changedOutlines, writeOutlinesBack } from "../lib/write-back";
+import { writeChangesBack } from "../lib/write-back";
 import { updateActiveGlyphLayer, useStudio } from "../state/project-store";
 
 interface DiagnosticsViewProps {
@@ -77,7 +77,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
         contours: roundContours(addExtremes(correctDirection(layer.contours)))
       };
     });
-    writeOutlinesBack(next, [targetName]);
+    writeChangesBack(project, next);
     dispatch({
       type: "COMMIT_PROJECT",
       project: next,
@@ -98,7 +98,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
       fixed++;
     }
     if (fixed > 0) {
-      writeOutlinesBack(next, changedOutlines(project, next));
+      writeChangesBack(project, next);
       dispatch({
         type: "COMMIT_PROJECT",
         project: next,

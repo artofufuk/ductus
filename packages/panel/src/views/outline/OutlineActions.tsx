@@ -1,21 +1,24 @@
-import type { GlyphContour } from "@ductus/shared";
 import type { PathCommand } from "../../lib/cep";
 import { Icon } from "../../components/Icons";
 import { ToolbarFooter } from "../../components/ToolbarFooter";
-import { addExtremes, contoursBounds, correctDirection, reverseContour, roundContours, transformContours } from "@ductus/font-engine";
+import { addExtremes, correctDirection, reverseContour, roundContours, type GlyphChange } from "@ductus/font-engine";
 import React from "react";
 
 interface OutlineActionsProps {
-  adv: number;
-  applyOp: (label: string, fn: (contours: GlyphContour[]) => GlyphContour[]) => void;
+  applyChange: (label: string, change: GlyphChange) => void;
   canRunPathCommands: boolean;
-  cap: number;
   runPathCommand: (label: string, command: PathCommand) => Promise<void>;
   targetNames: string[];
 }
 
+/** The sidebearing that a letter gets when it is aligned to a side, in units. */
+const SIDE = 60;
+
+/** Flipped outlines run the wrong way round. */
+const reversed: GlyphChange["reshape"] = (contours) => correctDirection(contours).map(reverseContour);
+
 /** Commands for the outline: Illustrator's own, alignment, direction, points and flips. */
-export function OutlineActions({ adv, applyOp, canRunPathCommands, cap, runPathCommand, targetNames }: OutlineActionsProps) {
+export function OutlineActions({ applyChange, canRunPathCommands, runPathCommand, targetNames }: OutlineActionsProps) {
   return (
     <ToolbarFooter>
       <button
@@ -54,13 +57,7 @@ export function OutlineActions({ adv, applyOp, canRunPathCommands, cap, runPathC
         title="Align Glyph Left (LSB = 60)"
         aria-label="Align Left"
         disabled={targetNames.length === 0}
-        onClick={() =>
-          applyOp("Aligned Left", (cs) => {
-            const b = contoursBounds(cs);
-            if (!b) return cs;
-            return roundContours(transformContours(cs, [1, 0, 0, 1, 60 - b.xMin, 0]));
-          })
-        }
+        onClick={() => applyChange("Aligned Left", { matrix: ({ xMin }) => [1, 0, 0, 1, SIDE - xMin, 0] })}
       >
         <Icon name="alignLeft" />
       </button>
@@ -70,14 +67,7 @@ export function OutlineActions({ adv, applyOp, canRunPathCommands, cap, runPathC
         title="Center Glyph Horizontally in Advance Width"
         aria-label="Align Center Horizontal"
         disabled={targetNames.length === 0}
-        onClick={() =>
-          applyOp("Centered Horizontally", (cs) => {
-            const b = contoursBounds(cs);
-            if (!b) return cs;
-            const cx = (b.xMin + b.xMax) / 2;
-            return roundContours(transformContours(cs, [1, 0, 0, 1, adv / 2 - cx, 0]));
-          })
-        }
+        onClick={() => applyChange("Centered Horizontally", { matrix: ({ xMin, xMax }, width) => [1, 0, 0, 1, (width - xMin - xMax) / 2, 0] })}
       >
         <Icon name="alignCenter" />
       </button>
@@ -87,13 +77,7 @@ export function OutlineActions({ adv, applyOp, canRunPathCommands, cap, runPathC
         title="Align Glyph Right (RSB = 60)"
         aria-label="Align Right"
         disabled={targetNames.length === 0}
-        onClick={() =>
-          applyOp("Aligned Right", (cs) => {
-            const b = contoursBounds(cs);
-            if (!b) return cs;
-            return roundContours(transformContours(cs, [1, 0, 0, 1, adv - 60 - b.xMax, 0]));
-          })
-        }
+        onClick={() => applyChange("Aligned Right", { matrix: ({ xMax }, width) => [1, 0, 0, 1, width - SIDE - xMax, 0] })}
       >
         <Icon name="alignRight" />
       </button>
@@ -103,13 +87,7 @@ export function OutlineActions({ adv, applyOp, canRunPathCommands, cap, runPathC
         title="Align Glyph Bottom to Baseline (Y = 0)"
         aria-label="Align Baseline"
         disabled={targetNames.length === 0}
-        onClick={() =>
-          applyOp("Aligned to Baseline", (cs) => {
-            const b = contoursBounds(cs);
-            if (!b) return cs;
-            return roundContours(transformContours(cs, [1, 0, 0, 1, 0, -b.yMin]));
-          })
-        }
+        onClick={() => applyChange("Aligned to Baseline", { matrix: ({ yMin }) => [1, 0, 0, 1, 0, -yMin] })}
       >
         <Icon name="alignBaseline" />
       </button>
@@ -119,7 +97,7 @@ export function OutlineActions({ adv, applyOp, canRunPathCommands, cap, runPathC
         title="Correct Path Direction (Winding)"
         aria-label="Correct Direction"
         disabled={targetNames.length === 0}
-        onClick={() => applyOp("Corrected Direction", correctDirection)}
+        onClick={() => applyChange("Corrected Direction", { reshape: correctDirection })}
       >
         <Icon name="direction" />
       </button>
@@ -129,7 +107,7 @@ export function OutlineActions({ adv, applyOp, canRunPathCommands, cap, runPathC
         title="Add Extrema Points"
         aria-label="Add Extrema"
         disabled={targetNames.length === 0}
-        onClick={() => applyOp("Added Extrema", addExtremes)}
+        onClick={() => applyChange("Added Extrema", { reshape: addExtremes })}
       >
         <Icon name="extremes" />
       </button>
@@ -139,7 +117,7 @@ export function OutlineActions({ adv, applyOp, canRunPathCommands, cap, runPathC
         title="Round Coordinates to Integer Grid"
         aria-label="Round Grid"
         disabled={targetNames.length === 0}
-        onClick={() => applyOp("Rounded Grid", roundContours)}
+        onClick={() => applyChange("Rounded Grid", { reshape: roundContours })}
       >
         <Icon name="grid" />
       </button>
@@ -149,7 +127,7 @@ export function OutlineActions({ adv, applyOp, canRunPathCommands, cap, runPathC
         title="Reverse Contour Direction"
         aria-label="Reverse Path"
         disabled={targetNames.length === 0}
-        onClick={() => applyOp("Reversed Path", (cs) => cs.map(reverseContour))}
+        onClick={() => applyChange("Reversed Path", { reshape: (contours) => contours.map(reverseContour) })}
       >
         <Icon name="reverse" />
       </button>
@@ -159,13 +137,7 @@ export function OutlineActions({ adv, applyOp, canRunPathCommands, cap, runPathC
         title="Flip Horizontal"
         aria-label="Flip Horizontal"
         disabled={targetNames.length === 0}
-        onClick={() =>
-          applyOp("Flipped Horizontal", (cs) => {
-            const b = contoursBounds(cs);
-            const cx = b ? (b.xMin + b.xMax) / 2 : adv / 2;
-            return roundContours(correctDirection(transformContours(cs, [-1, 0, 0, 1, cx * 2, 0])));
-          })
-        }
+        onClick={() => applyChange("Flipped Horizontal", { matrix: ({ xMin, xMax }) => [-1, 0, 0, 1, xMin + xMax, 0], reshape: reversed })}
       >
         <Icon name="flipHorizontal" />
       </button>
@@ -175,13 +147,7 @@ export function OutlineActions({ adv, applyOp, canRunPathCommands, cap, runPathC
         title="Flip Vertical"
         aria-label="Flip Vertical"
         disabled={targetNames.length === 0}
-        onClick={() =>
-          applyOp("Flipped Vertical", (cs) => {
-            const b = contoursBounds(cs);
-            const cy = b ? (b.yMin + b.yMax) / 2 : cap / 2;
-            return roundContours(correctDirection(transformContours(cs, [1, 0, 0, -1, 0, cy * 2])));
-          })
-        }
+        onClick={() => applyChange("Flipped Vertical", { matrix: ({ yMin, yMax }) => [1, 0, 0, -1, 0, yMin + yMax], reshape: reversed })}
       >
         <Icon name="flipVertical" />
       </button>

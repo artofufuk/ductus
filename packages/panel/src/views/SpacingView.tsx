@@ -20,7 +20,6 @@ import {
   isRunningInIllustrator,
   readAutoFitSetting,
   setAutoFitInIllustrator,
-  updateGlyphArtboardMetricsInIllustrator,
   writeAutoFitSetting,
   type ActiveIllustratorGlyph
 } from "../lib/cep";
@@ -37,6 +36,7 @@ import {
   updateActiveGlyphLayer,
   useStudio
 } from "../state/project-store";
+import { writeChangesBack } from "../lib/write-back";
 
 const MIN_IDE_LINES = 20;
 
@@ -181,15 +181,8 @@ export function SpacingView() {
         contours: deltaLsb !== 0 ? shiftContoursX(layer.contours, deltaLsb) : layer.contours
       }));
       const cascaded = applyMetricsKeys(updated, undefined, project.activeMasterId);
+      writeChangesBack(project, cascaded.project);
       dispatch({ type: "COMMIT_PROJECT", project: cascaded.project });
-    }
-    if (isRunningInIllustrator()) {
-      updateGlyphArtboardMetricsInIllustrator({
-        glyphName: targetName,
-        advanceWidth: clampedWidth,
-        deltaLsb,
-        unitsPerEm: project.metrics.unitsPerEm
-      }).catch(() => {});
     }
   };
 
@@ -216,20 +209,8 @@ export function SpacingView() {
         }
       };
       const applied = applyMetricsKeys(withKey, undefined, project.activeMasterId);
+      writeChangesBack(project, applied.project);
       dispatch({ type: "COMMIT_PROJECT", project: applied.project });
-      if (isRunningInIllustrator()) {
-        for (const name of applied.changed) {
-          const g = applied.project.glyphs[name];
-          if (!g) continue;
-          const layer = getActiveGlyphLayer(applied.project, g);
-          updateGlyphArtboardMetricsInIllustrator({
-            glyphName: name,
-            advanceWidth: layer.advanceWidth,
-            deltaLsb: 0,
-            unitsPerEm: applied.project.metrics.unitsPerEm
-          }).catch(() => {});
-        }
-      }
       return;
     }
 
@@ -287,19 +268,8 @@ export function SpacingView() {
   const handleAutoSpaceAll = () => {
     const res = autoSpaceProject(project, { masterId: project.activeMasterId });
     if (res.spaced.length === 0) return;
+    writeChangesBack(project, res.project);
     dispatch({ type: "COMMIT_PROJECT", project: res.project });
-    if (isRunningInIllustrator()) {
-      for (const name of res.spaced) {
-        const g = res.project.glyphs[name];
-        if (!g) continue;
-        updateGlyphArtboardMetricsInIllustrator({
-          glyphName: name,
-          advanceWidth: getActiveGlyphLayer(res.project, g).advanceWidth,
-          deltaLsb: 0,
-          unitsPerEm: res.project.metrics.unitsPerEm
-        }).catch(() => {});
-      }
-    }
   };
 
   const handleAutoKernAll = () => {

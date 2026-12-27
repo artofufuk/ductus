@@ -7,10 +7,7 @@ import {
   getActiveGlyphLayer,
   updateActiveGlyphLayer,
   useStudio, isDrawn } from "../state/project-store";
-import {
-  isRunningInIllustrator,
-  updateGlyphArtboardMetricsInIllustrator
-} from "../lib/cep";
+import { writeChangesBack } from "../lib/write-back";
 import {
   defaultAdvanceForGlyph,
   defaultSidebearingsForGlyph,
@@ -347,16 +344,8 @@ export const GlyphsView = memo(function GlyphsView({
     }
 
     const cascaded = applyMetricsKeys(baseProject, undefined, project.activeMasterId);
+    writeChangesBack(project, cascaded.project);
     dispatch({ type: "COMMIT_PROJECT", project: cascaded.project });
-
-    if (isRunningInIllustrator()) {
-      updateGlyphArtboardMetricsInIllustrator({
-        glyphName: slot.name,
-        advanceWidth: nextWidth,
-        deltaLsb,
-        unitsPerEm: upm
-      }).catch(() => {});
-    }
   });
 
   return (

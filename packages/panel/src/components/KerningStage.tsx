@@ -12,10 +12,6 @@ import {
   rightToLeftGlyphs,
   kernPair
 } from "@ductus/font-engine";
-import {
-  isRunningInIllustrator,
-  updateGlyphArtboardMetricsInIllustrator
-} from "../lib/cep";
 import { useKernMaster } from "../lib/kern-master";
 import { glyphOutline } from "../lib/outlines";
 import {
@@ -28,6 +24,7 @@ import {
   updateActiveGlyphLayer,
   useStudio
 } from "../state/project-store";
+import { writeChangesBack } from "../lib/write-back";
 
 interface KerningStageProps {
   sequence: string[];
@@ -207,15 +204,9 @@ export function KerningStage({
         contours: deltaLsb !== 0 ? shiftContoursX(layer.contours, deltaLsb) : layer.contours
       }));
       const spaced = { ...updated, activeMasterId: project.activeMasterId };
-      dispatch({ type: "COMMIT_PROJECT", project: applyMetricsKeys(spaced, undefined, masterId).project });
-    }
-    if (isOnArtboards && isRunningInIllustrator()) {
-      updateGlyphArtboardMetricsInIllustrator({
-        glyphName: inspectedInfo.name,
-        advanceWidth: nextWidth,
-        deltaLsb,
-        unitsPerEm: upm
-      }).catch(() => {});
+      const { project: next } = applyMetricsKeys(spaced, undefined, masterId);
+      writeChangesBack(project, next);
+      dispatch({ type: "COMMIT_PROJECT", project: next });
     }
   };
 

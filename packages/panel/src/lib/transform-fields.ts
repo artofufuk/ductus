@@ -1,0 +1,49 @@
+/** What the transform fields of the Outline panel do to letters. */
+import type { FontProject } from "@ductus/shared";
+import { correctDirection, hasSameContours, scaleKerning, transformGlyphs, type Matrix } from "@ductus/font-engine";
+import { getActiveGlyphLayer } from "../state/project-store";
+import { offsetContourAnisotropic } from "./offset-contour";
+
+export interface TransformFields {
+  /** Weight of upright and of level strokes, in units. */
+  wh: number;
+  wv: number;
+  /** Scale in percent. */
+  sx: number;
+  sy: number;
+  /** Slant and rotation in degrees. */
+  sl: number;
+  rot: number;
+  /** Shift in units. */
+  dx: number;
+  dy: number;
+}
+
+function matrixOf({ sx, sy, sl, rot, dx, dy }: TransformFields): Matrix {
+  const [scaleX, scaleY] = [sx / 100, sy / 100];
+  const skew = Math.tan((sl * Math.PI) / 180);
+  const angle = (rot * Math.PI) / 180;
+  const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+  return [scaleX * cos, scaleX * sin, skew * scaleY * cos - scaleY * sin, skew * scaleY * sin + scaleY * cos, dx, dy];
+}
+
+/** `project` with letters that differ by `fields` from how they were in `from`. When all letters become wider, the space and the kerning do, too. */
+export function transformedBy(project: FontProject, from: FontProject, names: readonly string[], isWholeFont: boolean, fields: TransformFields): FontProject {
+  const { wh, wv, sx } = fields;
+  const masterId = project.activeMasterId;
+  const reshape = (contours: Parameters<typeof correctDirection>[0]) => offsetContourAnisotropic(correctDirection(contours), wh, wv);
+  const next = transformGlyphs(project, isWholeFont && from.glyphs.space ? [...names, "space"] : names, { matrix: matrixOf(fields), reshape }, { masterId, from });
+  return isWholeFont ? scaleKerning(next, sx / 100, masterId, from) : next;
+}
+
+/** Whether these letters look the same in both, whoever has drawn them. */
+export function hasSameOutlines(a: FontProject, b: FontProject, names: readonly string[]): boolean {
+  if (a.activeMasterId !== b.activeMasterId) return false;
+  return names.every((name) => {
+    const [own, other] = [a.glyphs[name], b.glyphs[name]];
+    if (own === other) return true;
+    if (!own || !other) return false;
+    const [now, was] = [getActiveGlyphLayer(a, own), getActiveGlyphLayer(b, other)];
+    return now.contours === was.contours || hasSameContours(now.contours, was.contours);
+  });
+}

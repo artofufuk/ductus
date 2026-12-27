@@ -58,6 +58,7 @@ export function openExportExtension(): boolean {
 }
 
 const SYNC_EVENT_TYPE = "com.artofufuk.ductus.project_sync";
+const WRITING_EVENT_TYPE = "com.artofufuk.ductus.writing";
 /** Sent by a panel or dialog that has just opened; the one with the font answers with a sync. */
 const REQUEST_EVENT_TYPE = "com.artofufuk.ductus.project_request";
 const LIVE_STORAGE_KEY = "ductus.live.v1";
@@ -146,6 +147,22 @@ export function subscribeProjectSync(sourceId: string, onReceive: (message: Sync
   };
   window.addEventListener("storage", onStorage);
   return () => window.removeEventListener("storage", onStorage);
+}
+
+/** Which panel this is, for messages of its own that come back to it. */
+const WRITER_ID = Math.random().toString(36).slice(2);
+
+/** Tells the other panels that letters are on their way to the artboards, or have arrived. */
+export function tellWriting(isBusy: boolean): void {
+  dispatchToPanels(WRITING_EVENT_TYPE, JSON.stringify({ sourceId: WRITER_ID, isBusy }));
+}
+
+/** Runs `onChange` when another panel begins to write on the artboards, goes on, or is done. */
+export function onWritingElsewhere(onChange: (isBusy: boolean) => void): void {
+  window.__adobe_cep__!.addEventListener(WRITING_EVENT_TYPE, (event?: { data?: unknown }) => {
+    const { sourceId, isBusy } = (eventData(event) ?? {}) as { sourceId?: string; isBusy?: boolean };
+    if (sourceId && sourceId !== WRITER_ID) onChange(Boolean(isBusy));
+  });
 }
 
 export function resizeCepPanel(width: number, height?: number): void {
@@ -299,13 +316,21 @@ export async function getDocumentSignatureFromIllustrator(budgetMs?: number): Pr
   return evalIllustratorScript<DocumentSignature>(`DuctusHost.getDocumentSignature(${JSON.stringify({ budgetMs })})`);
 }
 
+/** A letter for its artboard, with the box of its outline. */
+export interface WrittenGlyph {
+  glyphName: string;
+  contours: GlyphContour[];
+  advanceWidth: number;
+  room?: Pick<GlyphRoom, "left" | "right" | "top" | "bottom">;
+}
+
 export async function replaceOutlinesInIllustrator(opts: {
-  glyphs: { glyphName: string; contours: GlyphContour[] }[];
+  glyphs: WrittenGlyph[];
   unitsPerEm: number;
   descender: number;
   layerName?: string;
-}): Promise<{ replaced: number }> {
-  return evalIllustratorScript<{ replaced: number }>(
+}): Promise<{ replaced: number; isCrowded?: boolean }> {
+  return evalIllustratorScript<{ replaced: number; isCrowded?: boolean }>(
     `DuctusHost.replaceOutlines(${JSON.stringify(opts)})`
   );
 }
@@ -539,17 +564,6 @@ export async function openOrCreateGlyphArtboardInIllustrator(opts: {
 }): Promise<{ action: "created" | "focused"; glyphName: string; index: number }> {
   return evalIllustratorScript<{ action: "created" | "focused"; glyphName: string; index: number }>(
     `DuctusHost.openOrCreateGlyphArtboard(${JSON.stringify(opts)})`
-  );
-}
-
-export async function updateGlyphArtboardMetricsInIllustrator(opts: {
-  glyphName: string;
-  advanceWidth: number;
-  deltaLsb?: number;
-  unitsPerEm: number;
-}): Promise<{ updated: boolean; widthPt?: number }> {
-  return evalIllustratorScript<{ updated: boolean; widthPt?: number }>(
-    `DuctusHost.updateGlyphArtboardMetrics(${JSON.stringify(opts)})`
   );
 }
 
