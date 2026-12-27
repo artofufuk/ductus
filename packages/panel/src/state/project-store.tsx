@@ -2,13 +2,7 @@ import React, { createContext, useContext, useEffect, useReducer, useRef } from 
 import type { FontProject, GlyphData, GlyphLayer } from "@ductus/shared";
 import { correctDirection, defaultLayer, defaultMasterId, hasOutline, withLayer } from "@ductus/font-engine";
 import { DEMO_PROJECT } from "../data/demo-project";
-import {
-  broadcastProjectSync,
-  isRunningInIllustrator,
-  onProjectRequest,
-  requestProjectSync,
-  subscribeProjectSync
-} from "../lib/cep";
+import { broadcastProjectSync, isRunningInIllustrator, onProjectRequest, requestProjectSync, subscribeProjectSync } from "../lib/cep";
 
 import { LARGE_FONT } from "../lib/font-data";
 import { takeOver } from "../lib/handover";

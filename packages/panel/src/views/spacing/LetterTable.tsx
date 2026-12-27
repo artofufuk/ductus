@@ -1,6 +1,6 @@
 import type { StudioAction } from "../../state/project-store";
 import { highlightText } from "../../lib/highlight";
-import { focusExistingGlyphArtboardInIllustrator } from "../../lib/cep";
+import { focusExistingGlyphArtboardInIllustrator } from "../../lib/illustrator";
 import React from "react";
 import { Windowed } from "../../components/Windowed";
 

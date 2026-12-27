@@ -6,7 +6,7 @@ import {
   pullSelectionFromIllustrator,
   pushGlyphToIllustrator,
   syncGuidesInIllustrator
-} from "./cep";
+} from "./illustrator";
 
 export interface BridgeHandlers {
   getProject: () => FontProject;

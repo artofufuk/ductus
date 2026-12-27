@@ -1,14 +1,8 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hasOutline } from "@ductus/font-engine";
 import { messageOf, showAlert } from "../lib/alert";
-import {
-  focusExistingGlyphArtboardInIllustrator,
-  isRunningInIllustrator,
-  openExportExtension,
-  readAutoFitSetting,
-  setAutoFitInIllustrator,
-  writeAutoFitSetting
-} from "../lib/cep";
+import { isRunningInIllustrator, openExportExtension, readAutoFitSetting, writeAutoFitSetting } from "../lib/cep";
+import { focusExistingGlyphArtboardInIllustrator, setAutoFitInIllustrator } from "../lib/illustrator";
 import { handOver } from "../lib/handover";
 import { tellKernMaster } from "../lib/kern-master";
 import { openArtboardOf, slotOf, withGlyphFor } from "../lib/new-glyph";

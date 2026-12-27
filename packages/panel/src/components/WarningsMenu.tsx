@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { QADiagnostic } from "@ductus/shared";
-import { focusExistingGlyphArtboardInIllustrator } from "../lib/cep";
+import { focusExistingGlyphArtboardInIllustrator } from "../lib/illustrator";
 import { diagnosticErrorCode } from "../lib/diagnostic-codes";
 import { withoutWarnings } from "../lib/warnings";
 import { writeChangesBack } from "../lib/write-back";

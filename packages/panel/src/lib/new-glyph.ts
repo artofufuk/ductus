@@ -3,7 +3,7 @@ import { codepointForGlyphName, contoursBounds, glyphNameForCodepoint } from "@d
 import type { FontProject, GlyphData } from "@ductus/shared";
 import { getActiveGlyphLayer } from "../state/project-store";
 import type { GlyphSlot } from "../views/GlyphsView";
-import { openOrCreateGlyphArtboardInIllustrator } from "./cep";
+import { openOrCreateGlyphArtboardInIllustrator } from "./illustrator";
 import { defaultAdvanceForGlyph, roomOf } from "./glyph-metrics";
 import { layerNameOf } from "./master-layers";
 

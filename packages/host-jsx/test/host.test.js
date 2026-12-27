@@ -135,9 +135,10 @@ describe("host script", () => {
   });
 
   it("has every method that the panel calls", () => {
-    const calls = new Set([...read("../../panel/src/lib/cep.ts").matchAll(/DuctusHost\.(\w+)\(/g)].map(([, name]) => name));
+    const sources = ["illustrator", "alert"].map((name) => read(`../../panel/src/lib/${name}.ts`)).join("\n");
+    const calls = new Set([...sources.matchAll(/callHost(?:<[^(]*>)?\("(\w+)"/g)].map(([, name]) => name));
     const host = hostWith({});
-    assert.ok(calls.size > 5);
+    assert.ok(calls.size > 25, `${calls.size} calls`);
     assert.deepEqual([...calls].filter((name) => typeof host[name] !== "function"), []);
   });
 

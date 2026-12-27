@@ -2,7 +2,8 @@
 import { artboardMasterId, createOutlineResolver, masterDrawing, masterLayer } from "@ductus/font-engine";
 import type { FontProject, GlyphContour } from "@ductus/shared";
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { isRunningInIllustrator, showBehindInIllustrator } from "./cep";
+import { isRunningInIllustrator } from "./cep";
+import { showBehindInIllustrator } from "./illustrator";
 
 const KEY = "ductus.behind.v1";
 export const ALL_MASTERS = "*";

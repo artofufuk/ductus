@@ -4,7 +4,8 @@ import { Windowed } from "../components/Windowed";
 import { Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import { codepointForGlyphName } from "@ductus/font-engine";
-import { deleteGlyphArtboardInIllustrator, isRunningInIllustrator } from "../lib/cep";
+import { isRunningInIllustrator } from "../lib/cep";
+import { deleteGlyphArtboardInIllustrator } from "../lib/illustrator";
 import { useStudio } from "../state/project-store";
 
 interface UnicodeViewProps {

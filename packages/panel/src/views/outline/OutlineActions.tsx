@@ -1,4 +1,4 @@
-import type { PathCommand } from "../../lib/cep";
+import type { PathCommand } from "../../lib/illustrator";
 import { Icon } from "../../components/Icons";
 import { ToolbarFooter } from "../../components/ToolbarFooter";
 import { addExtremes, correctDirection, reverseContour, roundContours, type GlyphChange } from "@ductus/font-engine";

@@ -1,7 +1,7 @@
 /** Reading the artboards takes a while, in which somebody may go on in a panel. */
 import type { FontProject } from "@ductus/shared";
 import { mergeArtboards, type SyncResult } from "@ductus/font-engine";
-import type { PulledArtboard } from "./cep";
+import type { PulledArtboard } from "./illustrator";
 
 /**
  * The font after the artboards were read. `start` is the font when that began,

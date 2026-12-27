@@ -7,7 +7,8 @@
 import type { FontProject } from "@ductus/shared";
 import { artboardMasterId, contoursBounds, masterLayer } from "@ductus/font-engine";
 import { LARGE_FONT } from "./font-data";
-import { isRunningInIllustrator, onWritingElsewhere, replaceOutlinesInIllustrator, tellWriting, type WrittenGlyph } from "./cep";
+import { isRunningInIllustrator, onWritingElsewhere, tellWriting } from "./cep";
+import { replaceOutlinesInIllustrator, type WrittenGlyph } from "./illustrator";
 import { shownLayerName } from "./master-layers";
 
 const DELAY_MS = 120;

@@ -3,7 +3,8 @@ import { OutlineActions } from "./outline/OutlineActions";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { FontProject, GlyphContour } from "@ductus/shared";
 import { FieldIcon } from "../components/Icons";
-import { isRunningInIllustrator, runPathCommandInIllustrator, type PathCommand } from "../lib/cep";
+import { isRunningInIllustrator } from "../lib/cep";
+import { runPathCommandInIllustrator, type PathCommand } from "../lib/illustrator";
 import { hasSameOutlines, transformedBy, type TransformFields } from "../lib/transform-fields";
 import { writeChangesBack } from "../lib/write-back";
 import {

@@ -1,7 +1,7 @@
 import { moveGradient } from "@ductus/compiler";
 import type { BoundingBox } from "@ductus/font-engine";
 import type { GlyphContour } from "@ductus/shared";
-import type { GlyphRoom } from "./cep";
+import type { GlyphRoom } from "./illustrator";
 
 const NARROW_CHARS = new Set(
   "iIljıİ!|.,:;'`·˙¸¨¡¦´"

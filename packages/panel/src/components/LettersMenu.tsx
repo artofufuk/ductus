@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { askUser } from "../lib/alert";
-import { deleteGlyphArtboardInIllustrator, isRunningInIllustrator } from "../lib/cep";
+import { isRunningInIllustrator } from "../lib/cep";
+import { deleteGlyphArtboardInIllustrator } from "../lib/illustrator";
 import { deleteLetters, exportLetters, labelLetters, LABELS } from "../lib/letters";
 import { useStudio } from "../state/project-store";
 import { Icon } from "./Icons";

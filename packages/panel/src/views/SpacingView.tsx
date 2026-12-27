@@ -15,14 +15,8 @@ import {
   contoursBounds,
   getKerningValue
 } from "@ductus/font-engine";
-import {
-  getActiveGlyphFromIllustrator,
-  isRunningInIllustrator,
-  readAutoFitSetting,
-  setAutoFitInIllustrator,
-  writeAutoFitSetting,
-  type ActiveIllustratorGlyph
-} from "../lib/cep";
+import { isRunningInIllustrator, readAutoFitSetting, writeAutoFitSetting } from "../lib/cep";
+import { getActiveGlyphFromIllustrator, setAutoFitInIllustrator, type ActiveIllustratorGlyph } from "../lib/illustrator";
 import { diagnosticErrorCode } from "../lib/diagnostic-codes";
 import { useAudit } from "../lib/outlines";
 import {

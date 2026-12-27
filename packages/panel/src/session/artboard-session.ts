@@ -7,24 +7,22 @@ import { artboardMasterId, contoursBounds, defaultMasterId, hasOutline, masterLa
 import type { FontProject, FontVerticalMetrics, GlyphData } from "@ductus/shared";
 import { askUser, messageOf, reasonOf, showAlert } from "../lib/alert";
 import { readBackup } from "../lib/backup";
+import { isRunningInIllustrator, readAutoFitSetting, reloadHost } from "../lib/cep";
 import {
   autoFitArtboardsInIllustrator,
   documentNameFromIllustrator,
   drawGlyphsInIllustrator,
   getDocumentSignatureFromIllustrator,
-  isRunningInIllustrator,
   newDocumentInIllustrator,
   prepareDocumentInIllustrator,
   pullArtboardsFromIllustrator,
-  readAutoFitSetting,
   readFontDataFromIllustrator,
-  reloadHost,
   removeMasterLayerInIllustrator,
   showMasterInIllustrator,
   syncGuidesInIllustrator,
   TRUSTED_KEY,
   type DocumentSignature
-} from "../lib/cep";
+} from "../lib/illustrator";
 import { decodeFontData, FontParts, isSameFont } from "../lib/font-data";
 import { roomOf } from "../lib/glyph-metrics";
 import { chooseKernMaster } from "../lib/kern-master";

@@ -12,10 +12,8 @@ import {
   setKerningPair,
   withoutKerningOf
 } from "@ductus/font-engine";
-import {
-  deleteGlyphArtboardInIllustrator,
-  isRunningInIllustrator
-} from "../lib/cep";
+import { isRunningInIllustrator } from "../lib/cep";
+import { deleteGlyphArtboardInIllustrator } from "../lib/illustrator";
 import { KerningClasses } from "../components/KerningClasses";
 import { KernMasterSelect } from "../components/KernMasterSelect";
 import { useKernMaster } from "../lib/kern-master";

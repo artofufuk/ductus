@@ -2,7 +2,7 @@
 import { hasOutline } from "@ductus/font-engine";
 import type { FontProject } from "@ductus/shared";
 import { messageOf } from "../lib/alert";
-import { insertLiveTypeSampleInIllustrator } from "../lib/cep";
+import { insertLiveTypeSampleInIllustrator } from "../lib/illustrator";
 import { pause } from "../lib/slices";
 
 /** After the last change on the artboards. */

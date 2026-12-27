@@ -3,7 +3,7 @@ import { withoutDrawings } from "@ductus/font-engine";
 import type { FontProject } from "@ductus/shared";
 import { reasonOf } from "../lib/alert";
 import { keepBackup, keepLargeBackup } from "../lib/backup";
-import { writeFontDataToIllustrator, writeFontPartsToIllustrator } from "../lib/cep";
+import { writeFontDataToIllustrator, writeFontPartsToIllustrator } from "../lib/illustrator";
 import { encodeFontData, encodeProject, FontParts, isLargeFont } from "../lib/font-data";
 import { pause } from "../lib/slices";
 

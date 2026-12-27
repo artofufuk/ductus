@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useEffect, useRef } from "react";
-import { focusExistingGlyphArtboardInIllustrator } from "../lib/cep";
+import { focusExistingGlyphArtboardInIllustrator } from "../lib/illustrator";
 import { onPanelMenu, setPanelMenu } from "../lib/panel-menu";
 import { onPanelMessage, tellPanels } from "../lib/panel-messages";
 import { settlePanel } from "../lib/panel-window";
