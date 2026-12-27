@@ -87,7 +87,20 @@ function drawable({ artboards, items }) {
   const document = { name: "Font.ai", artboards, layers: [newLayer("Master_Regular", items)], pathItems: [], activate() {} };
   Object.defineProperty(document, "pageItems", { get: () => document.layers.flatMap((layer) => layer.pageItems) });
   document.layers.add = () => (document.layers.unshift(newLayer("", [])), document.layers[0]);
-  artboards.add = (artboardRect) => (artboards.push({ name: "", artboardRect }), artboards.at(-1));
+  // The canvas is a square around the first artboard, and nothing can be outside of it
+  const [left, top, right, bottom] = artboards[0]?.artboardRect ?? [0, 0, 0, 0];
+  const canvas = [(left + right) / 2 - 8191.5, (top + bottom) / 2 + 8191.5, (left + right) / 2 + 8191.5, (top + bottom) / 2 - 8191.5];
+  const newArtboard = (rect) => {
+    const check = (own) => {
+      if (own[0] < canvas[0] || own[1] > canvas[1] || own[2] > canvas[2] || own[3] < canvas[3]) throw new Error("an Illustrator error occurred: 1346458189 ('PARM')");
+      return own;
+    };
+    let own = check(rect);
+    const artboard = { name: "", remove: () => artboards.splice(artboards.indexOf(artboard), 1), get artboardRect() { return [...own]; }, set artboardRect(value) { own = check([...value]); } };
+    return artboard;
+  };
+  artboards.canvas = canvas;
+  artboards.add = (rect) => (artboards.push(newArtboard(rect)), artboards.at(-1));
   artboards.setActiveArtboardIndex = (i) => (artboards.active = i);
   artboards.getActiveArtboardIndex = () => artboards.active ?? 0;
   return document;
@@ -419,7 +432,7 @@ describe("host script", () => {
       glyphName, advanceWidth, contours: box(left, y0, right, y1), room: { above: 1010, below: 240, left, right, top: y1, bottom: -y0 },
     }));
     const metrics = { unitsPerEm: 1000, ascender: 800, capHeight: 700, xHeight: 500, baseline: 0, descender: -200 };
-    assert.deepEqual(JSON.parse(host.drawGlyphs({ metrics, layerName: "Master_Regular", glyphs, isNew: true })), { ok: true, result: { drawn: 5, artboards: 5 } });
+    assert.deepEqual(JSON.parse(host.drawGlyphs({ metrics, layerName: "Master_Regular", glyphs, isNew: true })), { ok: true, result: { drawn: 5, artboards: 5, left: [], reason: "" } });
     const rects = document.artboards.map(({ artboardRect }) => artboardRect);
     const { artboards } = JSON.parse(host.pullArtboards({ unitsPerEm: 1000, descender: -200 })).result;
     assert.deepEqual(artboards.map(({ glyphName }) => glyphName), Object.keys(shapes));
@@ -433,6 +446,135 @@ describe("host script", () => {
       assert.deepEqual(units.map((v) => v + 0), shapes[glyphName], glyphName);
       if (i > 0) assert.ok(left >= rects[i - 1][2] + 20 || bottom < rects[i - 1][3], `${glyphName} has room`);
     });
+  });
+
+  describe("rows of artboards", () => {
+    const metrics = { unitsPerEm: 1000, ascender: 800, capHeight: 700, xHeight: 500, baseline: 0, descender: -200 };
+    const EM = 180;
+    const letters = (count, advanceWidth, from = 0) => Array.from({ length: count }, (_, i) => ({ glyphName: `g${from + i}`, advanceWidth, contours: [] }));
+    const emptyFont = () => drawable({ artboards: [{ name: "Artboard 1", artboardRect: [0, 0, 100, -100] }], items: [] });
+    const draw = (host, glyphs, extra = {}) => {
+      const { ok, result, error } = JSON.parse(host.drawGlyphs({ metrics, layerName: "Master_Regular", glyphs, ...extra }));
+      assert.ok(ok, error);
+      return result;
+    };
+    /** Artboards by the bottom that they share, each row from the left. */
+    const rowsOf = ({ artboards }) => {
+      const rows = new Map();
+      for (const { artboardRect } of artboards) rows.set(Math.round(artboardRect[3]), [...(rows.get(Math.round(artboardRect[3])) ?? []), artboardRect]);
+      return [...rows.values()];
+    };
+    const assertApart = ({ artboards }) => {
+      const rects = artboards.map(({ artboardRect }) => artboardRect);
+      rects.forEach((a, i) => rects.slice(i + 1).forEach((b) => assert.ok(a[2] <= b[0] || b[2] <= a[0] || a[3] >= b[1] || b[3] >= a[1], `${a} and ${b} overlap`)));
+    };
+
+    it("go to the right edge of the canvas and on from the left below", () => {
+      const document = emptyFont();
+      const host = hostWith(document, { RGBColor: class {} });
+      const glyphs = letters(400, 600);
+      for (let i = 0; i < glyphs.length; i += 12) draw(host, glyphs.slice(i, i + 12), { isNew: true });
+      assert.deepEqual(document.artboards.map(({ name }) => name), glyphs.map(({ glyphName }) => glyphName));
+      const rows = rowsOf(document);
+      assert.ok(rows.length >= 3 && rows.length < 5, `${rows.length} rows`);
+      const [width, right] = [0.6 * EM, document.artboards.canvas[2]];
+      rows.forEach((row, i) => {
+        assert.equal(row[0][0], rows[0][0][0], "each row starts at the left");
+        if (i > 0) assert.ok(row[0][1] < rows[i - 1][0][3], "below the one before");
+        // What stays free at the end is less than one more letter takes, with the space for letters that become wider
+        if (i < rows.length - 1) assert.ok(right - row.at(-1)[2] < width + 24 + 24 + EM / 2, `row ${i} ends ${right - row.at(-1)[2]} pt before the edge`);
+      });
+      assertApart(document);
+    });
+
+    it("go on beside artboards that somebody has made", () => {
+      const document = drawable({ artboards: [{ name: "Poster", artboardRect: [-4000, 3000, -3000, 1600] }, { name: "Card", artboardRect: [-2900, 3000, -2500, 2800] }], items: [] });
+      const host = hostWith(document, { RGBColor: class {} });
+      const before = document.artboards.map(({ artboardRect }) => [...artboardRect]);
+      draw(host, letters(150, 1000));
+      assert.equal(document.artboards.length, 152);
+      assert.deepEqual(document.artboards.slice(0, 2).map(({ artboardRect }) => [...artboardRect]), before);
+      assertApart(document);
+    });
+
+    it("have room for a letter that is as wide as the canvas", () => {
+      const document = emptyFont();
+      const host = hostWith(document, { RGBColor: class {} });
+      assert.equal(draw(host, [...letters(3, 600), { glyphName: "longline", advanceWidth: 120_000, contours: [] }, ...letters(3, 600, 3)], { isNew: true }).drawn, 7);
+      assertApart(document);
+    });
+
+    it("stop at the most artboards that Illustrator allows, and name the letters without one", () => {
+      const document = emptyFont();
+      const host = hostWith(document, { RGBColor: class {} });
+      const { drawn, artboards, left, reason } = draw(host, letters(1005, 300), { isNew: true });
+      assert.deepEqual([drawn, artboards, left], [1000, 1000, ["g1000", "g1001", "g1002", "g1003", "g1004"]]);
+      assert.match(reason, /1000 artboards/);
+    });
+
+    it("say when the canvas is full, and keep what is there", () => {
+      const document = drawable({ artboards: [{ name: "Wall", artboardRect: [0, 0, 16_300, -16_300] }], items: [] });
+      const host = hostWith(document, { RGBColor: class {} });
+      const { drawn, left, reason } = draw(host, letters(2, 600));
+      assert.deepEqual([drawn, left, document.artboards.length], [0, ["g0", "g1"], 1]);
+      assert.match(reason, /no room/);
+    });
+
+    it("stay inside the canvas when a letter becomes wider", () => {
+      const document = emptyFont();
+      const host = hostWith(document, { RGBColor: class {} });
+      const glyphs = letters(300, 600);
+      draw(host, glyphs, { isNew: true });
+      // By more than is free at the end of its row, so that the last of the row have to go elsewhere
+      draw(host, [{ ...glyphs[5], advanceWidth: 4000 }]);
+      const { canvas } = document.artboards;
+      assert.equal(document.artboards.length, 300);
+      for (const { artboardRect: [left, top, right, bottom] } of document.artboards) assert.ok(left >= canvas[0] && top <= canvas[1] && right <= canvas[2] && bottom >= canvas[3]);
+      assert.ok(Math.abs(document.artboards[5].artboardRect[2] - document.artboards[5].artboardRect[0] - 4 * EM) < 1);
+      assertApart(document);
+    });
+  });
+
+  it("takes the data of a large font in parts, and only the changed ones after that", () => {
+    const document = { name: "Font.ai", artboards: [{ name: "A" }], XMPString: "<x><rdf:RDF></rdf:RDF></x>" };
+    const host = hostWith(document);
+    const write = (opts) => JSON.parse(host.writeFontParts({ document: "Font.ai", from: null, isFirst: true, isLast: true, ...opts })).result.answer;
+    const data = () => JSON.parse(host.readFontData()).result.data;
+    const parts = (...texts) => texts.map((text, index) => ({ index, text }));
+    assert.equal(write({ parts: parts("head", "one"), count: 3, stamp: "s1", isLast: false }), "staged");
+    assert.equal(data(), "", "nothing is there before all of it is");
+    assert.equal(write({ parts: [{ index: 2, text: "two" }], count: 3, stamp: "s1", isFirst: false }), "written");
+    assert.equal(data(), "zp:s1;head;one;two");
+    assert.equal(write({ parts: [{ index: 1, text: "new" }], count: 3, stamp: "s2", from: "s1" }), "written");
+    assert.equal(data(), "zp:s2;head;new;two");
+    // The document has other data than the panel thinks, as after an undo
+    assert.equal(write({ parts: [{ index: 1, text: "lost" }], count: 3, stamp: "s4", from: "s3" }), "again");
+    assert.equal(write({ document: "Other.ai", parts: parts("head"), count: 1, stamp: "s5" }), "gone");
+    assert.equal(data(), "zp:s2;head;new;two");
+  });
+
+  it("reads long data in pieces", () => {
+    const document = { name: "Font.ai", artboards: [{ name: "A" }], XMPString: "<x><rdf:RDF></rdf:RDF></x>" };
+    const host = hostWith(document);
+    const long = "0123456789".repeat(250_000);
+    host.writeFontData({ document: "Font.ai", data: long });
+    let { data, length } = JSON.parse(host.readFontData()).result;
+    while (data.length < length) data += JSON.parse(host.readFontData({ from: data.length })).result.data;
+    assert.ok(data === long);
+  });
+
+  it("looks at a large document in parts, with the same result", () => {
+    const items = Array.from({ length: 200 }, (_, i) => pathItem([[i, 0], [i + 1, 0], [i + 1, 9]], { length: 20, area: 5 }));
+    const document = drawable({ artboards: [{ name: "A", artboardRect: [0, 0, 300, -180] }], items });
+    let now = 0;
+    // Each look at the clock is 10 ms later
+    const host = hostWith(document, { Date: class { getTime() { return (now += 10); } } });
+    const whole = JSON.parse(host.getDocumentSignature()).result;
+    const looks = [];
+    do looks.push(JSON.parse(host.getDocumentSignature({ budgetMs: 25 })).result);
+    while (looks.at(-1).pending && looks.length < 50);
+    assert.ok(looks.length > 3 && looks.length < 50);
+    assert.equal(looks.at(-1).sig, whole.sig);
   });
 
   it("keeps the measures of two fonts apart when they have the same letters", () => {

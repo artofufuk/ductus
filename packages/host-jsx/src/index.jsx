@@ -26,7 +26,7 @@ var DuctusHost = (function () {
   function useMeasuresOf(doc) {
     var key = "_" + documentKey(doc);
     var own = measuresByDocument[key];
-    if (!own) own = measuresByDocument[key] = { fitted: {}, widths: {}, lefts: {}, last: null };
+    if (!own) own = measuresByDocument[key] = { fitted: {}, widths: {}, lefts: {}, last: null, canvas: null };
     fittedArtwork = own.fitted;
     initialWidths = own.widths;
     initialLefts = own.lefts;
@@ -89,6 +89,7 @@ var DuctusHost = (function () {
   }
 
   function fail(error) {
+    if (error && (error.message === TOO_MANY || error.message === NO_ROOM)) return stringify({ ok: false, error: error.message });
     var line = error && typeof error === "object" && error.line ? " (line " + error.line + ")" : "";
     return stringify({ ok: false, error: String(error) + line });
   }
@@ -607,9 +608,21 @@ var DuctusHost = (function () {
     try {
       if (doc.path && String(doc.path) !== "") return String(doc.fullName);
     } catch (_unsaved) {}
-    var id = /xmpMM:DocumentID(?:="([^"]*)"|>([^<]*)<)/.exec(String(doc.XMPString || ""));
-    return String(doc.name) + (id ? "#" + (id[1] || id[2]) : "");
+    var name = String(doc.name);
+    // The number is in the metadata, which for a large font are megabytes. As long
+    // as nothing else has changed about the document it is the same one
+    var state = app.documents.length + "|" + (doc.artboards ? doc.artboards.length : 0);
+    var known = largeKeys["_" + name];
+    if (known && known.state === state) return known.key;
+    var xmp = String(doc.XMPString || "");
+    var id = /xmpMM:DocumentID(?:="([^"]*)"|>([^<]*)<)/.exec(xmp.length > LONG_XMP ? xmp.substr(0, LONG_XMP) : xmp) || /xmpMM:DocumentID(?:="([^"]*)"|>([^<]*)<)/.exec(xmp);
+    var key = name + (id ? "#" + (id[1] || id[2]) : "");
+    if (xmp.length > LONG_XMP) largeKeys["_" + name] = { state: state, key: key };
+    else delete largeKeys["_" + name];
+    return key;
   }
+  var LONG_XMP = 100000;
+  var largeKeys = {};
 
   /**
    * How far a path may be from an artboard that it does not touch and still
@@ -753,6 +766,7 @@ var DuctusHost = (function () {
     try {
       preset.scaleFactor = 1;
     } catch (_sf) {}
+    largeKeys = {};
     var doc = app.documents.addDocument("Print", preset);
     useMeasuresOf(doc);
     return doc;
@@ -771,20 +785,159 @@ var DuctusHost = (function () {
     }
   }
 
+  // Illustrator's canvas is a square of 16383 points. Artboards keep a little away
+  // from its edge, and new rows end earlier, so that letters can become wider
+  // without leaving their row.
+  var CANVAS = 16383;
+  var EDGE = 24;
+  var GAP_X = 24;
+  var GAP_Y = 36;
+  /** Of an em, at the end of a row. */
+  var ROW_SLACK = 0.5;
+  /** Illustrator has no more in a document, since 2018. */
+  var MOST_ARTBOARDS = 1000;
+  var TOO_MANY = "This document has " + MOST_ARTBOARDS + " artboards, the most that Illustrator allows. Delete some, or open the font in a new document";
+  var NO_ROOM = "There is no room for another artboard on the canvas of this document";
+
+  // How far to the right and down artboards can go. Where the canvas lies depends
+  // on where the first artboard of the document was made, and no property tells;
+  // an artboard outside of it is refused, so one is tried at several places and
+  // taken away again. Once for each document.
+  function canvasOf(doc, rects) {
+    if (measuresInUse.canvas) return measuresInUse.canvas;
+    var box = unionOf(rects);
+    // No further than this, wherever it lies
+    var canvas = { left: box[2] - CANVAS, top: box[3] + CANVAS, right: box[0] + CANVAS, bottom: box[1] - CANVAS };
+    var probe = null;
+    function isInside(rect) {
+      try {
+        probe.artboardRect = rect;
+        return isSameRect(probe.artboardRect, rect);
+      } catch (_outside) {
+        return false;
+      }
+    }
+    // The last whole point between one that is inside and one that may not be
+    function edgeBetween(inside, outside, rectAt) {
+      if (isInside(rectAt(outside))) return outside;
+      while (Math.abs(outside - inside) > 1) {
+        var middle = Math.round((inside + outside) / 2);
+        if (isInside(rectAt(middle))) inside = middle;
+        else outside = middle;
+      }
+      return inside;
+    }
+    var active = doc.artboards.getActiveArtboardIndex();
+    try {
+      probe = doc.artboards.add([box[0], box[1], box[0] + 10, box[1] - 10]);
+      canvas.right = edgeBetween(Math.floor(box[2]), Math.ceil(canvas.right), function (x) { return [x - 10, box[1], x, box[1] - 10]; });
+      canvas.bottom = edgeBetween(Math.ceil(box[3]), Math.floor(canvas.bottom), function (y) { return [box[0], y + 10, box[0] + 10, y]; });
+      canvas.left = canvas.right - CANVAS;
+      canvas.top = canvas.bottom + CANVAS;
+    } catch (_full) {
+      // A document that takes no artboard needs no canvas either
+    }
+    if (probe) {
+      probe.remove();
+      doc.artboards.setActiveArtboardIndex(active);
+    }
+    measuresInUse.canvas = canvas;
+    return canvas;
+  }
+
+  /** The first of `rects` that would be closer to `rect` than artboards may be, or null. */
+  function neighborIn(rect, rects, skipped) {
+    for (var i = 0; i < rects.length; i++) {
+      var own = rects[i];
+      if (i === skipped || !own) continue;
+      // Most stand in the rows above, so that is asked first
+      if (own[3] < rect[1] + 0.5 && own[1] > rect[3] - 0.5 && own[0] < rect[2] + GAP_X - 0.5 && own[2] > rect[0] - GAP_X + 0.5) return own;
+    }
+    return null;
+  }
+
+  // Where on a baseline an artboard finds room from `x` on: past those that stand
+  // there already. Null when that is beyond `right`.
+  function roomInRow(x, baseline, size, right, rects, skipped) {
+    while (x + size.width <= right) {
+      var other = neighborIn([x, baseline + size.above, x + size.width, baseline - size.below], rects, skipped);
+      if (!other) return x;
+      x = other[2] + GAP_X;
+    }
+    return null;
+  }
+
+  // The place of a new artboard, `size` being its width and its height above and
+  // below the baseline: after `last` up to the right edge of the canvas, then
+  // from the left on the row below, and so on. Below the last row the canvas may
+  // end, and then any room is taken that is left, from the top. Null for none.
+  function placeFor(size, last, rects, canvas, slack, skipped) {
+    var right = canvas.right - EDGE;
+    var rowRight = right - slack;
+    var x = roomInRow(last.rect[2] + GAP_X, last.y, size, rowRight, rects, skipped);
+    if (x !== null) return { x: x, y: last.y, isNewRow: false };
+    var rowLeft = rects[0] ? rects[0][0] : last.rect[0];
+    // One that is wider than a row goes to its edge
+    var limit = Math.max(rowRight, Math.min(right, rowLeft + size.width));
+    var baseline = last.rowBottom - GAP_Y - size.above;
+    while (baseline - size.below >= canvas.bottom + EDGE) {
+      x = roomInRow(rowLeft, baseline, size, limit, rects, skipped);
+      if (x !== null) return { x: x, y: baseline, isNewRow: true };
+      baseline -= GAP_Y + size.above + size.below;
+    }
+    var tops = [canvas.top - EDGE];
+    for (var i = 0; i < rects.length; i++) if (rects[i] && i !== skipped) tops.push(rects[i][3] - GAP_Y);
+    tops.sort(function (a, b) {
+      return b - a;
+    });
+    for (var t = 0; t < tops.length; t++) {
+      if (t > 0 && Math.abs(tops[t] - tops[t - 1]) < 1) continue;
+      baseline = tops[t] - size.above;
+      if (baseline - size.below < canvas.bottom + EDGE) break;
+      x = roomInRow(canvas.left + EDGE, baseline, size, right, rects, skipped);
+      if (x !== null) return { x: x, y: baseline, isNewRow: true };
+    }
+    return null;
+  }
+
+  /** The bottom of the row that `rect` stands in. */
+  function rowBottomOf(rect, rects) {
+    var bottom = rect[3];
+    for (var i = 0; i < rects.length; i++) if (rects[i] && rects[i][3] < rect[1] && rects[i][1] > rect[3]) bottom = Math.min(bottom, rects[i][3]);
+    return bottom;
+  }
+
+  // The last artboard, its row, and all rectangles. They are read once, and again
+  // only when somebody else has added, moved or deleted one.
+  function lastBoard(doc, fallbackBelow) {
+    var known = measuresInUse.last;
+    var count = doc.artboards.length;
+    var rect = doc.artboards[count - 1].artboardRect;
+    if (known && known.count === count && isSameRect(known.rect, rect)) return known;
+    var rects = boardRects(doc);
+    var line = baselineOn(rect, metricGuides(doc));
+    known = { count: count, rect: rects[count - 1], y: line ? line.y : rect[3] + fallbackBelow, rowBottom: rowBottomOf(rect, rects), rects: rects };
+    measuresInUse.last = known;
+    return known;
+  }
+
   // A new artboard for a glyph after the last one, with its metric guides. Rows
-  // start at the top left of the canvas and are filled up to a width. `room` says
+  // start at the top left of the canvas and go on to its right edge. `room` says
   // what the artwork needs, in units: above and below the baseline for the whole
   // font, and from the origin to the left and right for this glyph.
   function addGlyphArtboard(doc, glyphName, metrics, advanceWidth, em, room) {
     var upm = metrics.unitsPerEm || 1000;
-    var scale = em / upm;
     var descender = metrics.descender || -200;
     // Accents on capitals stand about a quarter of an em above them
-    var above = Math.max(metrics.ascender || 800, (metrics.capHeight || 720) + upm * 0.25, room ? Math.max(room.above, room.top) : 0) * scale;
-    var below = Math.max(-descender, room ? Math.max(room.below, room.bottom) : 0) * scale;
-    var gapX = 24;
-    var gapY = 36;
-    var maxRowWidth = (room && room.rowWidth) || 2800;
+    var highest = Math.max(metrics.ascender || 800, (metrics.capHeight || 720) + upm * 0.25, room ? Math.max(room.above, room.top) : 0);
+    var lowest = Math.max(-descender, room ? Math.max(room.below, room.bottom) : 0);
+    // A sign as long as a line would not fit on the canvas: it gets a smaller em
+    var widest = Math.max(advanceWidth, room ? room.right : 0) - Math.min(0, room ? room.left : 0);
+    var most = CANVAS - 500;
+    em = Math.min(em, (most * upm) / Math.max(1, widest), (most * upm) / Math.max(1, highest + lowest));
+    var scale = em / upm;
+    var above = highest * scale;
+    var below = lowest * scale;
     var width = Math.max(0, advanceWidth) * scale;
     // Relative to the origin of the glyph
     var left = room && room.left < 0 ? room.left * scale - MARGIN : 0;
@@ -794,8 +947,7 @@ var DuctusHost = (function () {
     var ab;
     var rect;
     var index = 0;
-    var isNewRow = false;
-    var known = measuresInUse.last;
+    var known;
     if (doc.artboards.length === 1 && doc.artboards[0].name === "Artboard 1" && doc.pageItems.length === 0) {
       ab = doc.artboards[0];
       // How far out the canvas goes depends on the document, so try from the corner inwards
@@ -807,34 +959,27 @@ var DuctusHost = (function () {
           break;
         } catch (_boundsErr) {}
       }
+      rect = ab.artboardRect;
+      known = { rowBottom: rect[3], rects: [] };
     } else {
-      var last = doc.artboards[doc.artboards.length - 1].artboardRect;
-      var baseline;
-      var rowBottom = last[3];
-      if (known && known.count === doc.artboards.length && isSameRect(known.rect, last)) {
-        baseline = known.y;
-        rowBottom = known.rowBottom;
+      if (doc.artboards.length >= MOST_ARTBOARDS) throw new Error(TOO_MANY);
+      known = lastBoard(doc, -descender * scale);
+      var size = { width: right - left, above: above, below: below };
+      var place = placeFor(size, known, known.rects, canvasOf(doc, known.rects), ROW_SLACK * em);
+      if (!place) throw new Error(NO_ROOM);
+      try {
+        ab = doc.artboards.add([place.x, place.y + above, place.x + right - left, place.y - below]);
+      } catch (_refused) {
+        throw new Error(NO_ROOM);
       }
-      else {
-        var lastLine = baselineOn(last, metricGuides(doc));
-        baseline = lastLine ? lastLine.y : last[3] - descender * scale;
-      }
-      var start = last[2] + gapX;
-      var rowLeft = doc.artboards[0].artboardRect[0];
-      if (start + right - left > rowLeft + maxRowWidth) {
-        start = rowLeft;
-        baseline = rowBottom - gapY - above;
-        isNewRow = true;
-      }
-      rect = [start, baseline + above, start + right - left, baseline - below];
-      ab = doc.artboards.add(rect);
       index = doc.artboards.length - 1;
+      if (place.isNewRow) known.rowBottom = place.y - below;
     }
     ab.name = glyphName;
     rect = ab.artboardRect;
     var frame = { x: rect[0] - left, y: rect[1] - above, width: width, scale: scale, em: em };
-    var bottom = known && !isNewRow && index > 0 ? Math.min(known.rowBottom, rect[3]) : rect[3];
-    measuresInUse.last = { count: doc.artboards.length, rect: rect, y: frame.y, rowBottom: bottom };
+    known.rects.push([rect[0], rect[1], rect[2], rect[3]]);
+    measuresInUse.last = { count: doc.artboards.length, rect: rect, y: frame.y, rowBottom: Math.min(known.rowBottom, rect[3]), rects: known.rects };
     initialWidths[glyphName] = frame.width;
     initialLefts[glyphName] = frame.x;
     fittedArtwork[glyphName] = "";
@@ -1152,20 +1297,64 @@ var DuctusHost = (function () {
   // The panel's data travels in the metadata of the document, encoded as a URI
   var DATA_NAMESPACE = "https://github.com/artofufuk/ductus/ns/1.0/";
 
+  // Where the data is in the metadata, as [from, to], or null. Illustrator writes
+  // it as an element or as an attribute. That of a large font is megabytes, on
+  // which regular expressions take ExtendScript long.
+  function dataPlace(xmp) {
+    var marks = [["<ductus:font>", "<"], ['ductus:font="', '"']];
+    for (var i = 0; i < marks.length; i++) {
+      var from = xmp.indexOf(marks[i][0]);
+      if (from < 0) continue;
+      from += marks[i][0].length;
+      var to = xmp.indexOf(marks[i][1], from);
+      if (to >= 0) return [from, to];
+    }
+    return null;
+  }
+
   function readData(xmp) {
-    var match = /ductus:font(?:="([^"]*)"|>([^<]*)<)/.exec(xmp);
-    return match ? match[1] || match[2] || "" : "";
+    var place = dataPlace(xmp);
+    return place ? xmp.substring(place[0], place[1]) : "";
   }
 
   function withData(xmp, data) {
-    var clean = xmp
-      .replace(/<rdf:Description[^>]*>\s*<ductus:font>[^<]*<\/ductus:font>\s*<\/rdf:Description>/g, "")
-      .replace(/<ductus:font>[^<]*<\/ductus:font>/g, "")
-      // One space only: metadata ends in kilobytes of them, which \\s+ would try from every one
-      .replace(/\sductus:font="[^"]*"/g, "");
-    var entry =
-      '<rdf:Description rdf:about="" xmlns:ductus="' + DATA_NAMESPACE + '"><ductus:font>' + data + "</ductus:font></rdf:Description>";
-    return clean.replace("</rdf:RDF>", entry + "</rdf:RDF>");
+    // What is there is taken out by its place, and the rest of its element or attribute after it
+    for (var place = dataPlace(xmp); place; place = dataPlace(xmp)) {
+      var before = xmp.substring(0, place[0]);
+      var after = xmp.substring(place[1]);
+      if (after.charAt(0) === '"') {
+        xmp = before.replace(/\sductus:font="$/, "") + after.substring(1);
+        continue;
+      }
+      before = before.substring(0, before.length - "<ductus:font>".length);
+      after = after.substring("</ductus:font>".length);
+      var open = before.lastIndexOf("<rdf:Description");
+      var close = after.indexOf("</rdf:Description>");
+      var isAlone = open >= 0 && close >= 0 && /^<rdf:Description[^>]*>\s*$/.test(before.substring(open)) && /^\s*$/.test(after.substring(0, close));
+      xmp = isAlone ? before.substring(0, open) + after.substring(close + "</rdf:Description>".length) : before + after;
+    }
+    var at = xmp.lastIndexOf("</rdf:RDF>");
+    if (at < 0) return xmp;
+    var entry = '<rdf:Description rdf:about="" xmlns:ductus="' + DATA_NAMESPACE + '"><ductus:font>' + data + "</ductus:font></rdf:Description>";
+    return xmp.substring(0, at) + entry + xmp.substring(at);
+  }
+
+  // The data of a large font comes and goes in pieces, none of which Illustrator
+  // has to swallow whole as a script. Parts have a semicolon between them; the
+  // first says whose they are.
+  var PARTS = "zp:";
+  var PIECE = 1e6;
+  var stagedParts = null;
+  var dataBeingRead = null;
+
+  function documentWith(key) {
+    for (var i = 0; i < app.documents.length; i++) if (documentKey(app.documents[i]) === key) return app.documents[i];
+    return null;
+  }
+
+  /** Data has no characters that JSON writes in another way. */
+  function writtenData(data) {
+    return data.indexOf('"') < 0 && data.indexOf("\\") < 0 ? new Written('"' + data + '"') : data;
   }
 
   function getOrCreateLayer(doc, layerName) {
@@ -1236,7 +1425,8 @@ var DuctusHost = (function () {
   }
 
   // Moves artboards apart where they overlap or come too close, with everything on
-  // them: to the right within a row, and whole rows down. Wider gaps stay.
+  // them: to the right within a row, and whole rows down. Wider gaps stay. What
+  // would leave the canvas on the right goes where a new artboard would.
   function reflowArtboards(doc, gapX) {
     var rects = boardRects(doc);
     var count = rects.length;
@@ -1279,6 +1469,27 @@ var DuctusHost = (function () {
       }
     }
     if (!isMoved) return false;
+
+    var canvas = canvasOf(doc, rects);
+    var moved = [];
+    var homeless = [];
+    for (var v = 0; v < count; v++) {
+      var to = [rects[v][0] + dx[v], rects[v][1] + dy[v], rects[v][2] + dx[v], rects[v][3] + dy[v]];
+      // One that stood out there already stays
+      var isOut = dx[v] > 0 && to[2] > canvas.right - EDGE && rects[v][2] <= canvas.right - EDGE;
+      moved.push(isOut ? null : to);
+      if (isOut) homeless.push(v);
+    }
+    for (var e = 0; e < homeless.length; e++) {
+      var out = homeless[e];
+      var end = lowestIn(moved, frames, dy);
+      var need = { width: rects[out][2] - rects[out][0], above: rects[out][1] - frames[out].y, below: frames[out].y - rects[out][3] };
+      var home = end && placeFor(need, end, moved, canvas, 0, out);
+      dx[out] = home ? home.x - rects[out][0] : 0;
+      dy[out] = home ? home.y - frames[out].y : 0;
+      moved[out] = [rects[out][0] + dx[out], rects[out][1] + dy[out], rects[out][2] + dx[out], rects[out][3] + dy[out]];
+      frames[out] = { y: frames[out].y };
+    }
 
     // Who belongs where, before anything moves
     var drawn = drawnItems(doc);
@@ -1337,6 +1548,94 @@ var DuctusHost = (function () {
     for (var hh = 0; hh < hidden.length; hh++) hidden[hh].visible = false;
     forgetGuides();
     return true;
+  }
+
+  // Where the letters end: the artboard furthest to the right in the lowest row
+  function lowestIn(rects, frames, dy) {
+    var found = -1;
+    for (var i = 0; i < rects.length; i++) {
+      if (!rects[i]) continue;
+      var down = found < 0 ? -1e9 : frames[i].y + dy[i] - frames[found].y - dy[found];
+      if (down < -10 || (down <= 10 && rects[i][0] > rects[found][0])) found = i;
+    }
+    if (found < 0) return null;
+    return { rect: rects[found], y: frames[found].y + dy[found], rowBottom: rowBottomOf(rects[found], rects) };
+  }
+
+  /** A signature that is not finished. */
+  var signing = null;
+
+  // Depends on the order of the values, so that changes do not cancel out
+  function mix(state, value) {
+    state.hash = (state.hash * 31 + Math.round(value * 10) + 1e9) % 2147483647;
+  }
+
+  function newSignature(doc, key) {
+    var state = { key: key, name: doc.name, boards: doc.artboards.length, hash: 7, items: [], next: 0, hasColors: true };
+    for (var a = 0; a < state.boards; a++) {
+      var artboard = doc.artboards[a];
+      var rect = artboard.artboardRect;
+      var name = String(artboard.name || "");
+      for (var c = 0; c < name.length; c++) mix(state, name.charCodeAt(c));
+      for (var r = 0; r < 4; r++) mix(state, rect[r]);
+    }
+    for (var l = 0; l < doc.layers.length; l++) {
+      var layer = doc.layers[l];
+      if (!isUserDrawLayer(layer)) continue;
+      for (var p = 0, count = layer.pageItems.length; p < count; p++) collectPathItems(layer.pageItems[p], state.items);
+    }
+    // Other colors change a color font. Asking for them takes time, which a large font has not
+    state.hasColors = state.items.length < 400;
+    return state;
+  }
+
+  function mixPath(state, item) {
+    var bounds = item.geometricBounds;
+    for (var i = 0; i < 4; i++) mix(state, bounds[i]);
+    mix(state, item.pathPoints.length);
+    if (state.hasColors) mix(state, numberOf(fillOf(item) + gradientOf(item) + blendOf(item)) % 1e6);
+    // A point or handle can move without changing the bounds
+    mix(state, Number(item.length) || 0);
+    mix(state, Number(item.area) || 0);
+  }
+
+  /** What is on the artboards of a large font, while it is read in parts. */
+  var lastReading = null;
+
+  // All paths that a sync reads, a key for each that changes when it is edited, and
+  // the artboard that each belongs to
+  function whatToRead(doc, opts, unitsPerEm, descender) {
+    // Paths on every visible, unlocked layer except the ones Ductus draws on. That
+    // of the master is read when it is locked, too, and hiding it deletes nothing.
+    var shown = opts && opts.layerName ? String(opts.layerName) : "";
+    var others = {};
+    for (var o = 0; opts && opts.otherLayers && o < opts.otherLayers.length; o++) others["_" + opts.otherLayers[o]] = true;
+    var reading = { paths: [], keys: [], byArtboard: {}, rects: boardRects(doc), frames: null, isHidden: false };
+    for (var li = 0; li < doc.layers.length; li++) {
+      var layer = doc.layers[li];
+      if (shown && layer.name === shown && !layer.visible) reading.isHidden = true;
+      if (!layer.visible || (layer.locked && layer.name !== shown) || others["_" + layer.name] || (isOurLayer(layer) && layer.name !== "Ductus_Behind")) continue;
+      for (var pi = 0, count = layer.pageItems.length; pi < count; pi++) collectPathItems(layer.pageItems[pi], reading.paths);
+    }
+    // Reading points takes most of the time, so artboards whose key the panel
+    // knows are only named
+    var bounds = [];
+    for (var i = 0; i < reading.paths.length; i++) {
+      var path = reading.paths[i];
+      var b = path.geometricBounds;
+      bounds.push(b);
+      reading.keys.push(
+        keyOf([b[0], b[1], b[2], b[3], path.pathPoints.length, path.length, path.area, path.closed ? 1 : 0, parseInt(fillOf(path).substr(1) || "0", 16), numberOf(gradientOf(path) + blendOf(path))])
+      );
+    }
+    var owners = adoptParts(reading.paths, ownersOf(bounds, reading.rects, NEAR));
+    for (var w = 0; w < owners.length; w++) {
+      if (owners[w] < 0) continue;
+      if (!reading.byArtboard[owners[w]]) reading.byArtboard[owners[w]] = [];
+      reading.byArtboard[owners[w]].push(w);
+    }
+    reading.frames = allFrames(doc, reading.rects, unitsPerEm, descender);
+    return reading;
   }
 
   var host = {
@@ -1617,62 +1916,35 @@ var DuctusHost = (function () {
       }
     },
 
-    getDocumentSignature: function () {
+    // Changes with every edit that changes the font. Illustrator stands still while
+    // everything is looked at, so with `budgetMs` it is done in parts, and until
+    // the last one the answer is only `pending`.
+    getDocumentSignature: function (opts) {
       try {
         if (app.documents.length === 0) return ok({ sig: "empty" });
         var doc = app.activeDocument;
         // The kerning preview is a document of its own and never the font
-        if (String(doc.name).indexOf("Ductus_Kerning") === 0) {
-          return ok({ sig: "" });
-        }
-        var parts = [doc.name, doc.artboards.length];
-        var itemCount = 0;
-        var hash = 7;
-        // Depends on the order of the values, so that changes do not cancel out
-        function mix(value) {
-          hash = (hash * 31 + Math.round(value * 10) + 1e9) % 2147483647;
-        }
-        for (var ai = 0, artboardCount = doc.artboards.length; ai < artboardCount; ai++) {
-          var ab = doc.artboards[ai];
-          var abRect = ab.artboardRect;
-          var abName = String(ab.name || "");
-          for (var ci = 0; ci < abName.length; ci++) mix(abName.charCodeAt(ci));
-          for (var ri = 0; ri < 4; ri++) mix(abRect[ri]);
-        }
-        for (var li = 0; li < doc.layers.length; li++) {
-          var layer = doc.layers[li];
-          if (!layer.visible || layer.locked) continue;
-          if (
-            layer.name === "Ductus_Metrics" ||
-            layer.name === "Ductus_Ghost" ||
-            layer.name === "Ductus_Preview" ||
-            layer.name === "Ductus_Kerning" ||
-            layer.name === "Ductus_LiveType"
-          ) {
-            continue;
+        if (isKerningDocument(doc)) return ok({ sig: "" });
+        var key = documentKey(doc);
+        var started = new Date().getTime();
+        var budget = (opts && opts.budgetMs) || 1e9;
+        var state = signing;
+        if (!state || state.key !== key || state.boards !== doc.artboards.length) state = newSignature(doc, key);
+        signing = null;
+        // The first part names all artboards and paths, the others look at the paths
+        for (; state.next < state.items.length; state.next++) {
+          if (state.next % 16 === 0 && new Date().getTime() - started > budget) {
+            signing = state;
+            return ok({ sig: "", pending: true });
           }
-          var items = [];
-          for (var pi = 0, pageItemCount = layer.pageItems.length; pi < pageItemCount; pi++) {
-            collectPathItems(layer.pageItems[pi], items);
-          }
-          itemCount += items.length;
-          for (var k = 0; k < items.length; k++) {
-            var it = items[k];
-            var gb = it.geometricBounds;
-            for (var gi = 0; gi < 4; gi++) mix(gb[gi]);
-            mix(it.pathPoints.length);
-            // Other colors change a color font. Asking for them takes time, which a large font has not
-            if (items.length < 400) mix(numberOf(fillOf(it) + gradientOf(it) + blendOf(it)) % 1e6);
-            // A point or handle can move without changing the bounds
-            mix(Number(it.length) || 0);
-            mix(Number(it.area) || 0);
-          }
+          mixPath(state, state.items[state.next]);
         }
-        parts.push(itemCount, hash);
         var open = [];
         for (var oi = 0; oi < app.documents.length; oi++) open.push(documentKey(app.documents[oi]));
-        return ok({ sig: parts.join("|"), document: documentKey(doc), open: open });
+        return ok({ sig: [state.name, state.boards, state.items.length, state.hash].join("|"), document: key, open: open });
       } catch (e) {
+        // A path that is gone meanwhile: begin again the next time
+        signing = null;
         return fail(e);
       }
     },
@@ -1805,11 +2077,22 @@ var DuctusHost = (function () {
         var layer = getOrCreateLayer(doc, layerName);
         layer.locked = false;
         var resized = false;
+        // Those that found no place, and why. They stay in the font
+        var left = [];
+        var reason = "";
         for (var i = 0; i < glyphs.length; i++) {
           var name = String(glyphs[i].glyphName);
           var rect = surveyedRect(survey, name);
           if (!rect) {
-            var added = addGlyphArtboard(doc, name, metrics, glyphs[i].advanceWidth, 180, glyphs[i].room);
+            var added = null;
+            try {
+              added = addGlyphArtboard(doc, name, metrics, glyphs[i].advanceWidth, 180, glyphs[i].room);
+            } catch (noPlace) {
+              if (noPlace.message !== TOO_MANY && noPlace.message !== NO_ROOM) throw noPlace;
+              left.push(name);
+              reason = noPlace.message;
+              continue;
+            }
             // The first artboards and guides of a document can put new layers in the place of those that were there
             layer = getOrCreateLayer(doc, layerName);
             layer.locked = false;
@@ -1832,7 +2115,7 @@ var DuctusHost = (function () {
           doc.selection = null;
           app.executeMenuCommand("fitall");
         }
-        return ok({ drawn: glyphs.length, artboards: doc.artboards.length });
+        return ok({ drawn: glyphs.length - left.length, artboards: doc.artboards.length, left: left, reason: reason });
       } catch (e) {
         return fail(e);
       }
@@ -1902,13 +2185,25 @@ var DuctusHost = (function () {
       }
     },
 
-    readFontData: function () {
+    // What the document keeps for the panel. More than a million characters come
+    // in pieces, the next of which is asked for by where it begins.
+    readFontData: function (opts) {
       try {
+        if (opts && opts.from && dataBeingRead) {
+          var next = dataBeingRead.substr(opts.from, PIECE);
+          if (opts.from + PIECE >= dataBeingRead.length) dataBeingRead = null;
+          return ok({ data: writtenData(next) });
+        }
+        dataBeingRead = null;
         var doc = fontDocument();
         if (!doc) return ok({ document: "", data: "", artboards: [] });
+        if (opts && opts.isNameOnly) return ok({ document: documentKey(doc), data: "", artboards: [] });
         var names = [];
         for (var i = 0; i < doc.artboards.length; i++) names.push(String(doc.artboards[i].name || ""));
-        return ok({ document: documentKey(doc), data: readData(doc.XMPString), artboards: names });
+        var data = readData(String(doc.XMPString));
+        if (data.length <= PIECE) return ok({ document: documentKey(doc), data: writtenData(data), artboards: names });
+        dataBeingRead = data;
+        return ok({ document: documentKey(doc), data: writtenData(data.substr(0, PIECE)), length: data.length, artboards: names });
       } catch (e) {
         return fail(e);
       }
@@ -1916,14 +2211,44 @@ var DuctusHost = (function () {
 
     writeFontData: function (opts) {
       try {
-        for (var i = 0; i < app.documents.length; i++) {
-          var doc = app.documents[i];
-          if (documentKey(doc) !== String(opts.document)) continue;
-          doc.XMPString = withData(doc.XMPString, String(opts.data));
-          return ok({ written: true });
-        }
-        return ok({ written: false });
+        var doc = documentWith(String(opts.document));
+        if (!doc) return ok({ written: false });
+        doc.XMPString = withData(String(doc.XMPString), String(opts.data));
+        return ok({ written: true });
       } catch (e) {
+        return fail(e);
+      }
+    },
+
+    // Some parts of the data, to be put in when the last of them has come. `from`
+    // is the stamp of the data that the others are in, null when all are here.
+    writeFontParts: function (opts) {
+      try {
+        if (opts.isFirst) stagedParts = { stamp: opts.stamp, texts: {} };
+        if (!stagedParts || stagedParts.stamp !== opts.stamp) return ok({ answer: "again" });
+        for (var i = 0; i < opts.parts.length; i++) stagedParts.texts[opts.parts[i].index] = opts.parts[i].text;
+        if (!opts.isLast) return ok({ answer: "staged" });
+        var texts = stagedParts.texts;
+        stagedParts = null;
+        var doc = documentWith(String(opts.document));
+        if (!doc) return ok({ answer: "gone" });
+        var xmp = String(doc.XMPString);
+        var known = [];
+        if (opts.from !== null) {
+          var data = readData(xmp);
+          if (data.indexOf(PARTS + opts.from + ";") !== 0) return ok({ answer: "again" });
+          known = data.split(";");
+        }
+        var all = [PARTS + opts.stamp];
+        for (var p = 0; p < opts.count; p++) {
+          var text = texts[p] === undefined ? known[p + 1] : texts[p];
+          if (text === undefined) return ok({ answer: "again" });
+          all.push(text);
+        }
+        doc.XMPString = withData(xmp, all.join(";"));
+        return ok({ answer: "written" });
+      } catch (e) {
+        stagedParts = null;
         return fail(e);
       }
     },
@@ -1937,56 +2262,15 @@ var DuctusHost = (function () {
         }
         var unitsPerEm = opts && opts.unitsPerEm ? opts.unitsPerEm : 1000;
         var descender = opts && opts.descender !== undefined ? opts.descender : -200;
-
-        // Paths on every visible, unlocked layer except the ones Ductus draws on. That
-        // of the master is read when it is locked, too, and hiding it deletes nothing.
-        var shown = opts && opts.layerName ? String(opts.layerName) : "";
-        var isHidden = false;
-        var skipped = {};
-        for (var oi0 = 0; opts && opts.otherLayers && oi0 < opts.otherLayers.length; oi0++) skipped["_" + opts.otherLayers[oi0]] = true;
-        var candidatePaths = [];
-        for (var li = 0; li < doc.layers.length; li++) {
-          var layer = doc.layers[li];
-          if (shown && layer.name === shown && !layer.visible) isHidden = true;
-          if (!layer.visible || (layer.locked && layer.name !== shown) || skipped["_" + layer.name]) continue;
-          if (
-            layer.name === "Ductus_Metrics" ||
-            layer.name === "Ductus_Ghost" ||
-            layer.name === "Ductus_Preview" ||
-            layer.name === "Ductus_Kerning" ||
-            layer.name === "Ductus_LiveType"
-          ) {
-            continue;
-          }
-          for (var pi = 0, pageItemCount = layer.pageItems.length; pi < pageItemCount; pi++) {
-            collectPathItems(layer.pageItems[pi], candidatePaths);
-          }
-        }
-
-        // Reading points takes most of the time, so artboards whose key the panel
-        // knows are only named. The key changes with every edit of a path.
+        // The next part of a large font, read after the user had a moment: where
+        // everything is has been found out for the first one
+        var document = documentKey(doc);
+        var isGoingOn = opts && opts.isMore && lastReading && lastReading.document === document && lastReading.rects.length === doc.artboards.length;
+        var reading = isGoingOn ? lastReading : whatToRead(doc, opts, unitsPerEm, descender);
+        reading.document = document;
+        lastReading = null;
         var known = (opts && opts.known) || {};
-        var candidateBounds = [];
-        var candidateKeys = [];
-        for (var bi = 0; bi < candidatePaths.length; bi++) {
-          var candidate = candidatePaths[bi];
-          var bounds = candidate.geometricBounds;
-          candidateBounds.push(bounds);
-          candidateKeys.push(
-            keyOf([bounds[0], bounds[1], bounds[2], bounds[3], candidate.pathPoints.length, candidate.length, candidate.area, candidate.closed ? 1 : 0, parseInt(fillOf(candidate).substr(1) || "0", 16), numberOf(gradientOf(candidate) + blendOf(candidate))])
-          );
-        }
-        var artboardRects = [];
-        for (var ri = 0, rectCount = doc.artboards.length; ri < rectCount; ri++) artboardRects.push(doc.artboards[ri].artboardRect);
-        var owners = adoptParts(candidatePaths, ownersOf(candidateBounds, artboardRects, NEAR));
-        var pathsByArtboard = {};
-        for (var wi = 0; wi < owners.length; wi++) {
-          if (owners[wi] < 0) continue;
-          if (!pathsByArtboard[owners[wi]]) pathsByArtboard[owners[wi]] = [];
-          pathsByArtboard[owners[wi]].push(wi);
-        }
-
-        var frames = allFrames(doc, artboardRects, unitsPerEm, descender);
+        var isHidden = reading.isHidden;
 
         // Illustrator stands still meanwhile, so a large font is read in parts: the
         // artboards that are left are `pending`, and have to be asked for again
@@ -1999,11 +2283,10 @@ var DuctusHost = (function () {
           var name = String(ab.name || "").replace(/^\s+|\s+$/g, "");
           if (!name || name.indexOf("Artboard ") === 0 || isHelperName(name)) continue;
 
-          var abRect = artboardRects[ai]; // [left, top, right, bottom]
-          var frame = frames[ai];
-          var own = pathsByArtboard[ai] || [];
+          var frame = reading.frames[ai];
+          var own = reading.byArtboard[ai] || [];
           var key = keyOf([frame.x, frame.y, frame.width, frame.em, unitsPerEm]);
-          for (var ci = 0; ci < own.length; ci++) key += candidateKeys[own[ci]];
+          for (var ci = 0; ci < own.length; ci++) key += reading.keys[own[ci]];
           if (isHidden) {
             results.push({ glyphName: name, key: "", unchanged: true });
             continue;
@@ -2022,7 +2305,7 @@ var DuctusHost = (function () {
             continue;
           }
           var paths = [];
-          for (var oi = 0; oi < own.length; oi++) paths.push(pathItemToText(candidatePaths[own[oi]]));
+          for (var oi = 0; oi < own.length; oi++) paths.push(pathItemToText(reading.paths[own[oi]]));
 
           results.push({
             glyphName: name,
@@ -2037,6 +2320,7 @@ var DuctusHost = (function () {
           });
         }
 
+        if (pending > 0) lastReading = reading;
         return ok({ artboards: results, pending: pending });
       } catch (e) {
         return fail(e);
