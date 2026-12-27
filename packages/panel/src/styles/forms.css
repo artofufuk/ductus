@@ -299,6 +299,13 @@
   margin: 2px 0;
 }
 
+/* With the gap that Illustrator 25.0 to 25.2 leave out, see scripts/flex-gaps.ts */
+@supports not (aspect-ratio: 1) {
+  .ai-char-divider {
+    margin-top: 8px;
+  }
+}
+
 .ai-char-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -313,9 +320,11 @@
   min-width: 0;
 }
 
+/* Odd, as the icons are, and from the top of the field: in the middle of its 22 px they would lie between pixels */
 .ai-char-icon {
-  width: 20px;
-  height: 22px;
+  align-self: flex-start;
+  width: 21px;
+  height: 21px;
   color: var(--ink-c4);
   display: inline-flex;
   align-items: center;

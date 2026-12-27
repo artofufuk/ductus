@@ -15,6 +15,7 @@
     "build": "tsc -p tsconfig.json --noEmit && vite build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "preview": "vite preview",
+    "test": "node --test test/*.test.mjs",
     "icons": "node scripts/draw-icon-sheet.mjs"
   },
   "dependencies": {
