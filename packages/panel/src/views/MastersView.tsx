@@ -29,7 +29,7 @@ import {
   WIDTHS
 } from "@ductus/font-engine";
 import type { DesignAxis, FontInstance, FontProject, FontVerticalMetrics } from "@ductus/shared";
-import React, { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { FieldIcon, Icon } from "../components/Icons";
 import type { FieldIconName } from "../components/icon-paths";
 import { HintingEditor } from "../components/HintingEditor";

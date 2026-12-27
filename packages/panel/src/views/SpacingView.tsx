@@ -2,14 +2,15 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { applyMetricsKeys, autoKernProject, autoSpaceProject, codepointForGlyphName } from "@ductus/font-engine";
 import type { FontProject } from "@ductus/shared";
 import { isRunningInIllustrator, readAutoFitSetting, writeAutoFitSetting } from "../lib/cep";
-import { defaultAdvanceForGlyph, defaultSidebearingsForGlyph, shiftContoursX } from "../lib/glyph-metrics";
+import { defaultAdvanceForGlyph, defaultSidebearingsForGlyph } from "../lib/glyph-metrics";
 import { setAutoFitInIllustrator } from "../lib/illustrator";
 import { useKernMaster } from "../lib/kern-master";
 import { sideBounds, useAudit } from "../lib/outlines";
 import { settlePanel } from "../lib/panel-window";
+import { withSpacing } from "../lib/spacing";
 import { useIllustratorTheme } from "../lib/use-illustrator-theme";
 import { writeChangesBack } from "../lib/write-back";
-import { getActiveGlyphLayer, updateActiveGlyphLayer, useStudio } from "../state/project-store";
+import { getActiveGlyphLayer, useStudio } from "../state/project-store";
 import { FactTable } from "./spacing/FactTable";
 import { LetterTable } from "./spacing/LetterTable";
 import { PairTable } from "./spacing/PairTable";
@@ -89,18 +90,8 @@ export function SpacingView() {
     writeChangesBack(project, next);
     dispatch({ type: "COMMIT_PROJECT", project: next });
   };
-  /** Letters whose metrics follow others change with them. */
-  const commitWithKeys = (next: FontProject) => commit(applyMetricsKeys(next, undefined, project.activeMasterId).project);
-
   const setWidth = (width: number, deltaLsb = 0) => {
-    if (!activeGlyph) return;
-    commitWithKeys(
-      updateActiveGlyphLayer(project, activeGlyphName, (layer) => ({
-        ...layer,
-        advanceWidth: Math.max(0, Math.round(width)),
-        contours: deltaLsb !== 0 ? shiftContoursX(layer.contours, deltaLsb) : layer.contours
-      }))
-    );
+    if (activeGlyph) commit(withSpacing(project, activeGlyphName, { width, deltaLsb }));
   };
   const setLsb = (lsb: number) => {
     if (currentLsb === null || Number.isNaN(lsb)) return;
@@ -120,7 +111,8 @@ export function SpacingView() {
   const commitField = (field: MetricsKeyField, text: string) => {
     const entered = text.trim();
     if (entered.startsWith("=") && activeGlyph) {
-      commitWithKeys({ ...project, glyphs: { ...project.glyphs, [activeGlyphName]: { ...activeGlyph, [field]: entered } } });
+      const withKey = { ...project, glyphs: { ...project.glyphs, [activeGlyphName]: { ...activeGlyph, [field]: entered } } };
+      commit(applyMetricsKeys(withKey, undefined, project.activeMasterId).project);
       return;
     }
     if (entered === "") return;

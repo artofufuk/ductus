@@ -1,17 +1,9 @@
 import { highlightText } from "../lib/highlight";
-import React, { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Windowed } from "../components/Windowed";
 import { Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
-import {
-  autoKernProject,
-  getKerningValue,
-  kernedPair,
-  kernPair,
-  setKerningException,
-  setKerningPair,
-  withoutKerningOf
-} from "@ductus/font-engine";
+import { autoKernProject, getKerningValue, kernedPair, kernPair, setKerningException, setKerningPair, withoutKerningOf } from "@ductus/font-engine";
 import { isRunningInIllustrator } from "../lib/cep";
 import { deleteGlyphArtboardInIllustrator } from "../lib/illustrator";
 import { KerningClasses } from "../components/KerningClasses";

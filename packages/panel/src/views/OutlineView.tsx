@@ -1,27 +1,14 @@
 import { WEIGHT_PRESETS, SCALE_PRESETS, SLANT_PRESETS, ROTATE_PRESETS, SHIFT_PRESETS, WIDTH_PRESETS, HEIGHT_PRESETS, MARK_PRESETS } from "./outline/presets";
 import { OutlineActions } from "./outline/OutlineActions";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FontProject, GlyphContour } from "@ductus/shared";
 import { FieldIcon } from "../components/Icons";
 import { isRunningInIllustrator } from "../lib/cep";
 import { runPathCommandInIllustrator, type PathCommand } from "../lib/illustrator";
 import { hasSameOutlines, transformedBy, type TransformFields } from "../lib/transform-fields";
 import { writeChangesBack } from "../lib/write-back";
-import {
-  contoursBounds,
-  measureStems,
-  transformContours,
-  transformGlyphs,
-  type GlyphChange,
-  type StemWidths
-} from "@ductus/font-engine";
-import {
-  activeDrawing,
-  getActiveGlyphLayer,
-  isDrawn,
-  updateActiveGlyphLayer,
-  useStudio
-} from "../state/project-store";
+import { contoursBounds, measureStems, transformContours, transformGlyphs, type GlyphChange, type StemWidths } from "@ductus/font-engine";
+import { activeDrawing, getActiveGlyphLayer, isDrawn, updateActiveGlyphLayer, useStudio } from "../state/project-store";
 import { ComponentParts } from "../components/ComponentParts";
 import { GradientKind } from "../components/GradientKind";
 import { MenuSelect, type MenuOption } from "../components/MenuSelect";

@@ -2,28 +2,15 @@ import type { ContextMode, StageAlign } from "./stage/types";
 import { StageCanvas } from "./stage/StageCanvas";
 import { StageInfo } from "./stage/StageInfo";
 import { StageTools } from "./stage/StageTools";
+import { stageLayout } from "./stage/layout";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import {
-  applyMetricsKeys,
-  artboardMasterId,
-  autoKernProject,
-  getKerningValue,
-  kernedPair,
-  rightToLeftGlyphs,
-  kernPair
-} from "@ductus/font-engine";
+import { autoKernProject, getKerningValue, kernedPair, kernPair } from "@ductus/font-engine";
 import { useKernMaster } from "../lib/kern-master";
 import { glyphOutline } from "../lib/outlines";
-import {
-  defaultAdvanceForGlyph,
-  defaultSidebearingsForGlyph,
-  shiftContoursX
-} from "../lib/glyph-metrics";
-import {
-  getActiveGlyphLayer,
-  updateActiveGlyphLayer,
-  useStudio
-} from "../state/project-store";
+import { defaultAdvanceForGlyph, defaultSidebearingsForGlyph } from "../lib/glyph-metrics";
+import { getActiveGlyphLayer, useStudio } from "../state/project-store";
+import { hexOf } from "../lib/codepoints";
+import { withSpacing } from "../lib/spacing";
 import { writeChangesBack } from "../lib/write-back";
 
 interface KerningStageProps {
@@ -41,12 +28,9 @@ interface KerningStageProps {
   onClose?: () => void;
 }
 
+const codepointText = (unicode: number | null) => (unicode === null ? "----" : hexOf(unicode));
 
-function formatUnicodeHex(cp: number | null | undefined): string {
-  if (cp === null || cp === undefined) return "----";
-  return `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
-}
-
+/** Letters in a row, whose pairs are kerned by dragging or with the arrow keys. */
 export function KerningStage({
   sequence,
   activePairIndex,
@@ -63,7 +47,6 @@ export function KerningStage({
   const { state, dispatch } = useStudio();
   const { project } = state;
   const { masterId, view } = useKernMaster(project);
-  const isOnArtboards = masterId === artboardMasterId(project);
 
   const [darkStage, setDarkStage] = useState(false);
   const [showGuides, setShowGuides] = useState(true);
@@ -173,41 +156,18 @@ export function KerningStage({
 
   useEffect(() => {
     if (focusedInfoRef.current !== "uni") {
-      setUniDraft(formatUnicodeHex(inspectedInfo.unicode));
+      setUniDraft(codepointText(inspectedInfo.unicode));
     }
   }, [inspectedInfo.name, inspectedInfo.unicode]);
 
   const commitInspectedSpacing = (kind: "lsb" | "rsb" | "width", raw: string) => {
-    const n = Number(raw.trim());
-    if (raw.trim() === "" || Number.isNaN(n)) return;
-    const target = Math.round(n);
-    let nextWidth = inspectedInfo.width;
-    let deltaLsb = 0;
-
-    if (kind === "lsb") {
-      deltaLsb = target - inspectedInfo.lsb;
-      if (deltaLsb === 0) return;
-      nextWidth = Math.max(0, inspectedInfo.width + deltaLsb);
-    } else if (kind === "rsb") {
-      const dr = target - inspectedInfo.rsb;
-      if (dr === 0) return;
-      nextWidth = Math.max(0, inspectedInfo.width + dr);
-    } else {
-      if (target === inspectedInfo.width) return;
-      nextWidth = Math.max(0, target);
-    }
-
-    if (inspectedGlyph) {
-      const updated = updateActiveGlyphLayer({ ...project, activeMasterId: masterId }, inspectedGlyph.name, (layer) => ({
-        ...layer,
-        advanceWidth: nextWidth,
-        contours: deltaLsb !== 0 ? shiftContoursX(layer.contours, deltaLsb) : layer.contours
-      }));
-      const spaced = { ...updated, activeMasterId: project.activeMasterId };
-      const { project: next } = applyMetricsKeys(spaced, undefined, masterId);
-      writeChangesBack(project, next);
-      dispatch({ type: "COMMIT_PROJECT", project: next });
-    }
+    const entered = Number(raw.trim());
+    if (raw.trim() === "" || Number.isNaN(entered) || !inspectedGlyph) return;
+    const delta = Math.round(entered) - inspectedInfo[kind];
+    if (delta === 0) return;
+    const next = withSpacing(project, inspectedGlyph.name, { width: inspectedInfo.width + delta, deltaLsb: kind === "lsb" ? delta : 0 }, masterId);
+    writeChangesBack(project, next);
+    dispatch({ type: "COMMIT_PROJECT", project: next });
   };
 
   const commitInspectedUnicode = (raw: string) => {
@@ -230,69 +190,11 @@ export function KerningStage({
           }
         }
       },
-      message: `${inspectedGlyph.name} → ${formatUnicodeHex(cp)}`
+      message: `${inspectedGlyph.name} → ${codepointText(cp)}`
     });
   };
 
-  const layout = useMemo(() => {
-    let cursor = 0;
-    const items: Array<{
-      index: number;
-      name: string;
-      char: string;
-      x: number;
-      advance: number;
-      lsb: number | null;
-      rsb: number | null;
-      pathD: string;
-      hasOutline: boolean;
-      kernBefore: number;
-      isContext: boolean;
-    }> = [];
-
-    for (let i = 0; i < displaySeq.length; i++) {
-      const name = displaySeq[i];
-      const rawKern = i > 0 ? getKerningValue(view, displaySeq[i - 1], name).value : 0;
-      const kernBefore = bypassKerning ? 0 : rawKern;
-      cursor += kernBefore;
-
-      const g = project.glyphs[name];
-      const layer = g ? getActiveGlyphLayer(view, g) : null;
-      const { path: pathD, bounds } = glyphOutline(view, name);
-      const hasOutline = pathD !== "";
-      const char = g?.character ?? name;
-      const advance = Math.round(
-        layer?.advanceWidth ?? defaultAdvanceForGlyph(char, g?.unicode ?? null, upm)
-      );
-      const lsb = bounds ? Math.round(bounds.minX) : null;
-      const rsb = bounds ? Math.round(advance - bounds.maxX) : null;
-      const isContext =
-        contextMode !== "none" &&
-        (i < contextOffset || i >= contextOffset + baseSeq.length);
-
-      items.push({
-        index: i,
-        name,
-        char,
-        x: cursor,
-        advance,
-        lsb,
-        rsb,
-        pathD,
-        hasOutline,
-        kernBefore,
-        isContext
-      });
-      cursor += advance;
-    }
-
-    // Arabic, Hebrew and their like: the first letter stands at the right
-    const width = Math.max(cursor, 600);
-    const backwards = rightToLeftGlyphs(project);
-    const isRightToLeft = displaySeq.some((name) => backwards.has(name));
-    if (isRightToLeft) for (const item of items) item.x = width - item.x - item.advance;
-    return { items, totalWidth: width, isRightToLeft };
-  }, [displaySeq, project, view, upm, contextMode, contextOffset, baseSeq.length, bypassKerning]);
+  const layout = useMemo(() => stageLayout(view, displaySeq, { context: contextOffset, hasKerning: !bypassKerning }), [view, displaySeq, contextOffset, bypassKerning]);
 
   const updateKern = (left: string, right: string, nextVal: number) => {
     const rounded = Math.round(nextVal);

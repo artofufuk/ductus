@@ -1,6 +1,5 @@
 import { standardPlace, verticalPlace } from "@ductus/compiler";
 import type { FontProject } from "@ductus/shared";
-import React from "react";
 import { getActiveGlyphLayer, updateActiveGlyphLayer } from "../state/project-store";
 import { NumberInput } from "./NumberInput";
 

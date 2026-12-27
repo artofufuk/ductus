@@ -1,6 +1,7 @@
 /** What the tables of the spacing panel list. */
 import { codepointForGlyphName, contoursBounds, getKerningValue } from "@ductus/font-engine";
 import type { FontProject, GlyphData, GlyphLayer, QADiagnostic } from "@ductus/shared";
+import { hexOf } from "../../lib/codepoints";
 import { diagnosticErrorCode } from "../../lib/diagnostic-codes";
 import { defaultSidebearingsForGlyph } from "../../lib/glyph-metrics";
 import { sideBoundsOf } from "../../lib/outlines";
@@ -37,7 +38,7 @@ const MIN_LINES = 20;
 export const emptyLinesAfter = (count: number): number => Math.max(0, MIN_LINES - Math.max(1, count));
 
 const isLetter = (name: string) => name !== ".notdef" && name !== "space";
-const hexOf = (unicode: number | null) => (unicode === null ? "----" : `U+${unicode.toString(16).toUpperCase().padStart(4, "0")}`);
+const codepointText = (unicode: number | null) => (unicode === null ? "----" : hexOf(unicode));
 
 /** Each letter with its sidebearings, by name. */
 export function letterRows(project: FontProject, kerning: FontProject["kerning"]): LetterRow[] {
@@ -56,7 +57,7 @@ export function letterRows(project: FontProject, kerning: FontProject["kerning"]
       return {
         name,
         char: character ?? (unicode !== null ? String.fromCodePoint(unicode) : name),
-        uHex: hexOf(unicode),
+        uHex: codepointText(unicode),
         lsb: bounds ? Math.round(bounds.minX) : usual.lsb,
         rsb: bounds ? Math.round(width - bounds.maxX) : usual.rsb,
         width,
@@ -99,7 +100,7 @@ export function factRows(name: string, glyph: GlyphData | undefined, layer: Glyp
   const [bright, clear, plain, dim] = ["var(--ink-ff)", "var(--ink-d8)", "var(--ink-bd)", "var(--ink-9e)"];
   return [
     { key: "glyph", val: name || "—", tone: bright },
-    { key: "unicode", val: hexOf(glyph?.unicode ?? (name ? codepointForGlyphName(name) : null)), tone: clear },
+    { key: "unicode", val: codepointText(glyph?.unicode ?? (name ? codepointForGlyphName(name) : null)), tone: clear },
     { key: "bbox.x", val: box ? range(box.xMin, box.xMax) : "—", tone: plain },
     { key: "bbox.y", val: box ? range(box.yMin, box.yMax) : "—", tone: plain },
     { key: "size", val: box ? `${Math.round(box.xMax - box.xMin)}×${Math.round(box.yMax - box.yMin)}` : "0×0", tone: plain },

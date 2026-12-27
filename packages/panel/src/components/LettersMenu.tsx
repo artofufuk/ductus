@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { askUser } from "../lib/alert";
 import { isRunningInIllustrator } from "../lib/cep";
 import { deleteGlyphArtboardInIllustrator } from "../lib/illustrator";

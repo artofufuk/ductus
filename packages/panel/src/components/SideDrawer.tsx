@@ -1,4 +1,3 @@
-import React from "react";
 import type { Side, useDrawers } from "../lib/use-drawers";
 import { PanelContent, panelOf, type PanelActions } from "../panels";
 import { DrawerHeader } from "./DrawerHeader";

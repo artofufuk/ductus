@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
 /** Text that counts when the field is left, and not while it is typed. */
 export function TextInput({ value, title, onCommit, autoFocus = false, placeholder }: { value: string; title: string; onCommit: (value: string) => void; autoFocus?: boolean; placeholder?: string }) {

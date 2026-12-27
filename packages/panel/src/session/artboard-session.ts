@@ -3,7 +3,17 @@
  * reads what was drawn, draws what was opened, and goes over to another
  * document or master. Illustrator does one thing at a time, and so does this.
  */
-import { artboardMasterId, contoursBounds, defaultMasterId, hasOutline, masterLayer, onArtboard, outlineOf, removeMaster, type BoundingBox } from "@ductus/font-engine";
+import {
+  artboardMasterId,
+  contoursBounds,
+  defaultMasterId,
+  hasOutline,
+  masterLayer,
+  onArtboard,
+  outlineOf,
+  removeMaster,
+  type BoundingBox
+} from "@ductus/font-engine";
 import type { FontProject, FontVerticalMetrics, GlyphData } from "@ductus/shared";
 import { askUser, messageOf, reasonOf, showAlert } from "../lib/alert";
 import { readBackup } from "../lib/backup";

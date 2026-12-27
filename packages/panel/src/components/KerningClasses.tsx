@@ -1,6 +1,6 @@
 import { autoKerningClasses, removeKerningClass, setGlyphClass } from "@ductus/font-engine";
 import type { FontProject } from "@ductus/shared";
-import React, { useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Icon } from "./Icons";
 import { TextInput } from "./NumberInput";
 import { ToolbarFooter } from "./ToolbarFooter";

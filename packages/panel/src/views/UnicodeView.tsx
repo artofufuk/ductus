@@ -1,5 +1,6 @@
+import { hexOf } from "../lib/codepoints";
 import { highlightText } from "../lib/highlight";
-import React, { useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Windowed } from "../components/Windowed";
 import { Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
@@ -13,8 +14,7 @@ interface UnicodeViewProps {
 }
 
 function formatHex(cp: number | null): string {
-  if (cp === null || cp === undefined) return "----";
-  return `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
+  return cp === null ? "----" : hexOf(cp);
 }
 
 export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {

@@ -1,5 +1,4 @@
 import type { FontProject, Gradient } from "@ductus/shared";
-import React from "react";
 import { getActiveGlyphLayer, updateActiveGlyphLayer } from "../state/project-store";
 import { writeChangesBack } from "../lib/write-back";
 

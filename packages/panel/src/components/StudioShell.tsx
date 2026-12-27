@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hasOutline } from "@ductus/font-engine";
 import { messageOf, showAlert } from "../lib/alert";
 import { isRunningInIllustrator, openExportExtension, readAutoFitSetting, writeAutoFitSetting } from "../lib/cep";

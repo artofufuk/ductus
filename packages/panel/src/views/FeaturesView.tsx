@@ -1,4 +1,3 @@
-import React from "react";
 import { Icon } from "../components/Icons";
 import { MenuSelect } from "../components/MenuSelect";
 import { ToolbarFooter } from "../components/ToolbarFooter";

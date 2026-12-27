@@ -1,5 +1,4 @@
 import { sortedStyles } from "@ductus/font-engine";
-import React from "react";
 import { chooseKernMaster, useKernMaster } from "../lib/kern-master";
 import { useStudio } from "../state/project-store";
 import { MenuSelect } from "./MenuSelect";

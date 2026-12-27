@@ -1,9 +1,9 @@
-/** The tables of the spacing panel. */
+/** The spacing panel, and the letters of the kerning stage. */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { loadModules } from "./load.mjs";
 
-const [{ emptyLinesAfter, factRows, letterRows, lettersWith, pairRows, pairsWith, reportOf }] = await loadModules("/src/views/spacing/rows.ts");
+const [{ emptyLinesAfter, factRows, letterRows, lettersWith, pairRows, pairsWith, reportOf }, { withSpacing }, { stageLayout }] = await loadModules("/src/views/spacing/rows.ts", "/src/lib/spacing.ts", "/src/components/stage/layout.ts");
 const at = (x, y) => ({ x, y, inX: x, inY: y, outX: x, outY: y, degree: 1 });
 const glyph = (name, unicode, width, right) => ({
   name, unicode, character: unicode === null ? undefined : String.fromCodePoint(unicode), status: "draft", advanceWidth: width, anchors: [], components: [],
@@ -39,5 +39,32 @@ describe("the spacing panel", () => {
     assert.match(facts.preflight, /\(1\)$/);
     assert.deepEqual([factsOf("", undefined, null, []).glyph, factsOf("a", undefined, null, []).unicode, factsOf("a", undefined, null, []).preflight], ["—", "U+0061", "OK"]);
     assert.deepEqual([emptyLinesAfter(0), emptyLinesAfter(5), emptyLinesAfter(50)], [19, 15, 0]);
+  });
+});
+
+describe("the spacing of a letter", () => {
+  it("changes its width and moves its outline, and letters with a key follow", () => {
+    const own = { ...project, glyphs: { ...glyphs, A: { ...glyphs.A, leftMetricsKey: "=V" } } };
+    const { glyphs: next } = withSpacing(own, "V", { width: 630.4, deltaLsb: 20 });
+    assert.deepEqual([next.V.advanceWidth, next.V.contours[0].nodes[0].x, next.A.contours[0].nodes[0].x, next.A.advanceWidth], [630, 70, 70, 660]);
+    assert.equal(next.empty, own.glyphs.empty);
+    assert.equal(withSpacing(own, "V", { width: -5 }).glyphs.V.advanceWidth, 0);
+  });
+});
+
+describe("the kerning stage", () => {
+  const at = (names, options) => stageLayout(project, names, { context: 0, hasKerning: true, ...options });
+
+  it("puts the letters beside each other, with their kerning or without", () => {
+    assert.deepEqual(at(["V", "A"]).items.map(({ x, kernBefore }) => [x, kernBefore]), [[0, 0], [560, -40]]);
+    assert.deepEqual(at(["V", "A"], { hasKerning: false }).items.map(({ x }) => x), [0, 600]);
+    assert.deepEqual([at(["V", "A"]).totalWidth, at(["empty"]).totalWidth, at(["empty"]).items[0].lsb], [1200, 600, null]);
+    assert.deepEqual(at(["A", "V", "A", "A"], { context: 1 }).items.map(({ isContext }) => isContext), [true, false, false, true]);
+  });
+
+  it("begins at the right with letters that are written from there", () => {
+    const alef = { ...glyph("alef-ar", 0x627, 300, 200) };
+    const { items, isRightToLeft, totalWidth } = stageLayout({ ...project, glyphs: { ...glyphs, "alef-ar": alef } }, ["alef-ar", "alef-ar"], { context: 0, hasKerning: true });
+    assert.deepEqual([isRightToLeft, totalWidth, items.map(({ x }) => x)], [true, 600, [300, 0]]);
   });
 });

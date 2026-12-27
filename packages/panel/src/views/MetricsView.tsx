@@ -1,17 +1,11 @@
 import { VerticalPlaceFields } from "../components/VerticalPlaceFields";
 import { sideBounds } from "../lib/outlines";
-import React, { useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { FieldIcon, Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import { applyMetricsKeys, autoSpaceProject, hasOutline } from "@ductus/font-engine";
 import { shiftContoursX } from "../lib/glyph-metrics";
-import {
-  activeDrawing,
-  getActiveGlyphLayer,
-  updateActiveGlyphLayer,
-  updateActiveGlyphLayers,
-  useStudio
-} from "../state/project-store";
+import { activeDrawing, getActiveGlyphLayer, updateActiveGlyphLayer, updateActiveGlyphLayers, useStudio } from "../state/project-store";
 import { writeChangesBack } from "../lib/write-back";
 import { MenuSelect, type MenuOption } from "../components/MenuSelect";
 import { StepperField, type StepperPreset } from "../components/StepperField";

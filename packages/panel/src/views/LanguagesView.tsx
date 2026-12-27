@@ -1,3 +1,4 @@
+import { hexOf } from "../lib/codepoints";
 import React, { useMemo, useState } from "react";
 import { buildAllComposites, generateFeatures, glyphNameForCodepoint } from "@ductus/font-engine";
 import { projectLanguages, sampleText, type LanguageCoverage } from "@ductus/font-engine/languages";
@@ -105,7 +106,7 @@ export function LanguagesView({ onOpenGlyph }: LanguagesViewProps) {
                             <button
                               key={cp}
                               type="button"
-                              title={`U+${cp.toString(16).toUpperCase().padStart(4, "0")} ${glyphNameForCodepoint(cp)} — opens an artboard for it`}
+                              title={`${hexOf(cp)} ${glyphNameForCodepoint(cp)} — opens an artboard for it`}
                               onClick={() => onOpenGlyph(glyphNameForCodepoint(cp), String.fromCodePoint(cp), cp)}
                             >
                               {shown(cp)}

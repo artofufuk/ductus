@@ -1,13 +1,9 @@
 import { highlightText } from "../lib/highlight";
-import React, { useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import { contoursBounds } from "@ductus/font-engine";
-import {
-  getActiveGlyphLayer,
-  updateActiveGlyphLayer,
-  useStudio
-} from "../state/project-store";
+import { getActiveGlyphLayer, updateActiveGlyphLayer, useStudio } from "../state/project-store";
 
 export function AnchorsView() {
   const { state, dispatch } = useStudio();

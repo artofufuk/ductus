@@ -1,5 +1,5 @@
 import { highlightText } from "../lib/highlight";
-import React, { useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Icon } from "../components/Icons";
 import { ComponentParts } from "../components/ComponentParts";
 import { ToolbarFooter } from "../components/ToolbarFooter";

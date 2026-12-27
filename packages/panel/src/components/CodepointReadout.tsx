@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from "react";
+import { hexOf } from "../lib/codepoints";
 import type { GlyphSlot } from "../views/GlyphsView";
 
 function slotLabel(slot: GlyphSlot | null): string {
   if (slot?.unicode !== null && slot?.unicode !== undefined) {
-    return `U+${slot.unicode.toString(16).toUpperCase().padStart(4, "0")}`;
+    return hexOf(slot.unicode);
   }
   return slot?.name ?? "";
 }

@@ -1,5 +1,5 @@
 import { highlightText } from "../lib/highlight";
-import React, { useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import { codepointForGlyphName, hasFeatureRule, setFeatureRule } from "@ductus/font-engine";

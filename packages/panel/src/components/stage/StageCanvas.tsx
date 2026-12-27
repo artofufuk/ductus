@@ -1,3 +1,4 @@
+import type { StageLayout } from "./layout";
 import { Icon } from "../Icons";
 import React from "react";
 
@@ -9,7 +10,7 @@ interface StageCanvasProps {
   darkStage: boolean;
   desc: number;
   handleKeyDown: (e: React.KeyboardEvent) => void;
-  layout: { items: { index: number; name: string; char: string; x: number; advance: number; lsb: number | null; rsb: number | null; pathD: string; hasOutline: boolean; kernBefore: number; isContext: boolean; }[]; totalWidth: number; isRightToLeft: boolean; };
+  layout: StageLayout;
   onClose: (() => void) | undefined;
   onDetach: (() => void) | undefined;
   onSelectPairIndex: (idx: number) => void;

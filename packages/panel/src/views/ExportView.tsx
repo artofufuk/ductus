@@ -1,12 +1,6 @@
 import { buildWebTest } from "@ductus/font-engine/web-test";
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import {
-  compileOTF,
-  compileTTF,
-  compileVariableOTF,
-  compileVariableTTF,
-  encodeWoff2
-} from "@ductus/compiler";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { compileOTF, compileTTF, compileVariableOTF, compileVariableTTF, encodeWoff2 } from "@ductus/compiler";
 import {
   addExtremes,
   correctDirection,

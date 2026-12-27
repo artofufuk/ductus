@@ -1,7 +1,7 @@
 import { privateHints, type Hinting } from "@ductus/compiler";
 import { hintingOf, setHinting } from "@ductus/font-engine";
 import type { AlignmentZone, FontMaster, FontProject, MasterHinting } from "@ductus/shared";
-import React, { useMemo } from "react";
+import { useMemo } from "react";
 import { HintPreview } from "./HintPreview";
 import { Icon } from "./Icons";
 import { NumberInput, TextInput } from "./NumberInput";

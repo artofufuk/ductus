@@ -1,14 +1,9 @@
 import { highlightText } from "../lib/highlight";
-import React, { useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Windowed } from "../components/Windowed";
 import { Icon, SeverityIcon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
-import {
-  addExtremes,
-  correctDirection,
-  hasOutline,
-  roundContours
-} from "@ductus/font-engine";
+import { addExtremes, correctDirection, hasOutline, roundContours } from "@ductus/font-engine";
 import { diagnosticErrorCode } from "../lib/diagnostic-codes";
 import { useAudit } from "../lib/outlines";
 import { writeChangesBack } from "../lib/write-back";

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { QADiagnostic } from "@ductus/shared";
 import { focusExistingGlyphArtboardInIllustrator } from "../lib/illustrator";
 import { diagnosticErrorCode } from "../lib/diagnostic-codes";

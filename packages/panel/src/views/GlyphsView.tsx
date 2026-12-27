@@ -1,18 +1,14 @@
+import { hexOf } from "../lib/codepoints";
+import { withGlyphFor } from "../lib/new-glyph";
+import { withSpacing } from "../lib/spacing";
 import { labelColor, SHEET_FILTERS } from "../lib/letters";
-import React, { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Windowed } from "../components/Windowed";
 import { applyMetricsKeys, glyphNameForCodepoint } from "@ductus/font-engine";
 import { expandBlockCodepoints } from "../data/unicode-blocks";
-import {
-  getActiveGlyphLayer,
-  updateActiveGlyphLayer,
-  useStudio, isDrawn } from "../state/project-store";
+import { getActiveGlyphLayer, useStudio, isDrawn } from "../state/project-store";
 import { writeChangesBack } from "../lib/write-back";
-import {
-  defaultAdvanceForGlyph,
-  defaultSidebearingsForGlyph,
-  shiftContoursX
-} from "../lib/glyph-metrics";
+import { defaultAdvanceForGlyph, defaultSidebearingsForGlyph } from "../lib/glyph-metrics";
 import { glyphOutline, type GlyphOutline } from "../lib/outlines";
 import { useStableCallback } from "../lib/use-stable-callback";
 
@@ -177,7 +173,7 @@ const GlyphTile = memo(function GlyphTile({
       onMouseEnter={() => onHover(slot)}
       title={`${slot.name}${
         slot.unicode !== null
-          ? ` (U+${slot.unicode.toString(16).toUpperCase().padStart(4, "0")})`
+          ? ` (${hexOf(slot.unicode)})`
           : ""
       } — LSB: ${lsb}, RSB: ${rsb}, W: ${adv} · ⌘/⇧+Click to kern`}
     >
@@ -314,38 +310,12 @@ export const GlyphsView = memo(function GlyphsView({
     const delta = Math.round(nextValue) - Math.round(currentValue);
     if (delta === 0) return;
 
-    const nextWidth = Math.max(0, Math.round(currentWidth + delta));
-    const deltaLsb = side === "lsb" ? delta : 0;
-
-    let baseProject = project;
-    if (!baseProject.glyphs[slot.name]) {
-      baseProject = {
-        ...baseProject,
-        glyphs: {
-          ...baseProject.glyphs,
-          [slot.name]: {
-            name: slot.name,
-            unicode: slot.unicode,
-            character: slot.char,
-            status: "draft",
-            advanceWidth: nextWidth,
-            contours: [],
-            anchors: [],
-            components: []
-          }
-        }
-      };
-    } else {
-      baseProject = updateActiveGlyphLayer(baseProject, slot.name, (layer) => ({
-        ...layer,
-        advanceWidth: nextWidth,
-        contours: deltaLsb !== 0 ? shiftContoursX(layer.contours, deltaLsb) : layer.contours
-      }));
-    }
-
-    const cascaded = applyMetricsKeys(baseProject, undefined, project.activeMasterId);
-    writeChangesBack(project, cascaded.project);
-    dispatch({ type: "COMMIT_PROJECT", project: cascaded.project });
+    const width = Math.max(0, Math.round(currentWidth + delta));
+    const next = project.glyphs[slot.name]
+      ? withSpacing(project, slot.name, { width, deltaLsb: side === "lsb" ? delta : 0 })
+      : applyMetricsKeys(withGlyphFor(slot, project, width), undefined, project.activeMasterId).project;
+    writeChangesBack(project, next);
+    dispatch({ type: "COMMIT_PROJECT", project: next });
   });
 
   return (

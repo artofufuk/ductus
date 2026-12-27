@@ -23,9 +23,9 @@ export function slotOf(text: string): Omit<GlyphSlot, "drawn"> {
 const usualAdvance = ({ char, unicode }: GlyphSlot, project: FontProject) => defaultAdvanceForGlyph(char, unicode, project.metrics.unitsPerEm);
 
 /** The font with an empty glyph for `slot`. */
-export function withGlyphFor(slot: GlyphSlot, project: FontProject): FontProject {
+export function withGlyphFor(slot: GlyphSlot, project: FontProject, advanceWidth = usualAdvance(slot, project)): FontProject {
   const { name, unicode, char } = slot;
-  const glyph: GlyphData = { name, unicode, character: char, status: "draft", advanceWidth: usualAdvance(slot, project), contours: [], anchors: [], components: [] };
+  const glyph: GlyphData = { name, unicode, character: char, status: "draft", advanceWidth, contours: [], anchors: [], components: [] };
   return { ...project, glyphs: { ...project.glyphs, [name]: glyph } };
 }
 
