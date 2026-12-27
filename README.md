@@ -50,14 +50,24 @@ scripts/            installer for the extension, and repository checks
 
 ## install
 
-For Adobe Illustrator 2021 or later:
+For Adobe Illustrator 2021 to 2027:
 
 - [macOS (`Ductus-macOS.pkg`)](https://github.com/artofufuk/ductus/releases/latest/download/Ductus-macOS.pkg)
 - [Windows (`Ductus-Windows.exe`)](https://github.com/artofufuk/ductus/releases/latest/download/Ductus-Windows.exe)
 
-Restart Illustrator after installing and open `Window > Extensions > Ductus`. On first run without a developer certificate, macOS may ask you to right-click the package and choose Open, and Windows SmartScreen may ask you to click More info and Run anyway.
+Restart Illustrator after installing and open `Window > Extensions > Ductus`. The installers have no developer certificate. When macOS does not open the package, choose Open Anyway in System Settings under Privacy & Security; when Windows SmartScreen stops the installer, click More info and Run anyway.
 
 To update, run a newer installer over the existing one; `Check for Updates…` in the panel's corner menu opens the latest installer when one is out.
+
+One installer serves all versions. The panel runs in the browser that Illustrator brings along (CEP), and is built for the oldest of them:
+
+| Illustrator | CEP | Browser |
+| --- | --- | --- |
+| 2021 (25.0 to 25.2) | 10 | Chromium 74 |
+| 2021 (25.3 and later), 2022, 2023, 2024, 2025 (to 29.5.0) | 11 | Chromium 88 |
+| 2025 (29.5.1 and later), 2026, 2027 | 12 or later | Chromium 99 or later |
+
+Adobe turns such panels off by default in December 2028 and removes them a year later.
 
 ## build
 
@@ -76,6 +86,16 @@ npm run check   # boundaries, names, versions, embedded wasm, build, types and t
 ```
 
 Restart Illustrator (2021 or later) and open `Window > Extensions > Ductus`. With `--debug` the panels can be inspected in a browser, at the ports in `cep/.debug`.
+
+### installers
+
+```sh
+npm run build
+node scripts/stage-cep.mjs build/cep/com.artofufuk.ductus
+./scripts/build-pkg.sh build/cep/com.artofufuk.ductus build/release/Ductus-macOS.pkg   # on a Mac
+```
+
+[`scripts/installer.iss`](scripts/installer.iss) makes the one for Windows with Inno Setup 6. The [release workflow](.github/workflows/release.yml) builds both when a tag such as `v0.3.0` is pushed, and publishes them; started by hand it only builds them.
 
 ### panel in a browser
 

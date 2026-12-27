@@ -1,5 +1,36 @@
 # changes
 
+## 0.3.0
+
+### panel
+
+- The panel opens in Illustrator 2021 to 2027. It was empty where the browser of Illustrator (Chromium 74 and 88, up to Illustrator 29.5.0) refuses modules that are opened from a file: it is one plain script now. In Illustrator 25.0 to 25.2 the glyph sheet had no height and buttons no gaps between them.
+- Large fonts. In Chromium 99 with a stand-in for Illustrator, Noto Sans CJK SC with 65,535 glyphs opened with the panel standing still for 7 seconds in place of 33, and moving a point took 1.6 seconds in place of 40; with 9,182 glyphs it was 1.2 seconds in place of 11, and a quarter of a second in place of 6.
+  - A font of 2000 glyphs or more is kept in the document in parts, of which an edit writes one: 160 KB in place of 62 MB. Its data in the document is a third as long.
+  - Lists, the glyph sheet and the kerning tables draw only the rows that are in view, and the audit measures a font bit by bit.
+  - The live font of a large font has the letters that are on artboards, and is made when the hand rests, not with every stroke.
+  - Illustrator is asked bit by bit whether something was drawn, and stands still for 60 ms at most.
+  - Panels tell each other what has changed, and not the whole font with every edit.
+- Of a font with more than 1000 letters, the most artboards that Illustrator allows, the Latin ones are drawn, or else the first 300. All others are in the font and get an artboard with a double click.
+- Every icon is in the exact middle of its box and on whole pixels. 48 of 107 were up to 2 pixels off, and some were cut off at the edge. The icon of `Proof` is a new Aa.
+- `Check for Updates…` says when GitHub refuses to answer, when there is no release, and when a release has no installer for the system yet. It blamed the connection.
+
+### artboards
+
+- Rows of letters go to the right edge of Illustrator's canvas and on from the left below, beside artboards that are there already, and with the letters of a row on one baseline. When letters become wider, those that would leave the canvas move to the end of the last row.
+- A letter wider than the canvas gets a smaller em. Letters that find no place are named in a message, and stay in the font.
+
+### installers
+
+- The package for macOS finds home folders with a space in their path. Uninstalling on Windows leaves CEP's debug mode on, which other panels may need.
+- The release workflow builds the installers without publishing them when it is started by hand.
+
+### tests
+
+The panel has tests of its own: icons are measured, the build is checked for modules and newer syntax, and fonts go through the parts that documents and panels get.
+
+Documents with fonts of 2000 glyphs or more that this version has saved do not open their font data in 0.2.0.
+
 ## 0.2.0
 
 ### compiler

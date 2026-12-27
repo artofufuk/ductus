@@ -21,7 +21,7 @@ The panel is grey throughout. What is selected, active or wrong stands out by be
 
 The drawings are in `packages/panel/src/components/icon-paths.ts`, and `Icon` and `FieldIcon` in `packages/panel/src/components/Icons.tsx` put them on the screen. All follow one set of rules, so that they pass for Illustrator's own:
 
-- **Grid:** one unit is one pixel. Icons of buttons have a 14 px box, those before a number field 18 px. Both have a middle pixel, so that what is symmetrical is so exactly.
+- **Grid:** one unit is one pixel. Icons of buttons have a 13 px box, those before a number field 17 px. Both have a middle pixel, and every icon reaches as far to the left as to the right of it, and as far up as down. `packages/panel/test/icons.test.mjs` measures that, and that lines are in the middle of a pixel.
 - **Line:** 1 px, through the middle of a pixel, with flat ends. Solid boxes have corners of half a pixel. These are the measures of Illustrator's own icons. Nothing is scaled, and lines are sharp on every screen.
 - **Color:** `currentColor` alone, so that an icon takes the color of its button, also when that is hovered, active or disabled.
 - **Parts:** a small square is an anchor point, a dashed line a guide, a solid triangle a direction or distance.

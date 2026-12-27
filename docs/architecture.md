@@ -55,7 +55,7 @@ Illustrator measures in points from the artboard's origin; fonts measure in unit
 ## artboards
 
 - An artboard is as large as what is drawn on it, at least from the descender to a little above the capitals. The note of its baseline guide says how high an em is and, where the artboard is wider than the glyph, where the glyph starts and how wide it is; two upright guides show it. Without such a note the artboard is the box of the glyph.
-- A click in the glyph sheet goes to the artboard of that glyph, or makes one in a grid that starts in the top left corner of the canvas.
+- A click in the glyph sheet goes to the artboard of that glyph, or makes one after the last: rows start at the top left of Illustrator's canvas of 16383 pt, go to its right edge and on from the left below, with the letters of a row on one baseline. Where the canvas lies is found out by trying, as no property tells. A letter that finds no place, because the canvas is full or has the 1000 artboards that Illustrator allows, stays in the font, and the panel names it.
 - Metric guides are on the locked layer `Ductus_Metrics`, the faint reference character on `Ductus_Ghost`. Neither is read back as a drawing.
-- The panel asks for a signature of the document (`getDocumentSignature`) every 1.2 seconds and reads the artboards again when it changes.
+- The panel asks for a signature of the document (`getDocumentSignature`) every 1.2 seconds and reads the artboards again when it changes. In a large document it looks for 60 ms at a time.
 - Kerning is drawn into a document of its own, `Ductus_Kerning`, which is never read as the font.

@@ -1,6 +1,6 @@
 {
   "name": "ductus",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Type design in Adobe Illustrator: a panel, a font compiler and a local MCP server",
   "license": "Apache-2.0",
