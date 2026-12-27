@@ -80,115 +80,99 @@ function whatToRead(doc, opts, unitsPerEm, descender) {
   return reading;
 }
 
+/** A selection so far beside an artboard, in points, still belongs to it. */
+var BESIDE = 160;
+
+/** The artboard with the most of what is selected on it, or else the nearest one. -1 without a selection, and when none is near. */
+function boardOfSelection(doc) {
+  var selected = doc.selection && doc.selection.length > 0 ? doc.selection[0] : null;
+  var bounds = selected && selected.geometricBounds;
+  if (!bounds) return -1;
+  var rects = boardRects(doc);
+  var found = -1;
+  var largest = 0;
+  for (var i = 0; i < rects.length; i++) {
+    var area = overlapArea(bounds, rects[i]);
+    if (area > largest) {
+      largest = area;
+      found = i;
+    }
+  }
+  return found < 0 ? nearestBoard(rects, middleOf(bounds), BESIDE) : found;
+}
+
+function middleOf(rect) {
+  return [(rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2];
+}
+
+/** The artboard whose edge is nearest to `point`, or -1 when all are `within` points away or more. */
+function nearestBoard(rects, point, within) {
+  var found = -1;
+  for (var i = 0; i < rects.length; i++) {
+    var dx = Math.max(rects[i][0] - point[0], point[0] - rects[i][2], 0);
+    var dy = Math.max(point[1] - rects[i][1], rects[i][3] - point[1], 0);
+    var distance = Math.sqrt(dx * dx + dy * dy);
+    if (distance < within) {
+      within = distance;
+      found = i;
+    }
+  }
+  return found;
+}
+
+/** The active artboard, or that of a letter nearest to the middle of the window when the user has gone away from it. */
+function boardInView(doc) {
+  var active = doc.artboards.getActiveArtboardIndex();
+  try {
+    if (!doc.views || doc.views.length === 0 || doc.artboards.length < 2) return active;
+    var seen = doc.views[0].bounds;
+    var rects = boardRects(doc);
+    if (rects[active] && overlapArea(rects[active], seen) > 0) return active;
+    var center = doc.views[0].centerPoint;
+    var found = active;
+    var shortest = Infinity;
+    for (var i = 0; i < rects.length; i++) {
+      if (!isGlyphBoard(doc.artboards[i]) || overlapArea(rects[i], seen) <= 0) continue;
+      var middle = middleOf(rects[i]);
+      var distance = Math.sqrt(Math.pow(middle[0] - center[0], 2) + Math.pow(middle[1] - center[1], 2));
+      if (distance < shortest) {
+        shortest = distance;
+        found = i;
+      }
+    }
+    return found;
+  } catch (_noView) {
+    return active;
+  }
+}
+
 expose({
+  /** The letter that is worked on, with its sidebearings as they are drawn now. */
   getActiveGlyph: function (opts) {
     try {
-      if (app.documents.length === 0) return ok({ glyphName: null });
-      var doc = app.activeDocument;
-      if (String(doc.name).indexOf("Ductus_Kerning") === 0) {
-        return ok({ glyphName: null });
-      }
-      var count = doc.artboards.length;
-      if (count === 0) return ok({ glyphName: null });
-      var upm = (opts && opts.unitsPerEm) ? Number(opts.unitsPerEm) : 1000;
+      var doc = app.documents.length > 0 ? app.activeDocument : null;
+      if (!doc || isKerningDocument(doc)) return ok({ glyphName: null });
+      var index = boardOfSelection(doc);
+      if (index < 0) index = boardInView(doc);
+      if (index < 0 || index >= doc.artboards.length || !isGlyphBoard(doc.artboards[index])) return ok({ glyphName: null });
 
-      var targetIdx = -1;
-
-      // 1. If the user selected an object on the canvas, pick the artboard that owns it
-      if (doc.selection && doc.selection.length > 0) {
-        var sel = doc.selection[0];
-        if (sel && sel.geometricBounds) {
-          var gb = sel.geometricBounds;
-          var bestArea = 0;
-          for (var i = 0; i < count; i++) {
-            var r = doc.artboards[i].artboardRect;
-            var area = overlapArea(gb, r);
-            if (area > bestArea) {
-              bestArea = area;
-              targetIdx = i;
-            }
-          }
-          if (targetIdx < 0) {
-            var cx = (gb[0] + gb[2]) / 2;
-            var cy = (gb[1] + gb[3]) / 2;
-            var bestDist = 160;
-            for (var j = 0; j < count; j++) {
-              var r2 = doc.artboards[j].artboardRect;
-              var dx = cx < r2[0] ? r2[0] - cx : (cx > r2[2] ? cx - r2[2] : 0);
-              var dy = cy > r2[1] ? cy - r2[1] : (cy < r2[3] ? r2[3] - cy : 0);
-              var d = Math.sqrt(dx * dx + dy * dy);
-              if (d < bestDist) {
-                bestDist = d;
-                targetIdx = j;
-              }
-            }
-          }
-        }
-      }
-
-      // 2. Otherwise fall back to the active artboard (or the glyph artboard in view if user panned away)
-      if (targetIdx < 0) {
-        targetIdx = doc.artboards.getActiveArtboardIndex();
-        try {
-          if (doc.views && doc.views.length > 0 && count > 1) {
-            var vBounds = doc.views[0].bounds; // [left, top, right, bottom]
-            var vCenter = doc.views[0].centerPoint;
-            var curR = targetIdx >= 0 && targetIdx < count ? doc.artboards[targetIdx].artboardRect : null;
-            if (!curR || overlapArea(curR, vBounds) <= 0) {
-              var bestViewIdx = -1;
-              var bestViewDist = 1e9;
-              for (var vi = 0; vi < count; vi++) {
-                var vn = String(doc.artboards[vi].name || "").replace(/^\s+|\s+$/g, "");
-                if (!vn || vn.indexOf("Artboard ") === 0 || isHelperName(vn)) continue;
-                var vr = doc.artboards[vi].artboardRect;
-                if (overlapArea(vr, vBounds) > 0) {
-                  var vcx = (vr[0] + vr[2]) / 2;
-                  var vcy = (vr[1] + vr[3]) / 2;
-                  var vd = Math.sqrt(Math.pow(vcx - vCenter[0], 2) + Math.pow(vcy - vCenter[1], 2));
-                  if (vd < bestViewDist) {
-                    bestViewDist = vd;
-                    bestViewIdx = vi;
-                  }
-                }
-              }
-              if (bestViewIdx >= 0) targetIdx = bestViewIdx;
-            }
-          }
-        } catch (_viewErr) {}
-      }
-      if (targetIdx < 0 || targetIdx >= count) return ok({ glyphName: null });
-
-      var ab = doc.artboards[targetIdx];
-      var abName = String(ab.name || "").replace(/^\s+|\s+$/g, "");
-      if (!abName || abName.indexOf("Artboard ") === 0 || isHelperName(abName)) {
-        return ok({ glyphName: null });
-      }
-
-      var abRect = ab.artboardRect; // [left, top, right, bottom]
-      var frame = glyphFrame(doc, abRect, upm);
-      var advanceWidth = Math.round(frame.width / frame.scale);
-
-      // Measure live artwork bounds on this artboard for real-time LSB / RSB
-      var minX = 1e9;
-      var maxX = -1e9;
-      var hasArtwork = false;
+      var rect = doc.artboards[index].artboardRect;
+      var frame = glyphFrame(doc, rect, (opts && Number(opts.unitsPerEm)) || 1000);
       var drawn = itemsOn(doc, isUserDrawLayer);
-      for (var di = 0; di < drawn.length; di++) {
-        var igb = drawn[di].geometricBounds;
-        if (!rectsIntersect(igb, abRect)) continue;
-        minX = Math.min(minX, igb[0]);
-        maxX = Math.max(maxX, igb[2]);
-        hasArtwork = true;
+      var left = Infinity;
+      var right = -Infinity;
+      for (var i = 0; i < drawn.length; i++) {
+        var bounds = drawn[i].geometricBounds;
+        if (!rectsIntersect(bounds, rect)) continue;
+        left = Math.min(left, bounds[0]);
+        right = Math.max(right, bounds[2]);
       }
-
-      var lsb = hasArtwork ? Math.round((minX - frame.x) / frame.scale) : null;
-      var rsb = hasArtwork ? Math.round((frame.x + frame.width - maxX) / frame.scale) : null;
-
+      var hasArtwork = left <= right;
       return ok({
-        glyphName: abName,
-        advanceWidth: advanceWidth,
-        lsb: lsb,
-        rsb: rsb,
+        glyphName: boardName(doc.artboards[index]),
+        advanceWidth: Math.round(frame.width / frame.scale),
+        lsb: hasArtwork ? Math.round((left - frame.x) / frame.scale) : null,
+        rsb: hasArtwork ? Math.round((frame.x + frame.width - right) / frame.scale) : null,
         hasArtwork: hasArtwork,
         autoFit: autoFitEnabled
       });

@@ -213,6 +213,77 @@ function addGlyphArtboard(doc, glyphName, metrics, advanceWidth, em, room) {
   return { index: index, rect: rect, frame: frame };
 }
 
+/** For a call that says nothing about the heights of the font. */
+var USUAL_METRICS = { unitsPerEm: 1000, ascender: 800, capHeight: 720, xHeight: 520, baseline: 0, descender: -200 };
+var CELL_HEIGHT = 180;
+/** How much of the window an artboard fills, and how far below the middle it stands, for the heights over it to be seen. */
+var VIEW_SHARE = 0.76;
+var VIEW_DROP = 0.14;
+
+function showBoard(doc, index) {
+  try {
+    app.executeMenuCommand("fitin");
+    var view = doc.views[0];
+    if (!view) return;
+    var rect = doc.artboards[index].artboardRect;
+    view.zoom = view.zoom * VIEW_SHARE;
+    view.centerPoint = [(rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2 - Math.abs(rect[1] - rect[3]) * VIEW_DROP];
+  } catch (_noView) {}
+}
+
+/** A faint character to draw over, in the middle of the artboard and on its baseline. */
+function addGhost(doc, character, rect, frame, metrics) {
+  // With text, Illustrator would wait in the background until it comes to the front, and the panel with it
+  var alerts = app.userInteractionLevel;
+  var layer = null;
+  try {
+    app.userInteractionLevel = UserInteractionLevel.DONTDISPLAYALERTS;
+    layer = getOrCreateLayer(doc, "Ductus_Ghost");
+    layer.locked = false;
+    var text = layer.textFrames.add();
+    text.contents = character;
+    var look = text.textRange.characterAttributes;
+    var font = referenceFont(character);
+    if (font) look.textFont = font;
+    look.size = Math.round((metrics.capHeight || USUAL_METRICS.capHeight) * frame.scale * 1.38);
+    look.fillColor = colorOf("#8c8c8c");
+    text.opacity = 16;
+    // Its own baseline comes to that of the glyph: a comma and a p reach below it, an accent stands high.
+    // Only outlines have the bounds of the drawn shape
+    var baseline = text.anchor[1];
+    var outlines = text.createOutline();
+    var bounds = outlines.geometricBounds;
+    outlines.translate((rect[0] + rect[2] - bounds[0] - bounds[2]) / 2, frame.y - baseline);
+  } catch (_withoutGhost) {
+  } finally {
+    if (layer) layer.locked = true;
+    app.userInteractionLevel = alerts;
+  }
+}
+
+/** Takes away what has its middle on the artboard, on all layers. */
+function clearBoard(doc, rect) {
+  var MARGIN = 4;
+  for (var i = 0; i < doc.layers.length; i++) {
+    var layer = doc.layers[i];
+    var wasLocked = layer.locked;
+    try {
+      layer.locked = false;
+      for (var j = layer.pageItems.length - 1; j >= 0; j--) {
+        var bounds = layer.pageItems[j].geometricBounds;
+        var middle = bounds && middleOf(bounds);
+        if (!middle || middle[0] < rect[0] - MARGIN || middle[0] > rect[2] + MARGIN || middle[1] > rect[1] + MARGIN || middle[1] < rect[3] - MARGIN) continue;
+        try {
+          layer.pageItems[j].remove();
+        } catch (_lockedItem) {}
+      }
+    } catch (_hiddenLayer) {}
+    try {
+      layer.locked = wasLocked;
+    } catch (_goneLayer) {}
+  }
+}
+
 expose({
   createGlyphArtboards: function (opts) {
     try {
@@ -220,20 +291,12 @@ expose({
       var doc = fontDocument();
       var glyphs = (opts && opts.glyphs) || [];
       if (glyphs.length === 0) return fail("No glyph names provided.");
-
-      var metrics = (opts && opts.metrics) || {
-        unitsPerEm: 1000,
-        ascender: 800,
-        capHeight: 720,
-        xHeight: 520,
-        baseline: 0,
-        descender: -200
-      };
+      var metrics = (opts && opts.metrics) || USUAL_METRICS;
       var created = 0;
       for (var i = 0; i < glyphs.length; i++) {
         var name = String(glyphs[i]);
         if (boardNamed(doc, name) >= 0) continue;
-        addGlyphArtboard(doc, name, metrics, Math.round((metrics.unitsPerEm || 1000) * 0.6), (opts && opts.cellSizePt) || 180);
+        addGlyphArtboard(doc, name, metrics, Math.round((metrics.unitsPerEm || 1000) * 0.6), (opts && opts.cellSizePt) || CELL_HEIGHT);
         created++;
       }
       return ok({ created: created });
@@ -242,167 +305,60 @@ expose({
     }
   },
 
+  /** Goes to the artboard of a letter, or makes one with the outline that the font has of it. */
   openOrCreateGlyphArtboard: function (opts) {
     try {
+      opts = opts || {};
       var doc = fontDocument();
       if (doc) doc.activate();
-      if (!doc) {
+      else {
         doc = app.documents.add(DocumentColorSpace.RGB, 1000, 1000);
         useMeasuresOf(doc);
       }
 
-      var glyphName = String((opts && opts.glyphName) || "A");
-      var metrics = (opts && opts.metrics) || {
-        unitsPerEm: 1000,
-        ascender: 800,
-        capHeight: 720,
-        xHeight: 520,
-        baseline: 0,
-        descender: -200
-      };
-      var cellHeightPt = (opts && opts.cellHeightPt) || (opts && opts.cellSizePt) || 180;
-      var upm = metrics.unitsPerEm || 1000;
-      var advanceWidth = opts && opts.advanceWidth !== undefined ? Number(opts.advanceWidth) : Math.round(upm * 0.6);
-
-      // Go to the artboard of this glyph if there is one
-      for (var i = 0; i < doc.artboards.length; i++) {
-        if (doc.artboards[i].name === glyphName) {
-          doc.artboards.setActiveArtboardIndex(i);
-          try {
-            app.executeMenuCommand("fitin");
-            var v0 = doc.views[0];
-            if (v0) {
-              var r0 = doc.artboards[i].artboardRect;
-              v0.zoom = v0.zoom * 0.76;
-              v0.centerPoint = [(r0[0] + r0[2]) / 2, (r0[1] + r0[3]) / 2 - Math.abs(r0[1] - r0[3]) * 0.14];
-            }
-          } catch (_e) {}
-          return ok({ action: "focused", glyphName: glyphName, index: i });
-        }
+      var glyphName = String(opts.glyphName || "A");
+      var known = boardNamed(doc, glyphName);
+      if (known >= 0) {
+        doc.artboards.setActiveArtboardIndex(known);
+        showBoard(doc, known);
+        return ok({ action: "focused", glyphName: glyphName, index: known });
       }
 
-      var added = addGlyphArtboard(doc, glyphName, metrics, advanceWidth, cellHeightPt, opts && opts.room);
-      var abIndex = added.index;
-      var abRect = added.rect;
-      var baselineY = added.frame.y;
-      var scale = added.frame.scale;
+      var metrics = opts.metrics || USUAL_METRICS;
+      var advanceWidth = opts.advanceWidth === undefined ? Math.round((metrics.unitsPerEm || 1000) * 0.6) : Number(opts.advanceWidth);
+      var added = addGlyphArtboard(doc, glyphName, metrics, advanceWidth, opts.cellHeightPt || opts.cellSizePt || CELL_HEIGHT, opts.room);
+      var contours = opts.contours || [];
+      var character = String(opts.glyphChar || " ");
+      if (contours.length === 0 && character !== " ") addGhost(doc, character, added.rect, added.frame, metrics);
 
-      // A faint reference character to draw over, centered on the artboard and on its baseline
-      var ghostChar = opts && opts.glyphChar && !(opts.contours && opts.contours.length > 0) ? String(opts.glyphChar) : "";
-      var abCenterX = (abRect[0] + abRect[2]) / 2;
-      if (ghostChar && ghostChar !== " ") {
-        // With text, Illustrator would wait in the background until it comes to the front, and the panel with it
-        var alerts = app.userInteractionLevel;
-        try {
-          app.userInteractionLevel = UserInteractionLevel.DONTDISPLAYALERTS;
-          var ghostLayer = getOrCreateLayer(doc, "Ductus_Ghost");
-          ghostLayer.locked = false;
-          var tf = ghostLayer.textFrames.add();
-          tf.contents = ghostChar;
-          var ghostFont = referenceFont(ghostChar);
-          if (ghostFont) tf.textRange.characterAttributes.textFont = ghostFont;
-          var capPt = (metrics.capHeight || 720) * scale;
-          tf.textRange.characterAttributes.size = Math.round(capPt * 1.38);
-          var ghostColor = new RGBColor();
-          ghostColor.red = 140;
-          ghostColor.green = 140;
-          ghostColor.blue = 140;
-          tf.textRange.characterAttributes.fillColor = ghostColor;
-          tf.opacity = 16;
-          // Its own baseline comes to that of the glyph: a comma and a p reach below it, an accent stands high.
-          // Only outlines have the bounds of the drawn shape
-          var textBaseline = tf.anchor[1];
-          var outlined = tf.createOutline();
-          var gb = outlined.geometricBounds; // [left, top, right, bottom]
-          var gW = gb[2] - gb[0];
-          var targetLeft = abCenterX - gW / 2;
-          var dx = targetLeft - gb[0];
-          var dy = baselineY - textBaseline;
-          outlined.translate(dx, dy);
-          ghostLayer.locked = true;
-        } catch (_gErr) {
-          try { getOrCreateLayer(doc, "Ductus_Ghost").locked = true; } catch (_gErr2) {}
-        } finally {
-          app.userInteractionLevel = alerts;
-        }
-      }
-
-      // Leave a layer active that can be drawn on
-      var drawLayerName = (opts && opts.layerName) ? String(opts.layerName) : "Master_Regular";
-      var drawLayer = getOrCreateLayer(doc, drawLayerName);
-      drawLayer.locked = false;
-      doc.activeLayer = drawLayer;
-
+      // Leaves a layer active that can be drawn on
+      var layer = getOrCreateLayer(doc, String(opts.layerName || "Master_Regular"));
+      layer.locked = false;
+      doc.activeLayer = layer;
       // Contours that the glyph already has, where they are: its sidebearings stay
-      var contours = (opts && opts.contours) || [];
-      if (contours.length > 0) {
-        var drawn = drawContours(drawLayer, contours, added.frame, null);
-        if (drawn) noteDrawing(glyphName + "\n1", [drawn]);
-        if (drawn) drawn.name = "Glyph_" + glyphName;
+      var drawn = contours.length > 0 ? drawContours(layer, contours, added.frame, null) : null;
+      if (drawn) {
+        noteDrawing(glyphName + "\n1", [drawn]);
+        drawn.name = "Glyph_" + glyphName;
       }
-
-      try {
-        app.executeMenuCommand("fitin");
-        var v1 = doc.views[0];
-        if (v1) {
-          v1.zoom = v1.zoom * 0.76;
-          v1.centerPoint = [(abRect[0] + abRect[2]) / 2, (abRect[1] + abRect[3]) / 2 - Math.abs(abRect[1] - abRect[3]) * 0.14];
-        }
-      } catch (_e2) {}
-      return ok({ action: "created", glyphName: glyphName, index: abIndex });
+      showBoard(doc, added.index);
+      return ok({ action: "created", glyphName: glyphName, index: added.index });
     } catch (e) {
       return fail(e);
     }
   },
 
+  /** Deletes the artboard of a letter with all that is on it. */
   deleteGlyphArtboard: function (opts) {
     try {
       var doc = fontDocument();
-      if (!doc) return ok({ deleted: false });
-
       var glyphName = String((opts && opts.glyphName) || "");
-      if (!glyphName) return ok({ deleted: false });
-
-      var targetIdx = -1;
-      for (var i = 0; i < doc.artboards.length; i++) {
-        if (doc.artboards[i].name === glyphName) {
-          targetIdx = i;
-          break;
-        }
-      }
-      if (targetIdx < 0) return ok({ deleted: false });
-
-      var abRect = doc.artboards[targetIdx].artboardRect; // [L, T, R, B]
-      var L = abRect[0] - 4;
-      var T = abRect[1] + 4;
-      var R = abRect[2] + 4;
-      var B = abRect[3] - 4;
-
-      // Remove items inside this artboard across layers (including guides & ghost)
-      for (var li = 0; li < doc.layers.length; li++) {
-        var lyr = doc.layers[li];
-        var wasLocked = lyr.locked;
-        try {
-          lyr.locked = false;
-          for (var pi = lyr.pageItems.length - 1; pi >= 0; pi--) {
-            var item = lyr.pageItems[pi];
-            var gb = item.geometricBounds;
-            if (!gb) continue;
-            var cx = (gb[0] + gb[2]) / 2;
-            var cy = (gb[1] + gb[3]) / 2;
-            if (cx >= L && cx <= R && cy <= T && cy >= B) {
-              try { item.remove(); } catch (_rm) {}
-            }
-          }
-        } catch (_le) {}
-        try { lyr.locked = wasLocked; } catch (_lk) {}
-      }
-
-      if (doc.artboards.length > 1) {
-        doc.artboards[targetIdx].remove();
-      } else {
-        doc.artboards[targetIdx].name = "Artboard 1";
-      }
+      var index = doc && glyphName ? boardNamed(doc, glyphName) : -1;
+      if (index < 0) return ok({ deleted: false });
+      clearBoard(doc, doc.artboards[index].artboardRect);
+      // A document has one artboard at least
+      if (doc.artboards.length > 1) doc.artboards[index].remove();
+      else doc.artboards[index].name = "Artboard 1";
       forgetGuides();
       measuresInUse.last = null;
       return ok({ deleted: true, glyphName: glyphName });

@@ -1,8 +1,21 @@
 /** Outlines on the artboards. */
 
-// One compound path, so that counters stay open. Calls of other panels can run
-// in the middle of this one, and Illustrator then clears a compound path that
-// is still empty; that is noticed as an error, and the path is drawn again.
+/** A path in `parent` for each contour. A single point is none. */
+function addPaths(parent, contours, frame) {
+  var paths = [];
+  // The newest path comes first in Illustrator's lists, so the last contour is
+  // drawn first: read again they have the order that other masters have, too
+  for (var c = contours.length - 1; c >= 0; c--) {
+    var nodes = contours[c].nodes || [];
+    if (nodes.length < 2) continue;
+    var path = parent.pathItems.add();
+    for (var n = 0; n < nodes.length; n++) placePoint(path.pathPoints.add(), nodes[n], frame);
+    path.closed = Boolean(contours[c].closed);
+    paths.push(path);
+  }
+  return paths;
+}
+
 // One compound path, or in a color font one for each run of contours with the
 // same color. Gives back the one in front.
 function drawContours(layer, contours, frame, fillColor) {
@@ -96,6 +109,9 @@ function drawWithGradient(layer, contours, frame, gradient) {
 
 // A layer that Illustrator no longer knows gives an error when it is drawn on, or
 // takes the whole program down, so it is looked up again before another attempt.
+// One compound path, so that counters stay open. Calls of other panels can run
+// in the middle of this one, and Illustrator then clears a compound path that
+// is still empty; that is noticed as an error, and the path is drawn again.
 function drawCompound(layer, contours, frame, fillColor) {
   var layerName = String(layer.name);
   for (var attempt = 1; ; attempt++) {
@@ -103,22 +119,14 @@ function drawCompound(layer, contours, frame, fillColor) {
     try {
       if (attempt > 1) layer = findLayerByName(fontDocument(), layerName) || layer;
       compound = layer.compoundPathItems.add();
-      var count = 0;
-      // The newest path comes first in Illustrator's lists, so the last contour is
-      // drawn first: read again they have the order that other masters have, too
-      for (var c = contours.length - 1; c >= 0; c--) {
-        var nodes = contours[c].nodes || [];
-        if (nodes.length < 2) continue;
-        var path = compound.pathItems.add();
-        count++;
-        for (var n = 0; n < nodes.length; n++) placePoint(path.pathPoints.add(), nodes[n], frame);
-        path.closed = Boolean(contours[c].closed);
-        path.evenodd = false;
-        path.filled = true;
-        path.stroked = false;
-        path.fillColor = fillColor || ink();
+      var paths = addPaths(compound, contours, frame);
+      for (var i = 0; i < paths.length; i++) {
+        paths[i].evenodd = false;
+        paths[i].filled = true;
+        paths[i].stroked = false;
+        paths[i].fillColor = fillColor || ink();
       }
-      if (count > 0) return compound;
+      if (paths.length > 0) return compound;
       compound.remove();
       return null;
     } catch (e) {
@@ -213,73 +221,31 @@ expose({
 
       var previewLayer = findLayerByName(doc, "Ductus_Preview");
       var contours = (opts && opts.contours) || [];
-      if (contours.length === 0) {
-        if (previewLayer) {
-          previewLayer.locked = false;
-          while (previewLayer.pageItems.length > 0) {
-            previewLayer.pageItems[0].remove();
-          }
-          previewLayer.locked = true;
-        }
-        return ok({ rendered: 0 });
+      if (previewLayer) {
+        previewLayer.locked = false;
+        while (previewLayer.pageItems.length > 0) previewLayer.pageItems[0].remove();
+        previewLayer.locked = true;
       }
+      if (contours.length === 0) return ok({ rendered: 0 });
 
       var glyphName = String((opts && opts.glyphName) || "");
-      var targetAb = null;
-      for (var i = 0; i < doc.artboards.length; i++) {
-        if (doc.artboards[i].name === glyphName) {
-          targetAb = doc.artboards[i];
-          break;
-        }
-      }
-      if (!targetAb && doc.artboards.length > 0) {
-        targetAb = doc.artboards[doc.artboards.getActiveArtboardIndex()];
-      }
-      if (!targetAb) return ok({ rendered: 0 });
-
-      if (!previewLayer) {
-        previewLayer = getOrCreateLayer(doc, "Ductus_Preview");
-      }
+      var index = boardNamed(doc, glyphName);
+      if (index < 0) index = doc.artboards.getActiveArtboardIndex();
+      if (!previewLayer) previewLayer = getOrCreateLayer(doc, "Ductus_Preview");
       previewLayer.locked = false;
-      while (previewLayer.pageItems.length > 0) {
-        previewLayer.pageItems[0].remove();
-      }
 
-      var frame = glyphFrame(doc, targetAb.artboardRect, opts.unitsPerEm, opts.descender);
-      var scale = frame.scale;
-      var originX = frame.x;
-      var baselineY = frame.y;
-
-      var previewColor = new RGBColor();
-      previewColor.red = 75;
-      previewColor.green = 156;
-      previewColor.blue = 245;
-
+      var frame = glyphFrame(doc, doc.artboards[index].artboardRect, opts.unitsPerEm, opts.descender);
       var group = previewLayer.groupItems.add();
       group.name = "VariablePreview_" + glyphName;
-      var rendered = 0;
-      for (var ci = 0; ci < contours.length; ci++) {
-        var contour = contours[ci];
-        var nodes = contour.nodes || [];
-        if (nodes.length < 2) continue;
-        var pathItem = group.pathItems.add();
-        pathItem.closed = Boolean(contour.closed);
-        pathItem.filled = false;
-        pathItem.stroked = true;
-        pathItem.strokeColor = previewColor;
-        pathItem.strokeWidth = 1.25;
-        for (var ni = 0; ni < nodes.length; ni++) {
-          var n = nodes[ni];
-          var pp = pathItem.pathPoints.add();
-          pp.anchor = [originX + n.x * scale, baselineY + n.y * scale];
-          pp.leftDirection = [originX + n.inX * scale, baselineY + n.inY * scale];
-          pp.rightDirection = [originX + n.outX * scale, baselineY + n.outY * scale];
-          pp.pointType = n.smooth ? PointType.SMOOTH : PointType.CORNER;
-        }
-        rendered++;
+      var paths = addPaths(group, contours, frame);
+      for (var i = 0; i < paths.length; i++) {
+        paths[i].filled = false;
+        paths[i].stroked = true;
+        paths[i].strokeColor = colorOf("#4b9cf5");
+        paths[i].strokeWidth = 1.25;
       }
       previewLayer.locked = true;
-      return ok({ rendered: rendered });
+      return ok({ rendered: paths.length });
     } catch (e) {
       return fail(e);
     }
@@ -370,47 +336,22 @@ expose({
     }
   },
 
+  /** Draws a glyph on the active artboard, for an MCP client. */
   pushGlyph: function (payload) {
     try {
       if (app.documents.length === 0) return fail("No active Illustrator document.");
       var doc = app.activeDocument;
-      var ab = doc.artboards[doc.artboards.getActiveArtboardIndex()];
-      var abRect = ab.artboardRect;
-      var frame = glyphFrame(doc, abRect, payload.unitsPerEm, payload.descender);
-      var scale = frame.scale;
-      var originX = frame.x;
-      var originY = frame.y;
-
-      var targetLayer = doc.activeLayer;
-      if (payload.layerName) {
-        targetLayer = getOrCreateLayer(doc, String(payload.layerName));
-        targetLayer.locked = false;
-      }
-
-      var group = targetLayer.groupItems.add();
+      var rect = doc.artboards[doc.artboards.getActiveArtboardIndex()].artboardRect;
+      var layer = payload.layerName ? getOrCreateLayer(doc, String(payload.layerName)) : doc.activeLayer;
+      if (payload.layerName) layer.locked = false;
+      var group = layer.groupItems.add();
       group.name = "Glyph_" + (payload.name || "Untitled");
-
       var contours = payload.contours || [];
-      for (var ci = 0; ci < contours.length; ci++) {
-        var contour = contours[ci];
-        var nodes = contour.nodes || [];
-        if (nodes.length < 2) continue;
-
-        var pathItem = group.pathItems.add();
-        pathItem.closed = Boolean(contour.closed);
-        pathItem.filled = true;
-        pathItem.stroked = false;
-
-        for (var ni = 0; ni < nodes.length; ni++) {
-          var n = nodes[ni];
-          var pp = pathItem.pathPoints.add();
-          pp.anchor = [originX + n.x * scale, originY + n.y * scale];
-          pp.leftDirection = [originX + n.inX * scale, originY + n.inY * scale];
-          pp.rightDirection = [originX + n.outX * scale, originY + n.outY * scale];
-          pp.pointType = n.smooth ? PointType.SMOOTH : PointType.CORNER;
-        }
+      var paths = addPaths(group, contours, glyphFrame(doc, rect, payload.unitsPerEm, payload.descender));
+      for (var i = 0; i < paths.length; i++) {
+        paths[i].filled = true;
+        paths[i].stroked = false;
       }
-
       return ok({ createdContours: contours.length, groupName: group.name });
     } catch (e) {
       return fail(e);

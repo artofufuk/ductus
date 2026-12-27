@@ -627,7 +627,8 @@ describe("host script", () => {
     const { document, host, bold } = twoMasters();
     const xOf = (path) => Math.min(...path.pathPoints.map(({ anchor }) => anchor[0]));
     const before = xOf(bold) - document.artboards[1].artboardRect[0];
-    const { ok } = JSON.parse(host.updateGlyphArtboardMetrics({ glyphName: "A", advanceWidth: 900, deltaLsb: 0, unitsPerEm: 1000 }));
+    const nodes = [[0, 0], [600, 0], [600, 700]].map(([x, y]) => ({ x, y, inX: x, inY: y, outX: x, outY: y }));
+    const { ok } = JSON.parse(host.replaceOutlines({ glyphs: [{ glyphName: "A", advanceWidth: 900, contours: [{ closed: true, nodes }] }], unitsPerEm: 1000, descender: -200, layerName: "Master_Regular" }));
     assert.equal(ok, true);
     assert.ok(document.artboards[1].artboardRect[0] > 160);
     assert.ok(Math.abs(xOf(bold) - document.artboards[1].artboardRect[0] - before) < 0.01);

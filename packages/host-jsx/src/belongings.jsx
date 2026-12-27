@@ -28,6 +28,12 @@ function boardName(artboard) {
   return String(artboard.name || "").replace(/^\s+|\s+$/g, "");
 }
 
+/** Whether an artboard is for a letter: Illustrator's own names and those of helpers are none. */
+function isGlyphBoard(artboard) {
+  var name = boardName(artboard);
+  return name !== "" && name.indexOf("Artboard ") !== 0 && !isHelperName(name);
+}
+
 function boardNamed(doc, name) {
   for (var i = 0, count = doc.artboards.length; i < count; i++) if (boardName(doc.artboards[i]) === name) return i;
   return -1;

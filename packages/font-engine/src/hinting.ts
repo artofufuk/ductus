@@ -1,5 +1,5 @@
 /** What the masters of a family are hinted with, and how others hear of it. */
-import { automaticHinting, resolveHinting, type Hinting } from "@ductus/compiler";
+import { resolveHinting, type Hinting } from "@ductus/compiler";
 import type { AlignmentZone, FontMaster, FontProject, MasterHinting } from "@ductus/shared";
 import { masterProject } from "./interpolation/index.js";
 
@@ -8,9 +8,6 @@ export function hintingOf(project: FontProject, masterId: string): Hinting {
   const master = project.masters.find(({ id }) => id === masterId);
   return resolveHinting(masterProject(project, masterId), master?.hinting ?? {});
 }
-
-/** As its letters say, whatever is set. */
-export const measuredHinting = (project: FontProject, masterId: string): Hinting => automaticHinting(masterProject(project, masterId));
 
 /** Sets the zones and stems of a master, or with undefined leaves them to be measured. */
 export function setHinting(project: FontProject, masterId: string, hinting: MasterHinting | undefined): FontProject {

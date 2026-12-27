@@ -296,26 +296,6 @@ function settledArtwork(doc, unitsPerEm, descender) {
 }
 
 expose({
-  updateGlyphArtboardMetrics: function (opts) {
-    try {
-      var doc = fontDocument();
-      var index = doc ? boardNamed(doc, String((opts && opts.glyphName) || "")) : -1;
-      if (index < 0) return ok({ updated: false });
-
-      var art = settledArtwork(doc, (opts && opts.unitsPerEm) || 1000);
-      var frame = art.frames[index];
-      var ways = {};
-      ways[index] = { x: Number((opts && opts.deltaLsb) || 0) * frame.scale, y: 0 };
-      moveArtwork(art, ways);
-      setGlyphWidth(doc, art, index, frame.x, Math.max(0, Number((opts && opts.advanceWidth) || 0)) * frame.scale);
-      reflowArtboards(doc, GAP, art);
-      keepArtwork(art);
-      return ok({ updated: true, widthPt: frame.width });
-    } catch (e) {
-      return fail(e);
-    }
-  },
-
   // Artboards follow what is drawn. One whose glyph has its metrics, because it
   // came with a font, grows around artwork that stands out and leaves them alone.
   // On others the glyph itself becomes wider with the artwork, and narrower again
