@@ -1,4 +1,3 @@
-import { verticalFields } from "@ductus/compiler";
 import React, { createContext, useContext, useEffect, useReducer, useRef } from "react";
 import type { FontProject, GlyphData, GlyphLayer } from "@ductus/shared";
 import { correctDirection, defaultLayer, defaultMasterId, hasOutline, withLayer } from "@ductus/font-engine";
@@ -13,15 +12,15 @@ import {
 
 import { LARGE_FONT } from "../lib/font-data";
 import { takeOver } from "../lib/handover";
+import { NO_HISTORY, putAwayOutlines, remember, withoutNewest, type History } from "../lib/history";
 import { leaveProject, readLeftProject } from "../lib/project-file";
 import { SharedProject } from "../lib/project-sync";
+import { inSlices } from "../lib/slices";
 
 const STORAGE_KEY = "ductus.project.v1";
-/** Edits that can be undone. Each keeps a list of all glyphs, so of a very large font there are fewer. */
-const MAX_HISTORY = 100;
-const MIN_HISTORY = 20;
-const HISTORY_GLYPHS = 2_000_000;
 export const BROADCAST_INTERVAL_MS = 100;
+/** The outlines before an edit rest for so long, for a field that is dragged or a quick undo. */
+const PUT_AWAY_AFTER_MS = 1000;
 /** Requests for the font, half a second apart, before the main panel is opened. */
 const ASKED_IN_VAIN = 6;
 
@@ -32,8 +31,8 @@ export interface SelectedNodeRef {
 
 export interface StudioState {
   project: FontProject;
-  past: FontProject[];
-  future: FontProject[];
+  past: History;
+  future: History;
   selectedGlyphName: string;
   selectedNodes: SelectedNodeRef[];
   statusMessage: string;
@@ -125,21 +124,18 @@ function loadInitialProject(): { project: FontProject; selectedGlyphName?: strin
   return { project: normalizeDemoProject(DEMO_PROJECT) };
 }
 
-const historyOf = ({ glyphs }: FontProject) => Math.max(MIN_HISTORY, Math.min(MAX_HISTORY, Math.floor(HISTORY_GLYPHS / Object.keys(glyphs).length)));
-
 function reducer(state: StudioState, action: StudioAction): StudioState {
   switch (action.type) {
     case "COMMIT_PROJECT": {
       const merged = action.project;
-      const nextPast = [...state.past, state.project].slice(-historyOf(merged));
       const validSelection = merged.glyphs[state.selectedGlyphName]
         ? state.selectedGlyphName
         : Object.keys(merged.glyphs)[0] ?? "";
       return {
         ...state,
         project: merged,
-        past: nextPast,
-        future: [],
+        past: remember(state.past, state.project),
+        future: NO_HISTORY,
         selectedGlyphName: validSelection,
         statusMessage: action.message ?? state.statusMessage
       };
@@ -153,36 +149,36 @@ function reducer(state: StudioState, action: StudioAction): StudioState {
       return {
         ...state,
         project: action.project,
-        past: [],
-        future: [],
+        past: NO_HISTORY,
+        future: NO_HISTORY,
         selectedNodes: [],
         selectedGlyphName: action.project.glyphs[state.selectedGlyphName]
           ? state.selectedGlyphName
           : Object.keys(action.project.glyphs)[0] ?? ""
       };
     case "UNDO": {
-      if (state.past.length === 0) return state;
-      const previous = withShownMaster(state.past[state.past.length - 1], state.project);
+      if (!state.past.newest) return state;
+      const previous = withShownMaster(state.past.newest, state.project);
       if (!previous) return { ...state, statusMessage: OTHER_MASTER_FIRST };
       return {
         ...state,
         project: previous,
-        past: state.past.slice(0, -1),
-        future: [state.project, ...state.future].slice(0, historyOf(previous)),
+        past: withoutNewest(state.past),
+        future: remember(state.future, state.project),
         selectedNodes: [],
         historySteps: state.historySteps + 1,
         statusMessage: "Undo"
       };
     }
     case "REDO": {
-      if (state.future.length === 0) return state;
-      const next = withShownMaster(state.future[0], state.project);
+      if (!state.future.newest) return state;
+      const next = withShownMaster(state.future.newest, state.project);
       if (!next) return { ...state, statusMessage: OTHER_MASTER_FIRST };
       return {
         ...state,
         project: next,
-        past: [...state.past, state.project].slice(-historyOf(next)),
-        future: state.future.slice(1),
+        past: remember(state.past, state.project),
+        future: withoutNewest(state.future),
         selectedNodes: [],
         historySteps: state.historySteps + 1,
         statusMessage: "Redo"
@@ -283,8 +279,8 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     const { project, selectedGlyphName } = loadInitialProject();
     return {
       project,
-      past: [],
-      future: [],
+      past: NO_HISTORY,
+      future: NO_HISTORY,
       selectedGlyphName:
         selectedGlyphName ?? (project.glyphs.A ? "A" : Object.keys(project.glyphs)[0] ?? ""),
       selectedNodes: [],
@@ -292,6 +288,8 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       historySteps: 0
     };
   });
+
+  useEffect(() => inSlices((hasTime) => putAwayOutlines(state.past, hasTime) && putAwayOutlines(state.future, hasTime), undefined, PUT_AWAY_AFTER_MS), [state.past, state.future]);
 
   const stateRef = useRef(state);
   stateRef.current = state;
