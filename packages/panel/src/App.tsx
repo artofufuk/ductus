@@ -277,7 +277,7 @@ function StudioShell() {
       const loaded = { ...stored, activeMasterId: artboardMasterId(stored) };
       projectRef.current = loaded;
       partsRef.current = copy ? null : (large?.parts ?? null);
-      savedDataRef.current = isLargeFont(loaded) ? "" : encodeFontData(loaded);
+      savedDataRef.current = copy || isLargeFont(loaded) ? "" : encodeFontData(loaded);
       savedFontRef.current = copy ? null : loaded;
       dispatch({ type: "LOAD_PROJECT", project: loaded });
       chooseKernMaster("");
