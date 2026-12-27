@@ -4,7 +4,8 @@ import type { PanelView } from "../panels";
 import { resizeCepPanel } from "./cep";
 import { openPanel } from "./panel-window";
 
-export type Side = "left" | "right";
+export const SIDES = ["left", "right"] as const;
+export type Side = (typeof SIDES)[number];
 
 const DEFAULT_WIDTH = 274;
 const MIN_WIDTH = 236;

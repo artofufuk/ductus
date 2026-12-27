@@ -3,6 +3,8 @@
 const SLICE_MS = 10;
 const PAUSE_MS = 16;
 
+export const pause = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+
 /** For so many milliseconds from now on. */
 export const timeFor = (ms: number) => {
   const end = performance.now() + ms;

@@ -7,6 +7,20 @@ import { useKernMaster } from "./kern-master";
 const MAX_PAIRS = 300;
 const isLetter = (name: string) => name !== ".notdef" && name !== "space";
 
+/** Pairs to go through: those with kerning first, then all others. */
+function pairsOf({ glyphs }: FontProject, kerning: FontProject["kerning"]): [string, string][] {
+  const pairs = new Map<string, [string, string]>();
+  for (const { left, right } of kerning) pairs.set(`${left}|${right}`, [left, right]);
+  const names = Object.keys(glyphs).filter(isLetter).sort((a, b) => a.localeCompare(b));
+  for (const left of names) {
+    for (const right of names) {
+      if (pairs.size >= MAX_PAIRS) return [...pairs.values()];
+      pairs.set(`${left}|${right}`, [left, right]);
+    }
+  }
+  return [...pairs.values()];
+}
+
 export function useStageSequence(project: FontProject) {
   const { kerning } = useKernMaster(project).view;
   const [isTyping, setTyping] = useState(false);
@@ -29,21 +43,19 @@ export function useStageSequence(project: FontProject) {
     return names.length > 0 ? [names[0], names[1] ?? names[0]] : ["A", "V"];
   }, [isTyping, typedText, chosenNames, pair, project.glyphs]);
 
-  /** Those with kerning first, then all others. */
-  const pairs = useMemo(() => {
-    const found = new Map<string, [string, string]>();
-    for (const { left, right } of kerning) found.set(`${left}|${right}`, [left, right]);
-    const names = Object.keys(project.glyphs).filter(isLetter).sort((a, b) => a.localeCompare(b));
-    for (const left of names) {
-      for (const right of names) {
-        if (found.size >= MAX_PAIRS) return [...found.values()];
-        found.set(`${left}|${right}`, [left, right]);
-      }
-    }
-    return [...found.values()];
-  }, [project.glyphs, kerning]);
+  /** The names chosen in the sheet after a click with a key held down on `name`, `last` being the letter before. */
+  const chooseNext = (name: string, last: string | undefined, mode: "toggle" | "range"): string[] => {
+    let next: string[];
+    if (chosenNames.length === 0) next = mode === "range" && last && last !== name ? [last, name] : [name];
+    else if (mode === "toggle" && chosenNames.includes(name)) next = chosenNames.filter((own) => own !== name);
+    else next = [...chosenNames, name];
+    if (next.length >= 2) setPairIndex(next.length - 2);
+    setChosenNames(next);
+    return next;
+  };
 
   const stepPair = (direction: -1 | 1) => {
+    const pairs = pairsOf(project, kerning);
     if (pairs.length === 0) return;
     const at = pairs.findIndex(([left, right]) => left === sequence[0] && right === sequence[1]);
     setPair(pairs[at < 0 ? 0 : (at + direction + pairs.length) % pairs.length]);
@@ -61,5 +73,5 @@ export function useStageSequence(project: FontProject) {
     setPairIndex(0);
   };
 
-  return { sequence, chosenNames, setChosenNames, isTyping, setTyping, typedText, setTypedText, pairIndex, setPairIndex, stepPair, showPair };
+  return { sequence, chosenNames, setChosenNames, chooseNext, isTyping, setTyping, typedText, setTypedText, pairIndex, setPairIndex, stepPair, showPair };
 }

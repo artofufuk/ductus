@@ -1,0 +1,50 @@
+/** The menu that Illustrator shows at the corner of the main panel. */
+import { useEffect } from "react";
+import { onPanelMenu, setPanelMenu, type MenuItem } from "./panel-menu";
+import { useStableCallback } from "./use-stable-callback";
+
+export type ShellCommand = "open" | "export" | "add" | "sync" | "autofit" | "spacing" | "stageType" | "languages" | "problems" | "info" | "updates";
+
+export interface ShellMenuState {
+  hasLetters: boolean;
+  /** Commands with a check mark. */
+  checked: readonly ShellCommand[];
+}
+
+const NEEDS_LETTERS = new Set<ShellCommand>(["export", "sync", "spacing", "stageType"]);
+
+const MENU: readonly ({ id: ShellCommand; label: string } | null)[] = [
+  { id: "open", label: "Open Font…" },
+  { id: "export", label: "Export Font…" },
+  null,
+  { id: "add", label: "Add Character…" },
+  { id: "sync", label: "Read Artboards Again" },
+  { id: "autofit", label: "Fit Artboards to Glyphs" },
+  null,
+  { id: "spacing", label: "Spacing…" },
+  { id: "stageType", label: "Type in the Kerning Stage" },
+  { id: "languages", label: "Languages" },
+  { id: "problems", label: "Problems" },
+  { id: "info", label: "Font Info" },
+  null,
+  { id: "updates", label: "Check for Updates…" }
+];
+
+const CHECKABLE = new Set<ShellCommand>(["autofit", "stageType", "languages", "problems", "info"]);
+
+export function useShellMenu({ hasLetters, checked }: ShellMenuState, commands: Record<ShellCommand, () => void>): void {
+  const run = useStableCallback((id: string) => commands[id as ShellCommand]?.());
+  useEffect(() => onPanelMenu(run), [run]);
+
+  const marks = checked.join();
+  useEffect(() => {
+    const marked = new Set(marks.split(","));
+    setPanelMenu(
+      MENU.map((item): MenuItem | null => item && {
+        ...item,
+        ...(NEEDS_LETTERS.has(item.id) && { disabled: !hasLetters }),
+        ...(CHECKABLE.has(item.id) && { checked: marked.has(item.id) })
+      })
+    );
+  }, [hasLetters, marks]);
+}

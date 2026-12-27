@@ -1,0 +1,128 @@
+/** Keeps kerning, features, names and drawings in the document, and a copy outside of it. */
+import { withoutDrawings } from "@ductus/font-engine";
+import type { FontProject } from "@ductus/shared";
+import { reasonOf } from "../lib/alert";
+import { keepBackup, keepLargeBackup } from "../lib/backup";
+import { writeFontDataToIllustrator, writeFontPartsToIllustrator } from "../lib/cep";
+import { encodeFontData, encodeProject, FontParts, isLargeFont } from "../lib/font-data";
+import { pause } from "../lib/slices";
+
+const SAVE_DELAY_MS = 900;
+/** Illustrator may stand still for saving a large font for a twentieth of the time, but none waits longer than this. */
+const SAVE_SHARE = 20;
+const LONGEST_SAVE_DELAY_MS = 20_000;
+/** Between two parts of long work, for the panel to answer a click. */
+const REST_MS = 6;
+/** Between two copies of the font outside of the document. */
+const BACKUP_INTERVAL_MS = 15_000;
+const LARGE_BACKUP_INTERVAL_MS = 60_000;
+
+export const rest = () => pause(REST_MS);
+
+export class FontKeeper {
+  /** The document that the font belongs to, empty until it is loaded. */
+  document = "";
+  /** How long to wait after an edit. */
+  delayMs = SAVE_DELAY_MS;
+
+  /** What a document has of a font that is not large. */
+  private savedData = "";
+  /** The font as it was last saved, and the parts of a large one that the document has. */
+  private savedFont: FontProject | null = null;
+  private parts: FontParts | null = null;
+  private saving: Promise<void> | null = null;
+  private copiedAt = 0;
+
+  constructor(
+    private readonly currentFont: () => FontProject,
+    private readonly report: (message: string) => void
+  ) {}
+
+  /** Whether the next save may be far off, so that somebody who leaves the panel should not wait for it. */
+  get isSlow(): boolean {
+    return this.delayMs > SAVE_DELAY_MS;
+  }
+
+  /** `font` is what the document has, `parts` for a large one. */
+  hasSaved(font: FontProject, parts: FontParts | null): void {
+    this.parts = parts;
+    this.savedData = isLargeFont(font) ? "" : encodeFontData(font);
+    this.savedFont = font;
+  }
+
+  /** The document has something else than the font, all of which is saved next. */
+  hasNothing(): void {
+    this.parts = null;
+    this.savedData = "";
+    this.savedFont = null;
+  }
+
+  async save(): Promise<void> {
+    // One after the other: the second would not know what the first has written
+    while (this.saving) await this.saving;
+    const font = this.currentFont();
+    if (!this.document || font === this.savedFont) return;
+    this.saving = isLargeFont(font) ? this.saveLarge(this.document, font) : this.saveSmall(this.document, font);
+    try {
+      await this.saving;
+    } finally {
+      this.saving = null;
+    }
+  }
+
+  private async saveSmall(document: string, font: FontProject): Promise<void> {
+    this.parts = null;
+    this.delayMs = SAVE_DELAY_MS;
+    const data = encodeFontData(font);
+    this.savedFont = font;
+    if (data === this.savedData) return;
+    this.savedData = data;
+    if (Date.now() - this.copiedAt > BACKUP_INTERVAL_MS) {
+      this.copiedAt = Date.now();
+      keepBackup(document, encodeProject(font));
+    }
+    const forget = () => {
+      if (this.document === document) [this.savedData, this.savedFont] = ["", null];
+    };
+    try {
+      const { written } = await writeFontDataToIllustrator({ document, data });
+      if (!written) forget();
+    } catch (error) {
+      // Tried again with the next change; the copy has it until then
+      forget();
+      keepBackup(document, encodeProject(this.currentFont()));
+      this.report(`Not saved in the document yet: ${reasonOf(error)}`);
+    }
+  }
+
+  /** Writes the parts of a large font that have changed, with pauses in which the panel stays awake. */
+  private async saveLarge(document: string, font: FontProject): Promise<void> {
+    const parts = (this.parts ??= new FontParts());
+    this.savedData = "";
+    this.savedFont = font;
+    let longest = 0;
+    try {
+      const written = await parts.save(
+        withoutDrawings(font),
+        async (opts) => {
+          const began = Date.now();
+          const answer = await writeFontPartsToIllustrator(document, opts);
+          longest = Math.max(longest, Date.now() - began);
+          return answer;
+        },
+        rest
+      );
+      this.delayMs = Math.min(LONGEST_SAVE_DELAY_MS, Math.max(SAVE_DELAY_MS, longest * SAVE_SHARE));
+      if (!written && this.document === document) this.savedFont = null;
+    } catch (error) {
+      // Tried again with the next change; the copy has it until then
+      if (this.document === document) this.savedFont = null;
+      this.copiedAt = 0;
+      this.report(`Not saved in the document yet: ${reasonOf(error)}`);
+    }
+    if (Date.now() - this.copiedAt > LARGE_BACKUP_INTERVAL_MS) {
+      this.copiedAt = Date.now();
+      await keepLargeBackup(document, parts.copy(font));
+    }
+  }
+}

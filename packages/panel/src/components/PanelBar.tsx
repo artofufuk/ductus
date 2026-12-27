@@ -1,6 +1,5 @@
 import type { QADiagnostic } from "@ductus/shared";
 import type { useDrawers } from "../lib/use-drawers";
-import type { useStageSequence } from "../lib/use-stage-sequence";
 import { panelOf, type PanelView } from "../panels";
 import type { ToolIconName } from "./icon-paths";
 import { openPanel } from "../lib/panel-window";
@@ -16,29 +15,33 @@ interface PanelButtonExtra {
 }
 
 interface PanelBarProps {
-  bottomKernOpen: boolean;
-  exportOpen: boolean;
-  handleExport: () => void;
-  handleLiveTypeOnArtboard: () => Promise<void>;
-  handleOpenFont: () => Promise<void>;
-  handleSyncFromIllustrator: () => Promise<void>;
-  hasOpenGlyphs: boolean;
   drawers: Pick<ReturnType<typeof useDrawers>, "sideOf" | "toggle">;
-  setShowAddBar: React.Dispatch<React.SetStateAction<boolean>>;
-  showAddBar: boolean;
-  stage: Pick<ReturnType<typeof useStageSequence>, "isTyping">;
-  toggleBottomKern: () => void;
-  toggleStageType: () => void;
-  warnings: QADiagnostic[];
+  /** Whether the font has letters; most panels are of no use before. */
+  hasLetters: boolean;
+  warnings: readonly QADiagnostic[];
+  isAdding: boolean;
+  isExporting: boolean;
+  isStageOpen: boolean;
+  isTypingInStage: boolean;
+  onToggleAdding: () => void;
+  onToggleStage: () => void;
+  onToggleTyping: () => void;
+  onTypeOnArtboard: () => void;
+  onSync: () => void;
+  onOpenFont: () => void;
+  onExport: () => void;
 }
 
 /** The bar at the bottom, with a button for every panel. */
-export function PanelBar({ bottomKernOpen, exportOpen, handleExport, handleLiveTypeOnArtboard, handleOpenFont, handleSyncFromIllustrator, hasOpenGlyphs, setShowAddBar, showAddBar, stage, toggleBottomKern, toggleStageType, warnings, drawers }: PanelBarProps) {
+export function PanelBar({
+  drawers, hasLetters, warnings, isAdding, isExporting, isStageOpen, isTypingInStage,
+  onToggleAdding, onToggleStage, onToggleTyping, onTypeOnArtboard, onSync, onOpenFont, onExport
+}: PanelBarProps) {
   /** A button of the bar at the bottom that opens a panel. */
   const panelButton = (view: PanelView, icon: ToolIconName, title: string, label: string, extra: PanelButtonExtra = {}) => (
     <button
       className={`ai-flat-icon-btn ${extra.isGroupStart ? "is-group-start" : ""} ${drawers.sideOf(view) ? "is-active" : ""}`}
-      disabled={!hasOpenGlyphs && !panelOf(view).worksWithoutGlyphs}
+      disabled={!hasLetters && !panelOf(view).worksWithoutGlyphs}
       onClick={() => drawers.toggle(view)}
       title={title}
       aria-label={label}
@@ -54,8 +57,8 @@ export function PanelBar({ bottomKernOpen, exportOpen, handleExport, handleLiveT
       {/* In the order of the work: which letters, their shapes, the room between them, trying them, the font as a whole, out */}
       {panelButton("unicode", "unicode", "Unicode List (Added Glyphs)", "Unicode List")}
       <button
-        className={`ai-flat-icon-btn ${showAddBar ? "is-active" : ""}`}
-        onClick={() => setShowAddBar((v) => !v)}
+        className={`ai-flat-icon-btn ${isAdding ? "is-active" : ""}`}
+        onClick={onToggleAdding}
         title="Add a Character (letter, name or U+XXXX)"
         aria-label="Add Character"
       >
@@ -68,7 +71,7 @@ export function PanelBar({ bottomKernOpen, exportOpen, handleExport, handleLiveT
       {panelButton("anchors", "anchors", "Anchors for Marks (top / bottom)", "Anchors")}
       <button
         className="ai-flat-icon-btn is-group-start"
-        disabled={!hasOpenGlyphs}
+        disabled={!hasLetters}
         onClick={() => openPanel("spacing")}
         title="Spacing Panel (LSB / RSB / Width)"
         aria-label="Spacing"
@@ -78,18 +81,18 @@ export function PanelBar({ bottomKernOpen, exportOpen, handleExport, handleLiveT
       {panelButton("metrics", "metrics", "Metrics: Optical Spacing and Metrics Keys", "Metrics")}
       {panelButton("kerning", "kerning", "Kerning Pairs List", "Kerning")}
       <button
-        className={`ai-flat-icon-btn ${bottomKernOpen ? "is-active" : ""}`}
-        disabled={!hasOpenGlyphs}
-        onClick={toggleBottomKern}
-        title={hasOpenGlyphs ? "Toggle Bottom Kerning Panel" : "Kerning Panel (open a glyph first)"}
+        className={`ai-flat-icon-btn ${isStageOpen ? "is-active" : ""}`}
+        disabled={!hasLetters}
+        onClick={onToggleStage}
+        title={hasLetters ? "Toggle Bottom Kerning Panel" : "Kerning Panel (open a glyph first)"}
         aria-label="Kerning Stage"
       >
-        <Icon name={bottomKernOpen ? "kernStageOpen" : "kernStage"} />
+        <Icon name={isStageOpen ? "kernStageOpen" : "kernStage"} />
       </button>
       <button
-        className={`ai-flat-icon-btn is-group-start ${bottomKernOpen && stage.isTyping ? "is-active" : ""}`}
-        disabled={!hasOpenGlyphs}
-        onClick={toggleStageType}
+        className={`ai-flat-icon-btn is-group-start ${isTypingInStage ? "is-active" : ""}`}
+        disabled={!hasLetters}
+        onClick={onToggleTyping}
         title="Type in the Kerning Stage"
         aria-label="Live Type in Stage"
         data-overflow={6}
@@ -98,8 +101,8 @@ export function PanelBar({ bottomKernOpen, exportOpen, handleExport, handleLiveT
       </button>
       <button
         className="ai-flat-icon-btn"
-        disabled={!hasOpenGlyphs}
-        onClick={handleLiveTypeOnArtboard}
+        disabled={!hasLetters}
+        onClick={onTypeOnArtboard}
         title="Live Type on the Artboard"
         aria-label="Live Type"
       >
@@ -116,20 +119,20 @@ export function PanelBar({ bottomKernOpen, exportOpen, handleExport, handleLiveT
       })}
       <button
         className="ai-flat-icon-btn"
-        disabled={!hasOpenGlyphs}
-        onClick={handleSyncFromIllustrator}
+        disabled={!hasLetters}
+        onClick={onSync}
         title="Read the Artboards Again"
         aria-label="Sync"
         data-overflow={1}
       >
         <Icon name="sync" />
       </button>
-      <button className="ai-flat-icon-btn" onClick={() => void handleOpenFont()} title="Open Font…" aria-label="Open Font" data-overflow={2}>
+      <button className="ai-flat-icon-btn" onClick={onOpenFont} title="Open Font…" aria-label="Open Font" data-overflow={2}>
         <Icon name="open" />
       </button>
       <button
-        className={`ai-flat-icon-btn ${exportOpen ? "is-active" : ""}`}
-        onClick={handleExport}
+        className={`ai-flat-icon-btn ${isExporting ? "is-active" : ""}`}
+        onClick={onExport}
         title="Export Font…"
         aria-label="Export"
       >

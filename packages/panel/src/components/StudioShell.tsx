@@ -1,0 +1,305 @@
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { hasOutline } from "@ductus/font-engine";
+import { messageOf, showAlert } from "../lib/alert";
+import {
+  focusExistingGlyphArtboardInIllustrator,
+  isRunningInIllustrator,
+  openExportExtension,
+  readAutoFitSetting,
+  setAutoFitInIllustrator,
+  writeAutoFitSetting
+} from "../lib/cep";
+import { handOver } from "../lib/handover";
+import { tellKernMaster } from "../lib/kern-master";
+import { openArtboardOf, slotOf, withGlyphFor } from "../lib/new-glyph";
+import { useAudit } from "../lib/outlines";
+import { onPanelMessage, tellPanels, type PanelMessage } from "../lib/panel-messages";
+import { openPanel, watchOpenedPanels } from "../lib/panel-window";
+import { useShellMenu, type ShellCommand } from "../lib/shell-menu";
+import { checkForUpdates } from "../lib/updates";
+import { useBottomStage } from "../lib/use-bottom-stage";
+import { SIDES, useDrawers } from "../lib/use-drawers";
+import { useIllustratorTheme } from "../lib/use-illustrator-theme";
+import { useStableCallback } from "../lib/use-stable-callback";
+import { useStageSequence } from "../lib/use-stage-sequence";
+import { warningsOf } from "../lib/warnings";
+import { isPanelView, loadPanels, panelOf, type PanelActions } from "../panels";
+import { openFontFile } from "../session/open-font";
+import { useArtboardSession } from "../session/use-artboard-session";
+import { isDrawn, useStudio } from "../state/project-store";
+import { GlyphsView, type GlyphSlot } from "../views/GlyphsView";
+import { AddCharacterBar } from "./AddCharacterBar";
+import type { HoverListener } from "./CodepointReadout";
+import { Icon } from "./Icons";
+import { PanelBar } from "./PanelBar";
+import { SideDrawer } from "./SideDrawer";
+import { TopBar } from "./TopBar";
+
+const ExportView = lazy(() => import("../views/ExportView").then((m) => ({ default: m.ExportView })));
+const KerningStage = lazy(() => import("./KerningStage").then((m) => ({ default: m.KerningStage })));
+
+const FIRST_SLOT: GlyphSlot = { name: "A", unicode: 0x0041, char: "A", drawn: true };
+/** After the panel has come up. */
+const LOAD_PANELS_AFTER_MS = 1000;
+/** For an edit in another panel to arrive before the masters change. */
+const EDIT_ARRIVES_MS = 60;
+
+/** The main panel: the sheet of letters, with a drawer at each side and the kerning stage below. */
+export function StudioShell() {
+  const { state, dispatch } = useStudio();
+  const { project } = state;
+  useIllustratorTheme();
+  const { session, isMcpConnected } = useArtboardSession(state, dispatch);
+  const { report } = session;
+
+  const [blockId, setBlockId] = useState("entire");
+  const [isExporting, setExporting] = useState(false);
+  const [isAdding, setAdding] = useState(false);
+  const [addedText, setAddedText] = useState("");
+  const [isFitting, setFitting] = useState(readAutoFitSetting);
+  const [selectedSlot, setSelectedSlot] = useState<GlyphSlot | null>(FIRST_SLOT);
+  const hoverListener = useRef<HoverListener | null>(null);
+  const handleHoverSlot = useCallback((slot: GlyphSlot | null) => hoverListener.current?.(slot), []);
+
+  const drawers = useDrawers((view) => (view === "unicode" ? "left" : "right"));
+  const sequence = useStageSequence(project);
+  const { chosenNames, setChosenNames } = sequence;
+  const stage = useBottomStage(drawers, () => setChosenNames([]));
+  const isTypingInStage = stage.isOpen && sequence.isTyping;
+
+  const findings = useAudit(project);
+  const warnings = useMemo(() => warningsOf(findings), [findings]);
+  const hasLetters = useMemo(() => Object.keys(project.glyphs).some((name) => name !== ".notdef" && name !== "space"), [project.glyphs]);
+
+  // Drawers that say nothing about a font without letters close
+  useEffect(() => {
+    if (hasLetters) return;
+    for (const side of SIDES) {
+      const view = drawers.open[side];
+      if (view && !panelOf(view).worksWithoutGlyphs) drawers.close(side);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasLetters, drawers.open]);
+
+  const openStage = () => (drawers.isStageOut ? openPanel("stage") : stage.open());
+  const toggleStage = () => (stage.isOpen ? stage.close() : openStage());
+  const toggleTyping = () => {
+    sequence.setTyping(!isTypingInStage);
+    if (!stage.isOpen) openStage();
+  };
+
+  const handleMultiSelectSlot = useStableCallback((slot: GlyphSlot, mode: "toggle" | "range") => {
+    setSelectedSlot(slot);
+    if (sequence.chooseNext(slot.name, selectedSlot?.name, mode).length >= 2 && !stage.isOpen) openStage();
+  });
+
+  /** Goes to the artboard of a letter, and makes one if there is none. */
+  const activateSlot = async (slot: GlyphSlot) => {
+    if (chosenNames.length > 0) setChosenNames([]);
+    setSelectedSlot(slot);
+    if (!project.glyphs[slot.name]) dispatch({ type: "COMMIT_PROJECT", project: withGlyphFor(slot, project) });
+    dispatch({ type: "SELECT_GLYPH", name: slot.name });
+    if (!isRunningInIllustrator()) return report(`Selected '${slot.name}'`);
+    try {
+      const { isNew } = await openArtboardOf(slot, project);
+      openPanel("spacing");
+      report(isNew ? `Artboard '${slot.name}' created` : `Artboard '${slot.name}'`);
+    } catch (error) {
+      report(messageOf(error));
+    }
+  };
+  const handleActivateSlot = useStableCallback((slot: GlyphSlot) => void activateSlot(slot));
+
+  const addCharacter = () => {
+    const text = addedText.trim();
+    if (!text) return;
+    const slot = slotOf(text);
+    const existing = project.glyphs[slot.name];
+    setAddedText("");
+    setAdding(false);
+    void activateSlot({ ...slot, drawn: Boolean(existing && isDrawn(project, existing)) });
+  };
+
+  const exportFont = () => {
+    if (!hasLetters) return void showAlert("There Is Nothing to Export", "Draw a letter on an artboard first, or open a font.", false);
+    handOver(session.font);
+    // Not before the click is over: the panel stands still while the dialog is open
+    if (isRunningInIllustrator()) window.setTimeout(openExportExtension, 0);
+    else setExporting(true);
+  };
+
+  const toggleFitting = () => {
+    writeAutoFitSetting(!isFitting);
+    setFitting(!isFitting);
+    setAutoFitInIllustrator(!isFitting).catch(() => {});
+  };
+
+  const checks: [ShellCommand, boolean][] = [
+    ["autofit", isFitting],
+    ["stageType", isTypingInStage],
+    ["languages", drawers.sideOf("languages") !== null],
+    ["problems", drawers.sideOf("problems") !== null],
+    ["info", drawers.sideOf("info") !== null]
+  ];
+  useShellMenu(
+    { hasLetters, checked: checks.flatMap(([command, isOn]) => (isOn ? [command] : [])) },
+    {
+      open: () => void openFontFile(session),
+      export: exportFont,
+      add: () => setAdding(true),
+      sync: () => void session.sync(),
+      autofit: toggleFitting,
+      spacing: () => openPanel("spacing"),
+      stageType: toggleTyping,
+      languages: () => drawers.toggle("languages"),
+      problems: () => drawers.toggle("problems"),
+      info: () => drawers.toggle("info"),
+      updates: () => void checkForUpdates()
+    }
+  );
+
+  const actions: PanelActions = {
+    openGlyph: (name, char, unicode) => void activateSlot({ name, unicode, char, drawn: Boolean(project.glyphs[name] && hasOutline(project.glyphs[name])) }),
+    showGlyph: (name) => {
+      dispatch({ type: "SELECT_GLYPH", name });
+      focusExistingGlyphArtboardInIllustrator(name);
+    },
+    selectPair: (left, right) => {
+      sequence.showPair(left, right);
+      // The stage may be a panel of its own
+      tellPanels({ type: "selectPair", left, right });
+    },
+    // After the edit that may have made it
+    master: (action, masterId) =>
+      void window.setTimeout(() => void (action === "delete" ? session.deleteMaster(masterId) : session.showMaster(masterId, action === "redraw")), EDIT_ARRIVES_MS),
+    chosenNames
+  };
+
+  // Panels that stand on their own ask here for what only this one does
+  const onMessage = useStableCallback((message: PanelMessage) => {
+    switch (message.type) {
+      case "openGlyph":
+        return actions.openGlyph(message.name, message.character, message.unicode);
+      case "selectPair":
+        return sequence.showPair(message.left, message.right);
+      case "master":
+        return actions.master(message.action, message.masterId);
+      case "opened": {
+        tellPanels({ type: "choose", names: chosenNames });
+        const [left, right] = sequence.sequence.slice(sequence.pairIndex);
+        if (chosenNames.length < 2 && right) tellPanels({ type: "selectPair", left, right });
+        return tellKernMaster();
+      }
+      case "dock":
+        if (message.view === "stage") {
+          drawers.dockStage();
+          stage.open();
+        } else if (isPanelView(message.view)) drawers.dock(message.view);
+    }
+  });
+  useEffect(() => onPanelMessage(onMessage), [onMessage]);
+  useEffect(() => tellPanels({ type: "choose", names: chosenNames }), [chosenNames]);
+  useEffect(() => watchOpenedPanels(), []);
+  useEffect(() => {
+    const timer = window.setTimeout(loadPanels, LOAD_PANELS_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  return (
+    <div className="ai-root-col">
+      <div className={`ai-split-shell ${drawers.resizing ? "is-dragging" : ""}`}>
+        <SideDrawer side="left" drawers={drawers} actions={actions} />
+
+        <div className="ai-main-col">
+          <TopBar
+            glyphs={project.glyphs}
+            blockId={blockId}
+            onChangeBlock={setBlockId}
+            selectedSlot={selectedSlot}
+            chosenNames={chosenNames}
+            onChosenDeleted={() => setChosenNames([])}
+            message={state.statusMessage}
+            hoverListener={hoverListener}
+            warnings={warnings}
+            onShowProblems={() => drawers.show("problems")}
+          />
+          {isAdding && <AddCharacterBar text={addedText} onChange={setAddedText} onAdd={addCharacter} onClose={() => setAdding(false)} />}
+          <GlyphsView
+            blockId={blockId}
+            search={addedText}
+            selectedSlot={selectedSlot}
+            multiSelectedNames={chosenNames}
+            onActivateSlot={handleActivateSlot}
+            onMultiSelectSlot={handleMultiSelectSlot}
+            onHoverSlot={handleHoverSlot}
+          />
+          <PanelBar
+            drawers={drawers}
+            hasLetters={hasLetters}
+            warnings={warnings}
+            isAdding={isAdding}
+            isExporting={isExporting}
+            isStageOpen={stage.isOpen}
+            isTypingInStage={isTypingInStage}
+            onToggleAdding={() => setAdding((v) => !v)}
+            onToggleStage={toggleStage}
+            onToggleTyping={toggleTyping}
+            onTypeOnArtboard={() => void session.liveFont.typeOnArtboard(project)}
+            onSync={() => void session.sync()}
+            onOpenFont={() => void openFontFile(session)}
+            onExport={exportFont}
+          />
+        </div>
+
+        {isExporting ? (
+          // Illustrator has a dialog for it; this is for the browser
+          <aside className="ai-side-drawer" style={{ width: 274 }} aria-label="Export">
+            <div className="ai-native-topbar ai-drawer-topbar">
+              <span className="ai-drawer-title">Export</span>
+              <button className="ai-flat-icon-btn ai-drawer-close-btn" onClick={() => setExporting(false)} title="Close" aria-label="Close">
+                <Icon name="close" width={10} />
+              </button>
+            </div>
+            <div className="ai-main" style={{ borderTop: "none", borderBottom: "none" }}>
+              <Suspense fallback={null}>
+                <ExportView mcpConnected={isMcpConnected} onSelectGlyph={(name) => project.glyphs[name] && actions.showGlyph(name)} />
+              </Suspense>
+            </div>
+          </aside>
+        ) : (
+          <SideDrawer side="right" drawers={drawers} actions={actions} />
+        )}
+      </div>
+
+      {stage.isOpen && (
+        <Suspense fallback={null}>
+          <KerningStage
+            sequence={sequence.sequence}
+            activePairIndex={sequence.pairIndex}
+            typeMode={sequence.isTyping}
+            typedText={sequence.typedText}
+            onChangeTypedText={(text) => {
+              sequence.setTypedText(text);
+              sequence.setPairIndex(0);
+            }}
+            onToggleTypeMode={() => sequence.setTyping((typing) => !typing)}
+            onSelectPairIndex={sequence.setPairIndex}
+            onStepGlobalPair={sequence.stepPair}
+            onClearSequence={() => {
+              setChosenNames([]);
+              sequence.setTypedText("");
+            }}
+            onDetach={() => {
+              stage.close();
+              drawers.detach("stage");
+            }}
+            onClose={() => {
+              sequence.setTyping(false);
+              stage.close();
+            }}
+          />
+        </Suspense>
+      )}
+    </div>
+  );
+}

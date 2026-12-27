@@ -1,5 +1,7 @@
 import { moveGradient } from "@ductus/compiler";
+import type { BoundingBox } from "@ductus/font-engine";
 import type { GlyphContour } from "@ductus/shared";
+import type { GlyphRoom } from "./cep";
 
 const NARROW_CHARS = new Set(
   "iIljıİ!|.,:;'`·˙¸¨¡¦´"
@@ -148,4 +150,10 @@ export function shiftContoursX(contours: GlyphContour[], dx: number): GlyphConto
       outX: n.outX + dx
     }))
   }));
+}
+
+/** How far a letter goes from its origin and the baseline. */
+export function roomOf(box: BoundingBox | null | undefined): GlyphRoom {
+  const { xMin, xMax, yMin, yMax } = box ?? { xMin: 0, xMax: 0, yMin: 0, yMax: 0 };
+  return { above: yMax, below: -yMin, left: xMin, right: xMax, top: yMax, bottom: -yMin };
 }

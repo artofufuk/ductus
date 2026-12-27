@@ -5,9 +5,12 @@
  */
 import { evalIllustratorScript, isRunningInIllustrator } from "./cep";
 
+/** What an error says, for the status line. */
+export const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
 /** What an error says to a person: without the name of its class, or "[object Object]". */
 export function reasonOf(error: unknown): string {
-  const text = (error instanceof Error ? error.message : String(error)).trim();
+  const text = messageOf(error).trim();
   if (!text || text === "[object Object]") return "Something went wrong.";
   return /[.!?…]$/.test(text) ? text : `${text}.`;
 }
