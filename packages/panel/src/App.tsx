@@ -54,6 +54,7 @@ import { layerNameOf, layersFor, layersToRead, withLayerNames } from "./lib/mast
 import { SHEET_FILTERS } from "./lib/letters";
 import { pickFont } from "./lib/open-font";
 import { onPanelMenu, setPanelMenu, type MenuItem } from "./lib/panel-menu";
+import { checkForUpdates } from "./lib/updates";
 import { changedOutlines, isWritingBack, writeOutlinesBack } from "./lib/write-back";
 import { connectMcpBridge } from "./lib/bridge";
 import { chooseKernMaster, tellKernMaster } from "./lib/kern-master";
@@ -442,7 +443,8 @@ function StudioShell() {
     autofit: toggleAutoFit,
     languages: () => drawers.toggle("languages"),
     problems: () => drawers.toggle("problems"),
-    info: () => drawers.toggle("info")
+    info: () => drawers.toggle("info"),
+    updates: () => void checkForUpdates()
   };
   const menuActionsRef = useRef(menuActions);
   menuActionsRef.current = menuActions;
@@ -562,7 +564,9 @@ function StudioShell() {
       { id: "stageType", label: "Type in the Kerning Stage", disabled: !hasOpenGlyphs, checked: bottomKernOpen && stage.isTyping },
       { id: "languages", label: "Languages", checked: drawers.sideOf("languages") !== null },
       { id: "problems", label: "Problems", checked: drawers.sideOf("problems") !== null },
-      { id: "info", label: "Font Info", checked: drawers.sideOf("info") !== null }
+      { id: "info", label: "Font Info", checked: drawers.sideOf("info") !== null },
+      null,
+      { id: "updates", label: "Check for Updates…" }
     ];
     setPanelMenu(items);
   }, [hasOpenGlyphs, autoFit, bottomKernOpen, stage.isTyping, drawers]);

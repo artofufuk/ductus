@@ -1,6 +1,6 @@
 # changes
 
-## 0.2.0 (unreleased)
+## 0.2.0
 
 ### compiler
 
@@ -42,6 +42,7 @@
 
 ### panel
 
+- `Check for Updates…` in the panel's menu asks GitHub for a newer release and opens its installer.
 - The guides of ascender, capitals and small letters lay on the baseline in Illustrator, and are at their heights now. ExtendScript reads a condition within a condition from the left; a test looks for them. Documents from before are put right when they are opened.
 - `Hinting` in `Masters` shows letters in pixels at any size, with hints and without. In the large one every height can be moved by a pixel at that size. Below are the finer settings of both kinds of outlines.
 - Parts of letters: glyphs whose names begin with `_part.` are put into others in `Outline`, moved, and set along their axes. They are shown faintly on the artboard.
@@ -200,6 +201,7 @@ Native code:
 
 ### project
 
+- Installers for macOS (`.pkg`) and Windows (`.exe`), for Illustrator 2021 and later.
 - Node.js 22 is the oldest version supported; Node.js 20 no longer gets fixes.
 - The MCP server uses zod 4, which closes [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5), and the SDK's `registerTool`.
 - The feature compiler, validator, font engine, UFO reader, MCP server and native bindings are split into modules with one task each, listed in [architecture](docs/architecture.md). The public interfaces are unchanged.

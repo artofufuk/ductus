@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+
+const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string };
 
 function stripCrossOriginForCep(): Plugin {
   return {
@@ -13,12 +16,15 @@ function stripCrossOriginForCep(): Plugin {
 export default defineConfig({
   plugins: [react(), stripCrossOriginForCep()],
   base: "./",
+  define: {
+    __DUCTUS_VERSION__: JSON.stringify(version)
+  },
   server: {
     port: 5178
   },
   build: {
     outDir: "dist",
-    target: "chrome99",
+    target: "chrome74",
     sourcemap: true
   }
 });

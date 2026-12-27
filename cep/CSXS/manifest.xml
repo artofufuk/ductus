@@ -27,14 +27,14 @@
 
   <ExecutionEnvironment>
     <HostList>
-      <!-- Adobe Illustrator 2020 (24.0) and newer -->
-      <Host Name="ILST" Version="[24.0,99.9]"/>
+      <!-- Adobe Illustrator 2021 (25.0) and newer -->
+      <Host Name="ILST" Version="[25.0,99.9]"/>
     </HostList>
     <LocaleList>
       <Locale Code="All"/>
     </LocaleList>
     <RequiredRuntimeList>
-      <RequiredRuntime Name="CSXS" Version="11.0"/>
+      <RequiredRuntime Name="CSXS" Version="10.0"/>
     </RequiredRuntimeList>
   </ExecutionEnvironment>
 

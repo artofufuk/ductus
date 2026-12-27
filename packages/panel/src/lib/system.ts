@@ -65,7 +65,7 @@ interface CepFiles {
 const dialogs = (): CepFiles => (window as unknown as { cep?: { fs?: CepFiles } }).cep?.fs ?? {};
 const pathOf = (data: unknown): string | null => {
   const own = Array.isArray(data) ? data[0] : data;
-  return typeof own === "string" && own !== "" ? decodeURIComponent(own.replace(/^file:\/\//, "")) : null;
+  return typeof own === "string" && own !== "" ? decodeURIComponent(own.replace(/^file:\/\//, "")).replace(/^\/(?=[A-Za-z]:)/, "") : null;
 };
 
 /** Asks with the open dialog of the system; null when it was cancelled. */

@@ -48,6 +48,17 @@ packages/
 scripts/            installer for the extension, and repository checks
 ```
 
+## install
+
+For Adobe Illustrator 2021 or later:
+
+- [macOS (`Ductus-macOS.pkg`)](https://github.com/artofufuk/ductus/releases/latest/download/Ductus-macOS.pkg)
+- [Windows (`Ductus-Windows.exe`)](https://github.com/artofufuk/ductus/releases/latest/download/Ductus-Windows.exe)
+
+Restart Illustrator after installing and open `Window > Extensions > Ductus`. On first run without a developer certificate, macOS may ask you to right-click the package and choose Open, and Windows SmartScreen may ask you to click More info and Run anyway.
+
+To update, run a newer installer over the existing one; `Check for Updates…` in the panel's corner menu opens the latest installer when one is out.
+
 ## build
 
 Requires Node.js 22 or later. The C++ packages need CMake 3.20 and a C++20 compiler, but only to test them or to change the kernels.
@@ -64,7 +75,7 @@ npm run check   # boundaries, names, versions, embedded wasm, build, types and t
 ./scripts/install-cep.sh
 ```
 
-Restart Illustrator (2020 or later) and open `Window > Extensions > Ductus`. With `--debug` the panels can be inspected in a browser, at the ports in `cep/.debug`.
+Restart Illustrator (2021 or later) and open `Window > Extensions > Ductus`. With `--debug` the panels can be inspected in a browser, at the ports in `cep/.debug`.
 
 ### panel in a browser
 

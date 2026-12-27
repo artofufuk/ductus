@@ -8,8 +8,8 @@ EXT_DIR="$HOME/Library/Application Support/Adobe/CEP/extensions/com.artofufuk.du
 echo "Building Ductus panel..."
 (cd "$REPO_ROOT" && npm run build --workspace=@ductus/panel)
 
-echo "Enabling Adobe CEP PlayerDebugMode (CSXS 11-15)..."
-for v in 11 12 13 14 15; do
+echo "Enabling Adobe CEP PlayerDebugMode (CSXS 10-17)..."
+for v in 10 11 12 13 14 15 16 17; do
   defaults write "com.adobe.CSXS.$v" PlayerDebugMode 1
 done
 

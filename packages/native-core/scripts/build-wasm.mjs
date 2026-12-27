@@ -51,7 +51,7 @@ function sourceDigest() {
   for (const rel of inputs) {
     h.update(rel);
     h.update("\0");
-    h.update(readFileSync(join(root, rel)));
+    h.update(readFileSync(join(root, rel), "utf8").replace(/\r\n/g, "\n"));
     h.update("\0");
   }
   return h.digest("hex");

@@ -14,7 +14,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 /** From the bottom up. */
 const LAYERS = ["shared", "native-core", "compiler", "font-engine", "mcp-server"];
 const BROWSER_SAFE = new Set(["shared", "native-core", "compiler", "font-engine"]);
-const NEEDS_NODE = /^(node|__tests__)\//;
+const NEEDS_NODE = /^(node|__tests__)[\\/]/;
 /** `import type` and `export type` are gone once compiled, so they cannot make a cycle or load anything. */
 const IMPORT = /^\s*(?:import|export)\s+(type\s)?[^"';]*?from\s*"([^"]+)"|^\s*import\s*"([^"]+)"/gm;
 
