@@ -64,17 +64,23 @@ function isOnOutline(px: number, py: number, polygon: [number, number][]): boole
  */
 function withoutOverlaps(contours: GlyphContour[], depths: number[], areas: ArrayLike<number>): number[] {
   if (!depths.some((depth) => depth > 0)) return depths;
-  const polygons = contours.map((contour) =>
-    contour.closed && contour.nodes.length >= 2 ? flattenContour(contour, STEPS_PER_CURVE) : []
-  );
+  // Most contours are far from each other, which their boxes tell without a polygon
+  const boxes = contours.map((contour) => contoursBounds([contour]));
+  const polygons: [number, number][][] = [];
+  const polygonOf = (i: number) => (polygons[i] ??= contours[i].closed && contours[i].nodes.length >= 2 ? flattenContour(contours[i], STEPS_PER_CURVE) : []);
+  const mayHold = (outer: number, inner: number): boolean => {
+    const [o, i] = [boxes[outer], boxes[inner]];
+    return !o || !i || (i.xMin >= o.xMin - 1.5 && i.yMin >= o.yMin - 1.5 && i.xMax <= o.xMax + 1.5 && i.yMax <= o.yMax + 1.5);
+  };
   return depths.map((depth, i) => {
     if (depth === 0) return 0;
-    return polygons.filter(
-      (outer, k) =>
+    return contours.filter(
+      (_, k) =>
         k !== i &&
-        outer.length >= 3 &&
         Math.abs(areas[k]) > Math.abs(areas[i]) + 1e-6 &&
-        polygons[i].every(([x, y]) => pointInPolygon(x, y, outer) || isOnOutline(x, y, outer))
+        mayHold(k, i) &&
+        polygonOf(k).length >= 3 &&
+        polygonOf(i).every(([x, y]) => pointInPolygon(x, y, polygonOf(k)) || isOnOutline(x, y, polygonOf(k)))
     ).length;
   });
 }

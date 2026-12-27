@@ -174,10 +174,19 @@ export function onArtboard(glyph: GlyphData): GlyphData {
  */
 export function withoutDrawings(project: FontProject): FontProject {
   const isDefault = artboardMasterId(project) === defaultMasterId(project);
-  const glyphs = Object.entries(project.glyphs).map(([name, glyph]): [string, GlyphData] => {
-    if (!glyph.sourceDrawing) return [name, glyph];
-    // The artboards have one master only, and the others are nowhere else than here
-    return [name, { ...glyph, ...(isDefault && { contours: [] }), sourceDrawing: ON_ARTBOARD }];
-  });
-  return { ...project, glyphs: Object.fromEntries(glyphs) };
+  const glyphs: Record<string, GlyphData> = {};
+  for (const [name, glyph] of Object.entries(project.glyphs)) glyphs[name] = glyph.sourceDrawing ? withoutDrawing(glyph, isDefault) : glyph;
+  return { ...project, glyphs };
 }
+
+/** The same object as long as the glyph is the same, so that what did not change can be told by the object. */
+function withoutDrawing(glyph: GlyphData, isDefault: boolean): GlyphData {
+  const known = undrawn.get(glyph);
+  if (known?.isDefault === isDefault) return known.glyph;
+  // The artboards have one master only, and the others are nowhere else than here
+  const own: GlyphData = { ...glyph, ...(isDefault && { contours: [] }), sourceDrawing: ON_ARTBOARD };
+  undrawn.set(glyph, { isDefault, glyph: own });
+  return own;
+}
+
+const undrawn = new WeakMap<GlyphData, { isDefault: boolean; glyph: GlyphData }>();

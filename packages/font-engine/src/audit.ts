@@ -193,28 +193,39 @@ export function auditGlyph(glyph: GlyphData): QADiagnostic[] {
   return findings.map((finding) => ({ ...finding, glyphName: glyph.name }));
 }
 
-/** Audits a project, with `audit` for the checks that need only the glyph itself. */
-function projectFindings(project: FontProject, audit: (glyph: GlyphData) => QADiagnostic[]): QADiagnostic[] {
-  return Object.entries(project.glyphs).flatMap(([glyphName, glyph]) => [
-    ...audit(glyph),
+/** What is wrong with a glyph that only the rest of the font tells. */
+function contextFindings(project: FontProject, glyphName: string, betweenMasters: (project: FontProject, glyphName: string) => QADiagnostic[]): QADiagnostic[] {
+  const glyph = project.glyphs[glyphName];
+  return [
     ...glyph.components
       .filter(({ baseGlyph }) => !project.glyphs[baseGlyph])
       .map(({ baseGlyph }): QADiagnostic => {
         const message = `Component references missing base glyph '${baseGlyph}'.`;
         return { code: "MISSING_COMPONENT_BASE", severity: "error", glyphName, message };
       }),
-    ...checkCompatibility(project, glyphName),
-    ...masterKinks(project, glyphName),
+    ...betweenMasters(project, glyphName),
     ...smartMismatches(project, glyphName),
-  ]);
+  ];
 }
+
+const masterFindings = (project: FontProject, glyphName: string): QADiagnostic[] => (project.glyphs[glyphName].layers ? [...checkCompatibility(project, glyphName), ...masterKinks(project, glyphName)] : []);
 
 /**
  * Audits an entire FontProject: runs auditGlyph on every glyph, checks missing
  * component bases, and validates master interpolation compatibility.
  */
 export function auditProject(project: FontProject): QADiagnostic[] {
-  return projectFindings(project, auditGlyph);
+  return Object.keys(project.glyphs).flatMap((name) => [...auditGlyph(project.glyphs[name]), ...contextFindings(project, name, masterFindings)]);
+}
+
+export interface ProjectAuditor {
+  (project: FontProject): readonly QADiagnostic[];
+  /**
+   * Audits glyphs that are new for as long as `hasTime` says so. True when none
+   * is left, and the findings of the project are there at once. A large font
+   * takes seconds, in which a panel would stand still.
+   */
+  advance(project: FontProject, hasTime: () => boolean): boolean;
 }
 
 /**
@@ -222,21 +233,51 @@ export function auditProject(project: FontProject): QADiagnostic[] {
  * only the glyphs that changed are measured again. Projects and glyphs must be
  * replaced when they change, never modified in place.
  */
-export function createProjectAuditor(): (project: FontProject) => readonly QADiagnostic[] {
+export function createProjectAuditor(): ProjectAuditor {
   const projects = new WeakMap<FontProject, QADiagnostic[]>();
   const glyphs = new WeakMap<GlyphData, QADiagnostic[]>();
+  const masters = new WeakMap<GlyphData, { of: FontProject["masters"]; axes: FontProject["axes"]; findings: QADiagnostic[] }>();
+  let progress: { project: FontProject; names: string[]; next: number } | null = null;
+
   const audit = (glyph: GlyphData): QADiagnostic[] => {
-    const known = glyphs.get(glyph);
-    if (known) return known;
-    const findings = auditGlyph(glyph);
-    glyphs.set(glyph, findings);
+    let findings = glyphs.get(glyph);
+    if (!findings) glyphs.set(glyph, (findings = auditGlyph(glyph)));
     return findings;
   };
-  return (project) => {
-    const known = projects.get(project);
-    if (known) return known;
-    const findings = projectFindings(project, audit);
+  const betweenMasters = (project: FontProject, glyphName: string): QADiagnostic[] => {
+    const glyph = project.glyphs[glyphName];
+    if (!glyph.layers) return [];
+    const known = masters.get(glyph);
+    if (known?.of === project.masters && known.axes === project.axes) return known.findings;
+    const findings = masterFindings(project, glyphName);
+    masters.set(glyph, { of: project.masters, axes: project.axes, findings });
+    return findings;
+  };
+
+  const auditor = (project: FontProject): readonly QADiagnostic[] => {
+    let findings = projects.get(project);
+    if (findings) return findings;
+    findings = [];
+    for (const name of Object.keys(project.glyphs)) {
+      for (const finding of audit(project.glyphs[name])) findings.push(finding);
+      for (const finding of contextFindings(project, name, betweenMasters)) findings.push(finding);
+    }
     projects.set(project, findings);
     return findings;
   };
+  const advance = (project: FontProject, hasTime: () => boolean): boolean => {
+    if (projects.has(project)) return true;
+    if (progress?.project !== project) progress = { project, names: Object.keys(project.glyphs), next: 0 };
+    const { names } = progress;
+    for (; progress.next < names.length; progress.next++) {
+      const glyph = project.glyphs[names[progress.next]];
+      if (glyphs.has(glyph) && (!glyph.layers || masters.get(glyph)?.of === project.masters)) continue;
+      if (!hasTime()) return false;
+      audit(glyph);
+      betweenMasters(project, names[progress.next]);
+    }
+    progress = null;
+    return true;
+  };
+  return Object.assign(auditor, { advance });
 }
