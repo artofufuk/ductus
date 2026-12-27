@@ -1,5 +1,5 @@
 /** Which other masters are shown behind the letters on the artboards. A habit of the person, and no part of the font. */
-import { artboardMasterId, createOutlineResolver, masterLayer } from "@ductus/font-engine";
+import { artboardMasterId, createOutlineResolver, masterDrawing, masterLayer } from "@ductus/font-engine";
 import type { FontProject, GlyphContour } from "@ductus/shared";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { isRunningInIllustrator, showBehindInIllustrator } from "./cep";
@@ -41,7 +41,7 @@ export function outlinesBehind(project: FontProject, choice: string): { glyphNam
   return Object.values(project.glyphs)
     .filter(({ sourceDrawing }) => sourceDrawing)
     .slice(0, MOST_GLYPHS)
-    .flatMap(({ name }) => masters.map(({ id }) => ({ glyphName: name, contours: masterLayer(project, name, id)?.contours ?? [] })))
+    .flatMap(({ name }) => masters.map(({ id }) => ({ glyphName: name, contours: masterDrawing(project, name, id)?.contours ?? [] })))
     .filter(({ contours }) => contours.length > 0);
 }
 

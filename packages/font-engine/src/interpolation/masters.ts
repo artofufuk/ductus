@@ -1,5 +1,6 @@
 /** The masters of a project, and their layers. */
 import { mapValue, normalizeValue, verticalFields } from "@ductus/compiler";
+import { withOutlineOf } from "../packed-glyph.js";
 import type { DesignAxis, FontProject, GlyphData, GlyphLayer, QADiagnostic } from "@ductus/shared";
 
 /**
@@ -14,8 +15,15 @@ export function defaultMasterId({ axes, masters, activeMasterId }: FontProject):
 
 /** The outline of the default master, which a glyph holds itself. */
 export function defaultLayer(glyph: GlyphData): GlyphLayer {
-  const { advanceWidth, contours, anchors, components } = glyph;
-  return { advanceWidth, ...verticalFields(glyph), contours, anchors, components };
+  const { advanceWidth, anchors, components } = glyph;
+  return withOutlineOf({ advanceWidth, ...verticalFields(glyph), anchors, components }, glyph);
+}
+
+/** What holds the drawing of a glyph in a master: the glyph itself for the default one, or else its layer. */
+export function masterDrawing(project: FontProject, glyphName: string, masterId: string): GlyphData | GlyphLayer | null {
+  const glyph = project.glyphs[glyphName];
+  if (!glyph) return null;
+  return masterId === defaultMasterId(project) ? glyph : (glyph.layers?.[masterId] ?? null);
 }
 
 /**

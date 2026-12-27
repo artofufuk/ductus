@@ -6,7 +6,7 @@ import { runInNewContext } from "node:vm";
 import { compileTTF } from "@ductus/compiler";
 import type { FontProject, GlyphContour, GlyphData } from "@ductus/shared";
 import { hasSameOutline, isPacked, packed, withOutline } from "../packed-glyph.js";
-import { createProjectAuditor, hasOutline, isColorFont, mergeArtboards, openBinaryFont, outlineOf, packProject, roundContours, unpackProject, withoutDrawings } from "../index.js";
+import { createOutlineResolver, createProjectAuditor, hasOutline, isColorFont, mergeArtboards, openBinaryFont, outlineOf, packProject, roundContours, unpackProject, withoutDrawings } from "../index.js";
 import { openFontInSteps } from "../import/open.js";
 import { drawnCharacters } from "../languages/index.js";
 import { makeBaseProject, makeGlyph, rectCCW } from "./helpers.js";
@@ -69,6 +69,19 @@ describe("a font with thousands of glyphs", () => {
     for (const name of ["g1", "g2399"]) assert.deepEqual(back.glyphs[name], largeFontGlyph(name));
   });
 
+  it("keeps the outlines that were shown last, and lets those before go", () => {
+    const resolve = createOutlineResolver();
+    const names = Object.keys(project.glyphs).filter((name) => hasOutline(project.glyphs[name]));
+    const { bytes: size } = bytesOf(() => {
+      for (let i = 0; i < 3; i++) for (const name of names) resolve(project, name);
+      return resolve;
+    });
+    assert.ok(Object.values(project.glyphs).every(isUntouched));
+    assert.equal(resolve(project, names[2000]), resolve(project, names[2000]));
+    // Two times 1,500 outlines of forty points at the most, and not one for every time that it was asked
+    assert.ok(size < 3000 * 6000, `${size} bytes`);
+  });
+
   it("is read in steps that say how far it is", () => {
     const steps = openFontInSteps("/large.ttf", { readBytes: () => bytes, readText: () => "", exists: () => true, list: () => [] } as never);
     const told: number[] = [];
@@ -82,7 +95,7 @@ describe("a font with thousands of glyphs", () => {
     assert.ok(told.length > 10 && told.every((done, i) => done < 1 && (i === 0 || done > told[i - 1])));
   });
 
-  const largeFontGlyph = (name: string) => ({ ...project.glyphs[name], contours: outlineOf(project.glyphs[name]) });
+  const largeFontGlyph = (name: string) => withOutline(project.glyphs[name], outlineOf(project.glyphs[name]));
 });
 
 describe("a glyph whose outline is a text", () => {

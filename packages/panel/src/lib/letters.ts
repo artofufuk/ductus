@@ -48,6 +48,16 @@ export function deleteLetters(project: FontProject, names: readonly string[]): F
   return { ...kept, glyphs: Object.fromEntries(Object.entries(project.glyphs).filter(([name]) => !gone.has(name))) };
 }
 
+/** The lists that some letter of the font is in, found in one go: a large font has 65,000 letters. */
+export function filtersInUse(glyphs: FontProject["glyphs"]): typeof SHEET_FILTERS {
+  let missing = SHEET_FILTERS;
+  for (const name in glyphs) {
+    if (missing.length === 0) break;
+    if (missing.some(({ has }) => has(glyphs[name]))) missing = missing.filter(({ has }) => !has(glyphs[name]));
+  }
+  return SHEET_FILTERS.filter((filter) => !missing.includes(filter));
+}
+
 /** Lists of the sheet beside the blocks of Unicode. */
 export const SHEET_FILTERS: readonly { id: string; label: string; has: (glyph: GlyphData) => boolean }[] = [
   ...LABELS.map(({ id, name }) => ({ id: `label:${id}`, label: `Label: ${name}`, has: (glyph: GlyphData) => glyph.label === id })),

@@ -60,10 +60,13 @@ export function hotInstallLiveFont(font: FontProject): {
   const count = Object.keys(liveProject.glyphs).length;
   const onArtboards = count >= LARGE_FONT ? Object.values(liveProject.glyphs).filter(({ sourceDrawing }) => sourceDrawing).map(({ name }) => name) : null;
 
+  const hasFeatures = count < WITHOUT_FEATURES;
+
   try {
     const { bytes } = compileTTF(liveProject, {
-      ...(onArtboards && { subset: { glyphs: [...onArtboards, "space"], keepFeatures: count < WITHOUT_FEATURES } }),
-      features: generateFeatures(liveProject), includeColor: isColorFont(liveProject),
+      ...(onArtboards && { subset: { glyphs: [...onArtboards, "space"], keepFeatures: hasFeatures } }),
+      features: hasFeatures ? generateFeatures(liveProject) : "",
+      includeColor: isColorFont(liveProject),
       format: "ttf",
       quadraticTolerance: 1,
       includeKerning: true,

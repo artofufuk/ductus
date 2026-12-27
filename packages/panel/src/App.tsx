@@ -56,7 +56,7 @@ import { askUser, reasonOf, showAlert } from "./lib/alert";
 import { keepBackup, keepLargeBackup, readBackup } from "./lib/backup";
 import { useOutlinesBehind } from "./lib/behind";
 import { layerNameOf, layersFor, layersToRead, withLayerNames } from "./lib/master-layers";
-import { lettersToBeginWith, MOST_ARTBOARDS, SHEET_FILTERS } from "./lib/letters";
+import { filtersInUse, lettersToBeginWith, MOST_ARTBOARDS, SHEET_FILTERS } from "./lib/letters";
 import { pickFont } from "./lib/open-font";
 import { onPanelMenu, setPanelMenu, type MenuItem } from "./lib/panel-menu";
 import { checkForUpdates } from "./lib/updates";
@@ -1064,6 +1064,7 @@ function StudioShell() {
     return () => window.removeEventListener("mousedown", onDown);
   }, [warningsOpen]);
 
+  const usedFilters = useMemo(() => filtersInUse(project.glyphs), [project.glyphs]);
   const showOptions: MenuOption[] = useMemo(
     () =>
       [
@@ -1073,9 +1074,9 @@ function StudioShell() {
           dividerBefore: idx === 2 || idx === 7 || idx === 19
         })),
         // Only labels that some letter has
-        ...SHEET_FILTERS.filter(({ id, has }) => id === blockId || Object.values(project.glyphs).some(has)).map(({ id, label }, i) => ({ value: id, label, dividerBefore: i === 0 }))
+        ...SHEET_FILTERS.filter((filter) => filter.id === blockId || usedFilters.includes(filter)).map(({ id, label }, i) => ({ value: id, label, dividerBefore: i === 0 }))
       ],
-    [project.glyphs, blockId]
+    [usedFilters, blockId]
   );
 
   const panelActions: PanelActions = {

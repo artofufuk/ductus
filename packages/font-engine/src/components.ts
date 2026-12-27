@@ -57,6 +57,9 @@ function glyphSources(project: FontProject, glyphName: string, masterId: string)
   return sources;
 }
 
+/** So many outlines are held at the most, and twice as many just before the earlier ones go. */
+const MOST_RESOLVED = 1500;
+
 /**
  * Returns a `decomposeGlyph` that gives the same array again until the glyph or
  * one that it is made of changes. Glyphs must be replaced when they change,
@@ -69,21 +72,28 @@ export function createOutlineResolver(): (project: FontProject, glyphName: strin
     sources: Map<string, GlyphData | undefined>;
     contours: GlyphContour[];
   }
-  const cache = new WeakMap<GlyphData, Resolved>();
+  // Those that were asked for of late. Somebody who scrolls through a Chinese font has seen all of it in the end
+  let [recent, count] = [new WeakMap<GlyphData, Resolved>(), 0];
+  let earlier = recent;
+  const remember = (glyph: GlyphData, resolved: Resolved) => {
+    if (!recent.has(glyph) && ++count > MOST_RESOLVED) [earlier, recent, count] = [recent, new WeakMap(), 1];
+    recent.set(glyph, resolved);
+  };
   return (project, glyphName, masterId = defaultMasterId(project)) => {
     const glyph = project.glyphs[glyphName];
     if (!glyph) return [];
     const defaultId = defaultMasterId(project);
-    const known = cache.get(glyph);
+    const known = recent.get(glyph) ?? earlier.get(glyph);
     if (
       known?.masterId === masterId &&
       known.defaultId === defaultId &&
       [...known.sources].every(([name, source]) => project.glyphs[name] === source)
     ) {
+      if (!recent.has(glyph)) remember(glyph, known);
       return known.contours;
     }
     const contours = decomposeGlyph(project, glyphName, masterId);
-    cache.set(glyph, { masterId, defaultId, sources: glyphSources(project, glyphName, masterId), contours });
+    remember(glyph, { masterId, defaultId, sources: glyphSources(project, glyphName, masterId), contours });
     return contours;
   };
 }

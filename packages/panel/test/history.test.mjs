@@ -5,6 +5,7 @@ import { loadModules } from "./load.mjs";
 
 const [{ NO_HISTORY, putAwayOutlines, remember, withoutNewest }, { isPacked }] = await loadModules("/src/lib/history.ts", "@ductus/font-engine");
 
+const [{ filtersInUse, SHEET_FILTERS }] = await loadModules("/src/lib/letters.ts");
 const glyph = (name, advanceWidth, points = 0) => ({ name, advanceWidth, contours: points ? [{ closed: true, nodes: Array.from({ length: points }, (_, x) => ({ x })) }] : [] });
 const font = (glyphs, more) => ({ familyName: "One", kerning: [], ...more, glyphs: Object.fromEntries(glyphs.map((own) => [own.name, own])) });
 const many = (count, width, points) => font(Array.from({ length: count }, (_, i) => glyph(`g${i}`, width, points)));
@@ -71,5 +72,14 @@ describe("the history of a font", () => {
     history = withoutNewest(history);
     assert.equal(history.newest.glyphs.g3, states[1].glyphs.g3);
     assert.deepEqual(history.newest.glyphs.g3, letter("g3", 2));
+  });
+});
+
+describe("the lists of the sheet", () => {
+  it("are those that some letter is in", () => {
+    const labels = SHEET_FILTERS.filter(({ id }) => id.startsWith("label:")).map(({ id }) => Number(id.slice(6)));
+    const glyphs = font([glyph("a", 1), { ...glyph("b", 1), label: labels[2] }, { ...glyph("_part.c", 1), label: labels[0] }]).glyphs;
+    assert.deepEqual(filtersInUse(glyphs).map(({ id }) => id), [`label:${labels[0]}`, `label:${labels[2]}`, "parts"]);
+    assert.deepEqual(filtersInUse({ d: { ...glyph("d", 1), export: false } }).map(({ id }) => id), ["unexported"]);
   });
 });

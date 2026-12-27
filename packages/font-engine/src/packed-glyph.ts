@@ -73,6 +73,12 @@ export function outlineText(own: Drawn): string | null {
   return textIn(own) ?? (own.contours.length > 0 ? packContours(own.contours) : null);
 }
 
+/** `fields` with the outline of `own`, which stays a text there when it is one. */
+export function withOutlineOf<T extends object>(fields: T, own: Drawn): T & Drawn {
+  const text = textIn(own);
+  return text === undefined ? { ...fields, contours: own.contours } : setOutlineText(fields, text);
+}
+
 /** Whether there are contours. */
 export function hasOutline(own: Drawn): boolean {
   return textIn(own) !== undefined || own.contours.length > 0;
