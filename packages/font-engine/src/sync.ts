@@ -33,7 +33,8 @@ export interface SyncResult {
   changed: boolean;
 }
 
-function sameContours(a: GlyphContour[], b: GlyphContour[]): boolean {
+/** Whether two outlines are the same, point by point. */
+export function hasSameContours(a: GlyphContour[], b: GlyphContour[]): boolean {
   return (
     a.length === b.length &&
     a.every(({ closed, nodes, fill, gradient, blend }, i) => {
@@ -68,7 +69,7 @@ function sameGlyph(a: GlyphData, b: GlyphData): boolean {
     a.character === b.character &&
     a.status === b.status &&
     a.advanceWidth === b.advanceWidth &&
-    sameContours(a.contours, b.contours) &&
+    hasSameContours(a.contours, b.contours) &&
     JSON.stringify(a.sourceDrawing) === JSON.stringify(b.sourceDrawing)
   );
 }
@@ -118,7 +119,7 @@ function drawnInMaster(artboard: DrawnArtboard, existing: GlyphData | undefined,
     ...(sourceDrawing && { sourceDrawing }),
     layers: { ...existing?.layers, [masterId]: { ...(layer && verticalFields(layer)), advanceWidth, contours, anchors: layer?.anchors ?? existing?.anchors ?? [], components: layer?.components ?? [] } },
   };
-  const isSame = existing && layer && layer.advanceWidth === advanceWidth && sameContours(layer.contours, contours) && JSON.stringify(existing.sourceDrawing) === JSON.stringify(sourceDrawing);
+  const isSame = existing && layer && layer.advanceWidth === advanceWidth && hasSameContours(layer.contours, contours) && JSON.stringify(existing.sourceDrawing) === JSON.stringify(sourceDrawing);
   return isSame ? existing : next;
 }
 

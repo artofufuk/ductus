@@ -79,10 +79,10 @@ describe("masters", () => {
     assert.equal(removeMaster(project, project.masters[0].id), project);
   });
 
-  it("changes metrics of one master, and the em of all", () => {
+  it("changes metrics of one master", () => {
     const { project, masterId } = addMaster(family(), { location: { wght: 700 } });
-    const next = setMaster(setMaster(project, masterId, { metrics: { xHeight: 530 } }), project.masters[0].id, { metrics: { xHeight: 510, unitsPerEm: 1200 } });
-    assert.deepEqual(next.masters.map(({ metrics }) => [metrics.xHeight, metrics.unitsPerEm]), [[510, 1200], [530, 1200]]);
+    const next = setMaster(setMaster(project, masterId, { metrics: { xHeight: 530 } }), project.masters[0].id, { metrics: { xHeight: 510 } });
+    assert.deepEqual(next.masters.map(({ metrics }) => metrics.xHeight), [510, 530]);
     assert.equal(next.metrics.xHeight, 510);
     assert.throws(() => setMaster(project, masterId, { location: { wght: 400 } }), /same place/);
     assert.equal(setMaster(project, masterId, { location: { wght: 950 } }).axes[0].max, 950);

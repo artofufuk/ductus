@@ -8,8 +8,8 @@ import { contoursBounds, transformContours, type Matrix } from "./outline/index.
 export { DIACRITIC_RECIPES } from "./diacritics.js";
 export type { DiacriticRecipe } from "./diacritics.js";
 
-/** The matrix that applies `inner` and then `outer`. */
-function combine([a1, b1, c1, d1, e1, f1]: Matrix, [a2, b2, c2, d2, e2, f2]: Matrix): Matrix {
+/** The matrix that applies the second and then the first. */
+export function matrixAfter([a1, b1, c1, d1, e1, f1]: Matrix, [a2, b2, c2, d2, e2, f2]: Matrix): Matrix {
   return [
     a1 * a2 + c1 * b2,
     b1 * a2 + d1 * b2,
@@ -20,7 +20,7 @@ function combine([a1, b1, c1, d1, e1, f1]: Matrix, [a2, b2, c2, d2, e2, f2]: Mat
   ];
 }
 
-function componentMatrix({ xScale = 1, yxScale = 0, xyScale = 0, yScale = 1, xOffset, yOffset }: GlyphComponent): Matrix {
+export function componentMatrix({ xScale = 1, yxScale = 0, xyScale = 0, yScale = 1, xOffset, yOffset }: GlyphComponent): Matrix {
   return [xScale, xyScale, yxScale, yScale, xOffset, yOffset];
 }
 
@@ -35,7 +35,7 @@ export function decomposeGlyph(project: FontProject, glyphName: string, masterId
     const path = [...parents, name];
     return [
       ...transformContours(layer.contours, matrix),
-      ...(layer.components ?? []).flatMap((component) => resolve(component.baseGlyph, combine(matrix, componentMatrix(component)), path, component.smart)),
+      ...(layer.components ?? []).flatMap((component) => resolve(component.baseGlyph, matrixAfter(matrix, componentMatrix(component)), path, component.smart)),
     ];
   };
   return resolve(glyphName, [1, 0, 0, 1, 0, 0], []);

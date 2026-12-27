@@ -336,10 +336,10 @@ export function removeMaster(project: FontProject, masterId: string): FontProjec
 export interface MasterChange {
   name?: string | undefined;
   location?: Location | undefined;
-  metrics?: Partial<FontVerticalMetrics> | undefined;
+  metrics?: Partial<Omit<FontVerticalMetrics, "unitsPerEm">> | undefined;
 }
 
-/** Changes the name, the place or the metrics of a master. The place of the default one is the default of the axes. */
+/** Changes the name, the place or the metrics of a master. The place of the default one is the default of the axes. The em is that of the whole font, see setUnitsPerEm(). */
 export function setMaster(project: FontProject, masterId: string, { name, location, metrics }: MasterChange): FontProject {
   const isDefault = masterId === defaultMasterId(project);
   let next = project;
@@ -360,14 +360,8 @@ export function setMaster(project: FontProject, masterId: string, { name, locati
     const places = next.masters.map((master) => next.axes.map((axis) => master.location[axis.tag] ?? axis.default).join());
     if (new Set(places).size < places.length) throw new Error("Two masters cannot be at the same place.");
   }
-  // One em for all: glyphs of different grids cannot be mixed
-  const unitsPerEm = metrics?.unitsPerEm;
-  const masters = next.masters.map((master) => {
-    const own = master.id === masterId ? { ...master, ...(name !== undefined && { name }), metrics: { ...master.metrics, ...metrics } } : master;
-    return unitsPerEm === undefined ? own : { ...own, metrics: { ...own.metrics, unitsPerEm } };
-  });
-  const shared = isDefault ? metrics : unitsPerEm === undefined ? undefined : { unitsPerEm };
-  return { ...next, masters, ...(shared && { metrics: { ...next.metrics, ...shared } }) };
+  const masters = next.masters.map((master) => (master.id === masterId ? { ...master, ...(name !== undefined && { name }), metrics: { ...master.metrics, ...metrics } } : master));
+  return { ...next, masters, ...(isDefault && metrics && { metrics: { ...next.metrics, ...metrics } }) };
 }
 
 const lettersAndDigits = (name: string) => name.replace(/[^A-Za-z0-9]/g, "");
