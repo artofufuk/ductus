@@ -2,6 +2,8 @@
 
 Ductus is a plugin for drawing typefaces in Adobe Illustrator. Each glyph has an artboard, the panel keeps the font in step with the drawing, and a compiler of its own turns it into TTF, OTF, WOFF2 and variable fonts. A local MCP server offers the same engine to other programs.
 
+![Times New Roman Bold in Illustrator, with its letters on artboards beside the Ductus panel](docs/media/ductus.webp)
+
 - [Specification](docs/specification.md): what works and what is not built yet
 - [Architecture](docs/architecture.md)
 - [Engine API](docs/engine-api.md)
