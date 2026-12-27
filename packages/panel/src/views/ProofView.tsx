@@ -214,9 +214,9 @@ export function ProofView() {
           }}
         >
           {isWaterfall ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div className="ai-waterfall">
               {WATERFALL_SIZES.map((sz) => (
-                <div key={sz} style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
+                <div key={sz} className="ai-waterfall-row">
                   <span style={{ fontSize: 9, color: "#888", width: 18, flexShrink: 0 }}>{sz}</span>
                   <span
                     style={{
@@ -249,7 +249,8 @@ export function ProofView() {
                 style={{
                   ...specimenStyle,
                   position: "absolute",
-                  inset: 0,
+                  top: 0,
+                  left: 0,
                   width: "100%",
                   height: "100%",
                   padding: 0,

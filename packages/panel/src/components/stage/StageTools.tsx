@@ -44,7 +44,7 @@ export function StageTools({ activeLeft, activeRight, align, bypassKerning, clam
   return (
     <ToolbarFooter style={{ justifyContent: "space-between" }}>
       {/* Left: Live Type, Pair Navigation & Visual Proofing Modes */}
-      <div className="ai-row" style={{ gap: 1 }}>
+      <div className="ai-row is-joined">
         {onToggleTypeMode && (
           <button
             type="button"
@@ -156,7 +156,7 @@ export function StageTools({ activeLeft, activeRight, align, bypassKerning, clam
       </div>
 
       {/* Right: Pair Actions, Step Size, Guides, Zoom & Invert */}
-      <div className="ai-row" style={{ gap: 1, justifyContent: "flex-end" }}>
+      <div className="ai-row is-joined" style={{ justifyContent: "flex-end" }}>
         <button
           type="button"
           className="ai-flat-icon-btn"

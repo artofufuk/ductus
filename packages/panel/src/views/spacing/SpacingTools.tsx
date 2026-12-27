@@ -22,7 +22,7 @@ interface SpacingToolsProps {
 export function SpacingTools({ currentLsb, currentRsb, handleAutoKernAll, handleCopyReport, handleEqualizeSb, isWide, narrowTab, setFilter, setNarrowTab, setShowFilter, setShowTelemetry, showFilter, showTelemetry }: SpacingToolsProps) {
   return (
     <ToolbarFooter style={{ justifyContent: "space-between" }}>
-      <div className="ai-row" style={{ gap: 2 }}>
+      <div className="ai-row is-close">
         <button
           type="button"
           className={`ai-flat-icon-btn ${showFilter ? "is-active" : ""}`}
@@ -80,7 +80,7 @@ export function SpacingTools({ currentLsb, currentRsb, handleAutoKernAll, handle
         )}
       </div>
 
-      <div className="ai-row" style={{ gap: 2 }}>
+      <div className="ai-row is-close">
         <button
           type="button"
           className="ai-flat-icon-btn"

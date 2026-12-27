@@ -33,6 +33,28 @@
   gap: 5px;
 }
 
+.ai-row.is-close {
+  display: flex;
+  gap: 2px;
+}
+
+.ai-row.is-joined {
+  display: flex;
+  gap: 1px;
+}
+
+.ai-waterfall {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-waterfall-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
 .ai-grid-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;

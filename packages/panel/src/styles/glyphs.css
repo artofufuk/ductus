@@ -230,6 +230,14 @@
   position: relative;
 }
 
+/* Illustrator 25.0 to 25.2 know no aspect ratio */
+@supports not (aspect-ratio: 1) {
+  .ai-glyph-tile-stage::before {
+    content: "";
+    padding-top: 105%;
+  }
+}
+
 /* Out of the flow, so that a wide letter does not make its tile lower */
 .ai-glyph-tile-stage > svg {
   position: absolute;

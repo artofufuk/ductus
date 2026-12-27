@@ -65,6 +65,7 @@
 }
 
 .ai-menu-select--dialog .ai-menu-popover {
+  max-height: 210px;
   max-height: min(210px, calc(100vh - 86px));
 }
 
@@ -81,6 +82,21 @@
   display: flex;
   flex-direction: column;
   gap: 9px;
+}
+
+/* The gaps that scripts/flex-gaps.ts cannot see: before text, and after a legend */
+@supports not (aspect-ratio: 1) {
+  .ai-dialog-group {
+    margin-top: 14px;
+  }
+
+  .ai-dialog-group > legend + * {
+    margin-top: 0;
+  }
+
+  .ai-dialog-group .ai-checkbox > input {
+    margin-right: 6px;
+  }
 }
 
 .ai-dialog-group legend {

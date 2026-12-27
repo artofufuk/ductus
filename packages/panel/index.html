@@ -6,22 +6,6 @@
     <title>Ductus</title>
     <script>
       (function () {
-        if (!Array.prototype.at) {
-          Object.defineProperty(Array.prototype, "at", {
-            value: function (n) {
-              n = Math.trunc(n) || 0;
-              if (n < 0) n += this.length;
-              return n < 0 || n >= this.length ? undefined : this[n];
-            },
-            writable: true,
-            configurable: true
-          });
-        }
-        if (typeof window.structuredClone !== "function") {
-          window.structuredClone = function (v) {
-            return v === undefined ? undefined : JSON.parse(JSON.stringify(v));
-          };
-        }
         try {
           if (window.__adobe_cep__) {
             var env = JSON.parse(window.__adobe_cep__.getHostEnvironment());
@@ -33,6 +17,9 @@
             }
           }
         } catch (_e) {}
+        // No gaps between flex items before Chromium 84: Illustrator 25.0 to 25.2
+        var chromium = /Chrome\/(\d+)/.exec(navigator.userAgent);
+        if (chromium && Number(chromium[1]) < 84) document.write('<link rel="stylesheet" href="./assets/flex-gaps.css">');
       })();
     </script>
   </head>
