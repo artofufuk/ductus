@@ -337,6 +337,7 @@ expose({
       var contours = (opts && opts.contours) || [];
       if (contours.length > 0) {
         var drawn = drawContours(drawLayer, contours, added.frame, null);
+        if (drawn) noteDrawing(glyphName + "\n1", [drawn]);
         if (drawn) drawn.name = "Glyph_" + glyphName;
       }
 

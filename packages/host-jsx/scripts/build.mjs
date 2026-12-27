@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 const path = (relative) => fileURLToPath(new URL(relative, import.meta.url));
 
 /** In the order in which they run when the script is loaded. */
-const FILES = ["answers", "documents", "colors", "paths", "layers", "guides", "belongings", "placement", "reflow", "drawing", "reading", "metadata", "specimens"];
+const FILES = ["answers", "documents", "colors", "paths", "layers", "guides", "belongings", "artwork", "changes", "homes", "placement", "reflow", "drawing", "reading", "metadata", "specimens"];
 
 export function bundle() {
   const indented = (text) => text.replace(/^(?=.)/gm, "  ");

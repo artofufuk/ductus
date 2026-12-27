@@ -24,10 +24,24 @@ function useMeasuresOf(doc) {
   var key = "_" + documentKey(doc);
   var own = measuresByDocument[key];
   if (!own) own = measuresByDocument[key] = { fitted: {}, widths: {}, lefts: {}, last: null, canvas: null };
-  fittedArtwork = own.fitted;
-  initialWidths = own.widths;
-  initialLefts = own.lefts;
   measuresInUse = own;
+  useMeasures(own);
+}
+
+/** Goes over to other measures of the document in use, as it had them when it looked like now. */
+function useMeasures(measures) {
+  measuresInUse.fitted = fittedArtwork = measures.fitted;
+  measuresInUse.widths = initialWidths = measures.widths;
+  measuresInUse.lefts = initialLefts = measures.lefts;
+}
+
+function copyOfMeasures() {
+  function copyOf(values) {
+    var copy = {};
+    for (var name in values) if (values.hasOwnProperty(name)) copy[name] = values[name];
+    return copy;
+  }
+  return { fitted: copyOf(fittedArtwork), widths: copyOf(initialWidths), lefts: copyOf(initialLefts) };
 }
 
 var autoFitEnabled = true;

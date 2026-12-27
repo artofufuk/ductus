@@ -48,31 +48,35 @@ function whatToRead(doc, opts, unitsPerEm, descender) {
   var shown = opts && opts.layerName ? String(opts.layerName) : "";
   var others = {};
   for (var o = 0; opts && opts.otherLayers && o < opts.otherLayers.length; o++) others["_" + opts.otherLayers[o]] = true;
-  var reading = { paths: [], keys: [], byArtboard: {}, rects: boardRects(doc), frames: null, isHidden: false };
-  for (var li = 0; li < doc.layers.length; li++) {
-    var layer = doc.layers[li];
-    if (shown && layer.name === shown && !layer.visible) reading.isHidden = true;
-    if (!layer.visible || (layer.locked && layer.name !== shown) || others["_" + layer.name] || (isOurLayer(layer) && layer.name !== "Ductus_Behind")) continue;
-    for (var pi = 0, count = layer.pageItems.length; pi < count; pi++) collectPathItems(layer.pageItems[pi], reading.paths);
+  // Letters that the user changed together are brought home before they are read
+  var art = settledArtwork(doc, unitsPerEm, descender);
+  var reading = { byArtboard: {}, rects: art.rects, frames: art.frames, away: art.away, isHidden: false };
+  var master = shown ? findLayerByName(doc, shown) : null;
+  if (master && !master.visible) reading.isHidden = true;
+  if (master && master.visible && master.locked) {
+    var locked = readArtwork(doc, function (layer) {
+      return layer === master || layer.name === shown;
+    });
+    placeByRects(locked, art.rects);
+    art = { layers: art.layers.concat(locked.layers), leaves: null };
+    listLeaves(art);
+  }
+  var kept = [];
+  for (var l = 0; l < art.layers.length; l++) if (!others["_" + art.layers[l].name]) kept.push(art.layers[l]);
+  if (kept.length < art.layers.length) {
+    art = { layers: kept, leaves: null };
+    listLeaves(art);
   }
   // Reading points takes most of the time, so artboards whose key the panel
   // knows are only named
-  var bounds = [];
-  for (var i = 0; i < reading.paths.length; i++) {
-    var path = reading.paths[i];
-    var b = path.geometricBounds;
-    bounds.push(b);
-    reading.keys.push(
-      keyOf([b[0], b[1], b[2], b[3], path.pathPoints.length, path.length, path.area, path.closed ? 1 : 0, parseInt(fillOf(path).substr(1) || "0", 16), numberOf(gradientOf(path) + blendOf(path))])
-    );
+  for (var i = 0; i < art.leaves.length; i++) {
+    var leaf = art.leaves[i];
+    if (!leaf.isPath || leaf.owner < 0) continue;
+    var path = leaf.item;
+    var b = leaf.bounds;
+    var key = keyOf([b[0], b[1], b[2], b[3], path.pathPoints.length, path.length, path.area, path.closed ? 1 : 0, parseInt(fillOf(path).substr(1) || "0", 16), numberOf(gradientOf(path) + blendOf(path))]);
+    (reading.byArtboard[leaf.owner] || (reading.byArtboard[leaf.owner] = [])).push({ item: path, key: key });
   }
-  var owners = adoptParts(reading.paths, ownersOf(bounds, reading.rects, NEAR));
-  for (var w = 0; w < owners.length; w++) {
-    if (owners[w] < 0) continue;
-    if (!reading.byArtboard[owners[w]]) reading.byArtboard[owners[w]] = [];
-    reading.byArtboard[owners[w]].push(w);
-  }
-  reading.frames = allFrames(doc, reading.rects, unitsPerEm, descender);
   return reading;
 }
 
@@ -168,9 +172,9 @@ expose({
       var minX = 1e9;
       var maxX = -1e9;
       var hasArtwork = false;
-      var drawn = drawnItems(doc);
-      for (var di = 0; di < drawn.bounds.length; di++) {
-        var igb = drawn.bounds[di];
+      var drawn = itemsOn(doc, isUserDrawLayer);
+      for (var di = 0; di < drawn.length; di++) {
+        var igb = drawn[di].geometricBounds;
         if (!rectsIntersect(igb, abRect)) continue;
         minX = Math.min(minX, igb[0]);
         maxX = Math.max(maxX, igb[2]);
@@ -233,6 +237,7 @@ expose({
       if (String(doc.name).indexOf("Ductus_Kerning") === 0) {
         return ok({ artboards: [] });
       }
+      useMeasuresOf(doc);
       var unitsPerEm = opts && opts.unitsPerEm ? opts.unitsPerEm : 1000;
       var descender = opts && opts.descender !== undefined ? opts.descender : -200;
       // The next part of a large font, read after the user had a moment: where
@@ -259,7 +264,7 @@ expose({
         var frame = reading.frames[ai];
         var own = reading.byArtboard[ai] || [];
         var key = keyOf([frame.x, frame.y, frame.width, frame.em, unitsPerEm]);
-        for (var ci = 0; ci < own.length; ci++) key += reading.keys[own[ci]];
+        for (var ci = 0; ci < own.length; ci++) key += own[ci].key;
         if (isHidden) {
           results.push({ glyphName: name, key: "", unchanged: true });
           continue;
@@ -278,14 +283,16 @@ expose({
           continue;
         }
         var paths = [];
-        for (var oi = 0; oi < own.length; oi++) paths.push(pathItemToText(reading.paths[own[oi]]));
+        for (var oi = 0; oi < own.length; oi++) paths.push(pathItemToText(own[oi].item));
+        // A letter that is not back on its artboard, because the user has undone that
+        var away = reading.away[ai] || { x: 0, y: 0 };
 
         results.push({
           glyphName: name,
           key: key,
           advanceWidthPt: frame.width,
           drawing: {
-            origin: [frame.x, frame.y],
+            origin: [frame.x - away.x, frame.y - away.y],
             unitsPerPoint: 1 / frame.scale,
             yDown: false,
             paths: new Written("[" + paths.join(",") + "]")

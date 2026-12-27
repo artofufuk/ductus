@@ -131,24 +131,24 @@ function drawCompound(layer, contours, frame, fillColor) {
 }
 
 // Puts the outline of a glyph on its artboard. Paths whose points only moved
-// keep their appearance; else they are drawn again as one compound path.
-function replaceOutline(doc, glyph, opts, always, survey) {
-  var rect = surveyedRect(survey, String(glyph.glyphName));
-  if (!rect) return null;
-  var frame = glyphFrame(doc, rect, opts.unitsPerEm, opts.descender);
-  var paths = drawnPathsOn(rect, survey);
+// keep their appearance; else they are drawn again as one compound path, which
+// is added to `drawn` for takeUp(). The box of the glyph is `art.frames[index]`.
+function replaceOutline(doc, art, index, glyph, opts, drawn, always) {
+  var frame = art.frames[index];
+  var leaves = pathsOf(art, index);
+  var paths = [];
+  for (var l = 0; l < leaves.length; l++) paths.push(leaves[l].item);
   var contours = glyph.contours || [];
-  if (!always && hasSamePoints(paths, contours) && isInPlace(paths, contours, frame)) return paths;
-  var hasGradient = false;
-  for (var g = 0; g < paths.length; g++) if (gradientOf(paths[g])) hasGradient = true;
-  // A gradient is fitted again when points move, and has to be drawn with them
-  if (!always && !hasGradient && hasSamePoints(paths, contours)) {
-    for (var i = 0; i < paths.length; i++) {
-      var points = paths[i].pathPoints;
-      for (var k = 0; k < points.length; k++) placePoint(points[k], contours[i].nodes[k], frame);
+  if (!always && hasSamePoints(paths, contours)) {
+    if (isInPlace(paths, contours, frame, 0)) return;
+    var hasGradient = false;
+    for (var g = 0; g < paths.length; g++) if (gradientOf(paths[g])) hasGradient = true;
+    // A gradient is fitted again when points move, and has to be drawn with them
+    if (!hasGradient) {
+      movePoints(leaves, contours, frame);
+      delete fittedArtwork[String(glyph.glyphName)];
+      return;
     }
-    delete fittedArtwork[String(glyph.glyphName)];
-    return paths;
   }
   var color = null;
   // What has a color of its own says so; the rest stays as the first black path is
@@ -160,10 +160,49 @@ function replaceOutline(doc, glyph, opts, always, survey) {
     layer = getOrCreateLayer(doc, String(opts.layerName || "Master_Regular"));
     layer.locked = false;
   }
-  for (var r = paths.length - 1; r >= 0; r--) paths[r].remove();
-  var drawn = contours.length > 0 ? drawContours(layer, contours, frame, color) : null;
+  for (var r = paths.length - 1; r >= 0; r--) {
+    paths[r].remove();
+    leaves[r].isGone = true;
+  }
+  var item = contours.length > 0 ? drawContours(layer, contours, frame, color) : null;
+  if (item) drawn.push({ layer: String(layer.name), item: item, owner: index });
   delete fittedArtwork[String(glyph.glyphName)];
-  return drawn ? [drawn] : [];
+}
+
+/** Moves the points of paths to those of contours that have as many. */
+function movePoints(leaves, contours, frame) {
+  // What was only moved to the side, as by another sidebearing, is moved as a whole
+  var first = leaves[0].item.pathPoints[0].anchor[0] - frame.x - contours[0].nodes[0].x * frame.scale;
+  var paths = [];
+  for (var l = 0; l < leaves.length; l++) paths.push(leaves[l].item);
+  var isShifted = Math.abs(first) > 0.01 && isInPlace(paths, contours, frame, first);
+  for (var i = 0; i < leaves.length; i++) {
+    if (isShifted) leaves[i].item.translate(-first, 0);
+    else {
+      var points = leaves[i].item.pathPoints;
+      for (var k = 0; k < points.length; k++) placePoint(points[k], contours[i].nodes[k], frame);
+    }
+    leaves[i].bounds = leaves[i].item.geometricBounds;
+    leaves[i].spots = null;
+  }
+}
+
+/** Finishes work on `art`, the artwork of the document: artboards make room for each other, and what was drawn is remembered. */
+function finishDrawing(doc, art, drawn, isResized) {
+  takeUp(art, drawn);
+  if (isResized) reflowArtboards(doc, GAP, art);
+  keepArtwork(art);
+}
+
+/** Gives the glyph of an artboard the width it has in the font, in units, and room for its outline. True when the artboard has another size. */
+function fitGlyph(doc, art, index, glyph) {
+  var frame = art.frames[index];
+  var room = glyph.room;
+  var bounds = [];
+  if (room) bounds.push([frame.x + room.left * frame.scale, frame.y + room.top * frame.scale, frame.x + room.right * frame.scale, frame.y - room.bottom * frame.scale]);
+  var before = art.rects[index];
+  setGlyphWidth(doc, art, index, frame.x, Math.max(0, Number(glyph.advanceWidth)) * frame.scale, bounds);
+  return !isSameRect(before, art.rects[index]);
 }
 
 expose({
@@ -246,18 +285,27 @@ expose({
     }
   },
 
-  // The outlines of glyphs that were changed in the panel
+  // Glyphs that were changed in the panel: their outlines, and their widths where
+  // these are given
   replaceOutlines: function (opts) {
     try {
       var doc = fontDocument();
       if (!doc) return ok({ replaced: 0 });
       var glyphs = opts.glyphs || [];
-      var survey = surveyDocument(doc);
+      var art = settledArtwork(doc, opts.unitsPerEm, opts.descender);
+      var indexes = boardsByName(doc);
+      var drawn = [];
       var replaced = 0;
+      var isResized = false;
       for (var i = 0; i < glyphs.length; i++) {
-        if (replaceOutline(doc, glyphs[i], opts, false, survey)) replaced++;
+        var index = indexes["_" + glyphs[i].glyphName];
+        if (index === undefined) continue;
+        if (glyphs[i].contours) replaceOutline(doc, art, index, glyphs[i], opts, drawn);
+        if (glyphs[i].advanceWidth !== undefined && fitGlyph(doc, art, index, glyphs[i])) isResized = true;
+        replaced++;
       }
-      return ok({ replaced: replaced });
+      finishDrawing(doc, art, drawn, isResized);
+      return ok({ replaced: replaced, isCrowded: art.isCrowded });
     } catch (e) {
       return fail(e);
     }
@@ -273,18 +321,20 @@ expose({
       var glyphs = opts.glyphs || [];
       var frameOpts = { unitsPerEm: metrics.unitsPerEm, descender: metrics.descender, layerName: opts.layerName };
       // In a document made for this font there is nothing to look for yet
-      var survey = opts.isNew ? { paths: [], rects: [], indexes: {} } : surveyDocument(doc);
+      var art = opts.isNew ? null : settledArtwork(doc, metrics.unitsPerEm, metrics.descender);
+      var indexes = opts.isNew ? {} : boardsByName(doc);
+      var drawn = [];
       var layerName = String(opts.layerName || "Master_Regular");
       var layer = getOrCreateLayer(doc, layerName);
       layer.locked = false;
-      var resized = false;
+      var isResized = false;
       // Those that found no place, and why. They stay in the font
       var left = [];
       var reason = "";
       for (var i = 0; i < glyphs.length; i++) {
         var name = String(glyphs[i].glyphName);
-        var rect = surveyedRect(survey, name);
-        if (!rect) {
+        var index = indexes["_" + name];
+        if (index === undefined) {
           var added = null;
           try {
             added = addGlyphArtboard(doc, name, metrics, glyphs[i].advanceWidth, 180, glyphs[i].room);
@@ -297,21 +347,19 @@ expose({
           // The first artboards and guides of a document can put new layers in the place of those that were there
           layer = getOrCreateLayer(doc, layerName);
           layer.locked = false;
-          drawContours(layer, glyphs[i].contours || [], added.frame, null);
+          var item = drawContours(layer, glyphs[i].contours || [], added.frame, null);
+          if (item) noteDrawing(name + "\n1", [item]);
           delete fittedArtwork[name];
           continue;
         }
         // A letter that the panel does not have may be on the layer all the same
-        if (glyphs[i].contours) replaceOutline(doc, glyphs[i], frameOpts, false, survey);
-        var box = glyphFrame(doc, rect, metrics.unitsPerEm, metrics.descender);
-        box.width = glyphs[i].advanceWidth * box.scale;
-        var room = glyphs[i].room;
-        var art = room ? [box.x + room.left * box.scale, box.y + room.top * box.scale, box.x + room.right * box.scale, box.y - room.bottom * box.scale] : null;
-        if (setArtboard(doc, survey.indexes["_" + name], rectAround(rect, box, art), box, survey.rects)) resized = true;
-        initialWidths[name] = box.width;
-        initialLefts[name] = box.x;
+        if (glyphs[i].contours) replaceOutline(doc, art, index, glyphs[i], frameOpts, drawn);
+        if (fitGlyph(doc, art, index, glyphs[i])) isResized = true;
       }
-      if (resized) reflowArtboards(doc, 24);
+      if (art) {
+        // Artboards that were added stand after the others and are in nobody's way
+        finishDrawing(doc, art, drawn, isResized);
+      }
       if (opts.isLast) {
         doc.selection = null;
         app.executeMenuCommand("fitall");

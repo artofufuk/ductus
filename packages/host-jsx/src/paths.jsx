@@ -77,9 +77,10 @@ function hasSamePoints(paths, contours) {
   return true;
 }
 
-function isInPlace(paths, contours, frame) {
+/** Whether paths are where contours are, or `shift` points to the right of there. */
+function isInPlace(paths, contours, frame, shift) {
   function isNear(point, x, y) {
-    return Math.abs(point[0] - frame.x - x * frame.scale) < 0.01 && Math.abs(point[1] - frame.y - y * frame.scale) < 0.01;
+    return Math.abs(point[0] - shift - frame.x - x * frame.scale) < 0.01 && Math.abs(point[1] - frame.y - y * frame.scale) < 0.01;
   }
   for (var i = 0; i < paths.length; i++) {
     var points = paths[i].pathPoints;
@@ -140,14 +141,19 @@ expose({
       var command = String(opts.command);
       var glyphs = opts.glyphs || [];
       var changed = 0;
-      var survey = surveyDocument(doc);
+      var art = settledArtwork(doc, opts.unitsPerEm, opts.descender);
+      var indexes = boardsByName(doc);
+      function pathsNamed(name) {
+        var index = indexes["_" + name];
+        var leaves = index === undefined ? [] : pathsOf(art, index);
+        var paths = [];
+        for (var i = 0; i < leaves.length; i++) paths.push(leaves[i].item);
+        return paths;
+      }
 
       if (command === "simplify") {
         var picked = [];
-        for (var s = 0; s < glyphs.length; s++) {
-          var place = surveyedRect(survey, String(glyphs[s].glyphName));
-          if (place) picked = picked.concat(drawnPathsOn(place, survey));
-        }
+        for (var s = 0; s < glyphs.length; s++) picked = picked.concat(pathsNamed(glyphs[s].glyphName));
         if (picked.length === 0) return ok({ changed: 0 });
         doc.selection = picked;
         app.executeMenuCommand("simplify menu item");
@@ -156,11 +162,11 @@ expose({
 
       return withoutAlerts(function () {
         for (var i = 0; i < glyphs.length; i++) {
-          var rect = surveyedRect(survey, String(glyphs[i].glyphName));
-          if (!rect) continue;
+          var index = indexes["_" + glyphs[i].glyphName];
+          if (index === undefined) continue;
           if (command === "outlineStroke") {
             var stroked = [];
-            var paths = drawnPathsOn(rect, survey);
+            var paths = pathsNamed(glyphs[i].glyphName);
             for (var p = 0; p < paths.length; p++) {
               if (paths[p].stroked && paths[p].strokeWidth > 0) stroked.push(paths[p]);
             }
@@ -171,8 +177,10 @@ expose({
           } else if (command === "unite") {
             if (!glyphs[i].contours || glyphs[i].contours.length === 0) continue;
             // Pathfinder takes groups only, and has to know which contours are counters
-            var compound = (replaceOutline(doc, glyphs[i], opts, true, survey) || [])[0];
-            if (!compound) continue;
+            var drawn = [];
+            replaceOutline(doc, art, index, glyphs[i], opts, drawn, true);
+            if (drawn.length === 0) continue;
+            var compound = drawn[0].item;
             app.redraw();
             doc.selection = [compound];
             app.executeMenuCommand("group");
@@ -183,6 +191,8 @@ expose({
             app.redraw();
             app.executeMenuCommand("ungroup");
           }
+          // What the command has made is selected
+          noteDrawing(art.ids[index], doc.selection || []);
           changed++;
         }
         doc.selection = null;

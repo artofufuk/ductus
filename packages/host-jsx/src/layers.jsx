@@ -75,7 +75,7 @@ expose({
         }
       }
       doc.selection = null;
-      fittedArtwork = {};
+      measuresInUse.fitted = fittedArtwork = {};
       return ok({ hidden: hidden });
     } catch (e) {
       return fail(e);

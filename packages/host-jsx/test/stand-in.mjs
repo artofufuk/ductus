@@ -1,0 +1,156 @@
+/** Illustrator as far as the host script needs it to draw letters: paths, layers, artboards, the canvas and Edit > Undo. */
+import vm from "node:vm";
+
+const CANVAS = 16383;
+const HANDLES = ["anchor", "leftDirection", "rightDirection"];
+
+class Item {
+  constructor(typename, layer, parent, ids) {
+    Object.assign(this, { typename, layer, parent, guides: false, hidden: false, clipping: false, note: "", name: "" });
+    if (ids) this.uuid = `u${ids.next++}`;
+  }
+  get geometricBounds() {
+    const all = this.anchors();
+    const [xs, ys] = [all.map(([x]) => x), all.map(([, y]) => y)];
+    return [Math.min(...xs), Math.max(...ys), Math.max(...xs), Math.min(...ys)];
+  }
+  translate(dx, dy) {
+    this.change(([x, y]) => [x + dx, y + dy]);
+  }
+  remove() {
+    const list = this.parent.list;
+    list.splice(list.indexOf(this), 1);
+  }
+}
+
+class PathItem extends Item {
+  pathPoints = Object.assign([], { add() { this.push({}); return this.at(-1); } });
+  filled = true;
+  stroked = false;
+  get length() {
+    return this.pathPoints.reduce((sum, { anchor: [x, y], leftDirection: [lx, ly] }) => sum + Math.abs(x) + Math.abs(y) + Math.abs(lx) / 3 + Math.abs(ly) / 7, 0);
+  }
+  get area() {
+    return this.pathPoints.reduce((sum, { rightDirection: [x, y] }) => sum + x * 2 - y, 0);
+  }
+  anchors() {
+    return this.pathPoints.map(({ anchor }) => anchor);
+  }
+  change(move) {
+    for (const point of this.pathPoints) for (const key of HANDLES) point[key] = move(point[key]);
+  }
+  setEntirePath(anchors) {
+    this.pathPoints.splice(0, Infinity, ...anchors.map((at) => ({ anchor: at, leftDirection: at, rightDirection: at, pointType: "corner" })));
+  }
+}
+
+class CompoundPathItem extends Item {
+  list = [];
+  constructor(layer, parent, ids) {
+    super("CompoundPathItem", layer, parent, ids);
+    // The newest is in front of the others
+    this.pathItems = Object.assign(this.list, { add: () => (this.list.unshift(new PathItem("PathItem", layer, this, ids)), this.list[0]) });
+  }
+  anchors() {
+    return this.list.flatMap((path) => path.anchors());
+  }
+  change(move) {
+    for (const path of this.list) path.change(move);
+  }
+}
+
+/** `hasIds`: paths have a uuid, as in Illustrator 2020 and later. */
+export function illustrator(source, { hasIds = true } = {}) {
+  const ids = hasIds ? { next: 1 } : null;
+  const layers = [];
+  const newLayer = (name) => {
+    const layer = { name, visible: true, locked: false, list: [], zOrder() {}, remove: () => layers.splice(layers.indexOf(layer), 1) };
+    const added = (item) => {
+      if (layer.locked || !layer.visible) throw new Error("Target layer cannot be modified");
+      layer.list.unshift(item);
+      return item;
+    };
+    layer.pageItems = layer.list;
+    Object.defineProperty(layer, "pathItems", { get: () => Object.assign(layer.list.filter(({ typename }) => typename === "PathItem"), { add: () => added(new PathItem("PathItem", layer, layer, ids)) }) });
+    layer.compoundPathItems = { add: () => added(new CompoundPathItem(layer, layer, ids)) };
+    return layer;
+  };
+  const canvas = [-CANVAS / 2, CANVAS / 2, CANVAS / 2, -CANVAS / 2];
+  const artboards = [];
+  const newArtboard = (rect, name = "") => {
+    let own;
+    const board = {
+      name,
+      get artboardRect() { return [...own]; },
+      set artboardRect(value) {
+        if (value[0] < canvas[0] || value[1] > canvas[1] || value[2] > canvas[2] || value[3] < canvas[3]) throw new Error("an Illustrator error occurred: 1346458189 ('PARM')");
+        own = [...value];
+      },
+      remove: () => artboards.splice(artboards.indexOf(board), 1),
+    };
+    board.artboardRect = rect;
+    return board;
+  };
+  Object.assign(artboards, { add: (rect) => (artboards.push(newArtboard(rect)), artboards.at(-1)), getActiveArtboardIndex: () => 0, setActiveArtboardIndex() {} });
+  artboards.push(newArtboard([0, 0, 119, -180], "Artboard 1"));
+  layers.push(newLayer("Layer 1"));
+  layers.add = () => (layers.unshift(newLayer("")), layers[0]);
+  const document = { name: "Font.ai", XMPString: "", artboards, layers, activate() {}, views: [], selection: null };
+  Object.defineProperty(document, "pageItems", { get: () => layers.flatMap(({ list }) => list) });
+  document.pathItems = [];
+  const context = {
+    app: { version: "30.0", documents: [document], activeDocument: document, executeMenuCommand() {}, redraw() {} },
+    PointType: { SMOOTH: "smooth", CORNER: "corner" },
+    RGBColor: class {}, GrayColor: class {}, CMYKColor: class {}, GradientColor: class {}, NoColor: class {},
+    DocumentColorSpace: { RGB: "rgb" }, UserInteractionLevel: {}, ZOrderMethod: {}, ElementPlacement: {},
+  };
+  vm.runInNewContext(`JSON = undefined;${source}`, context);
+
+  /** Everything that Edit > Undo brings back. */
+  const snapshot = () => ({
+    boards: artboards.map((board) => [board, board.artboardRect, board.name]),
+    layers: layers.map((layer) => [layer, layer.visible, layer.locked, layer.list.map(stateOf)]),
+  });
+  const stateOf = (item) => [item, item.note, item.list ? item.list.map(stateOf) : item.pathPoints.map((point) => ({ ...point }))];
+  const restore = (state) => {
+    artboards.splice(0, Infinity, ...state.boards.map(([board, rect, name]) => ((board.artboardRect = rect), (board.name = name), board)));
+    layers.splice(0, Infinity, ...state.layers.map(([layer, visible, locked, items]) => (Object.assign(layer, { visible, locked }), layer.list.splice(0, Infinity, ...items.map(restoreItem)), layer)));
+  };
+  const restoreItem = ([item, note, content]) => {
+    item.note = note;
+    if (item.list) item.list.splice(0, Infinity, ...content.map(restoreItem));
+    else item.pathPoints.splice(0, Infinity, ...content.map((point) => ({ ...point })));
+    return item;
+  };
+  const past = [];
+  const future = [];
+  /** One step of the history: what a script or the user does at once. */
+  const step = (action) => {
+    const before = snapshot();
+    const result = action();
+    past.push(before);
+    future.length = 0;
+    return result;
+  };
+  return {
+    document,
+    layer: (name) => layers.find((layer) => layer.name === name),
+    call(name, opts) {
+      const before = JSON.stringify(plain(snapshot()));
+      const state = snapshot();
+      const answer = JSON.parse(context.DuctusHost[name](opts));
+      if (!answer.ok) throw new Error(`${name}: ${answer.error}`);
+      if (JSON.stringify(plain(snapshot())) !== before) (past.push(state), (future.length = 0));
+      return answer.result;
+    },
+    edit: step,
+    undo() { future.push(snapshot()); restore(past.pop()); },
+    redo() { past.push(snapshot()); restore(future.pop()); },
+  };
+}
+
+/** A snapshot without the objects themselves. */
+const plain = ({ boards, layers }) => {
+  const item = ([, note, content]) => [note, content.map((part) => (Array.isArray(part) ? item(part) : part))];
+  return [boards.map(([, ...rest]) => rest), layers.map(([, visible, locked, items]) => [visible, locked, items.map(item)])];
+};

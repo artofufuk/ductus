@@ -221,14 +221,14 @@ describe("host script", () => {
     shape.remove = () => (layer.pageItems = []);
     const added = [];
     const compoundPathItems = {
-      add: () => ({ pathItems: { add: () => (added.push({ pathPoints: Object.assign([], { add() { this.push({}); return this.at(-1); } }) }), added.at(-1)) } }),
+      add: () => ({ typename: "CompoundPathItem", geometricBounds: [100, -10, 160, -80], pathItems: { length: 0, add: () => (added.push({ pathPoints: Object.assign([], { add() { this.push({}); return this.at(-1); } }) }), added.at(-1)) } }),
     };
     const layer = { name: "Master_Regular", visible: true, locked: false, pageItems: [shape], compoundPathItems };
     shape.layer = layer;
     const document = { name: "Font.ai", artboards: [{ name: "A", artboardRect: [100, 0, 200, -100] }], layers: [layer], pathItems: [shape] };
     const host = hostWith(document);
     const send = (nodes) => JSON.parse(host.replaceOutlines({ unitsPerEm: 1000, descender: -200, glyphs: [{ glyphName: "A", contours: [{ closed: true, nodes }] }, { glyphName: "nowhere", contours: [] }] }));
-    assert.deepEqual(send([at(100, 0), at(600, 0), at(600, 700)]), { ok: true, result: { replaced: 1 } });
+    assert.deepEqual(send([at(100, 0), at(600, 0), at(600, 700)]), { ok: true, result: { replaced: 1, isCrowded: false } });
     assert.deepEqual(shape.pathPoints.map(({ anchor }) => [...anchor]), [[110, -80], [160, -80], [160, -10]]);
     assert.equal(added.length, 0);
     send([at(0, 0), at(600, 0), at(600, 700), at(0, 700)]);
@@ -280,12 +280,14 @@ describe("host script", () => {
       layers: [{ name: "Master_Regular", visible: true, locked: false, pageItems: shapes }],
       pathItems: [],
     };
+    const host = hostWith(document);
     const pull = (known) => {
       reads = 0;
-      return JSON.parse(hostWith(document).pullArtboards({ unitsPerEm: 1000, descender: -200, known })).result.artboards;
+      return JSON.parse(host.pullArtboards({ unitsPerEm: 1000, descender: -200, known })).result.artboards;
     };
     const first = pull();
-    assert.equal(reads, 6);
+    // Three of each are remembered, to tell later what the user did to it
+    assert.equal(reads, 12);
     const known = Object.fromEntries(first.map(({ glyphName, key }) => [glyphName, key]));
     assert.deepEqual(pull(known), first.map(({ glyphName, key }) => ({ glyphName, key, unchanged: true })));
     assert.equal(reads, 0);
@@ -390,8 +392,9 @@ describe("host script", () => {
     const artboards = Array.from({ length: count }, (_, i) => ({ name: `g${i}`, artboardRect: [i * 200, 0, i * 200 + 100, -100] }));
     const document = { name: "Font.ai", artboards, layers: [layer], pathItems: [] };
     const glyphs = artboards.map(({ name }) => ({ glyphName: name, contours: [{ closed: true, nodes: [at(0, 0), at(500, 0), at(500, 700)] }] }));
-    assert.deepEqual(JSON.parse(hostWith(document).replaceOutlines({ unitsPerEm: 1000, descender: -200, glyphs })), { ok: true, result: { replaced: count } });
-    assert.equal(reads, count);
+    assert.deepEqual(JSON.parse(hostWith(document).replaceOutlines({ unitsPerEm: 1000, descender: -200, glyphs })), { ok: true, result: { replaced: count, isCrowded: false } });
+    // Once before, and each of those that moved once after
+    assert.equal(reads, 2 * count);
   });
 
   it("shows the whole glyph on its artboard, and leaves its metrics alone", () => {

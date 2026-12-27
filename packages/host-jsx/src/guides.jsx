@@ -80,7 +80,8 @@ function frameOn(rect, guide, unitsPerEm, descender) {
     width: width,
     scale: scale,
     em: em,
-    isBoxed: Boolean(guide && guide.box)
+    isBoxed: Boolean(guide && guide.box),
+    hasGuide: Boolean(guide)
   };
 }
 
@@ -98,7 +99,7 @@ function allFrames(doc, rects, unitsPerEm, descender) {
     lines.push(guides[i]);
     bounds.push(guides[i].bounds);
   }
-  var owners = ownersOf(bounds, rects, 1);
+  var owners = guideOwners(bounds, rects);
   var byBoard = {};
   for (var g = 0; g < owners.length; g++) if (owners[g] >= 0) byBoard[owners[g]] = lines[g];
   var frames = [];
@@ -200,13 +201,45 @@ function layGuides(layer, own, rect, frame, heights) {
   }
 }
 
+// The artboard of each guide, as an index or -1: of those that it touches the one
+// from side to side or from top to bottom of which it reaches. Artboards may lie
+// on each other when the canvas is full.
+function guideOwners(boundsList, rects) {
+  var shelves = shelvesOf(rects);
+  var owners = [];
+  for (var i = 0; i < boundsList.length; i++) {
+    var b = boundsList[i];
+    var owner = -1;
+    var least = 1e9;
+    for (var s = 0; s < shelves.length; s++) {
+      if (b[3] > shelves[s].top + 1 || b[1] < shelves[s].bottom - 1) continue;
+      for (var k = 0; k < shelves[s].indexes.length; k++) {
+        var rect = rects[shelves[s].indexes[k]];
+        if (b[0] > rect[2] + 1 || b[2] < rect[0] - 1 || b[3] > rect[1] + 1 || b[1] < rect[3] - 1) continue;
+        var across = Math.abs(b[0] - rect[0]) + Math.abs(b[2] - rect[2]);
+        var down = Math.abs(b[1] - rect[1]) + Math.abs(b[3] - rect[3]);
+        if (Math.min(across, down) >= least) continue;
+        least = Math.min(across, down);
+        owner = shelves[s].indexes[k];
+      }
+    }
+    owners.push(owner);
+  }
+  return owners;
+}
+
+function namedGuide(guides, name) {
+  for (var i = 0; i < guides.length; i++) if (guides[i].name === name) return guides[i];
+  return null;
+}
+
 /** The guides of each artboard, by its index. */
 function guidesByBoard(doc, rects) {
   var guides = metricGuides(doc);
   if (guidesSeen.byBoard) return guidesSeen.byBoard;
   var bounds = [];
   for (var i = 0; i < guides.length; i++) bounds.push(measureGuide(guides[i]));
-  var owners = ownersOf(bounds, rects, 1);
+  var owners = guideOwners(bounds, rects);
   var byBoard = (guidesSeen.byBoard = {});
   for (var g = 0; g < owners.length; g++) {
     if (owners[g] < 0) continue;
@@ -233,10 +266,11 @@ expose({
     try {
       var doc = fontDocument();
       if (!doc) return fail("No active Illustrator document.");
-      var rects = boardRects(doc);
-      var frames = allFrames(doc, rects, metrics.unitsPerEm, metrics.descender);
+      if (metrics.onlyStacked && !areStacked(guidesByBoard(doc, boardRects(doc)))) return ok({});
+      var art = settledArtwork(doc, metrics.unitsPerEm, metrics.descender);
+      var rects = art.rects;
+      var frames = art.frames;
       var guides = guidesByBoard(doc, rects);
-      if (metrics.onlyStacked && !areStacked(guides)) return ok({});
       var heights = {};
       var isTaller = false;
       withGuideLayer(doc, function (layer) {
@@ -254,7 +288,10 @@ expose({
           rects[i] = rect;
         }
       });
-      if (isTaller) reflowArtboards(doc, 24);
+      if (isTaller) {
+        reflowArtboards(doc, GAP, art);
+        keepArtwork(art);
+      }
       return ok(heights);
     } catch (e) {
       return fail(e);

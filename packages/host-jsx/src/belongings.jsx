@@ -44,23 +44,15 @@ function unionOf(boundsList) {
   return all;
 }
 
-/** The top-level items that the user drew, and their bounds. */
-function drawnItems(doc) {
-  return itemsOn(doc, isUserDrawLayer);
-}
-
+/** The top-level items on the layers that `isWanted`. */
 function itemsOn(doc, isWanted) {
-  var found = { items: [], bounds: [] };
+  var items = [];
   for (var li = 0; li < doc.layers.length; li++) {
     var layer = doc.layers[li];
     if (!isWanted(layer)) continue;
-    for (var pi = 0, count = layer.pageItems.length; pi < count; pi++) {
-      var item = layer.pageItems[pi];
-      found.items.push(item);
-      found.bounds.push(item.geometricBounds);
-    }
+    for (var pi = 0, count = layer.pageItems.length; pi < count; pi++) items.push(layer.pageItems[pi]);
   }
-  return found;
+  return items;
 }
 
 /**
@@ -75,21 +67,24 @@ function gapBetween(bounds, rect) {
   return Math.sqrt(dx * dx + dy * dy);
 }
 
+/** Artboards by their upper edge, so that few have to be looked at for one place. */
+function shelvesOf(rects) {
+  var shelves = [];
+  var byTop = {};
+  for (var i = 0; i < rects.length; i++) {
+    var top = "_" + Math.round(rects[i][1]);
+    if (!byTop[top]) shelves.push((byTop[top] = { top: rects[i][1], bottom: rects[i][3], indexes: [] }));
+    byTop[top].bottom = Math.min(byTop[top].bottom, rects[i][3]);
+    byTop[top].indexes.push(i);
+  }
+  return shelves;
+}
+
 // The artboard that each path belongs to, as an index or -1: the one that has
 // most of it, or the nearest when it is on none, like a mark that stands above
 // or before its letter. No path belongs to two.
 function ownersOf(boundsList, rects, farthest) {
-  var rows = [];
-  var rowByTop = {};
-  for (var i = 0; i < rects.length; i++) {
-    var top = "_" + Math.round(rects[i][1]);
-    if (!rowByTop[top]) {
-      rowByTop[top] = { top: rects[i][1], bottom: rects[i][3], indexes: [] };
-      rows.push(rowByTop[top]);
-    }
-    rowByTop[top].bottom = Math.min(rowByTop[top].bottom, rects[i][3]);
-    rowByTop[top].indexes.push(i);
-  }
+  var rows = shelvesOf(rects);
   var owners = [];
   for (var p = 0; p < boundsList.length; p++) {
     var bounds = boundsList[p];
@@ -142,50 +137,11 @@ function adoptParts(items, owners) {
   return owners;
 }
 
-// The paths that the user drew on an artboard, the ones that a sync reads
-function drawnPathsOn(artboardRect, survey) {
-  if (!survey.owners) {
-    var bounds = [];
-    var items = [];
-    for (var i = 0; i < survey.paths.length; i++) {
-      bounds.push(survey.paths[i].bounds);
-      items.push(survey.paths[i].item);
-    }
-    survey.owners = adoptParts(items, ownersOf(bounds, survey.rects, NEAR));
-  }
-  var found = [];
-  for (var j = 0; j < survey.paths.length; j++) {
-    if (survey.owners[j] >= 0 && survey.rects[survey.owners[j]] === artboardRect) found.push(survey.paths[j].item);
-  }
-  return found;
-}
-
-// Everything that work on single glyphs has to know about the document, read
-// once for all of them: asking for it per glyph takes minutes in a large font.
-function surveyDocument(doc) {
-  var items = [];
-  for (var li = 0; li < doc.layers.length; li++) {
-    var layer = doc.layers[li];
-    if (!isUserDrawLayer(layer)) continue;
-    for (var pi = 0, pageItemCount = layer.pageItems.length; pi < pageItemCount; pi++) {
-      collectPathItems(layer.pageItems[pi], items);
-    }
-  }
-  var survey = { paths: [], rects: [], indexes: {} };
-  for (var i = 0; i < items.length; i++) {
-    survey.paths.push({ item: items[i], bounds: items[i].geometricBounds });
-  }
-  for (var ai = 0, artboardCount = doc.artboards.length; ai < artboardCount; ai++) {
-    var artboard = doc.artboards[ai];
-    survey.rects.push(artboard.artboardRect);
-    survey.indexes["_" + String(artboard.name || "").replace(/^\s+|\s+$/g, "")] = ai;
-  }
-  return survey;
-}
-
-function surveyedRect(survey, name) {
-  var index = survey.indexes["_" + name];
-  return index === undefined ? null : survey.rects[index];
+/** The indexes of the artboards by "_" and their names. */
+function boardsByName(doc) {
+  var indexes = {};
+  for (var i = doc.artboards.length - 1; i >= 0; i--) indexes["_" + boardName(doc.artboards[i])] = i;
+  return indexes;
 }
 
 function overlapArea(a, b) {
