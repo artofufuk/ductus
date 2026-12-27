@@ -6,6 +6,8 @@ export interface NodeFs {
   readFileSync(path: string): Uint8Array;
   readFileSync(path: string, encoding: "utf8"): string;
   writeFileSync(path: string, data: Uint8Array | string, options?: { mode?: number }): void;
+  /** Missing where a test stands in for Node. */
+  writeFile?(path: string, data: string, options: { mode?: number }, done: (error: unknown) => void): void;
   mkdirSync(path: string, options?: { recursive?: boolean }): void;
   readdirSync(path: string): string[];
   statSync(path: string): { isDirectory(): boolean; mtimeMs: number };

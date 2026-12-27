@@ -8,6 +8,8 @@ import type {
   IllustratorPathPoint,
   IllustratorThemeId
 } from "@ductus/shared";
+import type { SyncMessage } from "./project-sync";
+import type { PartsAnswer, WriteParts } from "./font-data";
 
 interface AdobeCepEvent {
   type: string;
@@ -78,25 +80,15 @@ export function writeAutoFitSetting(enabled: boolean): void {
   }
 }
 
-export interface LiveSyncEnvelope {
-  projectJson: string;
-  selectedGlyphName?: string;
-}
-
-export function broadcastProjectSync(
-  sourceId: string,
-  projectJson: string,
-  selectedGlyphName?: string
-): void {
-  const envelope: LiveSyncEnvelope = { projectJson, selectedGlyphName };
-  const envelopeJson = JSON.stringify(envelope);
+/** Tells the other panels. In a browser they are tabs, which share a storage. */
+export function broadcastProjectSync(sourceId: string, message: SyncMessage): void {
+  const data = JSON.stringify({ sourceId, message });
   if (isRunningInIllustrator()) {
-    dispatchToPanels(SYNC_EVENT_TYPE, JSON.stringify({ sourceId, envelopeJson }));
+    dispatchToPanels(SYNC_EVENT_TYPE, data);
     return;
   }
-  // In a browser the panels are tabs, which share a storage
   try {
-    window.localStorage.setItem(LIVE_STORAGE_KEY, envelopeJson);
+    window.localStorage.setItem(LIVE_STORAGE_KEY, data);
   } catch {
     // Ignore storage quota errors
   }
@@ -114,16 +106,17 @@ export function dispatchToPanels(type: string, data: string): void {
   }
 }
 
-/** Asks the main panel for the font. */
-export function requestProjectSync(sourceId: string): void {
-  dispatchToPanels(REQUEST_EVENT_TYPE, JSON.stringify({ sourceId }));
+/** Asks for the whole font: the main panel, or the one that it has missed something of. */
+export function requestProjectSync(sourceId: string, from: string | null = null): void {
+  dispatchToPanels(REQUEST_EVENT_TYPE, JSON.stringify({ sourceId, from }));
 }
 
-/** Runs `answer` when another panel asks for the font. */
-export function onProjectRequest(sourceId: string, answer: () => void): () => void {
+/** Runs `answer` when another panel asks for the font, with whom it asks. */
+export function onProjectRequest(sourceId: string, answer: (from: string | null) => void): () => void {
   if (!isRunningInIllustrator()) return () => {};
   const listener = (event?: { data?: unknown }) => {
-    if ((eventData(event) as { sourceId?: string } | null)?.sourceId !== sourceId) answer();
+    const request = eventData(event) as { sourceId?: string; from?: string | null } | null;
+    if (request && request.sourceId !== sourceId) answer(request.from ?? null);
   };
   window.__adobe_cep__!.addEventListener(REQUEST_EVENT_TYPE, listener);
   return () => window.__adobe_cep__?.removeEventListener?.(REQUEST_EVENT_TYPE, listener);
@@ -139,56 +132,20 @@ export function eventData(event?: { data?: unknown }): unknown {
   }
 }
 
-export function readLiveProjectSync(): LiveSyncEnvelope | null {
-  try {
-    const raw = window.localStorage.getItem(LIVE_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as LiveSyncEnvelope;
-    if (parsed && typeof parsed.projectJson === "string") return parsed;
-    return { projectJson: raw };
-  } catch {
-    return null;
-  }
-}
-
-export function subscribeProjectSync(
-  sourceId: string,
-  onReceive: (envelope: LiveSyncEnvelope) => void
-): () => void {
-  const deliver = (raw: string) => {
-    try {
-      const parsed = JSON.parse(raw) as LiveSyncEnvelope;
-      if (parsed && typeof parsed.projectJson === "string") {
-        onReceive(parsed);
-      } else {
-        onReceive({ projectJson: raw });
-      }
-    } catch {
-      // Ignore malformed payloads
-    }
+export function subscribeProjectSync(sourceId: string, onReceive: (message: SyncMessage, from: string) => void): () => void {
+  const deliver = (event?: { data?: unknown }) => {
+    const { sourceId: from, message } = (eventData(event) ?? {}) as { sourceId?: string; message?: SyncMessage };
+    if (from && message && from !== sourceId) onReceive(message, from);
   };
-
-  const onStorage = (e: StorageEvent) => {
-    if (e.key === LIVE_STORAGE_KEY && e.newValue) {
-      deliver(e.newValue);
-    }
+  if (isRunningInIllustrator()) {
+    window.__adobe_cep__!.addEventListener(SYNC_EVENT_TYPE, deliver);
+    return () => window.__adobe_cep__?.removeEventListener?.(SYNC_EVENT_TYPE, deliver);
+  }
+  const onStorage = ({ key, newValue }: StorageEvent) => {
+    if (key === LIVE_STORAGE_KEY && newValue) deliver({ data: newValue });
   };
   window.addEventListener("storage", onStorage);
-
-  if (!isRunningInIllustrator()) {
-    return () => window.removeEventListener("storage", onStorage);
-  }
-
-  const onCep = (event?: { data?: unknown }) => {
-    const parsed = eventData(event) as { sourceId?: string; envelopeJson?: string } | null;
-    if (!parsed?.envelopeJson || parsed.sourceId === sourceId) return;
-    deliver(parsed.envelopeJson);
-  };
-  window.__adobe_cep__!.addEventListener(SYNC_EVENT_TYPE, onCep);
-  return () => {
-    window.removeEventListener("storage", onStorage);
-    window.__adobe_cep__?.removeEventListener?.(SYNC_EVENT_TYPE, onCep);
-  };
+  return () => window.removeEventListener("storage", onStorage);
 }
 
 export function resizeCepPanel(width: number, height?: number): void {
@@ -330,13 +287,16 @@ export async function pullSelectionFromIllustrator(
 export interface DocumentSignature {
   /** Changes with every edit that changes the font; empty while the kerning preview is in front. */
   sig: string;
+  /** A large document is looked at in parts, and this was not the last one. */
+  pending?: boolean;
   /** What the active document is known by, and all open ones. */
   document?: string;
   open?: string[];
 }
 
-export async function getDocumentSignatureFromIllustrator(): Promise<DocumentSignature> {
-  return evalIllustratorScript<DocumentSignature>("DuctusHost.getDocumentSignature()");
+/** `budgetMs` is how long Illustrator may stand still for it. */
+export async function getDocumentSignatureFromIllustrator(budgetMs?: number): Promise<DocumentSignature> {
+  return evalIllustratorScript<DocumentSignature>(`DuctusHost.getDocumentSignature(${JSON.stringify({ budgetMs })})`);
 }
 
 export async function replaceOutlinesInIllustrator(opts: {
@@ -360,8 +320,14 @@ export interface GlyphRoom {
   right: number;
   top: number;
   bottom: number;
-  /** In points; a large font needs longer rows to stay on the canvas. */
-  rowWidth?: number;
+}
+
+export interface DrawnGlyphs {
+  drawn: number;
+  artboards: number;
+  /** Glyphs that found no place in the document, and the reason. */
+  left: string[];
+  reason: string;
 }
 
 export async function drawGlyphsInIllustrator(opts: {
@@ -373,8 +339,8 @@ export async function drawGlyphsInIllustrator(opts: {
   isNew?: boolean;
   /** Shows all artboards when done. */
   isLast: boolean;
-}): Promise<{ drawn: number; artboards: number }> {
-  return evalIllustratorScript<{ drawn: number; artboards: number }>(
+}): Promise<DrawnGlyphs> {
+  return evalIllustratorScript<DrawnGlyphs>(
     `DuctusHost.drawGlyphs(${JSON.stringify(opts)})`
   );
 }
@@ -415,7 +381,25 @@ export interface DocumentFontData {
 }
 
 export async function readFontDataFromIllustrator(): Promise<DocumentFontData> {
-  return evalIllustratorScript<DocumentFontData>("DuctusHost.readFontData()");
+  const { document, data, artboards, length } = await evalIllustratorScript<DocumentFontData & { length?: number }>("DuctusHost.readFontData()");
+  // That of a large font comes in pieces
+  const pieces = [data];
+  for (let at = data.length; length !== undefined && at < length; at += pieces[pieces.length - 1].length) {
+    const next = await evalIllustratorScript<{ data: string }>(`DuctusHost.readFontData(${JSON.stringify({ from: at })})`);
+    if (!next.data) throw new Error("The font data of the document could not be read");
+    pieces.push(next.data);
+  }
+  return { document, data: pieces.join(""), artboards };
+}
+
+/** What the document in front is known by. */
+export async function documentNameFromIllustrator(): Promise<string> {
+  return (await evalIllustratorScript<DocumentFontData>(`DuctusHost.readFontData(${JSON.stringify({ isNameOnly: true })})`)).document;
+}
+
+/** Puts parts of the data of a large font into the document; see FontParts. */
+export async function writeFontPartsToIllustrator(document: string, opts: Parameters<WriteParts>[0]): Promise<PartsAnswer> {
+  return (await evalIllustratorScript<{ answer: PartsAnswer }>(`DuctusHost.writeFontParts(${JSON.stringify({ document, ...opts })})`)).answer;
 }
 
 export async function writeFontDataToIllustrator(opts: {
@@ -503,6 +487,8 @@ export async function pullArtboardsFromIllustrator(opts: {
   layerName?: string;
   otherLayers?: string[];
   known?: Record<string, string>;
+  /** The last answer had artboards pending, and this is for those. */
+  isMore?: boolean;
 }): Promise<{ artboards: PulledArtboard[]; pending: number }> {
   const { artboards, pending } = await evalIllustratorScript<{ artboards: PulledArtboard[]; pending?: number }>(
     `DuctusHost.pullArtboards(${JSON.stringify({ ...opts, budgetMs: READING_MS })})`

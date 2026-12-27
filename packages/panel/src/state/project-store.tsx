@@ -1,5 +1,4 @@
 import { verticalFields } from "@ductus/compiler";
-import { shareGlyphs } from "../lib/share-glyphs";
 import React, { createContext, useContext, useEffect, useReducer, useRef } from "react";
 import type { FontProject, GlyphData, GlyphLayer } from "@ductus/shared";
 import { correctDirection, defaultMasterId } from "@ductus/font-engine";
@@ -8,15 +7,20 @@ import {
   broadcastProjectSync,
   isRunningInIllustrator,
   onProjectRequest,
-  readLiveProjectSync,
   requestProjectSync,
   subscribeProjectSync
 } from "../lib/cep";
 
+import { LARGE_FONT } from "../lib/font-data";
 import { takeOver } from "../lib/handover";
+import { leaveProject, readLeftProject } from "../lib/project-file";
+import { SharedProject } from "../lib/project-sync";
 
 const STORAGE_KEY = "ductus.project.v1";
+/** Edits that can be undone. Each keeps a list of all glyphs, so of a very large font there are fewer. */
 const MAX_HISTORY = 100;
+const MIN_HISTORY = 20;
+const HISTORY_GLYPHS = 2_000_000;
 export const BROADCAST_INTERVAL_MS = 100;
 /** Requests for the font, half a second apart, before the main panel is opened. */
 const ASKED_IN_VAIN = 6;
@@ -102,19 +106,6 @@ function loadInitialProject(): { project: FontProject; selectedGlyphName?: strin
   if (isRunningInIllustrator()) {
     const handed = new URLSearchParams(window.location.search).get("view") === "export" ? takeOver() : null;
     if (handed) return { project: handed };
-    if (isSecondaryPanel()) {
-      const synced = readLiveProjectSync();
-      if (synced) {
-        try {
-          const parsed = JSON.parse(synced.projectJson) as FontProject;
-          if (parsed && parsed.schemaVersion === "1.0" && parsed.glyphs) {
-            return { project: parsed, selectedGlyphName: synced.selectedGlyphName };
-          }
-        } catch {
-          // Fall back to blank project
-        }
-      }
-    }
     // Inside Adobe Illustrator, start completely blank so only glyphs drawn on artboards appear black
     return { project: createBlankProject() };
   }
@@ -134,11 +125,13 @@ function loadInitialProject(): { project: FontProject; selectedGlyphName?: strin
   return { project: normalizeDemoProject(DEMO_PROJECT) };
 }
 
+const historyOf = ({ glyphs }: FontProject) => Math.max(MIN_HISTORY, Math.min(MAX_HISTORY, Math.floor(HISTORY_GLYPHS / Object.keys(glyphs).length)));
+
 function reducer(state: StudioState, action: StudioAction): StudioState {
   switch (action.type) {
     case "COMMIT_PROJECT": {
       const merged = action.project;
-      const nextPast = [...state.past, state.project].slice(-MAX_HISTORY);
+      const nextPast = [...state.past, state.project].slice(-historyOf(merged));
       const validSelection = merged.glyphs[state.selectedGlyphName]
         ? state.selectedGlyphName
         : Object.keys(merged.glyphs)[0] ?? "";
@@ -175,7 +168,7 @@ function reducer(state: StudioState, action: StudioAction): StudioState {
         ...state,
         project: previous,
         past: state.past.slice(0, -1),
-        future: [state.project, ...state.future].slice(0, MAX_HISTORY),
+        future: [state.project, ...state.future].slice(0, historyOf(previous)),
         selectedNodes: [],
         historySteps: state.historySteps + 1,
         statusMessage: "Undo"
@@ -188,7 +181,7 @@ function reducer(state: StudioState, action: StudioAction): StudioState {
       return {
         ...state,
         project: next,
-        past: [...state.past, state.project].slice(-MAX_HISTORY),
+        past: [...state.past, state.project].slice(-historyOf(next)),
         future: state.future.slice(1),
         selectedNodes: [],
         historySteps: state.historySteps + 1,
@@ -302,6 +295,12 @@ export function updateActiveGlyphLayer(
   };
 }
 
+/** A large font goes to the other panels in a file, and only the news of it in an event. */
+const SYNC_FILE = {
+  leave: (project: FontProject, revision: string) => isRunningInIllustrator() && Object.keys(project.glyphs).length >= LARGE_FONT && leaveProject("sync", project, revision),
+  read: (revision: string) => readLeftProject("sync", revision)
+};
+
 const StudioContext = createContext<{
   state: StudioState;
   dispatch: React.Dispatch<StudioAction>;
@@ -309,7 +308,8 @@ const StudioContext = createContext<{
 
 export function StudioProvider({ children }: { children: React.ReactNode }) {
   const sourceIdRef = useRef(`panel-${Math.random().toString(36).slice(2)}`);
-  const lastAppliedSigRef = useRef<string>("");
+  const sharedRef = useRef<SharedProject | null>(null);
+  const shared = (sharedRef.current ??= new SharedProject(sourceIdRef.current, SYNC_FILE, !isRunningInIllustrator()));
 
   const [state, dispatch] = useReducer(reducer, undefined, () => {
     const { project, selectedGlyphName } = loadInitialProject();
@@ -327,7 +327,6 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
 
   const stateRef = useRef(state);
   stateRef.current = state;
-  const lastJsonRef = useRef<{ project: FontProject; json: string } | null>(null);
   const broadcastTimerRef = useRef<number | null>(null);
   const lastBroadcastRef = useRef(-BROADCAST_INTERVAL_MS);
 
@@ -344,20 +343,13 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       broadcastTimerRef.current = null;
       lastBroadcastRef.current = performance.now();
       const { project, selectedGlyphName } = stateRef.current;
-      if (lastJsonRef.current?.project !== project) {
-        lastJsonRef.current = { project, json: JSON.stringify(project) };
-      }
-      const { json } = lastJsonRef.current;
-      const sig = `${selectedGlyphName}|${json}`;
-      if (sig !== lastAppliedSigRef.current) {
-        lastAppliedSigRef.current = sig;
-        broadcastProjectSync(sourceIdRef.current, json, selectedGlyphName);
-      }
+      const message = shared.tell(project, selectedGlyphName);
+      if (message) broadcastProjectSync(sourceIdRef.current, message);
     };
     const wait = lastBroadcastRef.current + BROADCAST_INTERVAL_MS - performance.now();
     if (wait <= 0) broadcast();
     else broadcastTimerRef.current = window.setTimeout(broadcast, wait);
-  }, [state.project, state.selectedGlyphName]);
+  }, [shared, state.project, state.selectedGlyphName]);
 
   useEffect(() => {
     if (isRunningInIllustrator()) return;
@@ -372,36 +364,33 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   }, [state.project]);
 
   useEffect(() => {
-    return subscribeProjectSync(sourceIdRef.current, (envelope) => {
+    return subscribeProjectSync(sourceIdRef.current, (message, from) => {
       // A newer edit of this panel is about to go out and would overwrite this one
       if (broadcastTimerRef.current !== null) return;
-      const sig = `${envelope.selectedGlyphName ?? ""}|${envelope.projectJson}`;
-      if (sig === lastAppliedSigRef.current) return;
-      try {
-        const parsed = JSON.parse(envelope.projectJson) as FontProject;
-        if (parsed && parsed.schemaVersion === "1.0" && parsed.glyphs) {
-          lastAppliedSigRef.current = sig;
-          hasProjectRef.current = true;
-          dispatch({ type: "REPLACE_PROJECT_TRANSIENT", project: shareGlyphs(stateRef.current.project, parsed) });
-          if (envelope.selectedGlyphName) {
-            dispatch({ type: "SELECT_GLYPH", name: envelope.selectedGlyphName });
-          }
-        }
-      } catch {
-        // Ignore malformed payloads
+      const heard = shared.hear(message);
+      if (heard === "missed") {
+        if (hasProjectRef.current && message.kind === "changes") requestProjectSync(sourceIdRef.current, from);
+      } else if (heard) {
+        hasProjectRef.current = true;
+        dispatch({ type: "REPLACE_PROJECT_TRANSIENT", project: heard.project });
+        if (heard.selected) dispatch({ type: "SELECT_GLYPH", name: heard.selected });
       }
     });
-  }, []);
+  }, [shared]);
+
+  useEffect(
+    () =>
+      onProjectRequest(sourceIdRef.current, (from) => {
+        isHeardRef.current = true;
+        if (from === null ? isSecondaryPanel() : from !== sourceIdRef.current) return;
+        const { project, selectedGlyphName } = stateRef.current;
+        broadcastProjectSync(sourceIdRef.current, shared.tellAll(project, selectedGlyphName));
+      }),
+    [shared]
+  );
 
   useEffect(() => {
-    if (!isRunningInIllustrator()) return;
-    if (!isSecondaryPanel()) {
-      return onProjectRequest(sourceIdRef.current, () => {
-        isHeardRef.current = true;
-        const { project, selectedGlyphName } = stateRef.current;
-        broadcastProjectSync(sourceIdRef.current, JSON.stringify(project), selectedGlyphName);
-      });
-    }
+    if (!isRunningInIllustrator() || !isSecondaryPanel()) return;
     // The main panel may be busy with Illustrator, so it is asked until it answers
     requestProjectSync(sourceIdRef.current);
     let asked = 0;

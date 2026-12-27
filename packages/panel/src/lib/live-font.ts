@@ -2,7 +2,11 @@ import type { FontProject } from "@ductus/shared";
 import { compileTTF } from "@ductus/compiler";
 import { artboardMasterId, generateFeatures, isColorFont, masterProject } from "@ductus/font-engine";
 import { isRunningInIllustrator } from "./cep";
+import { LARGE_FONT } from "./font-data";
 import { nodeModule } from "./node";
+
+/** From this many glyphs on the substitutions of a font take too long to be made for every stroke. */
+const WITHOUT_FEATURES = 5000;
 
 /**
  * Compiles the current project to TTF in-memory (~5ms) and writes it directly
@@ -52,8 +56,13 @@ export function hotInstallLiveFont(font: FontProject): {
     };
   }
 
+  // Of a large font the letters on the artboards are typed with. All 65,535 would take twenty seconds after every stroke
+  const count = Object.keys(liveProject.glyphs).length;
+  const onArtboards = count >= LARGE_FONT ? Object.values(liveProject.glyphs).filter(({ sourceDrawing }) => sourceDrawing).map(({ name }) => name) : null;
+
   try {
     const { bytes } = compileTTF(liveProject, {
+      ...(onArtboards && { subset: { glyphs: [...onArtboards, "space"], keepFeatures: count < WITHOUT_FEATURES } }),
       features: generateFeatures(liveProject), includeColor: isColorFont(liveProject),
       format: "ttf",
       quadraticTolerance: 1,

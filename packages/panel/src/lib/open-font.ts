@@ -14,8 +14,12 @@ export interface PickedFont extends OpenedFont {
   fileName: string;
 }
 
-/** Null when the dialog was cancelled. Throws with a sentence that says why a file cannot be opened. */
-export function pickFont(): PickedFont | null {
+/**
+ * Null when the dialog was cancelled. Throws with a sentence that says why a
+ * file cannot be opened. `onPicked` runs before the file is read, which takes
+ * seconds for a large one.
+ */
+export async function pickFont(onPicked: (fileName: string) => Promise<void>): Promise<PickedFont | null> {
   const system = nodeSystem();
   if (!system) throw new Error("Fonts can be opened in Illustrator only");
   const start = window.localStorage.getItem(LAST_DIRECTORY_KEY) || system.path.join(system.os.homedir(), "Desktop");
@@ -23,5 +27,7 @@ export function pickFont(): PickedFont | null {
   if (!picked) return null;
   const path = sourceFolder(picked);
   window.localStorage.setItem(LAST_DIRECTORY_KEY, system.path.dirname(path));
-  return { ...openFont(path, fontFiles(system)), fileName: system.path.basename(path) };
+  const fileName = system.path.basename(path);
+  await onPicked(fileName);
+  return { ...openFont(path, fontFiles(system)), fileName };
 }

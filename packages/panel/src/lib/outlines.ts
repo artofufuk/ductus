@@ -1,10 +1,40 @@
-import type { FontProject, GlyphContour } from "@ductus/shared";
+import type { FontProject, GlyphContour, QADiagnostic } from "@ductus/shared";
+import { useEffect, useMemo, useReducer, useRef } from "react";
 import { createOutlineResolver, createProjectAuditor, masterMetrics, upright } from "@ductus/font-engine";
 import { getContoursHorizontalBounds } from "./glyph-metrics";
 import { contoursToSvgPath } from "./svg-path";
 
 /** Preflight findings, shared by every view so that an edit is audited once. */
-export const auditOnce = createProjectAuditor();
+const audit = createProjectAuditor();
+
+/** So long a change of the font may wait for its audit; the rest is done in between. */
+const AT_ONCE_MS = 24;
+const SLICE_MS = 10;
+const PAUSE_MS = 16;
+
+const timeFor = (ms: number) => {
+  const end = performance.now() + ms;
+  return () => performance.now() < end;
+};
+
+/** The findings of `project`. Those of a large font come later, and until then the last ones stay. */
+export function useAudit(project: FontProject): readonly QADiagnostic[] {
+  const [, showFindings] = useReducer((count: number) => count + 1, 0);
+  const last = useRef<readonly QADiagnostic[]>([]);
+  const isDone = useMemo(() => audit.advance(project, timeFor(AT_ONCE_MS)), [project]);
+  useEffect(() => {
+    if (isDone) return;
+    let timer = 0;
+    const goOn = () => {
+      if (audit.advance(project, timeFor(SLICE_MS))) showFindings();
+      else timer = window.setTimeout(goOn, PAUSE_MS);
+    };
+    timer = window.setTimeout(goOn, PAUSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [project, isDone]);
+  if (audit.advance(project, () => false)) last.current = audit(project);
+  return last.current;
+}
 
 const resolveOutline = createOutlineResolver();
 
@@ -19,8 +49,16 @@ const outlines = new WeakMap<GlyphContour[], { key: string; outline: GlyphOutlin
 
 /** The sides that a letter is spaced by, in the active master: along the slope of an italic. */
 export function sideBounds(project: FontProject, contours: GlyphContour[]): { minX: number; maxX: number } | null {
-  return getContoursHorizontalBounds(upright(contours, masterMetrics(project, project.activeMasterId)));
+  const metrics = masterMetrics(project, project.activeMasterId);
+  const known = sides.get(contours);
+  if (known && known.italicAngle === metrics.italicAngle && known.xHeight === metrics.xHeight) return known.bounds;
+  const bounds = getContoursHorizontalBounds(upright(contours, metrics));
+  sides.set(contours, { italicAngle: metrics.italicAngle, xHeight: metrics.xHeight, bounds });
+  return bounds;
 }
+
+/** By outline, for the tables that list every letter. */
+const sides = new WeakMap<GlyphContour[], { italicAngle: number; xHeight: number; bounds: { minX: number; maxX: number } | null }>();
 
 /**
  * The outline of a glyph in the active master, with its components, or that of

@@ -1,5 +1,6 @@
 import { labelColor, SHEET_FILTERS } from "../lib/letters";
 import React, { memo, useEffect, useMemo, useRef, useState } from "react";
+import { Windowed } from "../components/Windowed";
 import { applyMetricsKeys, glyphNameForCodepoint } from "@ductus/font-engine";
 import { expandBlockCodepoints } from "../data/unicode-blocks";
 import {
@@ -364,7 +365,7 @@ export const GlyphsView = memo(function GlyphsView({
         className="ai-glyph-sheet-grid"
         onMouseLeave={() => onHoverSlot(null)}
       >
-        {slots.map((slot) => {
+        <Windowed items={slots}>{(slot) => {
           const existing = project.glyphs[slot.name];
           const layer = existing ? getActiveGlyphLayer(project, existing) : null;
           return (
@@ -390,7 +391,7 @@ export const GlyphsView = memo(function GlyphsView({
               onUpdateBearing={handleUpdateBearing}
             />
           );
-        })}
+        }}</Windowed>
       </div>
     </div>
   );

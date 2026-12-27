@@ -20,14 +20,43 @@ function backupFile(document: string): { directory: string; file: string } | nul
   return { directory, file: path.join(directory, `${id}.ductus`) };
 }
 
+/** Keeps a large copy without standing still. */
+export function keepLargeBackup(document: string, data: string): Promise<void> {
+  const place = backupFile(document);
+  const fs = nodeSystem()?.fs;
+  if (!place || !fs?.writeFile) return Promise.resolve(keepBackup(document, data));
+  try {
+    fs.mkdirSync(place.directory, { recursive: true });
+  } catch {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) =>
+    fs.writeFile!(`${place.file}.new`, data, { mode: 0o600 }, (error) => {
+      if (!error) settle(place);
+      resolve();
+    })
+  );
+}
+
 export function keepBackup(document: string, data: string): void {
   const place = backupFile(document);
   if (!place) return;
-  const { fs, path } = nodeSystem()!;
+  const { fs } = nodeSystem()!;
   try {
     fs.mkdirSync(place.directory, { recursive: true });
     // Written beside and then moved, so that a crash in between leaves the old copy whole
     fs.writeFileSync(`${place.file}.new`, data, { mode: 0o600 });
+  } catch {
+    // A full disk must not stop the work on the font
+    return;
+  }
+  settle(place);
+}
+
+/** Puts a copy that is written in the place of the last one, and drops the oldest. */
+function settle(place: { directory: string; file: string }): void {
+  const { fs, path } = nodeSystem()!;
+  try {
     fs.renameSync(`${place.file}.new`, place.file);
     const age = (name: string) => fs.statSync(path.join(place.directory, name)).mtimeMs;
     const copies = fs.readdirSync(place.directory).filter((name) => name.endsWith(".ductus"));

@@ -21,7 +21,7 @@ import {
   styleProject
 } from "@ductus/font-engine";
 import { drawnCharacters } from "@ductus/font-engine/languages";
-import { auditOnce } from "../lib/outlines";
+import { useAudit } from "../lib/outlines";
 import { MenuSelect, type MenuOption } from "../components/MenuSelect";
 import { askUser, reasonOf, showAlert } from "../lib/alert";
 import { nodeModule } from "../lib/node";
@@ -112,10 +112,8 @@ export function ExportView({ standalone = false }: ExportViewProps) {
     () => Object.keys(project.glyphs).filter((k) => k !== ".notdef" && k !== "space").length,
     [project.glyphs]
   );
-  const problemCount = useMemo(
-    () => auditOnce(project).filter((d) => d.severity === "error").length,
-    [project]
-  );
+  const findings = useAudit(project);
+  const problemCount = useMemo(() => findings.filter((d) => d.severity === "error").length, [findings]);
 
   const formatOptions: MenuOption[] = useMemo(
     () => [

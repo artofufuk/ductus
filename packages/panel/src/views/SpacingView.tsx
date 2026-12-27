@@ -25,7 +25,7 @@ import {
   type ActiveIllustratorGlyph
 } from "../lib/cep";
 import { diagnosticErrorCode } from "../lib/diagnostic-codes";
-import { auditOnce } from "../lib/outlines";
+import { useAudit } from "../lib/outlines";
 import {
   defaultAdvanceForGlyph,
   defaultSidebearingsForGlyph,
@@ -410,12 +410,13 @@ export function SpacingView() {
     );
   }, [project.glyphs, view, activeGlyphName, activeQuery]);
 
+  const findings = useAudit(project);
   const glyphIssues = useMemo(() => {
     if (!activeGlyphName) return [];
-    return auditOnce(project).filter(
+    return findings.filter(
       (i) => i.glyphName === activeGlyphName && i.code !== "EMPTY_GLYPH"
     );
-  }, [project, activeGlyphName]);
+  }, [findings, activeGlyphName]);
 
   const techRows = useMemo(() => {
     const uHex =

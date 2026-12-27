@@ -1,5 +1,6 @@
 import { highlightText } from "../lib/highlight";
 import React, { useEffect, useMemo, useState } from "react";
+import { Windowed } from "../components/Windowed";
 import { Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import {
@@ -354,7 +355,7 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
               Open glyphs on artboards or click + to add a pair.
             </div>
           ) : (
-            visiblePairs.map((pair, idx) => {
+            <Windowed items={visiblePairs}>{(pair, idx) => {
               const key = `${pair.left}|${pair.right}`;
               const isSelected = activePair && `${activePair.left}|${activePair.right}` === key;
               const isEditing = editingKey === key;
@@ -423,7 +424,7 @@ export function KerningView({ selectedSequence = [], onSelectPair }: KerningView
                   )}
                 </div>
               );
-            })
+            }}</Windowed>
           )}
         </div>
       </div>

@@ -5,6 +5,7 @@ import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useStat
 import {
   addExtremes,
   artboardMasterId,
+  withoutDrawings,
   type BoundingBox,
   defaultMasterId,
   masterLayer,
@@ -21,6 +22,7 @@ import {
   autoFitArtboardsInIllustrator,
   drawGlyphsInIllustrator,
   focusExistingGlyphArtboardInIllustrator,
+  documentNameFromIllustrator,
   getDocumentSignatureFromIllustrator,
   insertLiveTypeSampleInIllustrator,
   isRunningInIllustrator,
@@ -38,20 +40,21 @@ import {
   TRUSTED_KEY,
   writeAutoFitSetting,
   readFontDataFromIllustrator,
+  writeFontPartsToIllustrator,
   resizeCepPanel,
   writeFontDataToIllustrator
 } from "./lib/cep";
 import { defaultAdvanceForGlyph } from "./lib/glyph-metrics";
 import { useIllustratorTheme } from "./lib/use-illustrator-theme";
-import { auditOnce, glyphOutline } from "./lib/outlines";
+import { useAudit, glyphOutline } from "./lib/outlines";
 import { useStableCallback } from "./lib/use-stable-callback";
 import { handOver } from "./lib/handover";
-import { decodeFontData, encodeFontData, encodeProject } from "./lib/font-data";
+import { decodeFontData, encodeFontData, encodeProject, FontParts, isLargeFont, isSameFont } from "./lib/font-data";
 import { askUser, reasonOf, showAlert } from "./lib/alert";
-import { keepBackup, readBackup } from "./lib/backup";
+import { keepBackup, keepLargeBackup, readBackup } from "./lib/backup";
 import { useOutlinesBehind } from "./lib/behind";
 import { layerNameOf, layersFor, layersToRead, withLayerNames } from "./lib/master-layers";
-import { SHEET_FILTERS } from "./lib/letters";
+import { lettersToBeginWith, MOST_ARTBOARDS, SHEET_FILTERS } from "./lib/letters";
 import { pickFont } from "./lib/open-font";
 import { onPanelMenu, setPanelMenu, type MenuItem } from "./lib/panel-menu";
 import { checkForUpdates } from "./lib/updates";
@@ -90,23 +93,29 @@ const loadLiveFont = () => import("./lib/live-font");
 const SIDES = ["left", "right"] as const;
 
 const BOTTOM_KERN_HEIGHT = 192;
-/** An em on the artboards, in points. */
-const ARTBOARD_EM = 180;
-/** Of Illustrator's canvas of 16383 pt, what artboards are placed on. */
-const CANVAS = 15000;
 const READING_PAUSE_MS = 150;
 const SAVE_DELAY_MS = 900;
+/** Illustrator may stand still for saving a large font for a twentieth of the time, but none waits longer than this. */
+const SAVE_SHARE = 20;
+const LONGEST_SAVE_DELAY_MS = 20_000;
+/** Between two parts of long work, for the panel to answer a click. */
+const REST_MS = 6;
 /** Between two copies of the font outside of the document. */
 const BACKUP_INTERVAL_MS = 15_000;
+const LARGE_BACKUP_INTERVAL_MS = 60_000;
+/** After the last change on the artboards. */
+const LIVE_FONT_DELAY_MS = 700;
+/** How long Illustrator may stand still to tell whether something was drawn. */
+const LOOKING_MS = 60;
+const LONGEST_LOOK_PAUSE_MS = 4000;
 /** From here on it is asked whether to draw every glyph of a font that is opened. */
 const MANY_GLYPHS = 300;
 /** Measured in Illustrator 2027 on an M2. */
 const GLYPHS_PER_MINUTE = 1100;
-/** Illustrator allows this many in a document. */
-const MAX_ARTBOARDS = 1000;
-/** Latin with its accents, punctuation and currency signs. */
-const isCommonCharacter = (cp: number) => (cp > 0x20 && cp <= 0x17f) || (cp >= 0x2010 && cp <= 0x203a) || (cp >= 0x20a0 && cp <= 0x20bf);
 const DRAW_BATCH = 12;
+/** A batch has no more points than this, unless a single letter does. */
+const DRAW_BATCH_NODES = 1200;
+const rest = () => new Promise<void>((resolve) => window.setTimeout(resolve, REST_MS));
 /** Adobe takes a moment to notice a new font file. */
 const FONT_WAIT_MS = 900;
 const FONT_TRIES = 4;
@@ -141,6 +150,12 @@ function StudioShell() {
   /** The document that the project belongs to, empty until it is loaded, and what it has saved. */
   const documentRef = useRef<string>("");
   const savedDataRef = useRef<string>("");
+  /** The font as it was last saved, and the parts of a large one that the document has. */
+  const savedFontRef = useRef<typeof project | null>(null);
+  const partsRef = useRef<FontParts | null>(null);
+  const savingRef = useRef<Promise<void> | null>(null);
+  const saveDelayRef = useRef(SAVE_DELAY_MS);
+  const liveFontTimerRef = useRef(0);
   const openDocumentsRef = useRef<string[]>([]);
   /** What the artboard of a glyph looked like when the glyph was read from it; a changed glyph has none. */
   const artboardKeysRef = useRef(new WeakMap<object, string>());
@@ -164,33 +179,82 @@ function StudioShell() {
   };
 
   const saveFontNow = async () => {
+    // One after the other: the second would not know what the first has written
+    while (savingRef.current) await savingRef.current;
     const document = documentRef.current;
-    if (!document) return;
-    const data = encodeFontData(projectRef.current);
+    const font = projectRef.current;
+    if (!document || font === savedFontRef.current) return;
+    savingRef.current = isLargeFont(font) ? saveLargeFont(document, font) : saveSmallFont(document, font);
+    try {
+      await savingRef.current;
+    } finally {
+      savingRef.current = null;
+    }
+  };
+
+  const saveSmallFont = async (document: string, font: typeof project) => {
+    partsRef.current = null;
+    saveDelayRef.current = SAVE_DELAY_MS;
+    const data = encodeFontData(font);
+    savedFontRef.current = font;
     if (data === savedDataRef.current) return;
     savedDataRef.current = data;
     if (Date.now() - backupTimeRef.current > BACKUP_INTERVAL_MS) {
       backupTimeRef.current = Date.now();
-      keepBackup(document, encodeProject(projectRef.current));
+      keepBackup(document, encodeProject(font));
     }
+    const forget = () => {
+      if (documentRef.current === document) [savedDataRef.current, savedFontRef.current] = ["", null];
+    };
     try {
       const { written } = await writeFontDataToIllustrator({ document, data });
-      if (!written && documentRef.current === document) savedDataRef.current = "";
+      if (!written) forget();
     } catch (error) {
       // Tried again with the next change; the copy has it until then
-      if (documentRef.current === document) savedDataRef.current = "";
+      forget();
       keepBackup(document, encodeProject(projectRef.current));
       report(`Not saved in the document yet: ${reasonOf(error)}`);
     }
   };
 
+  /** Writes the parts of a large font that have changed, with pauses in which the panel stays awake. */
+  const saveLargeFont = async (document: string, font: typeof project) => {
+    const parts = (partsRef.current ??= new FontParts());
+    savedDataRef.current = "";
+    savedFontRef.current = font;
+    let longest = 0;
+    try {
+      const written = await parts.save(
+        withoutDrawings(font),
+        async (opts) => {
+          const began = Date.now();
+          const answer = await writeFontPartsToIllustrator(document, opts);
+          longest = Math.max(longest, Date.now() - began);
+          return answer;
+        },
+        rest
+      );
+      saveDelayRef.current = Math.min(LONGEST_SAVE_DELAY_MS, Math.max(SAVE_DELAY_MS, longest * SAVE_SHARE));
+      if (!written && documentRef.current === document) savedFontRef.current = null;
+    } catch (error) {
+      // Tried again with the next change; the copy has it until then
+      if (documentRef.current === document) savedFontRef.current = null;
+      backupTimeRef.current = 0;
+      report(`Not saved in the document yet: ${reasonOf(error)}`);
+    }
+    if (Date.now() - backupTimeRef.current > LARGE_BACKUP_INTERVAL_MS) {
+      backupTimeRef.current = Date.now();
+      await keepLargeBackup(document, parts.copy(font));
+    }
+  };
+
   /** After a crash: the copy of the font, if the document that Illustrator brought back has less. */
-  const recovered = async (document: string, data: string, artboards: string[]) => {
+  const recovered = async (document: string, data: string, stored: typeof project | null, artboards: string[]) => {
     const isRecovered = /\[[^\]]+\]/.test(document.split("#")[0]);
     if (data !== "" && !isRecovered) return null;
     const copy = decodeFontData(readBackup(document) ?? "");
     if (!copy || !artboards.some((name) => copy.glyphs[name])) return null;
-    if (encodeFontData(copy) === data) return null;
+    if (stored && isSameFont(copy, stored)) return null;
     const question = `Ductus kept a copy of the kerning, features and names of "${copy.familyName}". Do you want to use it with this document?`;
     return (await askUser("Font Data Recovered", question)) ? copy : null;
   };
@@ -201,14 +265,20 @@ function StudioShell() {
     const { data, artboards } = await readFontDataFromIllustrator();
     const hasOurGlyphs = artboards.some((name) => projectRef.current.glyphs[name]);
     if (!(mayBeRenamed && hasOurGlyphs)) {
-      const stored = (await recovered(document, data, artboards)) ?? decodeFontData(data) ?? createBlankProject();
+      const large = await FontParts.read(data, rest).catch(() => null);
+      const own = large?.project ?? decodeFontData(data);
+      const copy = await recovered(document, data, own, artboards);
+      const stored = copy ?? own ?? createBlankProject();
       const loaded = { ...stored, activeMasterId: artboardMasterId(stored) };
       projectRef.current = loaded;
-      savedDataRef.current = encodeFontData(loaded);
+      partsRef.current = copy ? null : (large?.parts ?? null);
+      savedDataRef.current = isLargeFont(loaded) ? "" : encodeFontData(loaded);
+      savedFontRef.current = copy ? null : loaded;
       dispatch({ type: "LOAD_PROJECT", project: loaded });
       chooseKernMaster("");
     } else {
       savedDataRef.current = "";
+      savedFontRef.current = null;
     }
     documentRef.current = document;
     const font = projectRef.current;
@@ -235,8 +305,10 @@ function StudioShell() {
       const layerName = layerNameOf(next, next.activeMasterId);
       await prepareDocumentInIllustrator({ familyName: next.familyName, layerName });
       if (next.masters.length > 1) await showMasterInIllustrator(layersFor(next, next.activeMasterId));
-      documentRef.current = (await readFontDataFromIllustrator()).document;
+      documentRef.current = await documentNameFromIllustrator();
       projectRef.current = next;
+      partsRef.current = null;
+      savedFontRef.current = null;
       dispatch({ type: "COMMIT_PROJECT", project: next });
       chooseKernMaster("");
       const { unitsPerEm } = next.metrics;
@@ -249,10 +321,12 @@ function StudioShell() {
         })
       );
       const drawable = [...boxes.keys()].map((name) => next.glyphs[name]);
-      // Read back it would be the same, and that takes far longer than drawing it
-      const placed = { ...next, glyphs: { ...next.glyphs, ...Object.fromEntries(drawable.map((g) => [g.name, onArtboard(g)])) } };
       const trustArtboards = () => {
-        for (const { name } of drawable) artboardKeysRef.current.set(placed.glyphs[name], TRUSTED_KEY);
+        // Read back it would be the same, and that takes far longer than drawing it. What found no place stays in the font
+        const missing = new Set(left);
+        const drawn = drawable.filter(({ name }) => !missing.has(name));
+        const placed = { ...next, glyphs: { ...next.glyphs, ...Object.fromEntries(drawn.map((g) => [g.name, onArtboard(g)])) } };
+        for (const { name } of drawn) artboardKeysRef.current.set(placed.glyphs[name], TRUSTED_KEY);
         projectRef.current = placed;
         dispatch({ type: "REPLACE_PROJECT_TRANSIENT", project: placed });
       };
@@ -260,34 +334,38 @@ function StudioShell() {
       const highest = (by: (box: BoundingBox) => number) => [...boxes.values()].reduce((most, box) => Math.max(most, by(box)), 0);
       const above = Math.min(1.25 * unitsPerEm, highest((box) => box.yMax));
       const below = Math.min(0.6 * unitsPerEm, highest((box) => -box.yMin));
-      const scale = ARTBOARD_EM / unitsPerEm;
-      const rows = Math.max(1, Math.floor(CANVAS / ((Math.max(above, unitsPerEm) + Math.max(below, 0.2 * unitsPerEm)) * scale + 36)));
-      const total = drawable.reduce((sum, g) => sum + getActiveGlyphLayer(next, g).advanceWidth * scale + 40, 0);
-      const rowWidth = Math.min(CANVAS, Math.max(2800, (total / rows) * 1.15));
       let artboards = 0;
-      for (let i = 0; i < drawable.length; i += DRAW_BATCH) {
-        const batch = drawable.slice(i, i + DRAW_BATCH);
+      const left: string[] = [];
+      let reason = "";
+      for (let i = 0; i < drawable.length; ) {
+        const batch: typeof drawable = [];
+        for (let nodes = 0; i < drawable.length && batch.length < DRAW_BATCH; i++) {
+          nodes += getActiveGlyphLayer(next, drawable[i]).contours.reduce((sum, contour) => sum + contour.nodes.length, 0);
+          if (batch.length > 0 && nodes > DRAW_BATCH_NODES) break;
+          batch.push(drawable[i]);
+        }
         const result = await drawGlyphsInIllustrator({
           glyphs: batch.map((g) => {
             const { advanceWidth, contours } = getActiveGlyphLayer(next, g);
             const { xMin, xMax, yMin, yMax } = boxes.get(g.name)!;
-            const room = { above, below, left: xMin, right: xMax, top: yMax, bottom: -yMin, rowWidth };
-            return { glyphName: g.name, advanceWidth, contours, room };
+            return { glyphName: g.name, advanceWidth, contours, room: { above, below, left: xMin, right: xMax, top: yMax, bottom: -yMin } };
           }),
           metrics: next.metrics,
           layerName,
           isNew: newDocument,
-          isLast: i + DRAW_BATCH >= drawable.length
+          isLast: i >= drawable.length
         });
         artboards = result.artboards;
-        dispatch({
-          type: "SET_STATUS",
-          message: `Drawing ${Math.min(i + DRAW_BATCH, drawable.length)} of ${drawable.length}`
-        });
+        left.push(...result.left);
+        reason = result.reason || reason;
+        dispatch({ type: "SET_STATUS", message: `Drawing ${i} of ${drawable.length}` });
       }
       trustArtboards();
       dispatch({ type: "SET_STATUS", message: `'${next.familyName}' is on ${artboards} artboards` });
-      return { drawn: drawable.length, artboards, document: documentRef.current };
+      if (left.length > 0) {
+        await showAlert(`${left.length} ${left.length === 1 ? "Glyph Has" : "Glyphs Have"} No Artboard`, `${reason}.\n\nNothing is lost: they are in the font, and only without an artboard. The first are ${left.slice(0, 12).join(", ")}.`, false);
+      }
+      return { drawn: drawable.length - left.length, artboards, ...(left.length > 0 && { left, reason }), document: documentRef.current };
     } finally {
       syncingRef.current = false;
       // Learns at once what the artboards look like, or the first edit after this would be taken for a part of it
@@ -378,25 +456,36 @@ function StudioShell() {
     openingRef.current = true;
     let fileName = "";
     try {
-      const picked = pickFont();
+      const picked = await pickFont(async (name) => {
+        report(`Opening '${name}'`);
+        // Once on the screen before the work begins
+        await new Promise((resolve) => window.requestAnimationFrame(() => window.setTimeout(resolve, 0)));
+      });
       if (!picked) return;
       ({ fileName } = picked);
       const { project: opened, warnings } = picked;
       const drawable = Object.values(opened.glyphs).filter((glyph) => getActiveGlyphLayer(opened, glyph).contours.length > 0);
+      const isTooMany = drawable.length > MOST_ARTBOARDS;
       let names: string[] | undefined;
       if (drawable.length > MANY_GLYPHS) {
         const minutes = Math.max(1, Math.round(drawable.length / GLYPHS_PER_MINUTE));
-        const tooMany = drawable.length > MAX_ARTBOARDS;
-        const all =
-          !tooMany &&
+        const isWhole =
+          !isTooMany &&
           (await askUser(
             `"${opened.familyName}" Has ${drawable.length} Glyphs`,
             `Drawing all of them takes about ${minutes} ${minutes === 1 ? "minute" : "minutes"}. Choose No to draw letters, figures and punctuation only. The other glyphs stay in the font, and get an artboard when you double-click them.`
           ));
-        if (!all) names = drawable.filter(({ unicode }) => unicode !== null && isCommonCharacter(unicode)).map(({ name }) => name).slice(0, MAX_ARTBOARDS);
+        if (!isWhole) names = lettersToBeginWith(drawable);
       }
       await drawFont(opened, names, true);
       report(`Opened '${opened.familyName}'`);
+      if (isTooMany && names) {
+        await showAlert(
+          `${names.length} of ${drawable.length} Glyphs Are on Artboards`,
+          `Illustrator allows ${MOST_ARTBOARDS} artboards in a document. The other glyphs of "${opened.familyName}" are in the font as well, and get an artboard when you double-click them.`,
+          false
+        );
+      }
       if (warnings.length > 0) {
         await showAlert(`Parts of "${fileName}" Were Not Read`, `The font is open. These parts are missing from it:\n\n${warnings.map((line) => `• ${line}`).join("\n")}`, false);
       }
@@ -453,10 +542,25 @@ function StudioShell() {
   // Kerning, features and names are kept in the document, a moment after the last edit
   useEffect(() => {
     if (!isRunningInIllustrator()) return;
-    const id = window.setTimeout(() => void saveFont().catch(() => {}), SAVE_DELAY_MS);
+    const id = window.setTimeout(() => void saveFont().catch(() => {}), saveDelayRef.current);
     return () => window.clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project]);
+
+  // Somebody who leaves the panel may be about to save the document
+  const saveBeforeLeaving = useStableCallback(() => {
+    if (saveDelayRef.current > SAVE_DELAY_MS) void saveFont().catch(() => {});
+  });
+  useEffect(() => {
+    if (!isRunningInIllustrator()) return;
+    const { documentElement } = window.document;
+    documentElement.addEventListener("mouseleave", saveBeforeLeaving);
+    window.addEventListener("blur", saveBeforeLeaving);
+    return () => {
+      documentElement.removeEventListener("mouseleave", saveBeforeLeaving);
+      window.removeEventListener("blur", saveBeforeLeaving);
+    };
+  }, [saveBeforeLeaving]);
 
   // Undo and redo change outlines that the artboards have, too
   const beforeHistoryRef = useRef(project);
@@ -501,9 +605,18 @@ function StudioShell() {
       if (syncingRef.current || isAsking || Date.now() < nextAsk) return;
       isAsking = true;
       const asked = Date.now();
+      let answered = asked;
       try {
         if (isWritingBack()) return;
-        const { sig, document, open = [] } = await getDocumentSignatureFromIllustrator();
+        let look = await getDocumentSignatureFromIllustrator(LOOKING_MS);
+        while (look.pending) {
+          // A document with hundreds of letters is looked at bit by bit
+          await new Promise((resolve) => window.setTimeout(resolve, LOOKING_MS * 4));
+          if (isWritingBack() || syncingRef.current) return;
+          look = await getDocumentSignatureFromIllustrator(LOOKING_MS);
+        }
+        const { sig, document, open = [] } = look;
+        answered = Date.now();
         if (sig && sig !== lastSigRef.current && !isWritingBack()) {
           lastSigRef.current = sig;
           if (document && document !== documentRef.current) {
@@ -522,7 +635,7 @@ function StudioShell() {
       } finally {
         isAsking = false;
         // Illustrator stands still while it answers, longer the larger the font: never for more than a tenth of the time
-        nextAsk = Date.now() + (Date.now() - asked) * 9;
+        nextAsk = Date.now() + Math.min(LONGEST_LOOK_PAUSE_MS, (answered - asked) * 9 + (Date.now() - answered));
       }
     }, 1200);
 
@@ -781,7 +894,9 @@ function StudioShell() {
     if (syncingRef.current) return;
     syncingRef.current = true;
     try {
-      if (readAutoFitSetting()) {
+      // The rest of a large font that was not read whole
+      const isMore = partlyReadRef.current !== null;
+      if (readAutoFitSetting() && !isMore) {
         const { unitsPerEm, descender } = projectRef.current.metrics;
         await autoFitArtboardsInIllustrator({ padPt: 10, gapX: 24, unitsPerEm, descender }).catch(() => {});
       }
@@ -796,7 +911,8 @@ function StudioShell() {
         unitsPerEm: curr.metrics.unitsPerEm,
         descender: curr.metrics.descender,
         ...layersToRead(curr),
-        known
+        known,
+        isMore
       });
 
       const { project: synced, drawnCount, changed } = mergeArtboards(curr, artboards);
@@ -818,19 +934,14 @@ function StudioShell() {
       }
 
       if (drawnCount > 0) {
-        // Adobe's fonts folder has this very font already
-        if (silent && liveFontRef.current === synced) return;
+        if (silent) {
+          installLiveFontLater();
+          return;
+        }
         const { hotInstallLiveFont } = await loadLiveFont();
         const liveRes = hotInstallLiveFont(synced);
         liveFontRef.current = liveRes.ok ? synced : null;
-        if (!silent) {
-          dispatch({
-            type: "SET_STATUS",
-            message: liveRes.ok
-              ? `Synced ${drawnCount} glyph(s) · Live font ready`
-              : `Synced ${drawnCount} glyph(s)`
-          });
-        }
+        dispatch({ type: "SET_STATUS", message: `Synced ${drawnCount} glyph(s)${liveRes.ok ? " · Live font ready" : ""}` });
       } else if (!silent) {
         dispatch({ type: "SET_STATUS", message: "No drawn artboards yet" });
       }
@@ -844,6 +955,18 @@ function StudioShell() {
     } finally {
       syncingRef.current = false;
     }
+  };
+
+  /** Not with every stroke: a font is made of the letters when the hand rests. */
+  const installLiveFontLater = () => {
+    window.clearTimeout(liveFontTimerRef.current);
+    liveFontTimerRef.current = window.setTimeout(async () => {
+      const font = projectRef.current;
+      // Adobe's fonts folder has this very font already
+      if (liveFontRef.current === font || openingRef.current) return;
+      const { hotInstallLiveFont } = await loadLiveFont();
+      liveFontRef.current = hotInstallLiveFont(font).ok ? font : null;
+    }, LIVE_FONT_DELAY_MS);
   };
 
   const handleSyncFromIllustrator = () => syncFromIllustrator(false);
@@ -888,8 +1011,9 @@ function StudioShell() {
     }
   };
 
+  const findings = useAudit(project);
   const warnings = useMemo(() => {
-    const raw = auditOnce(project).filter(
+    const raw = findings.filter(
       (d) => d.severity === "error" || d.severity === "warning"
     );
     // Deduplicate repetitive node-level diagnostics per glyph+code so counts stay crisp and actionable
@@ -900,7 +1024,7 @@ function StudioShell() {
       seen.add(k);
       return true;
     });
-  }, [project]);
+  }, [findings]);
 
   const handleAutoFixWarnings = () => {
     let next = project;

@@ -33,6 +33,9 @@ const SCOPE_OPTIONS: MenuOption[] = [
 
 const measured = new WeakMap<GlyphContour[], StemWidths>();
 
+/** So many letters say how thick the strokes of a font usually are. */
+const STEM_SAMPLE = 400;
+
 function measureOnce(contours: GlyphContour[]): StemWidths {
   let stems = measured.get(contours);
   if (!stems) measured.set(contours, (stems = measureStems(contours)));
@@ -200,7 +203,10 @@ export function OutlineView() {
   // Strokes of this glyph beside those usual in the font
   const stems = useMemo(() => {
     const own = activeLayer ? measureOnce(activeLayer.contours) : { vertical: null, horizontal: null };
-    const all = Object.values(project.glyphs).map((g) => measureOnce(getActiveGlyphLayer(project, g).contours));
+    // Of a large font a part of the letters, evenly spread, says the same
+    const glyphs = Object.values(project.glyphs);
+    const step = Math.max(1, Math.floor(glyphs.length / STEM_SAMPLE));
+    const all = glyphs.filter((_, i) => i % step === 0).map((g) => measureOnce(getActiveGlyphLayer(project, g).contours));
     return {
       own,
       font: { vertical: median(all.map((s) => s.vertical)), horizontal: median(all.map((s) => s.horizontal)) }

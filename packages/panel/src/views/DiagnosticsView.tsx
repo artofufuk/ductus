@@ -1,5 +1,6 @@
 import { highlightText } from "../lib/highlight";
 import React, { useMemo, useState } from "react";
+import { Windowed } from "../components/Windowed";
 import { Icon, SeverityIcon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import {
@@ -8,7 +9,7 @@ import {
   roundContours
 } from "@ductus/font-engine";
 import { diagnosticErrorCode } from "../lib/diagnostic-codes";
-import { auditOnce } from "../lib/outlines";
+import { useAudit } from "../lib/outlines";
 import { changedOutlines, writeOutlinesBack } from "../lib/write-back";
 import { updateActiveGlyphLayer, useStudio } from "../state/project-store";
 
@@ -41,12 +42,13 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
   const [filter, setFilter] = useState("");
   const [selectedIdx, setSelectedIdx] = useState<number>(0);
 
+  const findings = useAudit(project);
   const issues = useMemo(() => {
-    const raw = auditOnce(project).filter((i) => i.code !== "EMPTY_GLYPH");
-    return [...raw].sort(
+    const raw = findings.filter((i) => i.code !== "EMPTY_GLYPH");
+    return raw.sort(
       (a, b) => (SEVERITY_RANK[a.severity] ?? 3) - (SEVERITY_RANK[b.severity] ?? 3)
     );
-  }, [project]);
+  }, [findings]);
 
   const activeQuery = showFilter ? filter.trim() : "";
 
@@ -171,7 +173,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
               </span>
             </div>
           ) : (
-            items.map((issue, idx) => {
+            <Windowed items={items}>{(issue, idx) => {
               const errCode = diagnosticErrorCode(issue.code, issue.severity);
               const isSelected = selectedIdx === idx;
               const codeColor =
@@ -230,7 +232,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
                   </span>
                 </div>
               );
-            })
+            }}</Windowed>
           )}
 
           {/* Continuous IDE empty numbered rows */}

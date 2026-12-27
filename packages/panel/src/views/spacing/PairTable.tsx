@@ -4,6 +4,7 @@ import { highlightText } from "../../lib/highlight";
 import { KernMasterSelect } from "../../components/KernMasterSelect";
 import { kernPair } from "@ductus/font-engine";
 import React from "react";
+import { Windowed } from "../../components/Windowed";
 
 interface PairTableProps {
   activeGlyphName: string;
@@ -37,7 +38,7 @@ export function PairTable({ activeGlyphName, activeGlyphPairs, activeQuery, disp
           <span className="ai-term-rg" />
         </div>
       ) : (
-        activeGlyphPairs.map((pair, idx) => {
+        <Windowed items={activeGlyphPairs}>{(pair, idx) => {
           const nonZero = pair.value !== 0;
           return (
             <div
@@ -105,7 +106,7 @@ export function PairTable({ activeGlyphName, activeGlyphPairs, activeQuery, disp
               </span>
             </div>
           );
-        })
+        }}</Windowed>
       )}
       {Array.from({ length: emptyCount }, (_, i) => (
         <div

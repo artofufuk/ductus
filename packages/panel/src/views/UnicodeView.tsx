@@ -1,5 +1,6 @@
 import { highlightText } from "../lib/highlight";
 import React, { useMemo, useState } from "react";
+import { Windowed } from "../components/Windowed";
 import { Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import { codepointForGlyphName } from "@ductus/font-engine";
@@ -178,7 +179,7 @@ export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {
               No glyphs added yet.
             </div>
           ) : (
-            addedGlyphs.map((g, idx) => {
+            <Windowed items={addedGlyphs}>{(g, idx) => {
               const ch =
                 g.character ?? (g.unicode !== null ? String.fromCodePoint(g.unicode) : g.name);
               const hex = formatHex(g.unicode);
@@ -221,7 +222,7 @@ export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {
                   )}
                 </div>
               );
-            })
+            }}</Windowed>
           )}
         </div>
       </div>

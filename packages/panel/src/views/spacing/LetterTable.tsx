@@ -2,6 +2,7 @@ import type { StudioAction } from "../../state/project-store";
 import { highlightText } from "../../lib/highlight";
 import { focusExistingGlyphArtboardInIllustrator } from "../../lib/cep";
 import React from "react";
+import { Windowed } from "../../components/Windowed";
 
 interface LetterTableProps {
   activeGlyphName: string;
@@ -30,7 +31,7 @@ export function LetterTable({ activeGlyphName, activeQuery, allGlyphRows, dispat
           <span className="ai-term-rg" />
         </div>
       ) : (
-        allGlyphRows.map((row, idx) => {
+        <Windowed items={allGlyphRows}>{(row, idx) => {
           const isSelected = row.name === activeGlyphName;
           return (
             <div
@@ -85,7 +86,7 @@ export function LetterTable({ activeGlyphName, activeQuery, allGlyphRows, dispat
               </span>
             </div>
           );
-        })
+        }}</Windowed>
       )}
       {Array.from({ length: emptyCount }, (_, i) => (
         <div
