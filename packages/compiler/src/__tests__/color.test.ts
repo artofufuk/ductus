@@ -151,4 +151,31 @@ print(json.dumps([c.Version,sorted(v1),kinds(v1["A"]),[r.BaseGlyph for r in c.Ba
       assert.deepEqual(read.glyphs.C.contours.map(({ fill, blend }) => [fill, blend]), [["#00ffff", undefined], ["#ffff00", "multiply"], ["#ff00ff", undefined], ["#ffffff", undefined]]);
     });
   }
+
+  it("writes a format 1 ClipList for COLR v1 painted glyphs", () => {
+    const { bytes, report } = compileTTF(gradients());
+    assert.equal(report.validation?.ok, true);
+    const colr = readSfntTables(bytes).tables.find(({ tag }) => tag === "COLR")!.data;
+    const view = new DataView(colr.buffer, colr.byteOffset, colr.byteLength);
+    assert.equal(view.getUint16(0), 1);
+    const clipOffset = view.getUint32(22);
+    assert.ok(clipOffset > 0 && clipOffset < colr.length);
+    assert.equal(view.getUint8(clipOffset), 1);
+    const numClips = view.getUint32(clipOffset + 1);
+    assert.ok(numClips > 0);
+    for (let i = 0; i < numClips; i++) {
+      const rec = clipOffset + 5 + i * 7;
+      const start = view.getUint16(rec);
+      const end = view.getUint16(rec + 2);
+      const boxOffset = (view.getUint8(rec + 4) << 16) | view.getUint16(rec + 5);
+      assert.equal(start, end);
+      assert.equal(view.getUint8(clipOffset + boxOffset), 1);
+      const xMin = view.getInt16(clipOffset + boxOffset + 1);
+      const yMin = view.getInt16(clipOffset + boxOffset + 3);
+      const xMax = view.getInt16(clipOffset + boxOffset + 5);
+      const yMax = view.getInt16(clipOffset + boxOffset + 7);
+      assert.ok(xMin <= xMax && yMin <= yMax);
+    }
+    assert.deepEqual(readFont(bytes).warnings, []);
+  });
 });

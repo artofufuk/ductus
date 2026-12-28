@@ -7,6 +7,8 @@
  */
 import { encodePaints } from "./colr-paint.js";
 import { componentTransform, apply } from "./glyphs/components.js";
+import type { CompiledGlyph } from "./glyphs/extents.js";
+import { mergeBBox, type BBox } from "./glyphs/outline.js";
 import { moveGradient, paintKey, plainColor, rgba } from "./gradient.js";
 import type { BlendMode, FontProject, Gradient, GlyphComponent, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
 import { BinaryWriter } from "./binary.js";
@@ -126,8 +128,55 @@ function bgra(fill: string): [number, number, number, number] {
   return [b, g, r, a];
 }
 
+/** ClipList (format 1) with deduplicated ClipBoxFormat1 bounds for painted COLR v1 glyphs. */
+function encodeClipList(
+  painted: readonly { gid: number; layers: readonly { gid: number }[] }[],
+  glyphs: readonly Pick<CompiledGlyph, "gid" | "bbox">[]
+): Uint8Array | null {
+  const bboxByGid = new Map<number, BBox | null>();
+  for (const { gid, bbox } of glyphs) bboxByGid.set(gid, bbox);
+
+  const entries: { gid: number; box: BBox }[] = [];
+  for (const { gid, layers: own } of painted) {
+    let box: BBox | null = null;
+    for (const layer of own) {
+      const layerBox = bboxByGid.get(layer.gid) ?? null;
+      if (layerBox) box = mergeBBox(box, layerBox);
+    }
+    if (!box) box = bboxByGid.get(gid) ?? null;
+    if (box) entries.push({ gid, box });
+  }
+  if (entries.length === 0) return null;
+
+  const headerSize = 5 + entries.length * 7;
+  const known = new Map<string, number>();
+  const boxes = new BinaryWriter(entries.length * 9);
+  const records = entries.map(({ gid, box }) => {
+    const key = `${box.xMin},${box.yMin},${box.xMax},${box.yMax}`;
+    let offset = known.get(key);
+    if (offset === undefined) {
+      offset = headerSize + boxes.length;
+      known.set(key, offset);
+      boxes.uint8(1).int16(box.xMin).int16(box.yMin).int16(box.xMax).int16(box.yMax);
+    }
+    return { gid, offset };
+  });
+
+  const w = new BinaryWriter(headerSize + boxes.length);
+  w.uint8(1).uint32(records.length);
+  for (const { gid, offset } of records) {
+    w.uint16(gid).uint16(gid).uint8((offset >> 16) & 0xff).uint16(offset & 0xffff);
+  }
+  return w.bytes(boxes.toUint8Array()).toUint8Array();
+}
+
 /** The COLR and CPAL tables. */
-export function colorTables({ layers }: ColorLayers, glyphIds: ReadonlyMap<string, number>, warnings: string[]): TableEntry[] {
+export function colorTables(
+  { layers }: ColorLayers,
+  glyphIds: ReadonlyMap<string, number>,
+  warnings: string[],
+  glyphs?: readonly Pick<CompiledGlyph, "gid" | "bbox">[]
+): TableEntry[] {
   const palette = new Map<string, number>();
   const paletteIndex = (fill: string | undefined): number => {
     if (fill === undefined) return FOREGROUND;
@@ -152,19 +201,24 @@ export function colorTables({ layers }: ColorLayers, glyphIds: ReadonlyMap<strin
 
   const painted = records.filter(({ layers: own }) => own.some(({ gradient, blend }) => gradient || blend));
   const paints = painted.length > 0 ? encodePaints(painted, (color) => paletteIndex(color.toLowerCase())) : null;
+  const clipList = paints && glyphs ? encodeClipList(painted, glyphs) : null;
   const header = paints ? 34 : 14;
   const plainEnd = header + records.length * 6 + layerCount * 4;
-  const colr = new BinaryWriter(plainEnd + (paints ? paints.baseGlyphs.length + paints.layers.length : 0));
+  const clipOffset = paints && clipList ? plainEnd + paints.baseGlyphs.length + paints.layers.length : 0;
+  const colr = new BinaryWriter(plainEnd + (paints ? paints.baseGlyphs.length + paints.layers.length + (clipList?.length ?? 0) : 0));
   colr.uint16(paints ? 1 : 0).uint16(records.length).uint32(header).uint32(header + records.length * 6).uint16(layerCount);
-  // Glyphs and layers with gradients or blending; no clip boxes, index maps or variations
-  if (paints) colr.uint32(plainEnd).uint32(plainEnd + paints.baseGlyphs.length).zeros(12);
+  // Glyphs and layers with gradients or blending, with clip boxes; no index maps or variations
+  if (paints) colr.uint32(plainEnd).uint32(plainEnd + paints.baseGlyphs.length).uint32(clipOffset).zeros(8);
   let first = 0;
   for (const { gid, layers: own } of records) {
     colr.uint16(gid).uint16(first).uint16(own.length);
     first += own.length;
   }
   for (const { gid, color } of records.flatMap((record) => record.layers)) colr.uint16(gid).uint16(color);
-  if (paints) colr.bytes(paints.baseGlyphs).bytes(paints.layers);
+  if (paints) {
+    colr.bytes(paints.baseGlyphs).bytes(paints.layers);
+    if (clipList) colr.bytes(clipList);
+  }
 
   // One entry at least: some readers refuse a palette without colors
   const colors = palette.size > 0 ? [...palette.keys()] : ["#000000"];

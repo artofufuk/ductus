@@ -86,6 +86,23 @@ describe("cmap", () => {
     assert.equal(cmap.lookup4(0xd7a4), 0);
   });
 
+  it("rejects UTF-16 surrogates from cmap with warnings", () => {
+    const glyphs: GlyphData[] = [
+      glyph(".notdef", null, [rect(50, 0, 450, 700)]),
+      glyph("A", 0x41, [rect(50, 0, 450, 700)]),
+      glyph("lowsurr", 0xd800, []),
+      glyph("highsurr", 0xdfff, []),
+    ];
+    const p = project(glyphs);
+    p.kerning = [];
+    const { bytes, report } = compileTTF(p);
+    assert.equal(report.warnings.filter((w) => /not a Unicode code point/.test(w)).length, 2);
+    const cmap = readCmap(bytes);
+    assert.ok(cmap.lookup4(0x41) > 0);
+    assert.equal(cmap.lookup4(0xd800), 0);
+    assert.equal(cmap.lookup4(0xdfff), 0);
+  });
+
   it("keeps format 4 valid and adds format 12 when the BMP does not fit 64 KB", () => {
     const codepoints = Array.from({ length: 9000 }, (_, i) => 0x4e00 + i * 2);
     const { p, expected } = fontFor(codepoints, 4);

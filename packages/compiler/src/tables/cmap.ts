@@ -15,7 +15,7 @@ export function codepointsOf(glyph: GlyphData): number[] {
   return [glyph.unicode, ...(glyph.unicodes ?? [])].filter((cp) => typeof cp === "number");
 }
 
-const isCodepoint = (cp: number) => Number.isInteger(cp) && cp >= 0 && cp <= LAST_CODEPOINT;
+const isCodepoint = (cp: number) => Number.isInteger(cp) && cp >= 0 && cp <= LAST_CODEPOINT && (cp < 0xd800 || cp > 0xdfff);
 const hex = (cp: number) => `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
 
 /** Code point -> glyph ID; the first glyph that claims a code point has it, and the others are reported. */

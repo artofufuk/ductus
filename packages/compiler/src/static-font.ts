@@ -78,7 +78,7 @@ export function buildStaticFont<O extends CompiledOutlines>(
       { tag: "cmap", data: buildCmapTable(codepoints, warnings) },
       { tag: "name", data: buildNameTable(project, warnings) },
       { tag: "post", data: buildPostTable(project, outlines.glyphs, isCff && !options.keepPostNames) },
-      ...(colors ? colorTables(colors, outlines.glyphIds, warnings) : []),
+      ...(colors ? colorTables(colors, outlines.glyphIds, warnings, outlines.glyphs) : []),
       ...Object.entries(layoutTables).flatMap(([tag, data]) => (data ? { tag, data } : [])),
     ],
     report: {
