@@ -42,7 +42,7 @@ function run({ name, command }) {
   });
 }
 
-const count = (output, what) => Number(new RegExp(`^(?:#|ℹ) ${what} (\\d+)$`, "m").exec(output)?.[1] ?? 0);
+const count = (output, what) => Number(new RegExp(`^(?:#|ℹ) ${what} (\\d+)\\r?$`, "m").exec(output)?.[1] ?? 0);
 
 /** Of tests only those that failed, which the reporter repeats at the end. */
 const reasonIn = (output) => output.slice(Math.max(0, output.indexOf("✖ failing tests:"))).trim();
