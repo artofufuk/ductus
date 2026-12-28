@@ -240,7 +240,10 @@ class Element extends Node {
   selectionStart = 0;
   selectionEnd = 0;
 
-  select() {}
+  select() {
+    this.selectionStart = 0;
+    this.selectionEnd = this.value?.length ?? 0;
+  }
 
   setSelectionRange() {}
 
@@ -288,6 +291,8 @@ class Input extends Element {
   }
 
   set value(value) {
+    // As in a browser, another text puts the cursor at its end, and nothing is selected any more
+    if (String(value) !== this.#value) this.selectionStart = this.selectionEnd = String(value).length;
     this.#value = String(value);
   }
 
@@ -445,6 +450,17 @@ function screenOf(container) {
       const element = field(name);
       for (let i = 0; i <= text.length; i++) if (i > 0 || text === "") await type(element, text.slice(0, i));
       if (last) await key(last);
+    },
+    /** Goes into a field with the Tab key and types: what is selected there then gives way. */
+    async tabInto(name, text) {
+      const element = field(name);
+      await act(async () => {
+        element.select();
+        element.focus();
+      });
+      const { value, selectionStart, selectionEnd } = element;
+      const [before, after] = [value.slice(0, selectionStart), value.slice(selectionEnd)];
+      for (let i = 1; i <= text.length; i++) await type(element, before + text.slice(0, i) + after);
     },
     key,
     leave: () => act(async () => document.activeElement.blur?.()),

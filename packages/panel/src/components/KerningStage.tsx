@@ -9,7 +9,7 @@ import { useKernMaster } from "../lib/kern-master";
 import { glyphOutline } from "../lib/outlines";
 import { defaultAdvanceForGlyph, defaultSidebearingsForGlyph } from "../lib/glyph-metrics";
 import { getActiveGlyphLayer, useStudio } from "../state/project-store";
-import { hexOf } from "../lib/codepoints";
+import { codepointText } from "../lib/codepoints";
 import { withSpacing } from "../lib/spacing";
 import { writeChangesBack } from "../lib/write-back";
 
@@ -28,7 +28,6 @@ interface KerningStageProps {
   onClose?: () => void;
 }
 
-const codepointText = (unicode: number | null) => (unicode === null ? "----" : hexOf(unicode));
 
 /** Letters in a row, whose pairs are kerned by dragging or with the arrow keys. */
 export function KerningStage({
@@ -135,30 +134,6 @@ export function KerningStage({
       width
     };
   }, [view, inspectedGlyph, inspectedLayer, inspectedGlyphName, upm]);
-
-  const [lsbDraft, setLsbDraft] = useState("");
-  const [rsbDraft, setRsbDraft] = useState("");
-  const [widthDraft, setWidthDraft] = useState("");
-  const [uniDraft, setUniDraft] = useState("");
-  const focusedInfoRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (focusedInfoRef.current !== "lsb") setLsbDraft(String(inspectedInfo.lsb));
-  }, [inspectedInfo.name, inspectedInfo.lsb]);
-
-  useEffect(() => {
-    if (focusedInfoRef.current !== "rsb") setRsbDraft(String(inspectedInfo.rsb));
-  }, [inspectedInfo.name, inspectedInfo.rsb]);
-
-  useEffect(() => {
-    if (focusedInfoRef.current !== "width") setWidthDraft(String(inspectedInfo.width));
-  }, [inspectedInfo.name, inspectedInfo.width]);
-
-  useEffect(() => {
-    if (focusedInfoRef.current !== "uni") {
-      setUniDraft(codepointText(inspectedInfo.unicode));
-    }
-  }, [inspectedInfo.name, inspectedInfo.unicode]);
 
   const commitInspectedSpacing = (kind: "lsb" | "rsb" | "width", raw: string) => {
     const entered = Number(raw.trim());
@@ -417,20 +392,11 @@ export function KerningStage({
         commitInspectedSpacing={commitInspectedSpacing}
         commitInspectedUnicode={commitInspectedUnicode}
         dispatch={dispatch}
-        focusedInfoRef={focusedInfoRef}
         inspectedInfo={inspectedInfo}
-        lsbDraft={lsbDraft}
         masterId={masterId}
         project={project}
-        rsbDraft={rsbDraft}
-        setLsbDraft={setLsbDraft}
-        setRsbDraft={setRsbDraft}
-        setUniDraft={setUniDraft}
-        setWidthDraft={setWidthDraft}
         stepSize={stepSize}
-        uniDraft={uniDraft}
         updateKern={updateKern}
-        widthDraft={widthDraft}
       />
 
       {/* Uniform 26px Pro Icon Footer */}

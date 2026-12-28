@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { ValueField } from "./ValueField";
 
 export interface StepperPreset {
   label: string;
@@ -33,15 +34,7 @@ export function StepperField({
   onChange
 }: StepperFieldProps) {
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState(() => `${Math.round(value)}${suffix}`);
-  const focusedRef = useRef(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!focusedRef.current) {
-      setDraft(`${Math.round(value)}${suffix}`);
-    }
-  }, [value, suffix]);
 
   useEffect(() => {
     if (!open) return;
@@ -61,17 +54,15 @@ export function StepperField({
     return v;
   };
 
-  const commit = (raw: string) => {
-    const cleaned = raw.replace(/[^0-9.-]/g, "");
-    const parsed = Number(cleaned);
-    if (cleaned === "" || Number.isNaN(parsed)) {
-      setDraft(`${Math.round(value)}${suffix}`);
-      return;
-    }
-    const next = clamp(parsed);
+  const numberIn = (text: string) => {
+    const digits = text.replace(/[^0-9.-]/g, "");
+    return digits === "" ? NaN : Number(digits);
+  };
+
+  const commit = (text: string) => {
+    const next = clamp(numberIn(text));
     // What was not changed is no edit, and no step to undo
-    if (next !== Math.round(value)) onChange(next);
-    setDraft(`${next}${suffix}`);
+    if (!Number.isNaN(next) && next !== Math.round(value)) onChange(next);
   };
 
   const nudge = (delta: number) => {
@@ -111,32 +102,16 @@ export function StepperField({
           </button>
         </div>
 
-        <input
-          type="text"
+        <ValueField
           className="ai-char-input"
-          value={draft}
-          onFocus={(e) => {
-            focusedRef.current = true;
-            setDraft(String(Math.round(value)));
-            e.target.select();
+          aria-label={title}
+          value={`${Math.round(value)}${suffix}`}
+          plain={String(Math.round(value))}
+          step={(text, delta) => {
+            const next = clamp(numberIn(text) + delta * step);
+            return Number.isNaN(next) ? null : String(next);
           }}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={() => {
-            focusedRef.current = false;
-            commit(draft);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              // Leaving the field commits it
-              (e.target as HTMLInputElement).blur();
-            } else if (e.key === "ArrowUp") {
-              e.preventDefault();
-              nudge(e.shiftKey ? step * 10 : step);
-            } else if (e.key === "ArrowDown") {
-              e.preventDefault();
-              nudge(-(e.shiftKey ? step * 10 : step));
-            }
-          }}
+          onCommit={commit}
         />
 
         {presets && presets.length > 0 && (

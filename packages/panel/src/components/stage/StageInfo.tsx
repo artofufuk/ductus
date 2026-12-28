@@ -4,6 +4,8 @@ import { Icon } from "../Icons";
 import { KernMasterSelect } from "../KernMasterSelect";
 import { setKerningException } from "@ductus/font-engine";
 import React from "react";
+import { codepointText } from "../../lib/codepoints";
+import { stepNumber, ValueField } from "../ValueField";
 
 interface StageInfoProps {
   activeKern: { left: string; right: string; isException: boolean; hasClass: boolean; };
@@ -13,24 +15,21 @@ interface StageInfoProps {
   commitInspectedSpacing: (kind: "lsb" | "rsb" | "width", raw: string) => void;
   commitInspectedUnicode: (raw: string) => void;
   dispatch: React.Dispatch<StudioAction>;
-  focusedInfoRef: React.RefObject<string | null>;
   inspectedInfo: { name: string; unicode: number | null; hasOutline: boolean; lsb: number; rsb: number; width: number; };
-  lsbDraft: string;
   masterId: string;
   project: FontProject;
-  rsbDraft: string;
-  setLsbDraft: React.Dispatch<React.SetStateAction<string>>;
-  setRsbDraft: React.Dispatch<React.SetStateAction<string>>;
-  setUniDraft: React.Dispatch<React.SetStateAction<string>>;
-  setWidthDraft: React.Dispatch<React.SetStateAction<string>>;
   stepSize: number;
-  uniDraft: string;
   updateKern: (left: string, right: string, nextVal: number) => void;
-  widthDraft: string;
 }
 
+const SPACES = [
+  ["lsb", "LSB", "Left Sidebearing (UPM)"],
+  ["width", "W", "Advance Width (UPM)"],
+  ["rsb", "RSB", "Right Sidebearing (UPM)"],
+] as const;
+
 /** The letter that is looked at with its metrics, and the value of the pair. */
-export function StageInfo({ activeKern, activeKernVal, activeLeft, activeRight, commitInspectedSpacing, commitInspectedUnicode, dispatch, focusedInfoRef, inspectedInfo, lsbDraft, masterId, project, rsbDraft, setLsbDraft, setRsbDraft, setUniDraft, setWidthDraft, stepSize, uniDraft, updateKern, widthDraft }: StageInfoProps) {
+export function StageInfo({ activeKern, activeKernVal, activeLeft, activeRight, commitInspectedSpacing, commitInspectedUnicode, dispatch, inspectedInfo, masterId, project, stepSize, updateKern }: StageInfoProps) {
   return (
     <div className="ai-glyph-infobox ai-mono">
       <div className="ai-infobox-side">
@@ -41,113 +40,14 @@ export function StageInfo({ activeKern, activeKernVal, activeLeft, activeRight, 
         <span className="ai-infobox-name" title="Technical glyph name">
           {inspectedInfo.name}
         </span>
-        <input
-          className="ai-infobox-input ai-infobox-uni"
-          title="Unicode codepoint (editable)"
-          value={uniDraft}
-          onFocus={() => {
-            focusedInfoRef.current = "uni";
-          }}
-          onChange={(e) => setUniDraft(e.target.value)}
-          onBlur={() => {
-            focusedInfoRef.current = null;
-            commitInspectedUnicode(uniDraft);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              // Leaving the field commits it
-              (e.target as HTMLInputElement).blur();
-            }
-          }}
-        />
+        <ValueField className="ai-infobox-input ai-infobox-uni" title="Unicode codepoint (editable)" value={codepointText(inspectedInfo.unicode)} onCommit={commitInspectedUnicode} />
         <span className="ai-infobox-sep" />
-        <label className="ai-infobox-field" title="Left Sidebearing (UPM)">
-          <span>LSB</span>
-          <input
-            type="text"
-            className="ai-infobox-input"
-            value={lsbDraft}
-            onFocus={(e) => {
-              focusedInfoRef.current = "lsb";
-              e.target.select();
-            }}
-            onChange={(e) => setLsbDraft(e.target.value)}
-            onBlur={() => {
-              focusedInfoRef.current = null;
-              commitInspectedSpacing("lsb", lsbDraft);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                // Leaving the field commits it
-                (e.target as HTMLInputElement).blur();
-              } else if (e.key === "ArrowUp") {
-                e.preventDefault();
-                commitInspectedSpacing("lsb", String(inspectedInfo.lsb + (e.shiftKey ? 10 : 1)));
-              } else if (e.key === "ArrowDown") {
-                e.preventDefault();
-                commitInspectedSpacing("lsb", String(inspectedInfo.lsb - (e.shiftKey ? 10 : 1)));
-              }
-            }}
-          />
-        </label>
-        <label className="ai-infobox-field" title="Advance Width (UPM)">
-          <span>W</span>
-          <input
-            type="text"
-            className="ai-infobox-input"
-            value={widthDraft}
-            onFocus={(e) => {
-              focusedInfoRef.current = "width";
-              e.target.select();
-            }}
-            onChange={(e) => setWidthDraft(e.target.value)}
-            onBlur={() => {
-              focusedInfoRef.current = null;
-              commitInspectedSpacing("width", widthDraft);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                // Leaving the field commits it
-                (e.target as HTMLInputElement).blur();
-              } else if (e.key === "ArrowUp") {
-                e.preventDefault();
-                commitInspectedSpacing("width", String(inspectedInfo.width + (e.shiftKey ? 10 : 1)));
-              } else if (e.key === "ArrowDown") {
-                e.preventDefault();
-                commitInspectedSpacing("width", String(inspectedInfo.width - (e.shiftKey ? 10 : 1)));
-              }
-            }}
-          />
-        </label>
-        <label className="ai-infobox-field" title="Right Sidebearing (UPM)">
-          <span>RSB</span>
-          <input
-            type="text"
-            className="ai-infobox-input"
-            value={rsbDraft}
-            onFocus={(e) => {
-              focusedInfoRef.current = "rsb";
-              e.target.select();
-            }}
-            onChange={(e) => setRsbDraft(e.target.value)}
-            onBlur={() => {
-              focusedInfoRef.current = null;
-              commitInspectedSpacing("rsb", rsbDraft);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                // Leaving the field commits it
-                (e.target as HTMLInputElement).blur();
-              } else if (e.key === "ArrowUp") {
-                e.preventDefault();
-                commitInspectedSpacing("rsb", String(inspectedInfo.rsb + (e.shiftKey ? 10 : 1)));
-              } else if (e.key === "ArrowDown") {
-                e.preventDefault();
-                commitInspectedSpacing("rsb", String(inspectedInfo.rsb - (e.shiftKey ? 10 : 1)));
-              }
-            }}
-          />
-        </label>
+        {SPACES.map(([kind, label, title]) => (
+          <label key={kind} className="ai-infobox-field" title={title}>
+            <span>{label}</span>
+            <ValueField className="ai-infobox-input" aria-label={title} value={String(inspectedInfo[kind])} step={stepNumber} onCommit={(text) => commitInspectedSpacing(kind, text)} />
+          </label>
+        ))}
       </div>
 
       <div className="ai-infobox-side ai-infobox-side--right">

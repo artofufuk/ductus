@@ -1,33 +1,33 @@
 import type { GlyphData } from "@ductus/shared";
 import { Icon } from "../../components/Icons";
-import React from "react";
+import { stepNumber, ValueField } from "../../components/ValueField";
 
 interface SpacingStripProps {
   activeGlyph: GlyphData | undefined;
   activeGlyphName: string;
   autoFitArtboard: boolean;
   commitMetricsKeyOrNumber: (field: "leftMetricsKey" | "rightMetricsKey" | "widthMetricsKey", raw: string) => void;
-  currentLsb: number | null;
-  currentRsb: number | null;
-  currentWidth: number;
-  focusedFieldRef: React.RefObject<string | null>;
   handleAutoSpaceAll: () => void;
-  handleChangeLsb: (nextLsb: number) => void;
-  handleChangeRsb: (nextRsb: number) => void;
-  handleChangeWidth: (nextWidth: number) => void;
   isExpanded: boolean;
-  lsbDraft: string;
+  /** Null for a letter without an outline. */
+  lsb: number | null;
   panelSize: { w: number; h: number; };
-  rsbDraft: string;
-  setLsbDraft: React.Dispatch<React.SetStateAction<string>>;
-  setRsbDraft: React.Dispatch<React.SetStateAction<string>>;
-  setWidthDraft: React.Dispatch<React.SetStateAction<string>>;
+  rsb: number | null;
   toggleAutoFit: () => void;
-  widthDraft: string;
+  /** Shown for a letter without an outline. */
+  usual: { lsb: number; rsb: number };
+  width: number;
 }
 
 /** The sidebearings and the width of the letter that is worked on, in one line. */
-export function SpacingStrip({ activeGlyph, activeGlyphName, autoFitArtboard, commitMetricsKeyOrNumber, currentLsb, currentRsb, currentWidth, focusedFieldRef, handleAutoSpaceAll, handleChangeLsb, handleChangeRsb, handleChangeWidth, isExpanded, lsbDraft, panelSize, rsbDraft, setLsbDraft, setRsbDraft, setWidthDraft, toggleAutoFit, widthDraft }: SpacingStripProps) {
+export function SpacingStrip({ activeGlyph, activeGlyphName, autoFitArtboard, commitMetricsKeyOrNumber, handleAutoSpaceAll, isExpanded, lsb, panelSize, rsb, toggleAutoFit, usual, width }: SpacingStripProps) {
+  // The key that gives a metric, or the number. A letter without an outline has no sides
+  const { leftMetricsKey, rightMetricsKey, widthMetricsKey } = activeGlyph ?? {};
+  const fields = [
+    { field: "leftMetricsKey", label: "LSB", title: "Left Sidebearing (number or =H, =O*0.95, =|n)", value: leftMetricsKey || String(lsb ?? usual.lsb), isDisabled: lsb === null && !leftMetricsKey },
+    { field: "rightMetricsKey", label: "RSB", title: "Right Sidebearing (number or =H, =O, =|n)", value: rightMetricsKey || String(rsb ?? usual.rsb), isDisabled: rsb === null && !rightMetricsKey },
+    { field: "widthMetricsKey", label: "W", title: "Advance Width (number or =H)", value: widthMetricsKey || String(width), isDisabled: !activeGlyphName },
+  ] as const;
   return (
     <div
       className="ai-metrics-strip"
@@ -39,112 +39,12 @@ export function SpacingStrip({ activeGlyph, activeGlyphName, autoFitArtboard, co
       }}
       aria-label="Glyph Spacing"
     >
-      <label
-        className="ai-metric-cell"
-        title={`${activeGlyphName || "Glyph"} — Left Sidebearing (number or =H, =O*0.95, =|n)`}
-      >
-        <span>LSB</span>
-        <input
-          type="text"
-          className="ai-metric-input ai-mono"
-          disabled={currentLsb === null && !activeGlyph?.leftMetricsKey}
-          value={lsbDraft}
-          placeholder="–"
-          onFocus={() => {
-            focusedFieldRef.current = "lsb";
-          }}
-          onChange={(e) => setLsbDraft(e.target.value)}
-          onBlur={() => {
-            focusedFieldRef.current = null;
-            commitMetricsKeyOrNumber("leftMetricsKey", lsbDraft);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              commitMetricsKeyOrNumber("leftMetricsKey", lsbDraft);
-              return;
-            }
-            if (currentLsb === null || lsbDraft.trim().startsWith("=")) return;
-            if (e.key === "ArrowUp") {
-              e.preventDefault();
-              handleChangeLsb(currentLsb + (e.shiftKey ? 10 : 1));
-            } else if (e.key === "ArrowDown") {
-              e.preventDefault();
-              handleChangeLsb(currentLsb - (e.shiftKey ? 10 : 1));
-            }
-          }}
-        />
-      </label>
-
-      <label
-        className="ai-metric-cell"
-        title={`${activeGlyphName || "Glyph"} — Right Sidebearing (number or =H, =O, =|n)`}
-      >
-        <span>RSB</span>
-        <input
-          type="text"
-          className="ai-metric-input ai-mono"
-          disabled={currentRsb === null && !activeGlyph?.rightMetricsKey}
-          value={rsbDraft}
-          placeholder="–"
-          onFocus={() => {
-            focusedFieldRef.current = "rsb";
-          }}
-          onChange={(e) => setRsbDraft(e.target.value)}
-          onBlur={() => {
-            focusedFieldRef.current = null;
-            commitMetricsKeyOrNumber("rightMetricsKey", rsbDraft);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              commitMetricsKeyOrNumber("rightMetricsKey", rsbDraft);
-              return;
-            }
-            if (currentRsb === null || rsbDraft.trim().startsWith("=")) return;
-            if (e.key === "ArrowUp") {
-              e.preventDefault();
-              handleChangeRsb(currentRsb + (e.shiftKey ? 10 : 1));
-            } else if (e.key === "ArrowDown") {
-              e.preventDefault();
-              handleChangeRsb(currentRsb - (e.shiftKey ? 10 : 1));
-            }
-          }}
-        />
-      </label>
-
-      <label
-        className="ai-metric-cell"
-        title={`${activeGlyphName || "Glyph"} — Advance Width (number or =H)`}
-      >
-        <span>W</span>
-        <input
-          type="text"
-          className="ai-metric-input ai-mono"
-          disabled={!activeGlyphName}
-          value={widthDraft}
-          onFocus={() => {
-            focusedFieldRef.current = "width";
-          }}
-          onChange={(e) => setWidthDraft(e.target.value)}
-          onBlur={() => {
-            focusedFieldRef.current = null;
-            commitMetricsKeyOrNumber("widthMetricsKey", widthDraft);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              commitMetricsKeyOrNumber("widthMetricsKey", widthDraft);
-              return;
-            }
-            if (widthDraft.trim().startsWith("=")) return;
-            if (e.key === "ArrowUp") {
-              e.preventDefault();
-              handleChangeWidth(currentWidth + (e.shiftKey ? 10 : 1));
-            } else if (e.key === "ArrowDown") {
-              e.preventDefault();
-              handleChangeWidth(currentWidth - (e.shiftKey ? 10 : 1));
-            }
-          }}
-        />
-      </label>
+      {fields.map(({ field, label, title, value, isDisabled }) => (
+        <label key={`${activeGlyphName} ${field}`} className="ai-metric-cell" title={`${activeGlyphName || "Glyph"} — ${title}`}>
+          <span>{label}</span>
+          <ValueField className="ai-metric-input ai-mono" aria-label={title} disabled={isDisabled} placeholder="–" value={value} step={stepNumber} onCommit={(text) => commitMetricsKeyOrNumber(field, text)} />
+        </label>
+      ))}
 
       <button
         className="ai-flat-icon-btn"

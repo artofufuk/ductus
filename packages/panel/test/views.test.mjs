@@ -289,6 +289,61 @@ describe("the letters panel and the menus of letters", () => {
   });
 });
 
+describe("fields for a value", () => {
+  it("give way to what is typed, also with a unit behind the number", async () => {
+    const view = await open("Outline");
+    await view.tabInto("Horizontal Scale (%)", "150");
+    await view.key("Enter");
+    assert.equal(view.font().glyphs.A.advanceWidth, 900);
+    await view.tabInto("Rotation Angle (°)", "10");
+    await view.key("Escape");
+    await view.leave();
+    assert.equal(view.field("Rotation Angle (°)").value, "0°");
+  });
+
+  it("keep what the arrow keys did", async () => {
+    const view = await open("Outline");
+    await view.tabInto("Horizontal Scale (%)", "140");
+    await view.key("ArrowUp");
+    await view.key("ArrowUp");
+    assert.equal(view.font().glyphs.A.advanceWidth, 900);
+    assert.equal(view.field("Horizontal Scale (%)").value, "150");
+    await view.leave();
+    assert.equal(view.font().glyphs.A.advanceWidth, 900);
+    assert.equal(view.field("Horizontal Scale (%)").value, "150%");
+  });
+
+  it("keep it in the sheet and in the strip of the letter too", async () => {
+    shown = await show(StudioShell, one, {});
+    const right = () => getSidebearings(shown.font(), "A").rsb;
+    const before = right();
+    await shown.tabInto("A RSB (Right Sidebearing)", String(before));
+    await shown.key("ArrowUp", { shiftKey: true });
+    await shown.leave();
+    assert.equal(right(), before + 10);
+    await shown.close();
+    const view = await open("Spacing");
+    const width = view.font().glyphs.A.advanceWidth;
+    await view.tabInto("Advance Width (number or =H)", String(width));
+    await view.key("ArrowDown");
+    await view.key("ArrowDown");
+    await view.leave();
+    assert.equal(view.font().glyphs.A.advanceWidth, width - 2);
+  });
+
+  it("put a number in the place of a metrics key", async () => {
+    const view = await open("Spacing");
+    const title = "Left Sidebearing (number or =H, =O*0.95, =|n)";
+    await view.tabInto(title, "=O");
+    await view.key("Enter");
+    assert.equal(view.font().glyphs.A.leftMetricsKey, "=O");
+    await view.tabInto(title, "33");
+    await view.key("Enter");
+    assert.equal(view.font().glyphs.A.leftMetricsKey, undefined);
+    assert.equal(getSidebearings(view.font(), "A").lsb, 33);
+  });
+});
+
 describe("the outline panel", () => {
   it("scales a letter from how it was, and begins anew with another one", async () => {
     const view = await open("Outline");

@@ -1,7 +1,7 @@
 /** What the tables of the spacing panel list. */
 import { codepointForGlyphName, contoursBounds, getKerningValue } from "@ductus/font-engine";
 import type { FontProject, GlyphData, GlyphLayer, QADiagnostic } from "@ductus/shared";
-import { hexOf } from "../../lib/codepoints";
+import { codepointText } from "../../lib/codepoints";
 import { diagnosticErrorCode } from "../../lib/diagnostic-codes";
 import { defaultSidebearingsForGlyph } from "../../lib/glyph-metrics";
 import { sideBoundsOf } from "../../lib/outlines";
@@ -38,7 +38,6 @@ const MIN_LINES = 20;
 export const emptyLinesAfter = (count: number): number => Math.max(0, MIN_LINES - Math.max(1, count));
 
 const isLetter = (name: string) => name !== ".notdef" && name !== "space";
-const codepointText = (unicode: number | null) => (unicode === null ? "----" : hexOf(unicode));
 
 /** Each letter with its sidebearings, by name. */
 export function letterRows(project: FontProject, kerning: FontProject["kerning"]): LetterRow[] {

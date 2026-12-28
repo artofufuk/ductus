@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { applyMetricsKeys, autoKernProject, autoSpaceProject, codepointForGlyphName } from "@ductus/font-engine";
 import type { FontProject } from "@ductus/shared";
 import { isRunningInIllustrator, readAutoFitSetting, writeAutoFitSetting } from "../lib/cep";
@@ -63,62 +63,45 @@ export function SpacingView() {
   const unicode = activeGlyph?.unicode ?? (activeGlyphName ? codepointForGlyphName(activeGlyphName) : null);
   const character = activeGlyph?.character ?? (unicode !== null ? String.fromCodePoint(unicode) : activeGlyphName);
   const { unitsPerEm } = project.metrics;
-  const currentWidth = Math.round(liveGlyph?.advanceWidth ?? activeLayer?.advanceWidth ?? defaultAdvanceForGlyph(character, unicode, unitsPerEm));
   const live = liveGlyph?.hasArtwork ? liveGlyph : null;
-  const currentLsb = live?.lsb ?? (bounds ? Math.round(bounds.minX) : null);
-  const currentRsb = live?.rsb ?? (bounds ? Math.round(currentWidth - bounds.maxX) : null);
-
-  // What the fields show: the number, or the key that gives it, unless somebody is typing there
+  const seenWidth = Math.round(liveGlyph?.advanceWidth ?? activeLayer?.advanceWidth ?? defaultAdvanceForGlyph(character, unicode, unitsPerEm));
+  /** What was set here, until Illustrator is looked at again: it still shows the letter as it was. */
+  const [set, setSet] = useState<{ project: FontProject; seen: typeof liveGlyph; lsb: number | null; rsb: number | null; width: number } | null>(null);
+  const now =
+    set && set.project === project && set.seen === liveGlyph
+      ? set
+      : { lsb: live?.lsb ?? (bounds ? Math.round(bounds.minX) : null), rsb: live?.rsb ?? (bounds ? Math.round(seenWidth - bounds.maxX) : null), width: seenWidth };
+  const { lsb: currentLsb, rsb: currentRsb, width: currentWidth } = now;
   const usual = defaultSidebearingsForGlyph(character, unicode, unitsPerEm);
-  const focusedFieldRef = useRef<string | null>(null);
-  const [lsbDraft, setLsbDraft] = useState("");
-  const [rsbDraft, setRsbDraft] = useState("");
-  const [widthDraft, setWidthDraft] = useState("");
-  const lsbShown = activeGlyph?.leftMetricsKey || String(currentLsb ?? usual.lsb);
-  const rsbShown = activeGlyph?.rightMetricsKey || String(currentRsb ?? usual.rsb);
-  const widthShown = activeGlyph?.widthMetricsKey || String(currentWidth);
-  useEffect(() => {
-    if (focusedFieldRef.current !== "lsb") setLsbDraft(lsbShown);
-  }, [activeGlyphName, lsbShown]);
-  useEffect(() => {
-    if (focusedFieldRef.current !== "rsb") setRsbDraft(rsbShown);
-  }, [activeGlyphName, rsbShown]);
-  useEffect(() => {
-    if (focusedFieldRef.current !== "width") setWidthDraft(widthShown);
-  }, [activeGlyphName, widthShown]);
 
   const commit = (next: FontProject) => {
     writeChangesBack(project, next);
     dispatch({ type: "COMMIT_PROJECT", project: next });
   };
-  const setWidth = (width: number, deltaLsb = 0) => {
-    if (activeGlyph) commit(withSpacing(project, activeGlyphName, { width, deltaLsb }));
+  const setWidth = (width: number, deltaLsb = 0, from = project) => {
+    if (!activeGlyph) return;
+    const next = withSpacing(from, activeGlyphName, { width, deltaLsb });
+    setSet({ project: next, seen: liveGlyph, lsb: currentLsb === null ? null : currentLsb + deltaLsb, rsb: currentRsb === null ? null : currentRsb + (width - currentWidth) - deltaLsb, width });
+    commit(next);
   };
-  const setLsb = (lsb: number) => {
-    if (currentLsb === null || Number.isNaN(lsb)) return;
-    const delta = Math.round(lsb) - currentLsb;
-    if (delta !== 0) setWidth(currentWidth + delta, delta);
-  };
-  const setRsb = (rsb: number) => {
-    if (currentRsb === null || Number.isNaN(rsb)) return;
-    const delta = Math.round(rsb) - currentRsb;
-    if (delta !== 0) setWidth(currentWidth + delta);
-  };
-  const changeWidth = (width: number) => {
-    if (!Number.isNaN(width)) setWidth(width);
-  };
-
   /** A number, or a key such as "=H" that takes the metric from another letter. */
   const commitField = (field: MetricsKeyField, text: string) => {
     const entered = text.trim();
-    if (entered.startsWith("=") && activeGlyph) {
-      const withKey = { ...project, glyphs: { ...project.glyphs, [activeGlyphName]: { ...activeGlyph, [field]: entered } } };
-      commit(applyMetricsKeys(withKey, undefined, project.activeMasterId).project);
-      return;
-    }
-    if (entered === "") return;
-    const change = { leftMetricsKey: setLsb, rightMetricsKey: setRsb, widthMetricsKey: changeWidth }[field];
-    change(Number(entered));
+    if (!activeGlyph) return;
+    const withKey = (key: string | undefined): FontProject => {
+      const { [field]: _old, ...glyph } = activeGlyph;
+      return { ...project, glyphs: { ...project.glyphs, [activeGlyphName]: key ? { ...glyph, [field]: key } : glyph } };
+    };
+    if (entered.startsWith("=")) return commit(applyMetricsKeys(withKey(entered), undefined, project.activeMasterId).project);
+    // A number, or nothing, takes the place of a key
+    const isKeyed = Boolean(activeGlyph[field]);
+    const from = isKeyed ? withKey(undefined) : project;
+    const now = { leftMetricsKey: currentLsb, rightMetricsKey: currentRsb, widthMetricsKey: currentWidth }[field];
+    const number = Math.round(Number(entered));
+    if (entered === "" || now === null || Number.isNaN(number)) return void (isKeyed && entered === "" && commit(from));
+    const delta = number - now;
+    if (delta !== 0) setWidth(currentWidth + delta, field === "leftMetricsKey" ? delta : 0, from);
+    else if (isKeyed) commit(from);
   };
 
   const equalizeSides = () => {
@@ -174,23 +157,14 @@ export function SpacingView() {
         activeGlyphName={activeGlyphName}
         autoFitArtboard={autoFitArtboard}
         commitMetricsKeyOrNumber={commitField}
-        currentLsb={currentLsb}
-        currentRsb={currentRsb}
-        currentWidth={currentWidth}
-        focusedFieldRef={focusedFieldRef}
+        lsb={currentLsb}
+        rsb={currentRsb}
+        usual={usual}
+        width={currentWidth}
         handleAutoSpaceAll={spaceAll}
-        handleChangeLsb={setLsb}
-        handleChangeRsb={setRsb}
-        handleChangeWidth={changeWidth}
         isExpanded={isExpanded}
-        lsbDraft={lsbDraft}
         panelSize={panelSize}
-        rsbDraft={rsbDraft}
-        setLsbDraft={setLsbDraft}
-        setRsbDraft={setRsbDraft}
-        setWidthDraft={setWidthDraft}
         toggleAutoFit={toggleAutoFit}
-        widthDraft={widthDraft}
       />
 
       {isExpanded && (

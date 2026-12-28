@@ -2,10 +2,11 @@ import { hexOf } from "../lib/codepoints";
 import { withGlyphFor } from "../lib/new-glyph";
 import { withSpacing } from "../lib/spacing";
 import { labelColor, SHEET_FILTERS } from "../lib/letters";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useMemo } from "react";
 import { Windowed } from "../components/Windowed";
 import { applyMetricsKeys, glyphNameForCodepoint } from "@ductus/font-engine";
 import { expandBlockCodepoints } from "../data/unicode-blocks";
+import { stepNumber, ValueField } from "../components/ValueField";
 import { getActiveGlyphLayer, useStudio, isDrawn } from "../state/project-store";
 import { writeChangesBack } from "../lib/write-back";
 import { defaultAdvanceForGlyph, defaultSidebearingsForGlyph } from "../lib/glyph-metrics";
@@ -37,57 +38,18 @@ interface MiniBearingInputProps {
 }
 
 function MiniBearingInput({ value, isDefault, title, onCommit }: MiniBearingInputProps) {
-  const [draft, setDraft] = useState(() => String(value));
-  const focusedRef = useRef(false);
-
-  useEffect(() => {
-    if (!focusedRef.current) {
-      setDraft(String(value));
-    }
-  }, [value]);
-
-  const commit = (raw: string) => {
-    const n = Number(raw.trim());
-    if (raw.trim() === "" || Number.isNaN(n)) {
-      setDraft(String(value));
-      return;
-    }
-    const rounded = Math.round(n);
-    setDraft(String(rounded));
-    if (rounded !== value) {
-      onCommit(rounded);
-    }
-  };
-
   return (
-    <input
-      type="text"
+    <ValueField
       className={`ai-glyph-sb-input ${isDefault ? "is-default" : ""}`}
       title={title}
-      value={draft}
+      value={String(value)}
+      step={stepNumber}
+      onCommit={(text) => {
+        const next = Math.round(Number(text));
+        if (text.trim() !== "" && !Number.isNaN(next) && next !== value) onCommit(next);
+      }}
       onClick={(e) => e.stopPropagation()}
-      onFocus={(e) => {
-        focusedRef.current = true;
-        e.target.select();
-      }}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => {
-        focusedRef.current = false;
-        commit(draft);
-      }}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === "Enter") {
-          // Leaving the field commits it
-          (e.target as HTMLInputElement).blur();
-        } else if (e.key === "ArrowUp") {
-          e.preventDefault();
-          onCommit(value + (e.shiftKey ? 10 : 1));
-        } else if (e.key === "ArrowDown") {
-          e.preventDefault();
-          onCommit(value - (e.shiftKey ? 10 : 1));
-        }
-      }}
+      onKeyDown={(e) => e.stopPropagation()}
     />
   );
 }
