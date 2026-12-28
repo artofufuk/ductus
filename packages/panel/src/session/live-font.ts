@@ -1,9 +1,9 @@
 /** The font in Adobe's fonts folder, to type with in Illustrator while it is drawn. */
-import { hasOutline } from "@ductus/font-engine";
 import type { FontProject } from "@ductus/shared";
 import { messageOf } from "../lib/alert";
 import { insertLiveTypeSampleInIllustrator } from "../lib/illustrator";
 import { pause } from "../lib/slices";
+import { isDrawn } from "../state/project-store";
 
 /** After the last change on the artboards. */
 const DELAY_MS = 700;
@@ -49,7 +49,7 @@ export class LiveFont {
     this.report(`Loading '${familyName}'...`);
     // Only letters that the font has: others would show as empty boxes
     const text = Object.values(font.glyphs)
-      .filter((glyph) => glyph.character?.trim() && (hasOutline(glyph) || glyph.components.length > 0))
+      .filter((glyph) => glyph.character?.trim() && isDrawn(font, glyph))
       .slice(0, SAMPLE_LETTERS)
       .map(({ character }) => character)
       .join("");
