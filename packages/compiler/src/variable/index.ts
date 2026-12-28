@@ -120,6 +120,7 @@ function compileVariable(source: FontProject, options: VariableCompileOptions, i
       layoutVariations: variations,
       axes: space.axes.map(({ tag, min, max, default: initial, map }) => ({ tag, min, max, normalize: (value) => quantize(mapValue(map, normalizeValue(value, min, initial, max))) })),
       colors,
+      keepPostNames: isPostScript,
     },
     (own, warnings, _, layers) => {
       unhinted = layers;

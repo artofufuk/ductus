@@ -32,6 +32,8 @@ export interface StaticFontOptions extends CompileOTFOptions {
   layoutVariations?: LayoutVariations | undefined;
   /** The axes of a variable font, for substitutions in a part of its design space. */
   axes?: readonly LayoutAxis[] | undefined;
+  /** Keep glyph names in post (needed when CFF is replaced by CFF2). */
+  keepPostNames?: boolean | undefined;
 }
 
 /** The subset `options` ask for, if any. */
@@ -59,6 +61,7 @@ export function buildStaticFont<O extends CompiledOutlines>(
   const layout = compileFeatures(features, outlines, sources, subset?.omitted ?? [], warnings, options.axes);
   const { gdef, gpos, kerningPairs } = buildPositioning(project, outlines, sources, layout, options.layoutVariations);
 
+  const isCff = outlines.tables.some(({ tag }) => tag === "CFF ");
   const isHinted = outlines.tables.some(({ tag }) => tag === "cvt ");
   const codepoints = collectCodepointMap(outlines.glyphs, warnings);
   const maxContext = Math.max(gpos ? 2 : 0, layout?.maxContext ?? 0);
@@ -70,11 +73,11 @@ export function buildStaticFont<O extends CompiledOutlines>(
       { tag: "head", data: buildHeadTable(project, outlines, Math.floor(Date.now() / 1000), isHinted) },
       { tag: "hhea", data: buildHheaTable(project, outlines) },
       { tag: "hmtx", data: outlines.hmtx },
-      ...(project.verticalText ? verticalTables(project, outlines.glyphs, outlines.tables.some(({ tag }) => tag === "CFF ")) : []),
+      ...(project.verticalText ? verticalTables(project, outlines.glyphs, isCff) : []),
       { tag: "OS/2", data: buildOS2Table(project, outlines, codepoints, maxContext) },
       { tag: "cmap", data: buildCmapTable(codepoints, warnings) },
       { tag: "name", data: buildNameTable(project, warnings) },
-      { tag: "post", data: buildPostTable(project, outlines.glyphs) },
+      { tag: "post", data: buildPostTable(project, outlines.glyphs, isCff && !options.keepPostNames) },
       ...(colors ? colorTables(colors, outlines.glyphIds, warnings) : []),
       ...Object.entries(layoutTables).flatMap(([tag, data]) => (data ? { tag, data } : [])),
     ],

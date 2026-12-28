@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FontProject, GlyphContour, GlyphData, GlyphNode } from "@ductus/shared";
-import { compileTTF, cubicToQuadratic } from "../index.js";
+import { compileTTF, cubicToQuadratic, readSfntTables } from "../index.js";
 import { needsFontTools } from "./helpers.js";
 
 function rectContour(x0: number, y0: number, x1: number, y1: number, ccw = true): GlyphContour {
@@ -516,6 +516,41 @@ print(json.dumps({"ok": True, "tables": sorted(font.keys())}))
       assert.equal(parsed.ok, true);
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("sets OS/2 Unicode and code page range bits across scripts and SMP blocks", () => {
+    const glyphWith = (name: string, cp: number): GlyphData => ({
+      name,
+      unicode: cp,
+      status: "approved",
+      advanceWidth: 500,
+      contours: [rectContour(40, 0, 460, 600, true)],
+      anchors: [],
+      components: [],
+    });
+    const project = makeBaseProject({
+      A: glyphWith("A", 0x0041),
+      Gbreve: glyphWith("Gbreve", 0x011e),
+      Alpha: glyphWith("Alpha", 0x0391),
+      De: glyphWith("De", 0x0414),
+      Alef: glyphWith("Alef", 0x05d0),
+      Beh: glyphWith("Beh", 0x0628),
+      Han: glyphWith("Han", 0x4e2d),
+      OldItalic: glyphWith("OldItalic", 0x10300),
+      MathA: glyphWith("MathA", 0x1d400),
+    });
+    const { bytes } = compileTTF(project);
+    const data = readSfntTables(bytes).tables.find((t) => t.tag === "OS/2")!.data;
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const ranges = [0, 1, 2, 3].map((i) => view.getUint32(42 + i * 4));
+    const hasUnicodeBit = (bit: number) => (ranges[bit >> 5] & (1 << (bit & 31))) !== 0;
+    for (const bit of [0, 2, 7, 9, 11, 13, 57, 59, 85, 89]) {
+      assert.ok(hasUnicodeBit(bit), `missing ulUnicodeRange bit ${bit}`);
+    }
+    const cp1 = view.getUint32(78);
+    for (const bit of [0, 2, 3, 4, 5, 6, 18, 20]) {
+      assert.ok((cp1 & (1 << bit)) !== 0, `missing ulCodePageRange1 bit ${bit}`);
     }
   });
 });

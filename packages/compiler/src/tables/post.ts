@@ -1,4 +1,4 @@
-/** The post table, version 2.0, with glyph names. */
+/** The post table: version 3.0 without glyph names for CFF, version 2.0 otherwise. */
 import type { FontProject } from "@ductus/shared";
 import { BinaryWriter, encodeAscii } from "../binary.js";
 import type { CompiledGlyph } from "../glyphs/extents.js";
@@ -7,13 +7,14 @@ import { underlineMetrics } from "./metrics.js";
 
 const MAC_NAME_INDEX: ReadonlyMap<string, number> = new Map(MAC_STANDARD_NAMES.map((name, i) => [name, i]));
 
-export function buildPostTable(project: FontProject, glyphs: readonly CompiledGlyph[]): Uint8Array {
+export function buildPostTable(project: FontProject, glyphs: readonly CompiledGlyph[], isCff = false): Uint8Array {
   const underline = underlineMetrics(project.metrics);
-  const w = new BinaryWriter(32 + glyphs.length * 4);
-  w.uint32(0x00020000);
+  const w = new BinaryWriter(isCff ? 32 : 32 + glyphs.length * 4);
+  w.uint32(isCff ? 0x00030000 : 0x00020000);
   w.fixed1616(project.metrics.italicAngle || 0);
   w.int16(underline.position).int16(underline.thickness);
   w.zeros(20); // isFixedPitch and the Type 42 and Type 1 memory limits
+  if (isCff) return w.toUint8Array();
   w.uint16(glyphs.length);
 
   // Names outside the standard ones follow the indices, each written once.

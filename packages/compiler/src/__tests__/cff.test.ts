@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GlyphContour, GlyphNode } from "@ductus/shared";
 import { setNativeCoreEnabled } from "@ductus/native-core";
-import { compileOTF, readSfntTables } from "../index.js";
+import { compileOTF, compileVariableOTF, readSfntTables } from "../index.js";
 import { buildCharstring, buildCharstringTS } from "../glyphs/charstring.js";
 import { FEA, needsFontTools, rect, rng, sampleProject } from "./helpers.js";
 
@@ -64,6 +64,25 @@ describe("OpenType CFF output", () => {
     const maxp = tables.find((t) => t.tag === "maxp")!.data;
     assert.equal(maxp.length, 6);
     assert.equal(new DataView(maxp.buffer, maxp.byteOffset).getUint32(0), 0x00005000);
+    const post = tables.find((t) => t.tag === "post")!.data;
+    assert.equal(post.length, 32);
+    assert.equal(new DataView(post.buffer, post.byteOffset).getUint32(0), 0x00030000);
+  });
+
+  it("keeps post version 2.0 for variable CFF2 fonts", () => {
+    const base = sampleProject();
+    base.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }];
+    base.masters = [
+      { id: "r", name: "Regular", location: { wght: 400 }, metrics: base.metrics },
+      { id: "b", name: "Bold", location: { wght: 700 }, metrics: base.metrics },
+    ];
+    base.activeMasterId = "r";
+    for (const glyph of Object.values(base.glyphs)) {
+      glyph.layers = { b: { advanceWidth: glyph.advanceWidth + 40, contours: glyph.contours, anchors: glyph.anchors, components: glyph.components } };
+    }
+    const { bytes } = compileVariableOTF(base);
+    const post = readSfntTables(bytes).tables.find((t) => t.tag === "post")!.data;
+    assert.equal(new DataView(post.buffer, post.byteOffset).getUint32(0), 0x00020000);
   });
 
   it("is read back by fontTools with matching outlines and metrics", needsFontTools, () => {
