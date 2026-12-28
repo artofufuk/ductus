@@ -1,0 +1,30 @@
+#!/bin/sh
+# Runs before `git push`, which stops when something is wrong. `npm install` puts
+# it in place. The checks are of the files in the folder, so what is not
+# committed yet counts, too. `git push --no-verify` goes without them.
+
+# Taking a branch or a tag away needs no checks: its new state is all zeros
+needed=
+while read -r _local_ref local_id _remote_ref _remote_id; do
+  case "$local_id" in
+    *[!0]*) needed=yes ;;
+  esac
+done
+[ -n "$needed" ] || exit 0
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+if ! command -v node >/dev/null 2>&1; then
+  echo "pre-push: Node.js was not found, so nothing was checked. Use git push --no-verify to push anyway." >&2
+  exit 1
+fi
+if [ ! -d node_modules ]; then
+  echo "pre-push: run npm ci first, or use git push --no-verify to push without the checks." >&2
+  exit 1
+fi
+echo "pre-push: checking before the push, about a minute"
+# Variables of git point at this repository, and would confuse programs that use another
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+npm run --silent check || {
+  echo "pre-push: not pushed, because the checks above failed." >&2
+  exit 1
+}

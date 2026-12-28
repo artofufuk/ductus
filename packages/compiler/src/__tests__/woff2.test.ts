@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { brotliCompressSync, brotliDecompressSync } from "node:zlib";
 import { compileTTF, encodeWoff2, readSfntTables } from "../index.js";
-import { FEA, needsFontTools, sampleProject } from "./helpers.js";
+import { FEA, needsWoff2Reader, sampleProject } from "./helpers.js";
 
 describe("WOFF2", () => {
   const brotli = (d: Uint8Array) => brotliCompressSync(d);
@@ -93,7 +93,7 @@ describe("WOFF2", () => {
     assert.equal(g.getUint32(8), numGlyphs * 2); // one int16 contour count per glyph
   });
 
-  it("decodes with fontTools to the same tables and outlines", needsFontTools, () => {
+  it("decodes with fontTools to the same tables and outlines", needsWoff2Reader, () => {
     const { bytes } = compileTTF(sampleProject(), { features: FEA });
     const dir = mkdtempSync(join(tmpdir(), "ductus-woff2-"));
     try {

@@ -13,6 +13,8 @@ function pythonHas(modules: string): boolean {
 
 /** Test options that skip a test when python3 with fontTools is missing. */
 export const needsFontTools = pythonHas("fontTools") ? {} : { skip: "python3 with fontTools is not installed" };
+/** The same for tests in which fontTools reads WOFF2, for which it needs Brotli. */
+export const needsWoff2Reader = pythonHas("fontTools, brotli") || pythonHas("fontTools, brotlicffi") ? {} : { skip: "python3 with fontTools and brotli is not installed" };
 /** The same for tests that shape text with fontTools' fonts in HarfBuzz. */
 export const needsHarfBuzz = pythonHas("fontTools, uharfbuzz") ? {} : { skip: "python3 with fontTools and uharfbuzz is not installed" };
 

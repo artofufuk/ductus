@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { brotliCompressSync, constants as zlibConstants } from "node:zlib";
 import type { FontProject, GlyphAnchor } from "@ductus/shared";
 import { compileFeaLayout, compileOTF, compileTTF, compileVariableTTF, encodeWoff2, subsetProject } from "../index.js";
-import { FEA, glyph, needsFontTools, project, rect, sampleProject, variableProject } from "./helpers.js";
+import { FEA, glyph, needsFontTools, needsWoff2Reader, project, rect, sampleProject, variableProject } from "./helpers.js";
 
 const anchor = (name: string, x: number, y: number): GlyphAnchor => ({ name, x, y });
 const cps = (text: string) => [...text].map((c) => c.codePointAt(0)!);
@@ -180,7 +180,7 @@ describe("subset compile", () => {
     assert.ok(!report.warnings.some((w) => w.includes("not in the font")), "pruned rules are not warned about");
   });
 
-  it("compiles TTF, OTF and WOFF2 that fontTools reads back consistently", needsFontTools, () => {
+  it("compiles TTF, OTF and WOFF2 that fontTools reads back consistently", needsWoff2Reader, () => {
     const p = fullProject();
     const subset = { codepoints: cps("Afi") };
     const ttf = compileTTF(p, { features: FULL_FEA, subset });
@@ -294,7 +294,7 @@ feature test { lookupflag UseMarkFilteringSet [grave]; sub a by b; } test;
     assert.deepEqual(compileTTF(p, { subset: { codepoints: [0xa0] } }).report.subset?.glyphs, [".notdef", "space"]);
   });
 
-  it("compiles a subset variable TTF that fontTools reads back", needsFontTools, () => {
+  it("compiles a subset variable TTF that fontTools reads back", needsWoff2Reader, () => {
     const p = variableProject(7);
     const { bytes, report } = compileVariableTTF(p, { subset: { codepoints: [0x41] } });
     assert.deepEqual(report.subset?.glyphs, [".notdef", "space", "g0", "comp"].filter((n) => report.subset!.glyphs.includes(n)));

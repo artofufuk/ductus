@@ -2,9 +2,9 @@
 import { execFileSync } from "node:child_process";
 import type { FontProject, GlyphContour, GlyphData, GlyphNode } from "@ductus/shared";
 
-function hasPythonFontTools(): boolean {
+function pythonHas(modules: string): boolean {
   try {
-    execFileSync("python3", ["-c", "import fontTools"], { stdio: "ignore" });
+    execFileSync("python3", ["-c", `import ${modules}`], { stdio: "ignore" });
     return true;
   } catch {
     return false;
@@ -12,7 +12,9 @@ function hasPythonFontTools(): boolean {
 }
 
 /** Tests that validate output with python3 + fontTools skip when it is not installed. */
-export const needsFontTools = hasPythonFontTools() ? {} : { skip: "python3 with fontTools is not installed" };
+export const needsFontTools = pythonHas("fontTools") ? {} : { skip: "python3 with fontTools is not installed" };
+/** The same for tests in which fontTools reads WOFF2, for which it needs Brotli. */
+export const needsWoff2Reader = pythonHas("fontTools, brotli") || pythonHas("fontTools, brotlicffi") ? {} : { skip: "python3 with fontTools and brotli is not installed" };
 
 /** Runs `script` with `input` as JSON on its standard input, and parses the JSON it prints. */
 export function python<Result>(script: string, input: unknown): Result {

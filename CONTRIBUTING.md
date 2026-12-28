@@ -18,7 +18,7 @@ TypeScript modules are named in kebab case (`glyph-names.ts`), React components 
 
 ## checks
 
-`npm run check` runs all of these but the C++ ones.
+`npm run check` runs all of these but the C++ ones, what it can at the same time, and shows only what fails. It runs by itself before `git push`: `npm install` has git use `scripts/hooks/pre-push` in this clone, unless it has hooks of its own. `git push --no-verify` goes without it.
 
 ```sh
 npm run check:boundaries   # imports between packages and modules
@@ -36,7 +36,7 @@ cmake -S packages/native-bridge -B packages/native-bridge/build
 cmake --build packages/native-bridge/build && ctest --test-dir packages/native-bridge/build
 ```
 
-Tests that compare with fontTools or HarfBuzz need `python3` with `fonttools` and `uharfbuzz`, and are reported as skipped without them. With `GLYPHOMETRY_BUILD_DIR` set to a glyphometry build (with `glyphometry-glyph-info`, `glyphometry-layout-info` and the `glyphometry` command) the compiler's fonts are checked with glyphometry too:
+Tests that compare with fontTools or HarfBuzz need `python3` with `fonttools`, `brotli` and `uharfbuzz`, and are reported as skipped without them. With `GLYPHOMETRY_BUILD_DIR` set to a glyphometry build (with `glyphometry-glyph-info`, `glyphometry-layout-info` and the `glyphometry` command) the compiler's fonts are checked with glyphometry too:
 
 ```sh
 GLYPHOMETRY_BUILD_DIR=../glyphometry/build npm test --workspace=@ductus/compiler
