@@ -30,6 +30,7 @@ export class Block<Name extends string> {
       at[name] = total;
       total += Math.ceil(sizes[name] / 8) * 8;
     }
+    if (!Number.isFinite(total) || total < 0 || total > 0x7fffffff) throw new Error("native core: allocation too large");
     const base = core.dt_scratch(Math.max(8, total));
     if (base === 0) throw new Error("native core: out of memory");
     for (const name in sizes) at[name] += base;

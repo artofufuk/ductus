@@ -47,9 +47,10 @@ export function buildSimpleGlyph(contours: GlyphContour[], tolerance: number): S
   return withCore((core) => {
     const scratch = queryContours(core, contours, (at) => core.dt_glyph_scratch_capacity(at, contours.length));
     if (scratch === null) return null;
-    // Every TrueType point uses one flag slot plus a (x, y, on) triple, so the
-    // point count is at most a quarter of the scratch the module asked for.
-    const capacity = checked(core.dt_glyph_byte_capacity(Math.floor(scratch / 4) + 1, contours.length));
+    // Every TrueType point uses one flag slot plus a (x, y, on) triple, and a
+    // TrueType glyph holds at most 65535 points.
+    const maxPoints = Math.min(65535, Math.floor(scratch / 4) + 1);
+    const capacity = checked(core.dt_glyph_byte_capacity(maxPoints, contours.length));
     if (capacity === null) return null;
     const { block, outline } = writeOutline(core, contours, { scratch: scratch * I32, out: capacity, info: INFO_FIELDS * I32 });
     const { at } = block;
@@ -86,8 +87,10 @@ export function iupOptimize(
   endPts: ArrayLike<number>,
   tolerance: number
 ): Uint8Array | null {
+  if (coords.length !== deltas.length || coords.length % 2 !== 0 || !(tolerance >= 0)) return null;
+  const points = coords.length / 2;
+  if (points < 4 || points > 65539 || endPts.length > points - 4) return null;
   return withCore((core) => {
-    const points = coords.length / 2;
     const scratch = checked(core.dt_iup_scratch_capacity(points));
     if (scratch === null) return null;
     const block = new Block(core, {

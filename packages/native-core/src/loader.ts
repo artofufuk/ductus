@@ -59,7 +59,12 @@ function fail(error: unknown): void {
 async function load(): Promise<boolean> {
   try {
     const api = wasmApi();
-    adopt(await api.instantiate(await api.compile(moduleBytes()), {}));
+    const instance = await api.instantiate(await api.compile(moduleBytes()), {});
+    if (!isEnabled()) {
+      state = "disabled";
+      return false;
+    }
+    adopt(instance);
     return true;
   } catch (error) {
     fail(error);
@@ -93,11 +98,11 @@ export async function initNativeCore(): Promise<boolean> {
  * and returns null until it completes.
  */
 function core(): WasmExports | null {
-  if (state === "ready") return loaded;
   if (!isEnabled()) {
     state = "disabled";
     return null;
   }
+  if (state === "ready") return loaded;
   if (state !== "idle") return null;
   try {
     const api = wasmApi();
@@ -109,14 +114,15 @@ function core(): WasmExports | null {
   }
 }
 
-/** Runs `body` with the module, when it is loaded; on any trap or exception, disables the native path. */
+/** Runs `body` with the module, when it is loaded; disables the native path only on a WebAssembly trap. */
 export function withCore<T>(body: (core: WasmExports) => T | null): T | null {
   const module = core();
   if (!module) return null;
   try {
     return body(module);
   } catch (error) {
-    fail(error);
+    const api = (globalThis as { WebAssembly?: { RuntimeError?: new (...args: never[]) => Error } }).WebAssembly;
+    if (api?.RuntimeError && error instanceof api.RuntimeError) fail(error);
     return null;
   }
 }
@@ -148,6 +154,6 @@ export function nativeCoreAvailable(): boolean {
  */
 export function setNativeCoreEnabled(enabled: boolean | undefined): void {
   enabledOverride = enabled;
-  if (enabled === false) state = "disabled";
+  if (!isEnabled()) state = "disabled";
   else if (state === "disabled" || state === "failed") state = loaded ? "ready" : "idle";
 }

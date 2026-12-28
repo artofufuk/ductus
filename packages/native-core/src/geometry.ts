@@ -48,7 +48,8 @@ export interface SelfIntersectionResult {
  */
 export function selfIntersections(contours: GlyphContour[], steps = 16, limit = MAX_INTERSECTIONS): SelfIntersectionResult | null {
   return withCore((core) => {
-    const capacity = Math.max(0, Math.min(MAX_INTERSECTIONS, Math.floor(limit)));
+    const safeLimit = Number.isFinite(limit) ? Math.floor(limit) : MAX_INTERSECTIONS;
+    const capacity = Math.max(0, Math.min(MAX_INTERSECTIONS, safeLimit));
     const scratch = queryContours(core, contours, (at) => core.dt_intersection_scratch(at, contours.length, steps));
     if (scratch === null) return null;
     const { block, outline } = writeOutline(core, contours, {

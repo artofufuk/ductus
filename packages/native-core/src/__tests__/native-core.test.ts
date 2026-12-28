@@ -10,6 +10,7 @@ import {
   WASM_SHA256,
   buildSimpleGlyph,
   initNativeCore,
+  iupOptimize,
   nativeCoreAvailable,
   nativeCoreStatus,
   nestingDepths,
@@ -128,5 +129,31 @@ describe("native kernels", () => {
     assert.ok(nestingDepths(contours));
     assert.ok(selfIntersections(contours));
     assert.equal(nativeCoreStatus().state, "ready");
+  });
+
+  it("rejects bad limits and mismatched IUP arrays without disabling the module", () => {
+    const bow: GlyphContour = { closed: true, nodes: [line(0, 0), line(100, 100), line(100, 0), line(0, 100)] };
+    const safe = selfIntersections([bow], 16, Number.NaN);
+    assert.ok(safe);
+    assert.equal(safe.hits.length, 1);
+    assert.equal(iupOptimize([0, 0, 1, 1, 2, 2, 3, 3], [0, 0], [], 0.5), null);
+    assert.equal(iupOptimize(new Float64Array((65540) * 2), new Float64Array((65540) * 2), [], 0.5), null);
+    assert.equal(nativeCoreStatus().state, "ready");
+  });
+
+  it("respects DUCTUS_NATIVE=0 when restoring the default setting", () => {
+    const before = process.env.DUCTUS_NATIVE;
+    process.env.DUCTUS_NATIVE = "0";
+    try {
+      setNativeCoreEnabled(true);
+      assert.equal(nativeCoreAvailable(), true);
+      setNativeCoreEnabled(undefined);
+      assert.equal(nativeCoreAvailable(), false);
+      assert.equal(nativeCoreStatus().state, "disabled");
+    } finally {
+      if (before === undefined) delete process.env.DUCTUS_NATIVE;
+      else process.env.DUCTUS_NATIVE = before;
+      setNativeCoreEnabled(undefined);
+    }
   });
 });
