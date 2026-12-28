@@ -1,9 +1,19 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { flexGapMargins } from "./scripts/flex-gaps";
 
 const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string };
+
+/** The commit that is built, for the menu of the panel: "91af75d", with "-dirty" when something else is in it. Empty outside of git. */
+function commit(): string {
+  try {
+    return execFileSync("git", ["describe", "--always", "--dirty", "--abbrev=7", "--exclude=*"], { cwd: new URL(".", import.meta.url), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return "";
+  }
+}
 
 /**
  * Illustrator opens the panel from a file. The browsers of Illustrator 2025 and
@@ -37,7 +47,8 @@ export default defineConfig({
   plugins: [react(), plainScript(), gapsForOldBrowsers()],
   base: "./",
   define: {
-    __DUCTUS_VERSION__: JSON.stringify(version)
+    __DUCTUS_VERSION__: JSON.stringify(version),
+    __DUCTUS_COMMIT__: JSON.stringify(commit())
   },
   server: {
     port: 5178

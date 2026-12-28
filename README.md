@@ -50,10 +50,10 @@ scripts/            installer for the extension, and repository checks
 
 ## install
 
-For Adobe Illustrator 2021 to 2027:
+For Adobe Illustrator 2021 to 2027, from the [latest release](https://github.com/artofufuk/ductus/releases/latest):
 
-- [macOS (`Ductus-macOS.pkg`)](https://github.com/artofufuk/ductus/releases/latest/download/Ductus-macOS.pkg)
-- [Windows (`Ductus-Windows.exe`)](https://github.com/artofufuk/ductus/releases/latest/download/Ductus-Windows.exe)
+- macOS: `Ductus-macOS.pkg`
+- Windows: `Ductus-Windows.exe`. When the latest release does not have it yet, take the one of [the release before](https://github.com/artofufuk/ductus/releases).
 
 Restart Illustrator after installing and open `Window > Extensions > Ductus`. The installers have no developer certificate. When macOS does not open the package, choose Open Anyway in System Settings under Privacy & Security; when Windows SmartScreen stops the installer, click More info and Run anyway.
 
@@ -95,7 +95,7 @@ node scripts/stage-cep.mjs build/cep/com.artofufuk.ductus
 ./scripts/build-pkg.sh build/cep/com.artofufuk.ductus build/release/Ductus-macOS.pkg   # on a Mac
 ```
 
-[`scripts/installer.iss`](scripts/installer.iss) makes the one for Windows with Inno Setup 6. The [release workflow](.github/workflows/release.yml) builds both when a tag such as `v0.3.0` is pushed, and publishes them; started by hand it only builds them.
+[`scripts/installer.iss`](scripts/installer.iss) makes the one for Windows with Inno Setup 6. The [release workflow](.github/workflows/release.yml) builds both when a tag such as `v0.3.0` is pushed, and publishes them; started by hand it only builds them. Without it, make the installers with the commands above, and add them to [a new release](https://github.com/artofufuk/ductus/releases/new) by hand, with the text that `node scripts/release-notes.mjs Ductus-macOS.pkg Ductus-Windows.exe` prints.
 
 ### panel in a browser
 

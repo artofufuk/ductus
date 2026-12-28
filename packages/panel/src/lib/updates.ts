@@ -2,8 +2,7 @@
 import { askUser, showAlert } from "./alert";
 import { nodeModule } from "./node";
 import { nodeSystem } from "./system";
-
-declare const __DUCTUS_VERSION__: string;
+import { BUILD, VERSION } from "./version";
 
 const RELEASE_API = "https://api.github.com/repos/artofufuk/ductus/releases/latest";
 const REPOSITORY = "https://github.com/artofufuk/ductus/";
@@ -84,14 +83,14 @@ export async function checkForUpdates(): Promise<void> {
   }
 
   const latest = (release.tag_name ?? "").replace(/^v/, "").trim();
-  if (!latest || !isNewer(latest, __DUCTUS_VERSION__)) {
-    await showAlert("Up to Date", `Ductus ${__DUCTUS_VERSION__} is the latest version.`, false);
+  if (!latest || !isNewer(latest, VERSION)) {
+    await showAlert("Up to Date", `Ductus ${BUILD} is the latest version.`, false);
     return;
   }
 
   const url = installerOf(release, nodeSystem()?.os.platform());
   const question = url ? "Download the installer?" : "Its installer for this computer is not there yet. Open the page of the release?";
-  if (await askUser("Update Available", `Ductus ${latest} is out (you have ${__DUCTUS_VERSION__}). ${question}`)) {
+  if (await askUser("Update Available", `Ductus ${latest} is out (you have ${VERSION}). ${question}`)) {
     openInBrowser(url ?? RELEASES_PAGE);
   }
 }

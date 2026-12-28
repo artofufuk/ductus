@@ -2,6 +2,7 @@
 import { useEffect } from "react";
 import { onPanelMenu, setPanelMenu, type MenuItem } from "./panel-menu";
 import { useStableCallback } from "./use-stable-callback";
+import { BUILD } from "./version";
 
 export type ShellCommand = "open" | "export" | "add" | "sync" | "autofit" | "spacing" | "stageType" | "languages" | "problems" | "info" | "updates";
 
@@ -39,12 +40,12 @@ export function useShellMenu({ hasLetters, checked }: ShellMenuState, commands: 
   const marks = checked.join();
   useEffect(() => {
     const marked = new Set(marks.split(","));
-    setPanelMenu(
-      MENU.map((item): MenuItem | null => item && {
-        ...item,
-        ...(NEEDS_LETTERS.has(item.id) && { disabled: !hasLetters }),
-        ...(CHECKABLE.has(item.id) && { checked: marked.has(item.id) })
-      })
-    );
+    const items = MENU.map((item): MenuItem | null => item && {
+      ...item,
+      ...(NEEDS_LETTERS.has(item.id) && { disabled: !hasLetters }),
+      ...(CHECKABLE.has(item.id) && { checked: marked.has(item.id) })
+    });
+    // Says which build is installed, and does nothing
+    setPanelMenu([...items, { id: "version", label: `Ductus ${BUILD}`, disabled: true }]);
   }, [hasLetters, marks]);
 }

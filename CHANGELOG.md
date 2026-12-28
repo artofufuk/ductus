@@ -19,6 +19,23 @@
 - Every icon is in the exact middle of its box and on whole pixels. 48 of 107 were up to 2 pixels off, and some were cut off at the edge. The icon of `Proof` is a new Aa.
 - `Check for Updates…` says when GitHub refuses to answer, when there is no release, and when a release has no installer for the system yet. It blamed the connection.
 
+- Warnings are yellow in all four themes, as in Illustrator. Text and icons keep a contrast of 4.5 to 1.
+- The menu in the corner of the panel ends with the version and the commit it was built from, such as `Ductus 0.3.0 (91af75d)`.
+- What is in a value field is selected when somebody goes into it. `130` typed over `100%` became `100130%`, and so 200 percent, the most there is. What the arrow keys did stays when the field is left, and Escape takes back what was typed.
+- The Outline panel begins with the letter that the sheet marks. After a document was opened it was the space.
+- Return in the export dialog exports once. `Include Kerning and Marks` leaves both out when it is off.
+- Kerning that is copied as feature code comes with its classes, and `Copied` is only said when it is so.
+
+### no edit is lost
+
+- A letter that is drawn in Illustrator and changed in a panel within the same seconds keeps both. The panel put its older drawing back.
+- `Undo` in a panel takes back what was done in the panels, and not what was drawn in Illustrator or changed in another panel since.
+- The fields of the Outline panel begin anew with another letter, and when widths, anchors or kerning were changed elsewhere. They carried the values of the letter before.
+- Letters are deleted after a question only, wherever that is done, with their kerning. Letters that are made of them are drawn out.
+- Font data in a document that cannot be read stays there until somebody says that the new font may take its place.
+- A letter that is spaced takes its anchors along, and the accents of the letters that are made of it.
+- Metrics keys, hinting values and the positions in feature code are scaled with the em.
+
 ### many letters at once
 
 - Letters that are scaled, slanted or spaced together stay the letters they are. With `All` in the Outline panel at 150 percent, 12 of 201 letters of DejaVu Sans went to other artboards, and 189 kept the width that they had. Now the widths, anchors, accents and kerning go along, back at 100 percent everything is as before, and `Edit > Undo` in Illustrator is recognized.
@@ -38,9 +55,15 @@
 - The package for macOS finds home folders with a space in their path. Uninstalling on Windows leaves CEP's debug mode on, which other panels may need.
 - The release workflow builds the installers without publishing them when it is started by hand.
 
+- `npm run check` runs by itself before a push, with a git hook of the repository. It does what it can at the same time.
+
+### damaged fonts
+
+- A font that lacks something that it refers to is said to be damaged, or its letter is. Some outlines were read with numbers that are none, and saved with them.
+
 ### tests
 
-The panel has tests of its own: icons are measured, the build is checked for modules and newer syntax, fonts go through the parts that documents and panels get, and the main panel opens, reads and saves fonts with a stand-in for Illustrator. Limits hold the memory of points, of large fonts and of the history.
+The panel has tests of its own: its views are pressed and filled in as somebody would, icons are measured, the build is checked for modules and newer syntax, fonts go through the parts that documents and panels get, and the main panel opens, reads and saves fonts with a stand-in for Illustrator. Limits hold the memory of points, of large fonts and of the history.
 
 Documents with fonts of 2000 glyphs or more that this version has saved do not open their font data in 0.2.0.
 

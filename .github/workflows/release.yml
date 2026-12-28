@@ -96,23 +96,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version="$(node -p "JSON.parse(require('node:fs').readFileSync('package.json','utf8')).version")"
-          node -e '
-            const fs = require("node:fs");
-            const version = process.argv[1];
-            const log = fs.readFileSync("CHANGELOG.md", "utf8");
-            const match = new RegExp(`\\n## ${version.replaceAll(".", "\\.")}(?: \\([^)]*\\))?\\n([\\s\\S]*?)(?=\\n## |$)`).exec(log);
-            const body = match ? match[1].trim() : "";
-            const header = [
-              "Installers for Adobe Illustrator 2021 to 2027:",
-              "",
-              "- macOS: `Ductus-macOS.pkg`",
-              "- Windows: `Ductus-Windows.exe`",
-              "",
-              "Restart Illustrator after installing and open `Window > Extensions > Ductus`. A newer installer replaces an earlier one in place.",
-              ""
-            ].join("\n");
-            fs.writeFileSync("notes.md", header + (body ? "\n" + body + "\n" : ""));
-          ' "$version"
+          node scripts/release-notes.mjs dist-release/Ductus-macOS.pkg dist-release/Ductus-Windows.exe > notes.md
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" \
               dist-release/Ductus-macOS.pkg \

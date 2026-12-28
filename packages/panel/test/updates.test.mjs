@@ -3,9 +3,14 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { loadModules } from "./load.mjs";
 
-const [{ installerOf, isNewer, refusalOf }] = await loadModules("/src/lib/updates.ts");
+const [{ installerOf, isNewer, refusalOf }, { BUILD, VERSION }] = await loadModules("/src/lib/updates.ts", "/src/lib/version.ts");
 
 describe("updates", () => {
+  it("tell two builds of one version apart by their commit", () => {
+    assert.match(VERSION, /^\d+\.\d+\.\d+$/);
+    assert.match(BUILD.slice(VERSION.length), /^( \([0-9a-f]{7,}(-dirty)?\))?$/);
+  });
+
   it("compares versions by their numbers", () => {
     assert.ok(isNewer("0.10.0", "0.9.3"));
     assert.ok(isNewer("v1.0", "0.9.9"));
