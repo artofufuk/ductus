@@ -39,7 +39,7 @@ export function changesBetween(before: FontProject, after: FontProject): Project
 
   const removed: string[] = [];
   const order: string[] = [];
-  for (const name in before.glyphs) (after.glyphs[name] ? order : removed).push(name);
+  for (const name in before.glyphs) (Object.prototype.hasOwnProperty.call(after.glyphs, name) ? order : removed).push(name);
   const changed = [];
   let i = 0;
   for (const name in after.glyphs) {

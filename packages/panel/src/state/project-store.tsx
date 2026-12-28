@@ -1,8 +1,10 @@
 import React, { createContext, useContext, useEffect, useReducer, useRef } from "react";
 import type { FontProject, GlyphData, GlyphLayer } from "@ductus/shared";
-import { correctDirection, defaultLayer, defaultMasterId, hasOutline, withLayer } from "@ductus/font-engine";
+import { artboardMasterId, correctDirection, defaultLayer, defaultMasterId, hasOutline, withLayer } from "@ductus/font-engine";
 import { DEMO_PROJECT } from "../data/demo-project";
 import { broadcastProjectSync, isRunningInIllustrator, onProjectRequest, requestProjectSync, subscribeProjectSync } from "../lib/cep";
+import { syncGuidesInIllustrator } from "../lib/illustrator";
+import { writeChangesBack } from "../lib/write-back";
 
 import { LARGE_FONT } from "../lib/font-data";
 import { takeOver } from "../lib/handover";
@@ -274,6 +276,9 @@ const StudioContext = createContext<{
   dispatch: React.Dispatch<StudioAction>;
 } | null>(null);
 
+/** The heights that the guides show on the artboards. */
+const metricsOnArtboards = (font: FontProject) => font.masters.find(({ id }) => id === artboardMasterId(font))?.metrics ?? font.metrics;
+
 export function StudioProvider({ children }: { children: React.ReactNode }) {
   const sourceIdRef = useRef(`panel-${Math.random().toString(36).slice(2)}`);
   const sharedRef = useRef<SharedProject | null>(null);
@@ -293,6 +298,16 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   });
 
   useEffect(() => inSlices((hasTime) => putAwayOutlines(state.past, hasTime) && putAwayOutlines(state.future, hasTime), undefined, PUT_AWAY_AFTER_MS), [state.past, state.future]);
+
+  const historyRef = useRef({ project: state.project, historySteps: state.historySteps });
+  useEffect(() => {
+    const last = historyRef.current;
+    historyRef.current = { project: state.project, historySteps: state.historySteps };
+    if (last.historySteps === state.historySteps) return;
+    writeChangesBack(last.project, state.project);
+    const heights = metricsOnArtboards(state.project);
+    if (metricsOnArtboards(last.project) !== heights && isRunningInIllustrator()) syncGuidesInIllustrator(heights).catch(() => {});
+  }, [state.project, state.historySteps]);
 
   const stateRef = useRef(state);
   stateRef.current = state;

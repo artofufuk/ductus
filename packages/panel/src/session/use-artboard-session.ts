@@ -1,22 +1,20 @@
 import type { FontProject } from "@ductus/shared";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useOutlinesBehind } from "../lib/behind";
 import { connectMcpBridge } from "../lib/bridge";
 import { isRunningInIllustrator } from "../lib/cep";
-import { syncGuidesInIllustrator } from "../lib/illustrator";
-import { onCrowdedCanvas, writeChangesBack } from "../lib/write-back";
+import { onCrowdedCanvas } from "../lib/write-back";
 import type { StudioAction, StudioState } from "../state/project-store";
-import { ArtboardSession, metricsOnArtboards } from "./artboard-session";
+import { ArtboardSession } from "./artboard-session";
 
 /** What connects the font of the main panel with Illustrator, as long as the panel is open. */
-export function useArtboardSession({ project, historySteps }: StudioState, dispatch: React.Dispatch<StudioAction>): { session: ArtboardSession; isMcpConnected: boolean } {
+export function useArtboardSession({ project }: StudioState, dispatch: React.Dispatch<StudioAction>): { session: ArtboardSession; isMcpConnected: boolean } {
   const [session] = useState(() => new ArtboardSession(project, dispatch));
   session.font = project;
   const [isMcpConnected, setMcpConnected] = useState(false);
 
   useEffect(() => (isRunningInIllustrator() ? session.watch() : undefined), [session]);
   useSavedFont(session, project);
-  useHistoryOnArtboards(project, historySteps);
   useOutlinesBehind(project, session.isBusyNow);
   useEffect(() => onCrowdedCanvas(() => session.report("The canvas is full: some artboards lie on others. A smaller scale makes room again")), [session]);
 
@@ -58,17 +56,4 @@ function useSavedFont(session: ArtboardSession, project: FontProject): void {
       window.removeEventListener("blur", saveBeforeLeaving);
     };
   }, [session]);
-}
-
-/** Undo and redo change outlines that the artboards have, too. */
-function useHistoryOnArtboards(project: FontProject, historySteps: number): void {
-  const before = useRef({ project, historySteps });
-  useEffect(() => {
-    const last = before.current;
-    before.current = { project, historySteps };
-    if (last.historySteps === historySteps) return;
-    writeChangesBack(last.project, project);
-    const heights = metricsOnArtboards(project);
-    if (metricsOnArtboards(last.project) !== heights && isRunningInIllustrator()) syncGuidesInIllustrator(heights).catch(() => {});
-  }, [project, historySteps]);
 }
