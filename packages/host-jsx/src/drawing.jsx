@@ -17,8 +17,8 @@ function addPaths(parent, contours, frame) {
 }
 
 // One compound path, or in a color font one for each run of contours with the
-// same color. Gives back the one in front.
-function drawContours(layer, contours, frame, fillColor) {
+// same color. Adds every item drawn to `all` when given, and gives back the one in front.
+function drawContours(layer, contours, frame, fillColor, all) {
   var front = null;
   for (var end = contours.length; end > 0; ) {
     var fill = contours[end - 1].fill || "";
@@ -29,6 +29,7 @@ function drawContours(layer, contours, frame, fillColor) {
     var run = contours.slice(start, end);
     var drawn = (gradient && drawWithGradient(layer, run, frame, gradient)) || drawCompound(layer, run, frame, fill ? colorOf(fill) : fillColor);
     if (drawn && contours[end - 1].blend) setBlend(drawn, contours[end - 1].blend);
+    if (drawn && all) all.push(drawn);
     front = drawn || front;
     end = start;
   }
@@ -85,6 +86,10 @@ function drawWithGradient(layer, contours, frame, gradient) {
   }
   var drawn = null;
   for (var p = 0; !drawn && p < compound.pathItems.length; p++) if (compound.pathItems[p].pathPoints.length > 1) drawn = compound.pathItems[p];
+  if (!drawn) {
+    compound.remove();
+    return null;
+  }
   var color = new GradientColor();
   color.gradient = gradientSwatch(doc, isRadial, [{ at: 0, color: [0, 0, 0, 255] }, { at: 1, color: [255, 255, 255, 255] }]);
   drawn.fillColor = color;
@@ -172,8 +177,9 @@ function replaceOutline(doc, art, index, glyph, opts, drawn, always) {
     paths[r].remove();
     leaves[r].isGone = true;
   }
-  var item = contours.length > 0 ? drawContours(layer, contours, frame, color) : null;
-  if (item) drawn.push({ layer: String(layer.name), item: item, owner: index });
+  var allDrawn = [];
+  if (contours.length > 0) drawContours(layer, contours, frame, color, allDrawn);
+  for (var di = 0; di < allDrawn.length; di++) drawn.push({ layer: String(layer.name), item: allDrawn[di], owner: index });
   delete fittedArtwork[String(glyph.glyphName)];
 }
 
@@ -344,8 +350,9 @@ expose({
           // The first artboards and guides of a document can put new layers in the place of those that were there
           layer = getOrCreateLayer(doc, layerName);
           layer.locked = false;
-          var item = drawContours(layer, glyphs[i].contours || [], added.frame, null);
-          if (item) noteDrawing(name + "\n1", [item]);
+          var allDrawn = [];
+          drawContours(layer, glyphs[i].contours || [], added.frame, null, allDrawn);
+          if (allDrawn.length > 0) noteDrawing(name + "\n1", allDrawn);
           delete fittedArtwork[name];
           continue;
         }

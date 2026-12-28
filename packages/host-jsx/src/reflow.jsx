@@ -171,8 +171,14 @@ function thingsOnBoards(doc, art) {
   var things = [];
   function add(items, farthest, layer) {
     var bounds = [];
-    for (var i = 0; i < items.length; i++) bounds.push(items[i].geometricBounds);
-    if (items.length > 0) things.push({ items: items, owners: ownersOf(bounds, art.before, farthest), layer: layer });
+    var kept = [];
+    for (var i = 0; i < items.length; i++) {
+      try {
+        bounds.push(items[i].geometricBounds);
+        kept.push(items[i]);
+      } catch (_empty) {}
+    }
+    if (kept.length > 0) things.push({ items: kept, owners: ownersOf(bounds, art.before, farthest), layer: layer });
   }
   add(itemsOn(doc, isHiddenLayer), 160, null);
   // Artboards that became wider lie on others now, so guides go by whose they were
@@ -202,43 +208,53 @@ function moveArtboards(doc, art, dx, dy) {
   for (var hl = 0; hl < doc.layers.length; hl++) if (isHiddenLayer(doc.layers[hl])) hidden.push(doc.layers[hl]);
   // Who belongs where, before anything moves
   var things = thingsOnBoards(doc, art);
-  for (var hs = 0; hs < hidden.length; hs++) hidden[hs].visible = true;
+  try {
+    for (var hs = 0; hs < hidden.length; hs++) hidden[hs].visible = true;
 
-  var ways = {};
-  for (var m = 0; m < art.rects.length; m++) {
-    if (dx[m] === 0 && dy[m] === 0 && !art.unplaced[m]) continue;
-    var next = movedRect(art.rects[m], dx[m], dy[m]);
-    try {
-      doc.artboards[m].artboardRect = next;
-    } catch (_offCanvas) {
-      // There is no room for it: it stays, and so does what is on it
-      if (art.unplaced[m]) art.rects[m] = doc.artboards[m].artboardRect;
-      art.isCrowded = true;
-      continue;
+    var ways = {};
+    for (var m = 0; m < art.rects.length; m++) {
+      if (dx[m] === 0 && dy[m] === 0 && !art.unplaced[m]) continue;
+      var next = movedRect(art.rects[m], dx[m], dy[m]);
+      try {
+        doc.artboards[m].artboardRect = next;
+      } catch (_offCanvas) {
+        // There is no room for it: it stays, and so does what is on it
+        if (art.unplaced[m]) art.rects[m] = doc.artboards[m].artboardRect;
+        art.isCrowded = true;
+        continue;
+      }
+      delete art.unplaced[m];
+      art.rects[m] = next;
+      art.frames[m].x += dx[m];
+      art.frames[m].y += dy[m];
+      ways[m] = { x: dx[m], y: dy[m] };
+      var name = boardName(doc.artboards[m]);
+      if (initialLefts.hasOwnProperty(name)) initialLefts[name] += dx[m];
+      // The artwork moves, it does not change
+      delete fittedArtwork[name];
     }
-    delete art.unplaced[m];
-    art.rects[m] = next;
-    art.frames[m].x += dx[m];
-    art.frames[m].y += dy[m];
-    ways[m] = { x: dx[m], y: dy[m] };
-    var name = boardName(doc.artboards[m]);
-    if (initialLefts[name] !== undefined) initialLefts[name] += dx[m];
-    // The artwork moves, it does not change
-    delete fittedArtwork[name];
-  }
 
-  moveArtwork(art, ways);
-  for (var t = 0; t < things.length; t++) {
-    var layer = things[t].layer;
-    var wasLocked = layer ? layer.locked : false;
-    if (layer) layer.locked = false;
-    for (var n = 0; n < things[t].items.length; n++) {
-      var way = ways[things[t].owners[n]];
-      if (way && (way.x !== 0 || way.y !== 0)) things[t].items[n].translate(way.x, way.y);
+    moveArtwork(art, ways);
+    for (var t = 0; t < things.length; t++) {
+      var layer = things[t].layer;
+      var wasLocked = layer ? layer.locked : false;
+      if (layer) layer.locked = false;
+      try {
+        for (var n = 0; n < things[t].items.length; n++) {
+          var way = ways[things[t].owners[n]];
+          if (way && (way.x !== 0 || way.y !== 0)) {
+            try {
+              things[t].items[n].translate(way.x, way.y);
+            } catch (_locked) {}
+          }
+        }
+      } finally {
+        if (layer) layer.locked = wasLocked;
+      }
     }
-    if (layer) layer.locked = wasLocked;
+  } finally {
+    for (var hh = 0; hh < hidden.length; hh++) hidden[hh].visible = false;
   }
-  for (var hh = 0; hh < hidden.length; hh++) hidden[hh].visible = false;
   forgetGuides();
   // Where the next artboard goes has to be found out again
   measuresInUse.last = null;

@@ -46,6 +46,10 @@ function pathItemToData(item) {
 // The same as text and as one list of numbers: anchor, left and right handle and
 // 1 for a smooth point, seven for each. A large font has ten thousands of
 // points, and as many objects bring ExtendScript to a halt.
+function finiteNumber(value) {
+  return typeof value === "number" && isFinite(value) ? value : 0;
+}
+
 function pathItemToText(item) {
   var points = item.pathPoints;
   var values = [];
@@ -54,7 +58,7 @@ function pathItemToText(item) {
     var anchor = pt.anchor;
     var left = pt.leftDirection;
     var right = pt.rightDirection;
-    values.push(anchor[0], anchor[1], left[0], left[1], right[0], right[1], pt.pointType === PointType.SMOOTH ? 1 : 0);
+    values.push(finiteNumber(anchor[0]), finiteNumber(anchor[1]), finiteNumber(left[0]), finiteNumber(left[1]), finiteNumber(right[0]), finiteNumber(right[1]), pt.pointType === PointType.SMOOTH ? 1 : 0);
   }
   var gradient = gradientOf(item);
   var fill = gradient ? "" : fillOf(item);

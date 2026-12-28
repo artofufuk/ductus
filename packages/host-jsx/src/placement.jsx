@@ -170,7 +170,14 @@ function addGlyphArtboard(doc, glyphName, metrics, advanceWidth, em, room) {
   var rect;
   var index = 0;
   var known;
-  if (doc.artboards.length === 1 && doc.artboards[0].name === "Artboard 1" && doc.pageItems.length === 0) {
+  function isEmptyDefaultBoard() {
+    var first = doc.artboards[0];
+    var name = boardName(first);
+    if (name !== "Artboard 1" && !/\s1$/.test(name)) return false;
+    var guides = guidesByBoard(doc, boardRects(doc))[0];
+    return !guides || guides.length === 0;
+  }
+  if (doc.artboards.length === 1 && doc.pageItems.length === 0 && isEmptyDefaultBoard()) {
     ab = doc.artboards[0];
     // How far out the canvas goes depends on the document, so try from the corner inwards
     var corners = [-7950, -7800, -7400, -6800, -5600, -3600, 0];
@@ -336,10 +343,11 @@ expose({
       layer.locked = false;
       doc.activeLayer = layer;
       // Contours that the glyph already has, where they are: its sidebearings stay
-      var drawn = contours.length > 0 ? drawContours(layer, contours, added.frame, null) : null;
-      if (drawn) {
-        noteDrawing(glyphName + "\n1", [drawn]);
-        drawn.name = "Glyph_" + glyphName;
+      var allDrawn = [];
+      var drawn = contours.length > 0 ? drawContours(layer, contours, added.frame, null, allDrawn) : null;
+      if (allDrawn.length > 0) {
+        noteDrawing(glyphName + "\n1", allDrawn);
+        if (drawn) drawn.name = "Glyph_" + glyphName;
       }
       showBoard(doc, added.index);
       return ok({ action: "created", glyphName: glyphName, index: added.index });

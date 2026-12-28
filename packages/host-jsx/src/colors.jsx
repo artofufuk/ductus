@@ -118,12 +118,15 @@ function gradientOf(part) {
     var ends = gradientEnds(color);
     var focus = "";
     var isSweep = isRadial && String(wholeOf(part).note || "").toLowerCase().indexOf(SWEEP) >= 0;
+    function safePair(pair) {
+      return finiteNumber(pair[0]) + "," + finiteNumber(pair[1]);
+    }
     if (isRadial && !isSweep && color.hiliteLength > 0 && color.length > 0) {
       var turn = ((color.hiliteAngle - color.angle) * Math.PI) / 180;
       var far = Math.min(0.98, color.hiliteLength / color.length);
-      focus = ',"focus":[' + Math.cos(turn) * far + "," + Math.sin(turn) * far + "]";
+      focus = ',"focus":[' + safePair([Math.cos(turn) * far, Math.sin(turn) * far]) + "]";
     }
-    return '{"type":"' + (isSweep ? "sweep" : (isRadial ? "radial" : "linear")) + '","stops":[' + stops.join(",") + '],"start":[' + ends[0].join(",") + '],"end":[' + ends[1].join(",") + '],"side":[' + ends[2].join(",") + "]" + focus + "}";
+    return '{"type":"' + (isSweep ? "sweep" : (isRadial ? "radial" : "linear")) + '","stops":[' + stops.join(",") + '],"start":[' + safePair(ends[0]) + '],"end":[' + safePair(ends[1]) + '],"side":[' + safePair(ends[2]) + "]" + focus + "}";
   } catch (_unknown) {
     return "";
   }

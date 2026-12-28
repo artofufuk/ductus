@@ -102,17 +102,18 @@ expose({
         layer.printable = false;
       }
       var rects = boardRects(doc);
+      var boardIndex = boardsByName(doc);
       for (var i = 0; i < glyphs.length; i++) {
-        var index = boardNamed(doc, String(glyphs[i].glyphName));
-        if (index < 0) continue;
+        var index = boardIndex["_" + String(glyphs[i].glyphName)];
+        if (index === undefined) continue;
         var frame = glyphFrame(doc, rects[index], opts.unitsPerEm, opts.descender);
         var plain = [];
         for (var c = 0; c < glyphs[i].contours.length; c++) plain.push({ closed: glyphs[i].contours[c].closed, nodes: glyphs[i].contours[c].nodes });
         var drawn = drawCompound(layer, plain, frame, null);
         if (drawn) drawn.opacity = 14;
       }
-      layer.locked = true;
       if (glyphs.length === 0) layer.remove();
+      else layer.locked = true;
       if (active && active.name !== "Ductus_Behind") doc.activeLayer = active;
       return ok({ shown: glyphs.length });
     } catch (e) {

@@ -2,6 +2,7 @@
 // Puts the files of src/ into the one script that Illustrator runs, dist/index.jsx.
 // ExtendScript has no modules: all files share one closure, so that a function
 // can call those of every other file.
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -13,6 +14,8 @@ const FILES = ["answers", "documents", "colors", "paths", "layers", "guides", "b
 export function bundle() {
   const indented = (text) => text.replace(/^(?=.)/gm, "  ");
   const parts = FILES.map((name) => indented(readFileSync(path(`../src/${name}.jsx`), "utf8").trimEnd()));
+  const body = parts.join("\n\n");
+  const buildId = createHash("sha256").update(body).digest("hex").slice(0, 12);
   return `/**
  * The part of Ductus that runs inside Illustrator, as ExtendScript (ES3).
  *
@@ -23,24 +26,27 @@ export function bundle() {
  *
  * Made by packages/host-jsx/scripts/build.mjs from the files in src/.
  */
-var DuctusHost = (function () {
-  var host = {};
+var DuctusHost;
+if (typeof DuctusHost === "undefined" || !DuctusHost || DuctusHost.__build !== "${buildId}") {
+  DuctusHost = (function () {
+    var host = { __build: "${buildId}" };
 
-  /** Makes methods callable by the panel. Every call starts afresh, for the document that is in front then. */
-  function expose(methods) {
-    function asCall(method) {
-      return function (opts) {
-        forgetGuides();
-        return method(opts);
-      };
+    /** Makes methods callable by the panel. Every call starts afresh, for the document that is in front then. */
+    function expose(methods) {
+      function asCall(method) {
+        return function (opts) {
+          forgetGuides();
+          return method(opts);
+        };
+      }
+      for (var name in methods) if (methods.hasOwnProperty(name)) host[name] = asCall(methods[name]);
     }
-    for (var name in methods) if (methods.hasOwnProperty(name)) host[name] = asCall(methods[name]);
-  }
 
-${parts.join("\n\n")}
+${indented(body)}
 
-  return host;
-})();
+    return host;
+  })();
+}
 `;
 }
 

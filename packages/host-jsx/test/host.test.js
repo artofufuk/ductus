@@ -723,5 +723,22 @@ describe("host script", () => {
     const { artboards } = JSON.parse(host.pullArtboards({ unitsPerEm: 1000, descender: -200 })).result;
     assert.equal(artboards.find(({ glyphName }) => glyphName === "A").drawing.paths.length, 0);
     assert.equal(document.activeLayer.name, "Master_Bold");
+    // Clearing unlocks before removing the layer
+    layer.remove = () => {
+      assert.equal(layer.locked, false);
+      const idx = document.layers.indexOf(layer);
+      if (idx >= 0) document.layers.splice(idx, 1);
+    };
+    assert.equal(show([], true).ok, true);
+    assert.equal(document.layers.find(({ name }) => name === "Ductus_Behind"), undefined);
+  });
+
+  it("keeps DuctusHost when the script is loaded again in the same engine", () => {
+    const context = { app: { version: "30.0", documents: [], activeDocument: null }, PointType: { SMOOTH: "smooth", CORNER: "corner" } };
+    vm.runInNewContext(`JSON = undefined;${source}`, context);
+    const first = context.DuctusHost;
+    assert.equal(typeof first.__build, "string");
+    vm.runInNewContext(source, context);
+    assert.equal(context.DuctusHost, first);
   });
 });

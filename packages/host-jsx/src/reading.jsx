@@ -269,12 +269,12 @@ expose({
           results.push({ glyphName: name, key: "", unchanged: true });
           continue;
         }
-        if (known[name] === key) {
+        if (known.hasOwnProperty(name) && known[name] === key) {
           noteRead(ids[ai]);
           results.push({ glyphName: name, key: key, unchanged: true });
           continue;
         }
-        if (known[name] === TRUSTED && !isUnread(ids[ai])) {
+        if (known.hasOwnProperty(name) && known[name] === TRUSTED && !isUnread(ids[ai])) {
           results.push({ glyphName: name, key: key, unchanged: true });
           continue;
         }
