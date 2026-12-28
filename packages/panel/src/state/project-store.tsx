@@ -220,7 +220,7 @@ function withShownMaster(project: FontProject, { activeMasterId, artboardMasterI
 const OTHER_MASTER_FIRST = "Choose another master first";
 
 /** Whether the glyph has an outline or parts in the master that is worked on. */
-export function isDrawn(project: FontProject, glyph: GlyphData): boolean {
+export function isDrawn(project: Pick<FontProject, "axes" | "masters" | "activeMasterId">, glyph: GlyphData): boolean {
   const layer = project.activeMasterId === defaultMasterId(project) ? glyph : glyph.layers?.[project.activeMasterId];
   return Boolean(layer && (hasOutline(layer) || (layer.components?.length ?? 0) > 0));
 }

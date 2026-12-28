@@ -251,23 +251,26 @@ export const GlyphsView = memo(function GlyphsView({
   const { state, dispatch } = useStudio();
   const { project } = state;
 
+  // Not the font itself: the list stays when a letter is only kerned
+  const { glyphs, activeMasterId, axes, masters } = project;
+  const design = useMemo(() => ({ activeMasterId, axes, masters }), [activeMasterId, axes, masters]);
   const slots = useMemo<GlyphSlot[]>(() => {
     const q = search.trim().toLowerCase();
     let base: GlyphSlot[] = [];
 
     const filter = SHEET_FILTERS.find(({ id }) => id === blockId);
     if (filter) {
-      base = Object.values(project.glyphs)
+      base = Object.values(glyphs)
         .filter(filter.has)
-        .map((g) => ({ name: g.name, unicode: g.unicode, char: g.character ?? g.name, drawn: isDrawn(project, g) }));
+        .map((g) => ({ name: g.name, unicode: g.unicode, char: g.character ?? g.name, drawn: isDrawn(design, g) }));
     } else if (blockId === "drawn") {
-      base = Object.values(project.glyphs)
-        .filter((g) => isDrawn(project, g) || g.name === "space")
+      base = Object.values(glyphs)
+        .filter((g) => isDrawn(design, g) || g.name === "space")
         .map((g) => ({
           name: g.name,
           unicode: g.unicode,
           char: g.character ?? (g.unicode !== null ? String.fromCodePoint(g.unicode) : g.name),
-          drawn: isDrawn(project, g)
+          drawn: isDrawn(design, g)
         }));
     } else {
       const cps = expandBlockCodepoints(blockId);
@@ -276,8 +279,8 @@ export const GlyphsView = memo(function GlyphsView({
         const name = glyphNameForCodepoint(cp);
         if (seen.has(name)) continue;
         seen.add(name);
-        const existing = project.glyphs[name];
-        const drawn = Boolean(existing && isDrawn(project, existing));
+        const existing = glyphs[name];
+        const drawn = Boolean(existing && isDrawn(design, existing));
         base.push({
           name,
           unicode: cp,
@@ -294,8 +297,7 @@ export const GlyphsView = memo(function GlyphsView({
         s.char.toLowerCase().includes(q) ||
         (s.unicode !== null && s.unicode.toString(16).includes(q))
     );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [blockId, project.glyphs, project.activeMasterId, search]);
+  }, [blockId, glyphs, design, search]);
 
   const upm = project.metrics.unitsPerEm;
   const asc = project.metrics.ascender;

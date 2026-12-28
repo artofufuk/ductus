@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from "react";
 import type { PanelView } from "../panels";
 import { resizeCepPanel } from "./cep";
 import { openPanel } from "./panel-window";
+import { useStableCallback } from "./use-stable-callback";
 
 export const SIDES = ["left", "right"] as const;
 export type Side = (typeof SIDES)[number];
@@ -183,18 +184,17 @@ export function useDrawers(defaultSide: (view: PanelView) => Side) {
     handle.addEventListener("lostpointercapture", onEnd, { once: true });
   };
 
+  const onResize = useStableCallback(() => {
+    for (const side of SIDES) if (latest.current.open[side]) setWidth(side, wanted.current[side]);
+    settle();
+  });
   useEffect(() => {
-    const onResize = () => {
-      for (const side of ["left", "right"] as const) if (latest.current.open[side]) setWidth(side, wanted.current[side]);
-      settle();
-    };
     window.addEventListener("resize", onResize);
     return () => {
       window.removeEventListener("resize", onResize);
       window.clearTimeout(timer.current);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [onResize]);
 
   /** The kerning stage has its place below the letters, and can be taken out like the others. */
   const isStageOut = places.stage === "window";

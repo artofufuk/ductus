@@ -7,7 +7,7 @@ import type { DesignAxis, FontProject, GlyphData, GlyphLayer, QADiagnostic } fro
  * Returns the ID of the default master (the master located at every axis default,
  * or project.masters[0] if none matches).
  */
-export function defaultMasterId({ axes, masters, activeMasterId }: FontProject): string {
+export function defaultMasterId({ axes, masters, activeMasterId }: Pick<FontProject, "axes" | "masters" | "activeMasterId">): string {
   if (masters.length === 0) return activeMasterId || "default";
   const atDefault = masters.find(({ location }) => axes.every((axis) => (location[axis.tag] ?? axis.default) === axis.default));
   return (atDefault ?? masters[0]).id;
