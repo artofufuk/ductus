@@ -40,7 +40,12 @@ function parseValue(node: XmlNode): PlistValue {
       const dict: PlistDict = {};
       for (let i = 0; i + 1 < node.children.length; i++) {
         if (node.children[i].tag !== "key") continue;
-        dict[node.children[i].text] = parseValue(node.children[i + 1]);
+        Object.defineProperty(dict, node.children[i].text, {
+          value: parseValue(node.children[i + 1]),
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
         i++;
       }
       return dict;

@@ -78,4 +78,11 @@ describe("sync with artboards", () => {
     assert.ok(saved.length < JSON.stringify(project).length / 2);
     assert.deepEqual(mergeArtboards(JSON.parse(saved), [artboard("A"), artboard("H")]).project, project);
   });
+
+  it("keeps approved status when reading drawn glyphs back", () => {
+    const first = mergeArtboards(makeBaseProject({}), [artboard("A")]).project;
+    const approved = { ...first, glyphs: { ...first.glyphs, A: { ...first.glyphs.A, status: "approved" as const } } };
+    const again = mergeArtboards(approved, [artboard("A")]);
+    assert.equal(again.project.glyphs.A.status, "approved");
+  });
 });

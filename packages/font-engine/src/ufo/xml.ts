@@ -21,7 +21,7 @@ const ENTITIES: Readonly<Record<string, string>> = { quot: '"', apos: "'", lt: "
 /** Named and numeric character references; one that means nothing stays as it is. */
 function xmlUnescape(text: string): string {
   return text.replace(/&(?:#(\d+)|#x([0-9A-Fa-f]+)|(\w+));/g, (reference, decimal, hex, name) => {
-    if (name !== undefined) return ENTITIES[name] ?? reference;
+    if (name !== undefined) return Object.prototype.hasOwnProperty.call(ENTITIES, name) ? ENTITIES[name] : reference;
     const codepoint = decimal !== undefined ? parseInt(decimal, 10) : parseInt(hex, 16);
     return codepoint <= 0x10ffff ? String.fromCodePoint(codepoint) : reference;
   });
@@ -78,7 +78,7 @@ export function parseXml(xml: string): XmlNode | null {
     if (tag === undefined) {
       if (parent) parent.text += cdata ?? xmlUnescape(text);
     } else if (close) {
-      open.pop();
+      if (parent?.tag === tag) open.pop();
     } else {
       const node: XmlNode = { tag, attrs: parseAttributes(attrs), children: [], text: "" };
       if (parent) parent.children.push(node);

@@ -86,12 +86,15 @@ async function compileExternally(
     const job = { designspacePath, defaultUfoPath, format: variable ? "variable-ttf" : format, outputPath: fontPath } as const;
     return { compiler: "fonttools", ...(await compileWithFontTools(job)) };
   };
-  const result = await run();
-  if (result.ok && wrap) {
-    await fs.writeFile(outputPath, encodeWoff2(new Uint8Array(await fs.readFile(fontPath)), woff2Brotli));
-    await fs.rm(fontPath, { force: true });
+  try {
+    const result = await run();
+    if (result.ok && wrap) {
+      await fs.writeFile(outputPath, encodeWoff2(new Uint8Array(await fs.readFile(fontPath)), woff2Brotli));
+    }
+    return result;
+  } finally {
+    if (wrap) await fs.rm(fontPath, { force: true }).catch(() => {});
   }
-  return result;
 }
 
 const firstLines = (message: string) => message.split("\n").slice(0, 3).join("; ");
@@ -152,10 +155,12 @@ export async function compileAllFormats(
   formats: ExportFormat[],
   { externalForUnsupportedFeatures = false, subset, autohint = false }: CompileAllFormatsOptions = {}
 ): Promise<MultiFormatExportResult[]> {
-  const { designspacePath, ufoDirs } = await writeUfoSources(project, outputDir);
-  const defaultIndex = project.masters.findIndex(({ id }) => id === defaultMasterId(project));
-  const sources: Sources = { designspacePath, defaultUfoPath: ufoDirs[Math.max(defaultIndex, 0)] };
   const allowExternal = externalForUnsupportedFeatures && subset === undefined;
+  const needsUfo = formats.includes("ufo") || allowExternal;
+  const ufo = needsUfo ? await writeUfoSources(project, outputDir) : null;
+  const designspacePath = ufo?.designspacePath ?? "";
+  const defaultIndex = project.masters.findIndex(({ id }) => id === defaultMasterId(project));
+  const sources: Sources = { designspacePath, defaultUfoPath: ufo?.ufoDirs[Math.max(defaultIndex, 0)] ?? "" };
   const results: MultiFormatExportResult[] = [];
   for (const format of formats) {
     if (format === "ufo") {

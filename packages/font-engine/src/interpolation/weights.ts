@@ -14,13 +14,14 @@ type Location = Record<string, number>;
  * and without a default one there is nothing to interpolate from.
  */
 export function masterWeights(locations: Location[], defaultIndex: number, target: Location): number[] {
+  const weights = locations.map(() => 0);
+  if (locations.length === 0 || defaultIndex < 0 || defaultIndex >= locations.length) return weights;
   const axes = [...new Set(locations.flatMap((location) => Object.keys(location)))];
   const keyOf = (location: Location) => axes.map((axis) => location[axis] ?? 0).join();
   const first = new Map<string, number>([[keyOf(locations[defaultIndex]), defaultIndex]]);
   locations.forEach((location, i) => {
     if (!first.has(keyOf(location))) first.set(keyOf(location), i);
   });
-  const weights = locations.map(() => 0);
   if (!axes.every((axis) => (locations[defaultIndex][axis] ?? 0) === 0)) {
     weights[defaultIndex] = 1;
     return weights;

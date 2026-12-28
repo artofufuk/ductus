@@ -273,7 +273,7 @@ export function createProjectAuditor(): ProjectAuditor {
     const { names } = progress;
     for (; progress.next < names.length; progress.next++) {
       const glyph = project.glyphs[names[progress.next]];
-      if (glyphs.has(glyph) && (!glyph.layers || masters.get(glyph)?.of === project.masters)) continue;
+      if (glyphs.has(glyph) && (!glyph.layers || (masters.get(glyph)?.of === project.masters && masters.get(glyph)?.axes === project.axes))) continue;
       if (!hasTime()) return false;
       audit(glyph);
       betweenMasters(project, names[progress.next]);

@@ -233,4 +233,21 @@ describe("vertical text in sources", () => {
     for (const own of [back, app]) assert.deepEqual([own.verticalText, own.glyphs.uni4E00.advanceHeight, own.glyphs.uni4E00.verticalOrigin, own.glyphs["uni4E00.vert"].advanceHeight], [true, 900, 820, undefined]);
     assert.match(generateFeatures(project), /feature vert \{[^}]*sub uni4E00 by uni4E00\.vert;/);
   });
+
+  it("rejects designspace sources outside their folder and prototype entities", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "ductus-ds-safe-"));
+    try {
+      const ds = path.join(dir, "Test.designspace");
+      await fs.writeFile(ds, `${HEADER}<designspace format="5.0"><sources><source filename="../outside.ufo"/></sources></designspace>`);
+      await assert.rejects(() => readDesignspace(ds), /escapes its folder/);
+      const safe = parseUfo(new Map([
+        ["fontinfo.plist", `${HEADER}<plist version="1.0"><dict><key>familyName</key><string>&toString;</string><key>__proto__</key><string>x</string></dict></plist>`],
+        ["glyphs/contents.plist", `${HEADER}<plist version="1.0"><dict/></plist>`],
+      ]));
+      assert.equal(safe.familyName, "&toString;");
+      assert.equal(({} as Record<string, unknown>).toString, Object.prototype.toString);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
 });

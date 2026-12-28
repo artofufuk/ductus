@@ -77,7 +77,7 @@ export function growContours(contours: GlyphContour[], dx: number, dy: number): 
     if (!closed || nodes.length < 2) return contour;
     // The normal that points to the right leads out of a contour that runs counter-clockwise
     const outwards = contourArea(contour) > 0 === (depths[c] % 2 === 0) ? 1 : -1;
-    const reach = ([x, y]: Vector) => outwards * Math.sign(dx || dy) * Math.hypot(dx * x, dy * y);
+    const reach = ([x, y]: Vector) => outwards * (dx * x * x + dy * y * y);
     const moved = nodes.map((node, i): Vector => {
       const { from, to } = directionsAt(nodes, i);
       const [x, y] = shiftOf(from, to, reach, most);

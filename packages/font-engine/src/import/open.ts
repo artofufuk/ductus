@@ -73,6 +73,11 @@ function* readFontFile(path: string, files: FontFiles): Generator<number, Opened
       const missing: string[] = [];
       const ufos = new Map(
         sources.flatMap((name) => {
+          const isOutside = /^(?:[\\/]|[A-Za-z]:)/.test(name) || name.split(/[\\/]/).includes("..");
+          if (isOutside) {
+            missing.push(name);
+            return [];
+          }
           try {
             return [[name, directoryFiles(files, `${folder}${name}`)] as const];
           } catch {

@@ -286,9 +286,12 @@ def build_variable_ttf(designspace_path, output_path):
         raise RuntimeError("Designspace has no sources")
 
     # Load all master UFOs
+    base_real = os.path.realpath(base_dir)
     loaded = []
     for src in ds.sources:
-        ufo_path = os.path.join(base_dir, src.filename)
+        ufo_path = os.path.realpath(os.path.join(base_dir, src.filename))
+        if os.path.commonpath([base_real, ufo_path]) != base_real:
+            raise RuntimeError(f"Designspace source '{src.filename}' escapes its folder")
         loaded.append(load_ufo_data(ufo_path))
 
     # The default source (or the first) gives the glyph order

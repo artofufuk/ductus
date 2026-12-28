@@ -14,7 +14,15 @@ const TRANSFORM_FIELDS = [
 ] as const;
 
 function haveSameNodes(a: GlyphLayer, b: GlyphLayer): boolean {
-  return a.contours.length === b.contours.length && a.contours.every(({ nodes }, i) => nodes.length === b.contours[i].nodes.length);
+  return (
+    a.contours.length === b.contours.length &&
+    a.contours.every(
+      (contour, i) =>
+        contour.closed === b.contours[i].closed &&
+        contour.nodes.length === b.contours[i].nodes.length &&
+        contour.nodes.every((node, n) => node.degree === b.contours[i].nodes[n].degree)
+    )
+  );
 }
 
 /** The colors of `base`, where the masters have the gradient between them. */

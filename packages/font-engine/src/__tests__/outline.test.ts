@@ -11,6 +11,7 @@ import {
   contoursBounds,
   correctDirection,
   deleteNode,
+  growContours,
   reverseContour,
   roundContours,
   setStartNode,
@@ -114,5 +115,15 @@ describe("outline geometry", () => {
     const rounded = roundContours(scaled);
     assert.equal(rounded[0].nodes[0].x, 10);
     assert.equal(rounded[0].nodes[0].y, 21);
+  });
+
+  it("handles opposite-sign offsets in growContours", () => {
+    const r = rectCCW(100, 100, 300, 500);
+    const [out] = growContours([r], 20, -10);
+    const b = contoursBounds([out])!;
+    assert.equal(Math.round(b.xMin), 80);
+    assert.equal(Math.round(b.xMax), 320);
+    assert.equal(Math.round(b.yMin), 110);
+    assert.equal(Math.round(b.yMax), 490);
   });
 });

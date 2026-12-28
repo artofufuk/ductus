@@ -57,7 +57,9 @@ export function unpackProject(parts: Iterable<string>): FontProject | null {
       if (project?.schemaVersion !== "1.0" || !project.metrics) return null;
       project.glyphs = {};
     } else {
-      for (const glyph of unpackGlyphs(part)) project.glyphs[glyph.name] = glyph;
+      for (const glyph of unpackGlyphs(part)) {
+        Object.defineProperty(project.glyphs, glyph.name, { value: glyph, enumerable: true, writable: true, configurable: true });
+      }
     }
   }
   return project;

@@ -19,6 +19,8 @@ function processError(error: unknown): { stdout: string; stderr: string; message
   return { stdout, stderr, message };
 }
 
+const DEFAULT_TIMEOUT_MS = 120_000;
+
 /** Compiles a `.designspace` or `.ufo` source using Google Fonts' Rust `fontc` binary. */
 export async function compileWithFontc(
   designspacePath: string,
@@ -27,7 +29,10 @@ export async function compileWithFontc(
 ): Promise<CompileResult> {
   const result = { compiler: "fontc", outputPath: outputFontPath } as const;
   try {
-    const { stdout, stderr } = await execFileAsync(fontcBin, [designspacePath, "--output-file", outputFontPath]);
+    const { stdout, stderr } = await execFileAsync(fontcBin, [designspacePath, "--output-file", outputFontPath], {
+      maxBuffer: 10 * 1024 * 1024,
+      timeout: DEFAULT_TIMEOUT_MS,
+    });
     return { ...result, ok: true, stdout, stderr };
   } catch (error) {
     const { stdout, stderr, message } = processError(error);
@@ -48,7 +53,10 @@ const FONTTOOLS_SCRIPT = fileURLToPath(new URL("../../python/compile_font.py", i
 /** Compiles with fontTools in Python, which has to be installed. */
 export async function compileWithFontTools(job: FontToolsJob): Promise<{ ok: boolean; error?: string }> {
   try {
-    await execFileAsync(process.env.PYTHON_BIN || "python3", [FONTTOOLS_SCRIPT, JSON.stringify(job)], { maxBuffer: 10 * 1024 * 1024 });
+    await execFileAsync(process.env.PYTHON_BIN || "python3", [FONTTOOLS_SCRIPT, JSON.stringify(job)], {
+      maxBuffer: 10 * 1024 * 1024,
+      timeout: DEFAULT_TIMEOUT_MS,
+    });
     return { ok: true };
   } catch (error) {
     const { stdout, stderr, message } = processError(error);

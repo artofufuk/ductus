@@ -50,9 +50,15 @@ export async function readUfoDirectory(ufoDir: string): Promise<FontProject> {
 /** Reads a Designspace 5.0 file and all referenced UFO directories from disk into a FontProject. */
 export async function readDesignspace(designspacePath: string): Promise<FontProject> {
   const xml = await fs.readFile(designspacePath, "utf8");
+  const baseDir = path.resolve(path.dirname(designspacePath));
   const ufos = new Map<string, Map<string, string>>();
   for (const filename of designspaceSources(xml)) {
-    ufos.set(filename, await readSourceFiles(path.resolve(path.dirname(designspacePath), filename)));
+    const resolved = path.resolve(baseDir, filename);
+    const rel = path.relative(baseDir, resolved);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) {
+      throw new Error(`Designspace source '${filename}' escapes its folder`);
+    }
+    ufos.set(filename, await readSourceFiles(resolved));
   }
   return parseDesignspace(xml, ufos);
 }

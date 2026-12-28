@@ -99,7 +99,7 @@ function drawnGlyph({ glyphName, advanceWidthPt, drawing }: DrawnArtboard, exist
     ...(character !== undefined && { character }),
     // A part of letters is none itself
     ...(!existing && isPart(glyphName) && { export: false }),
-    status: contours.length > 0 ? "review" : "draft",
+    status: contours.length > 0 ? (existing?.status === "approved" ? "approved" : "review") : "draft",
     advanceWidth: isNarrower ? own : Math.round(advanceWidthPt * drawing.unitsPerPoint),
     contours,
     sourceDrawing: drawing,

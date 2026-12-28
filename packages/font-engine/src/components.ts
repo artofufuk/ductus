@@ -1,5 +1,5 @@
 /** Components: resolving them to outlines, and building accented letters from them. */
-import { hasOutline } from "./packed-glyph.js";
+import { hasOutline, outlineOf } from "./packed-glyph.js";
 import { smartLayer } from "@ductus/compiler";
 import type { FontProject, GlyphComponent, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
 import { DIACRITIC_RECIPES, type DiacriticRecipe } from "./diacritics.js";
@@ -35,7 +35,7 @@ export function decomposeGlyph(project: FontProject, glyphName: string, masterId
     if (!layer) return [];
     const path = [...parents, name];
     return [
-      ...transformContours(layer.contours, matrix),
+      ...transformContours(outlineOf(layer), matrix),
       ...(layer.components ?? []).flatMap((component) => resolve(component.baseGlyph, matrixAfter(matrix, componentMatrix(component)), path, component.smart)),
     ];
   };

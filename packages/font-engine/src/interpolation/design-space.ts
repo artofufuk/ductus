@@ -50,7 +50,8 @@ export const STANDARD_AXES: readonly DesignAxis[] = [
 const STEMS: readonly [weight: number, stem: number][] = [[1, 0.2], [100, 0.28], [200, 0.48], [300, 0.72], [400, 1], [500, 1.2], [600, 1.45], [700, 1.72], [800, 2], [900, 2.3], [1000, 2.6]];
 
 function stemAt(weight: number): number {
-  const i = Math.max(1, Math.min(STEMS.length - 1, STEMS.findIndex(([at]) => at >= weight)));
+  const found = STEMS.findIndex(([at]) => at >= weight);
+  const i = found < 0 ? STEMS.length - 1 : Math.max(1, found);
   const [[from, thin], [to, thick]] = [STEMS[i - 1], STEMS[i]];
   return thin + ((Math.max(1, Math.min(1000, weight)) - from) / (to - from)) * (thick - thin);
 }
