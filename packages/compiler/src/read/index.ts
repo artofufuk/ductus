@@ -21,7 +21,7 @@ import { isMarkCharacter } from "../positioning/kerning-parts.js";
 import { readPositionRules } from "./position-rules.js";
 import { ClassNames, type GlyphNames } from "./rules.js";
 import { readSubstitutions } from "./substitution.js";
-import { advanceDeltas, readAxes, VariationStore, type FontAxes, type Place } from "./variations.js";
+import { advanceDeltas, metricDeltas, readAxes, VariationStore, type FontAxes, type Place } from "./variations.js";
 
 export type { FontDecoders } from "./container.js";
 
@@ -115,6 +115,8 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
 
   // Metrics
   const metrics = readMetrics(table, head);
+  const mvar = table("MVAR");
+  const metricDelta = mvar ? metricDeltas(mvar) : null;
   const hmtx = needed("hmtx");
   const longCount = Math.max(1, needed("hhea").u16(34));
   const vertical = readVertical(table("vhea"), table("vmtx"), table("VORG"), table("VVAR"));
@@ -160,7 +162,7 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
 
   const familyName = names.get(16) ?? names.get(1) ?? "Untitled";
   const styleName = names.get(17) ?? names.get(2) ?? "Regular";
-  const masters = places.map((place, i) => masterAt(place, i, space, styleName, metrics));
+  const masters = places.map((place, i) => masterAt(place, i, space, styleName, metrics, metricDelta));
   const damaged: string[] = [];
   const readGlyph = (name: string, gid: number): GlyphData => {
     const [unicode = null, ...unicodes] = codepoints.get(gid) ?? [];
@@ -339,12 +341,30 @@ function masterPlaces(peaks: number[][], axisCount: number, warnings: string[]):
   return [origin, ...own];
 }
 
-function masterAt(place: Place, index: number, space: FontAxes | null, styleName: string, metrics: FontVerticalMetrics): FontMaster {
+function masterAt(
+  place: Place,
+  index: number,
+  space: FontAxes | null,
+  styleName: string,
+  metrics: FontVerticalMetrics,
+  metricDelta: ((tag: string, place: Place) => number) | null
+): FontMaster {
   if (!space) return { id: "master-1", name: styleName, location: {}, metrics };
   const location = Object.fromEntries(space.axes.map(({ tag }, axis) => [tag, space.userValue(axis, place[axis] ?? 0)]));
   const instance = space.instances.find((own) => space.axes.every(({ tag }) => Math.abs((own.location[tag] ?? 0) - (location[tag] ?? 0)) < 0.5));
   const moved = space.axes.filter((_, axis) => place[axis]).map(({ tag, name }) => `${name} ${location[tag]}`);
-  return { id: `master-${index + 1}`, name: instance?.name ?? (moved.join(" ") || styleName), location, metrics: { ...metrics } };
+  const shifted =
+    metricDelta && place.some((v) => v !== 0)
+      ? {
+          ...metrics,
+          ascender: Math.round(metrics.ascender + metricDelta("hasc", place)),
+          descender: Math.round(metrics.descender + metricDelta("hdsc", place)),
+          lineGap: Math.round(metrics.lineGap + metricDelta("hlgp", place)),
+          capHeight: Math.round(metrics.capHeight + metricDelta("cpht", place)),
+          xHeight: Math.round(metrics.xHeight + metricDelta("xhgt", place)),
+        }
+      : { ...metrics };
+  return { id: `master-${index + 1}`, name: instance?.name ?? (moved.join(" ") || styleName), location, metrics: shifted };
 }
 
 function readMetrics(table: (tag: string) => View | undefined, head: View): FontVerticalMetrics {

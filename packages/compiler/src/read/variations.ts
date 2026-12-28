@@ -154,3 +154,24 @@ export function advanceDeltas(hvar: View, map = hvar.u32(8)): (gid: number, plac
     return store.delta((entry - inner) / 2 ** innerBits, inner, place);
   };
 }
+
+/** Font-wide metric deltas from MVAR, keyed by four-letter value tag. */
+export function metricDeltas(mvar: View): (tag: string, place: Place) => number {
+  if (!mvar.has(0, 12)) return () => 0;
+  const recordSize = mvar.u16(6);
+  const count = mvar.u16(8);
+  const storeAt = mvar.u16(10);
+  if (recordSize < 8 || storeAt === 0 || storeAt >= mvar.length) return () => 0;
+  const store = new VariationStore(mvar.part(storeAt, mvar.length - storeAt));
+  const records = new Map<string, readonly [number, number]>();
+  for (let i = 0; i < count; i++) {
+    const at = 12 + i * recordSize;
+    if (!mvar.has(at, 8)) break;
+    const tag = String.fromCharCode(mvar.u8(at), mvar.u8(at + 1), mvar.u8(at + 2), mvar.u8(at + 3));
+    records.set(tag, [mvar.u16(at + 4), mvar.u16(at + 6)]);
+  }
+  return (tag, place) => {
+    const entry = records.get(tag);
+    return entry ? store.delta(entry[0], entry[1], place) : 0;
+  };
+}

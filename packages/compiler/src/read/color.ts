@@ -35,6 +35,7 @@ const MOST_PAINTS = 20000;
 export function readColorLayers(colr: View | undefined, cpal: View | undefined): ReadColors {
   const layers = new Map<number, ReadLayer[]>();
   if (!colr || !cpal) return { layers, isPartial: false };
+  if (!cpal.has(0, 14) || cpal.u16(4) === 0) return { layers, isPartial: false };
   const colorCount = cpal.u16(2);
   const colors = cpal.u32(8) + cpal.u16(12) * 4;
   const hex = (value: number) => Math.round(value).toString(16).padStart(2, "0");
@@ -141,6 +142,10 @@ export function readColorLayers(colr: View | undefined, cpal: View | undefined):
     }
     const format = colr.u8(at);
     if (format === 1) {
+      if (layerList === 0) {
+        isPartial = true;
+        return;
+      }
       const [length, first] = [colr.u8(at + 1), colr.u32(at + 2)];
       for (let i = 0; i < length; i++) collect(layerList + colr.u32(layerList + 4 + (first + i) * 4), transform, out, depth + 1);
       return;

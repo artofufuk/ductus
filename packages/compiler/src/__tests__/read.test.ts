@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import zlib from "node:zlib";
 import type { FontProject, GlyphContour } from "@ductus/shared";
-import { compileOTF, compileTTF, compileVariableTTF, encodeWoff2, readFont, readSfntTables } from "../index.js";
+import { compileOTF, compileTTF, compileVariableOTF, compileVariableTTF, encodeWoff2, readFont, readSfntTables } from "../index.js";
 import { ellipse, glyph, project, rect } from "./helpers.js";
 
 const decoders = { brotliDecompress: (data: Uint8Array) => new Uint8Array(zlib.brotliDecompressSync(data)) };
@@ -272,5 +272,27 @@ describe("license fields", () => {
     new DataView(badWoff.buffer).setUint32(0, 0x774f4646);
     new DataView(badWoff.buffer).setUint16(12, 5);
     assert.throws(() => readFont(badWoff));
+  });
+
+  it("reads MVAR per-master vertical metrics back from variable TTF and OTF", () => {
+    const font = sample();
+    const boldMetrics = { ...font.metrics, ascender: 860, descender: -240, lineGap: 40, capHeight: 740, xHeight: 540 };
+    font.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }];
+    font.masters = [
+      { id: "r", name: "Regular", location: { wght: 400 }, metrics: font.metrics },
+      { id: "b", name: "Bold", location: { wght: 700 }, metrics: boldMetrics },
+    ];
+    font.activeMasterId = "r";
+    for (const g of Object.values(font.glyphs)) {
+      g.layers = { b: { advanceWidth: g.advanceWidth + 30, contours: g.contours, anchors: g.anchors, components: g.components } };
+    }
+    for (const bytes of [compileVariableTTF(font).bytes, compileVariableOTF(font).bytes]) {
+      const { project: read } = readFont(bytes);
+      const bold = read.masters.find((m) => m.location.wght === 700)!;
+      assert.deepEqual(
+        [bold.metrics.ascender, bold.metrics.descender, bold.metrics.lineGap, bold.metrics.capHeight, bold.metrics.xHeight],
+        [860, -240, 40, 740, 540]
+      );
+    }
   });
 });
