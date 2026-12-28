@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GlyphAnchor } from "@ductus/shared";
 import { compileFeaLayout, compileOTF, compileTTF, glyphRange } from "../index.js";
+import { encodeChainRules } from "../otl/chain.js";
 import { glyph, needsHarfBuzz, project, rect, rng } from "./helpers.js";
 
 const NAMES = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
@@ -52,6 +53,15 @@ describe("feature code compiler", () => {
     // Input plus lookahead, as fontTools computes usMaxContext.
     assert.equal(res.maxContext, 2);
     assert.equal(res.needsGlyphClasses, true);
+  });
+
+  it("keeps a rule apart from classes when its own glyph sets share only some glyphs", () => {
+    // [a b] then a: no class table can say it, since a would be in two classes
+    const plain = Array.from({ length: 20 }, (_, i) => [[2, 3], [4 + i]]);
+    const rules = [[[2, 3], [2]], ...plain].map((input) => ({ backtrack: [], input, lookahead: [], lookups: [{ at: 0, lookup: 1 }] }));
+    const formats = encodeChainRules(rules).map((table) => (table[0] << 8) | table[1]);
+    assert.deepEqual(formats, [3, 2]);
+    assert.deepEqual(encodeChainRules(rules.slice(0, 1))[0], encodeChainRules(rules)[0]);
   });
 
   it("compiles pair positioning outside the features built from data", () => {

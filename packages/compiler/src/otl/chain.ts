@@ -92,7 +92,7 @@ class SideClasses {
   }
 }
 
-/** Consecutive rules that one table of classes can hold, in order. */
+/** Consecutive rules that one table of classes can hold, in order; or one rule that no such table can. */
 interface Run {
   rules: ChainRule[];
   sides: [backtrack: SideClasses, input: SideClasses, lookahead: SideClasses];
@@ -102,11 +102,20 @@ const setsOf = (rule: ChainRule) => [rule.backtrack, rule.input, rule.lookahead]
 
 function runsOf(rules: ChainRule[]): Run[] {
   const runs: Run[] = [];
+  const newRun = (): Run => ({ rules: [], sides: [new SideClasses(), new SideClasses(), new SideClasses()] });
+  const holds = ({ sides }: Run, rule: ChainRule) => setsOf(rule).every((sets, i) => sides[i].accepts(sets));
+  /** The run that takes more rules. */
+  let run: Run | undefined;
   for (const rule of rules) {
-    let run = runs.at(-1);
-    if (!run || !setsOf(rule).every((sets, i) => run!.sides[i].accepts(sets))) {
-      run = { rules: [], sides: [new SideClasses(), new SideClasses(), new SideClasses()] };
+    if (!run || !holds(run, rule)) {
+      run = newRun();
       runs.push(run);
+      // Sets of one rule that share only some of their glyphs are no classes: it stands alone
+      if (!holds(run, rule)) {
+        run.rules.push(rule);
+        run = undefined;
+        continue;
+      }
     }
     setsOf(rule).forEach((sets, i) => sets.forEach((glyphs) => run!.sides[i].classOf(glyphs)));
     run.rules.push(rule);
