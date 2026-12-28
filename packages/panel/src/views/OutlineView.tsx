@@ -54,7 +54,9 @@ export function OutlineView() {
   const [markY, setMarkY] = useState(0);
 
   /** The font as it was when the transform fields left 100% and 0, and as they have left it. */
-  const sessionRef = useRef<{ from: FontProject; made: FontProject } | null>(null);
+  const sessionRef = useRef<{ from: FontProject; made: FontProject; letter: string | null } | null>(null);
+  /** The letter that the fields are about; null when it is all of them. */
+  const letter = scope === "all" ? null : selectedGlyphName;
   const activeGlyph = selectedGlyphName ? project.glyphs[selectedGlyphName] : undefined;
   const activeLayer = activeGlyph ? getActiveGlyphLayer(project, activeGlyph) : null;
 
@@ -85,8 +87,8 @@ export function OutlineView() {
   // letters only, and until somebody edits them elsewhere or takes the change back
   useEffect(() => {
     const session = sessionRef.current;
-    if (!session || project === session.made) return;
-    if (isAsLeft(project, session.made, targetNames, scope === "all")) session.made = project;
+    if (!session || (project === session.made && letter === session.letter)) return;
+    if (letter === session.letter && isAsLeft(project, session.made, targetNames, scope === "all")) session.made = project;
     else resetInputs();
   });
 
@@ -94,7 +96,7 @@ export function OutlineView() {
     if (targetNames.length === 0) return;
     const from = sessionRef.current?.from ?? project;
     const next = transformedBy(project, from, targetNames, scope === "all", p);
-    sessionRef.current = { from, made: next };
+    sessionRef.current = { from, made: next, letter };
     writeChangesBack(project, next);
     dispatch({ type: "COMMIT_PROJECT", project: next });
   };
