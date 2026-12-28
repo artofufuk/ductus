@@ -56,13 +56,19 @@ export function checkName(v: Validation): void {
   const count = t.u16(2);
   const storage = t.u16(4);
   if (storage > t.length) return v.error("name", `string storage offset ${storage} is past the table end`);
-  let previous = -1;
+  let previous: number[] | null = null;
   let sorted = true;
   for (let i = 0; i < count; i++) {
     const record = 6 + i * 12;
-    // Platform, encoding, language and name ID, compared as one number.
-    const key = [0, 2, 4, 6].reduce((n, field) => n * 65536 + t.u16(record + field), 0);
-    if (key < previous) sorted = false;
+    const key = [0, 2, 4, 6].map((field) => t.u16(record + field));
+    if (previous) {
+      for (let j = 0; j < 4; j++) {
+        if (key[j] !== previous[j]) {
+          if (key[j] < previous[j]) sorted = false;
+          break;
+        }
+      }
+    }
     previous = key;
     const length = t.u16(record + 8);
     const offset = t.u16(record + 10);

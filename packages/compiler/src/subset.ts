@@ -101,10 +101,12 @@ function requestWarnings({ unmappedCodepoints, unknownGlyphs }: Request): string
   return warnings;
 }
 
-/** The glyphs `glyph` refers to in any master. */
+/** The glyphs `glyph` refers to in any master, including smart part extremes. */
 function componentNames(glyph: GlyphData): string[] {
   const layers = Object.values(glyph.layers ?? {});
-  return [glyph, ...layers].flatMap(({ components }) => (components ?? []).map((c) => c.baseGlyph));
+  return [glyph, ...layers].flatMap(({ components }) =>
+    (components ?? []).flatMap((c) => [c.baseGlyph, ...Object.keys(c.smart ?? {}).map((axis) => `${c.baseGlyph}.${axis}`)])
+  );
 }
 
 /** A substitution by glyph name. */
@@ -150,7 +152,7 @@ function pruneGlyphs(project: FontProject, kept: Set<string>, { codepoints = [],
   );
 }
 
-function pruneKerning(project: FontProject, kept: Set<string>): Pick<FontProject, "kerning" | "kerningClasses"> {
+function pruneKerning(project: FontProject, kept: Set<string>): Pick<FontProject, "kerning" | "kerningClasses" | "masters"> {
   const { kerning = [], kerningClasses = { left: {}, right: {} } } = project;
   const prune = (groups: Record<string, string[]> = {}) => {
     const members = Object.entries(groups).map(([name, glyphs]) => [name, glyphs.filter((glyph) => kept.has(glyph))] as const);
@@ -158,7 +160,9 @@ function pruneKerning(project: FontProject, kept: Set<string>): Pick<FontProject
   };
   const pruned: KerningClasses = { left: prune(kerningClasses.left), right: prune(kerningClasses.right) };
   const remains = (name: string, side: keyof KerningClasses) => (name in (kerningClasses[side] ?? {}) ? name in pruned[side] : kept.has(name));
-  return { kerning: kerning.filter((pair) => remains(pair.left, "left") && remains(pair.right, "right")), kerningClasses: pruned };
+  const keepPairs = (pairs: FontProject["kerning"]) => pairs.filter((pair) => remains(pair.left, "left") && remains(pair.right, "right"));
+  const masters = project.masters.map((master) => (master.kerning ? { ...master, kerning: keepPairs(master.kerning) } : master));
+  return { kerning: keepPairs(kerning), kerningClasses: pruned, masters };
 }
 
 /**
@@ -172,7 +176,8 @@ export function subsetProject(project: FontProject, subset: SubsetOptions, featu
   const ordered = resolveOrderedGlyphs(project);
   const names = ordered.map((glyph) => glyph.name);
   const request = resolveRequest(ordered, subset);
-  const substitutions = source === undefined ? [] : compileFeaLayout(source, new Map(names.map((name, gid) => [name, gid]))).substitutions;
+  const axes = project.axes.length > 0 ? project.axes.map(({ tag, min, max, default: initial }) => ({ tag, min, max, normalize: (v: number) => (v === initial ? 0 : v < initial ? (v - initial) / (initial - min || 1) : (v - initial) / (max - initial || 1)) })) : undefined;
+  const substitutions = source === undefined ? [] : compileFeaLayout(source, new Map(names.map((name, gid) => [name, gid])), axes ? { axes } : undefined).substitutions;
   const kept = closure(
     project.glyphs,
     request.names,

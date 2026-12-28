@@ -125,7 +125,7 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
   const store = storeAt !== 0 ? new VariationStore(gdef!.part(storeAt, gdef!.length - storeAt)) : null;
   const layerOf = (gid: number, place: Place, anchors: ReadAnchor[]): GlyphLayer => {
     const { contours, components, advanceDelta: own } = outlineOf(gid, place);
-    const delta = place.some((v) => v !== 0) ? (own ?? advanceDelta?.(gid, place) ?? 0) : 0;
+    const delta = place.some((v) => v !== 0) ? (advanceDelta ? advanceDelta(gid, place) : (own ?? 0)) : 0;
     return {
       advanceWidth: Math.round(hmtx.u16(Math.min(gid, longCount - 1) * 4) + delta),
       ...vertical?.(gid, place, contours, components),

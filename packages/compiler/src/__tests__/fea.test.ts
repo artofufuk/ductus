@@ -738,4 +738,11 @@ print("FEA_OK", checked, skipped, changed)
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("keeps glyph deletion separate from ligatures", () => {
+    const ids = new Map([[".notdef", 0], ["space", 1], ["a", 2], ["b", 3], ["c", 4]]);
+    const out = compileFeaLayout("feature liga { sub a b by c; sub a by NULL; } liga;", ids);
+    assert.deepEqual(out.unsupported, []);
+    assert.equal(out.gsubLookups, 2);
+  });
 });

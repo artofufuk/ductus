@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { FontProject } from "@ductus/shared";
-import { compileVariableTTF, readFont } from "../index.js";
+import { compileVariableTTF, readFont, readSfntTables } from "../index.js";
 import { glyph, needsHarfBuzz, project, rect } from "./helpers.js";
 
 function sample(): FontProject {
@@ -67,6 +67,34 @@ print(json.dumps(out))`;
     const advances = JSON.parse(execFileSync("python3", ["-c", script, file], { encoding: "utf8" }));
     rmSync(file);
     assert.deepEqual(advances, [[-40, -40, -40, -60, 0], [-70, -70, -30, -60, 15], [-100, -100, -20, -60, 30]]);
+  });
+
+  it("writes PairPosFormat1 VariationIndex offsets from the start of the subtable", () => {
+    const { bytes } = compileVariableTTF(sample());
+    const gpos = readSfntTables(bytes).tables.find(({ tag }) => tag === "GPOS")!.data;
+    const view = new DataView(gpos.buffer, gpos.byteOffset, gpos.byteLength);
+    const lookupList = view.getUint16(8);
+    const lookupCount = view.getUint16(lookupList);
+    let checked = 0;
+    for (let l = 0; l < lookupCount; l++) {
+      const lookup = lookupList + view.getUint16(lookupList + 2 + l * 2);
+      if (view.getUint16(lookup) !== 2) continue;
+      for (let s = 0; s < view.getUint16(lookup + 4); s++) {
+        const sub = lookup + view.getUint16(lookup + 6 + s * 2);
+        if (view.getUint16(sub) !== 1) continue;
+        const f1 = view.getUint16(sub + 4);
+        if ((f1 & 0x40) === 0) continue;
+        const setCount = view.getUint16(sub + 8);
+        for (let i = 0; i < setCount; i++) {
+          const pairSet = sub + view.getUint16(sub + 10 + i * 2);
+          const devOff = view.getUint16(pairSet + 6);
+          assert.ok(devOff > 0);
+          assert.equal(view.getUint16(sub + devOff + 4), 0x8000);
+          checked++;
+        }
+      }
+    }
+    assert.ok(checked > 0);
   });
 
   it("is limited to what a font can hold in every master", () => {

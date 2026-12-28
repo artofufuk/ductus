@@ -112,28 +112,36 @@ export function encodeGlyphPairs(pairs: Iterable<GlyphPair>, coverage: CoverageE
 }
 
 function encodePairSets(pairs: GlyphPair[], formats: Formats, coverage: CoverageEncoder): Uint8Array[] {
+  const deviceFields = (formats.f1 & X_PLACEMENT_DEVICE ? 1 : 0) + (formats.f1 & X_ADVANCE_DEVICE ? 1 : 0);
+  const recordSize = 2 + pairBytes(formats);
   const sets = [...groupBy(pairs, (p) => p.first)]
     .sort((a, b) => a[0] - b[0])
-    .map(([first, set]) => {
-      const size = 2 + set.length * (2 + pairBytes(formats));
-      const devices = new DeviceTables(size);
+    .map(([first, set]) => ({
+      first,
+      set: set.sort((a, b) => a.second - b.second),
+      size: 2 + set.length * recordSize,
+    }));
+  // Per first glyph: an offset, a coverage entry, its PairSet and room for its VariationIndex tables.
+  return splitBySize(sets, ({ set, size }) => 4 + size + set.length * deviceFields * DEVICE_BYTES, 14).map((group) => {
+    const covered = coverage(group.map(({ first }) => first));
+    const headerSize = 10 + group.length * 2;
+    const setOffsets = offsetsFrom(headerSize + covered.length, group.map(({ size }) => new Uint8Array(size)), "PairSet offset");
+    const setsLength = group.reduce((sum, { size }) => sum + size, 0);
+    // Device offsets in PairPos format 1 count from the start of the subtable, not from the PairSet.
+    const devices = new DeviceTables(headerSize + covered.length + setsLength);
+    const tables = group.map(({ set, size }) => {
       const w = new BinaryWriter(size);
       w.uint16(u16(set.length, "PairSet pair count"));
-      for (const pair of set.sort((a, b) => a.second - b.second)) {
+      for (const pair of set) {
         w.uint16(pair.second);
         writePairValues(w, formats, pair, devices);
       }
-      return { first, table: concatBytes([w.toUint8Array(), devices.bytes]) };
+      return w.toUint8Array();
     });
-  // Per first glyph: an offset, a coverage entry and its PairSet.
-  return splitBySize(sets, ({ table }) => 4 + table.length, 14).map((group) => {
-    const covered = coverage(group.map(({ first }) => first));
-    const tables = group.map(({ table }) => table);
-    const headerSize = 10 + group.length * 2;
     const w = new BinaryWriter(headerSize);
     w.uint16(1).uint16(headerSize).uint16(formats.f1).uint16(formats.f2).uint16(group.length);
-    for (const offset of offsetsFrom(headerSize + covered.length, tables, "PairSet offset")) w.uint16(offset);
-    return concatBytes([w.toUint8Array(), covered, ...tables]);
+    for (const offset of setOffsets) w.uint16(offset);
+    return concatBytes([w.toUint8Array(), covered, ...tables, devices.bytes]);
   });
 }
 

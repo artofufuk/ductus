@@ -58,7 +58,7 @@ function accepts(added: "single" | "ligature" | "multiple") {
   return (lookup: SubstLookup): boolean => {
     if (added === "single") return true;
     for (const { input, output } of lookup.rules.values()) {
-      if (added === "ligature" ? output.length > 1 : input.length > 1) return false;
+      if (added === "ligature" ? output.length !== 1 : input.length > 1) return false;
     }
     return true;
   };
@@ -151,7 +151,7 @@ function multipleRule(ctx: FeaContext, scope: Scope, rule: Statement, items: Ite
     const [name] = items[0].glyphs;
     const input = ctx.glyphs.id(name, rule);
     if (input === null) return "done";
-    const lookup = ctx.builder.lookupFor(scope, "subst", accepts(output.length > 1 ? "multiple" : "single"));
+    const lookup = ctx.builder.lookupFor(scope, "subst", accepts(output.length !== 1 ? "multiple" : "single"));
     if (!lookup) return "unsupported";
     add(ctx, lookup, { input: [input], output }, name, rule);
     return "done";

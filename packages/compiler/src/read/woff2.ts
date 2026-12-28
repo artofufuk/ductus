@@ -39,7 +39,10 @@ class Stream {
     let value = 0;
     for (let i = 0; i < 5; i++) {
       const byte = this.u8();
+      if (i === 0 && byte === 0x80) throw new Error("woff2: a table length is damaged");
+      if (value > 0x01ffffff) throw new Error("woff2: a table length is damaged");
       value = value * 128 + (byte & 0x7f);
+      if (value > 0xffffffff) throw new Error("woff2: a table length is damaged");
       if (!(byte & 0x80)) return value;
     }
     throw new Error("woff2: a table length is damaged");
@@ -119,7 +122,11 @@ function rebuildGlyf(data: Uint8Array): { glyf: Uint8Array; loca: Uint8Array; xM
     }
     const ends: number[] = [];
     let end = -1;
-    for (let i = 0; i < contours; i++) ends.push((end += pointCounts.u255()));
+    for (let i = 0; i < contours; i++) {
+      end += pointCounts.u255();
+      if (end > 65535) throw new Error("woff2: a glyph has too many points");
+      ends.push(end);
+    }
     const points = Array.from({ length: end + 1 }, () => {
       const flag = flags.u8();
       const [dx, dy] = triplet(flag & 0x7f, glyphs);
@@ -184,7 +191,10 @@ export function rebuildWoff2(bytes: Uint8Array, decompress: ((data: Uint8Array) 
     return { tag, transformed, stored: transformed ? file.base128() : length };
   });
 
-  const data = new Stream(decompress(file.bytes(compressedLength)));
+  const compressed = file.bytes(compressedLength);
+  const totalStored = directory.reduce((sum, entry) => sum + entry.stored, 0);
+  if (totalStored > 64 * 1024 * 1024) throw new Error("woff2: the font is too large");
+  const data = new Stream(decompress(compressed));
   const tables = new Map<string, Uint8Array>();
   const transformed = new Set<string>();
   for (const entry of directory) {
@@ -195,7 +205,7 @@ export function rebuildWoff2(bytes: Uint8Array, decompress: ((data: Uint8Array) 
     const { glyf, loca, xMins } = rebuildGlyf(tables.get("glyf")!);
     tables.set("glyf", glyf).set("loca", loca);
     const head = tables.get("head")?.slice();
-    if (head) {
+    if (head && head.length >= 52) {
       head[50] = 0;
       head[51] = 1; // 32-bit offsets
       tables.set("head", head);

@@ -45,12 +45,36 @@ export function buildVariableCff({ projects, defaultIndex, model, present, outli
     if (!models.has(own)) models.set(own, models.size);
     const masters = drawableContours(items);
     const chosen = hinting && !unhinted.has(name) ? charstringHints(masters[origin], hinting[defaultIndex], unitsPerEm) : null;
-    if (items.some((item) => JSON.stringify(item) !== JSON.stringify(items[origin]))) varied++;
+    if (hasOtherOutline(items, origin)) varied++;
     return buildVariableCharstring(masters, own, models.get(own)!, chosen && hintsInMasters(chosen, masters, origin));
   });
   const regions = encodeRegionStore([...models.keys()].map(({ supports }) => supports.slice(1)), model.axisOrder);
-  const hints = hinting && { masters: hinting.map(privateHints), blend: (values: number[][]) => model.getDeltas(values) };
+  const hints = hinting && { masters: hinting.map(privateHints), defaultIndex, blend: (values: number[][]) => model.getDeltas(values) };
   return { table: buildCff2Table({ unitsPerEm, charstrings, regions, hints }), varied };
+}
+
+function sameNode(a: GlyphContour["nodes"][number], b: GlyphContour["nodes"][number]): boolean {
+  return (
+    Math.round(a.x) === Math.round(b.x) &&
+    Math.round(a.y) === Math.round(b.y) &&
+    Math.round(a.inX) === Math.round(b.inX) &&
+    Math.round(a.inY) === Math.round(b.inY) &&
+    Math.round(a.outX) === Math.round(b.outX) &&
+    Math.round(a.outY) === Math.round(b.outY) &&
+    a.degree === b.degree
+  );
+}
+
+function hasOtherOutline(items: readonly GlyphContour[][], origin: number): boolean {
+  const base = items[origin];
+  return items.some((item, m) => {
+    if (m === origin) return false;
+    if (item.length !== base.length) return true;
+    return item.some((contour, c) => {
+      const own = base[c];
+      return contour.closed !== own.closed || contour.nodes.length !== own.nodes.length || contour.nodes.some((node, n) => !sameNode(node, own.nodes[n]));
+    });
+  });
 }
 
 const shapeOf = (contours: readonly GlyphContour[]) => contours.map(({ closed, nodes }) => `${closed ? "o" : "-"}${nodes.map(({ degree }) => degree).join("")}`).join("|");

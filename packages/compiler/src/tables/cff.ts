@@ -135,7 +135,7 @@ export function buildCffTable(info: CffFontInfo): Uint8Array {
     return id;
   };
 
-  const psName = asciiString(info.postscriptName).replace(/[\s[\](){}<>/%]/g, "").slice(0, 63) || "Untitled";
+  const psName = asciiString(info.postscriptName).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 63) || "Untitled-Regular";
   const nameSids = {
     fullName: sid(info.fullName),
     familyName: sid(info.familyName),
@@ -201,15 +201,16 @@ export interface Cff2FontInfo {
   /** An ItemVariationStore with the regions that the charstrings blend. */
   regions: Uint8Array;
   /** The zones and stems by master, and how to blend them: into the values of the default one and what each region adds. */
-  hints: { masters: PrivateHints[]; blend: (values: number[][]) => number[][] } | null;
+  hints: { masters: PrivateHints[]; defaultIndex?: number; blend: (values: number[][]) => number[][] } | null;
 }
 
 /** Private DICT entries of a variable font. A value that varies is followed by what each region adds, and `blend`. */
-function blendedHints({ masters, blend }: NonNullable<Cff2FontInfo["hints"]>): number[] {
+function blendedHints({ masters, defaultIndex = 0, blend }: NonNullable<Cff2FontInfo["hints"]>): number[] {
+  const origin = masters[defaultIndex] ?? masters[0];
   const steps = (values: number[]) => values.map((value, i) => value - (i === 0 ? 0 : values[i - 1]));
   const entry = (of: (hints: PrivateHints) => number[], code: number): number[] => {
     const byMaster = masters.map((own) => steps(of(own)));
-    const [first] = byMaster;
+    const first = byMaster[defaultIndex] ?? byMaster[0];
     if (first.length === 0) return [];
     // A list of another length cannot be blended
     const [values, ...regions] = blend(byMaster.map((own) => (own.length === first.length ? own : first)));
@@ -221,8 +222,8 @@ function blendedHints({ masters, blend }: NonNullable<Cff2FontInfo["hints"]>): n
     ...entry(({ blueValues }) => blueValues, 6),
     ...entry(({ otherBlues }) => otherBlues, 7),
     ...dictReal(Math.min(...masters.map(({ blueScale }) => blueScale))), ...op(1209),
-    ...(masters[0].blueShift === undefined ? [] : [...dictInt(masters[0].blueShift), ...op(1210)]),
-    ...dictInt(masters[0].blueFuzz), ...op(1211),
+    ...(origin.blueShift === undefined ? [] : [...dictInt(origin.blueShift), ...op(1210)]),
+    ...dictInt(origin.blueFuzz), ...op(1211),
     ...entry(({ standardHorizontal }) => list(standardHorizontal), 10),
     ...entry(({ standardVertical }) => list(standardVertical), 11),
   ];
@@ -246,6 +247,7 @@ export function buildCff2Table({ unitsPerEm, charstrings, regions, hints }: Cff2
   const privateOffset = fontsOffset + fontDict(0).length;
   const w = new BinaryWriter(privateOffset + privateDict.length);
   w.uint8(2).uint8(0).uint8(5).uint16(topLength); // version 2.0, size of this header
+  if (regions.length > 0xffff) throw new Error(`CFF2: variation store is ${regions.length} bytes (limit 65535)`);
   w.bytes(topDict(charStringsOffset, fontsOffset, storeOffset)).bytes(globalSubrs).uint16(regions.length).bytes(regions);
   return w.bytes(charStringsIndex).bytes(fontDict(privateOffset)).bytes(privateDict).toUint8Array();
 }

@@ -23,7 +23,7 @@ export function fontVersion(project: FontProject): { major: number; minor: numbe
   return { major: project.versionMajor || 1, minor: project.versionMinor || 0 };
 }
 
-export function buildHeadTable(project: FontProject, { extents }: CompiledOutlines, timestampSeconds: number): Uint8Array {
+export function buildHeadTable(project: FontProject, { extents }: CompiledOutlines, timestampSeconds: number, isHinted = false): Uint8Array {
   const { isBold, isItalic } = styleFlags(project);
   const { major, minor } = fontVersion(project);
   const { xMin, yMin, xMax, yMax } = extents.bbox;
@@ -32,7 +32,7 @@ export function buildHeadTable(project: FontProject, { extents }: CompiledOutlin
   w.fixed1616(major + minor / 1000); // fontRevision
   w.uint32(0); // checkSumAdjustment, set by assembleSfnt()
   w.uint32(0x5f0f3cf5); // magicNumber
-  w.uint16(0x000b); // flags: baseline at y=0, lsb at x=0, integer ppem
+  w.uint16(isHinted ? 0x000f : 0x000b); // bits 0, 1, 3; bit 2 when instructions depend on ppem
   w.uint16(Math.round(unitsPerEmOf(project.metrics)));
   w.longDateTime(timestampSeconds); // created
   w.longDateTime(timestampSeconds); // modified

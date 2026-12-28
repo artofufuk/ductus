@@ -15,12 +15,15 @@ export type FontTables = Map<string, Uint8Array>;
 const SIGNATURE = { woff: 0x774f4646, woff2: 0x774f4632, collection: 0x74746366 } as const;
 const SFNT = new Set([0x00010000, 0x4f54544f, 0x74727565, 0x74797031]);
 
+const MAX_DECOMPRESSED = 64 * 1024 * 1024;
 const tagAt = (bytes: Uint8Array, at: number) => String.fromCharCode(...bytes.subarray(at, at + 4));
 
 /** Reads the directory at `start`. */
 function sfntTables(bytes: Uint8Array, view: DataView, start: number): FontTables {
+  if (start < 0 || start + 12 > bytes.length) throw new Error("The font file is incomplete. Download or export it again");
   const tables: FontTables = new Map();
   const count = view.getUint16(start + 4);
+  if (start + 12 + count * 16 > bytes.length) throw new Error("The font file is incomplete. Download or export it again");
   for (let i = 0; i < count; i++) {
     const at = start + 12 + i * 16;
     const offset = view.getUint32(at + 8);
@@ -32,16 +35,21 @@ function sfntTables(bytes: Uint8Array, view: DataView, start: number): FontTable
 }
 
 function woffTables(bytes: Uint8Array, view: DataView, inflate: FontDecoders["inflate"]): FontTables {
+  if (bytes.length < 44) throw new Error("The font file is incomplete. Download or export it again");
   const tables: FontTables = new Map();
   const count = view.getUint16(12);
+  if (44 + count * 20 > bytes.length) throw new Error("The font file is incomplete. Download or export it again");
   for (let i = 0; i < count; i++) {
     const at = 44 + i * 20;
     const offset = view.getUint32(at + 4);
     const stored = view.getUint32(at + 8);
     const length = view.getUint32(at + 12);
+    if (offset + stored > bytes.length || stored > length || length > MAX_DECOMPRESSED) throw new Error("The font file is damaged");
     const data = bytes.subarray(offset, offset + stored);
     if (stored < length && !inflate) throw new Error("WOFF files need a zlib decompressor");
-    tables.set(tagAt(bytes, at), stored < length ? inflate!(data) : data);
+    const table = stored < length ? inflate!(data) : data;
+    if (table.length !== length) throw new Error("The font file is damaged");
+    tables.set(tagAt(bytes, at), table);
   }
   return tables;
 }
@@ -52,7 +60,10 @@ export function fontTables(bytes: Uint8Array, decoders: FontDecoders = {}): Font
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const signature = view.getUint32(0);
   if (SFNT.has(signature)) return sfntTables(bytes, view, 0);
-  if (signature === SIGNATURE.collection) return sfntTables(bytes, view, view.getUint32(12));
+  if (signature === SIGNATURE.collection) {
+    if (bytes.length < 16) throw new Error("The font file is incomplete. Download or export it again");
+    return sfntTables(bytes, view, view.getUint32(12));
+  }
   if (signature === SIGNATURE.woff) return woffTables(bytes, view, decoders.inflate);
   if (signature === SIGNATURE.woff2) return rebuildWoff2(bytes, decoders.brotliDecompress);
   throw new Error("This is not a font file");

@@ -39,6 +39,7 @@ export class View {
 
   /** The bytes from `offset` on as a view of their own. */
   part(offset: number, length: number): View {
+    if (offset < 0 || length < 0 || offset + length > this.length) throw new OutOfBounds();
     return new View(this.data, this.start + offset, length);
   }
 

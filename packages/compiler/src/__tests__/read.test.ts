@@ -266,4 +266,11 @@ describe("license fields", () => {
     const single = back.kerning.find(({ left, right }) => left === "V" && right === "o");
     assert.deepEqual([classed?.value, single?.value], [-50, 0]);
   });
+
+  it("rejects out-of-bounds WOFF directories and oversized tables", () => {
+    const badWoff = new Uint8Array(44);
+    new DataView(badWoff.buffer).setUint32(0, 0x774f4646);
+    new DataView(badWoff.buffer).setUint16(12, 5);
+    assert.throws(() => readFont(badWoff));
+  });
 });

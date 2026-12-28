@@ -111,7 +111,7 @@ export function readKerning(gpos: LayoutTable, kern: View | undefined, nameOf: (
           const size = 2 + firstSize + secondSize;
           for (let p = 0; p < t.u16(set); p++) {
             const right = t.u16(set + 2 + p * size);
-            if (!isUnseen(right)) addPair(left, right, valueAt(set + 4 + p * size, set), lookup);
+            if (!isUnseen(right)) addPair(left, right, valueAt(set + 4 + p * size, 0), lookup);
           }
         });
       } else if (t.u16(0) === 2) {

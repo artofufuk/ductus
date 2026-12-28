@@ -59,6 +59,7 @@ export function buildStaticFont<O extends CompiledOutlines>(
   const layout = compileFeatures(features, outlines, sources, subset?.omitted ?? [], warnings, options.axes);
   const { gdef, gpos, kerningPairs } = buildPositioning(project, outlines, sources, layout, options.layoutVariations);
 
+  const isHinted = outlines.tables.some(({ tag }) => tag === "cvt ");
   const codepoints = collectCodepointMap(outlines.glyphs, warnings);
   const maxContext = Math.max(gpos ? 2 : 0, layout?.maxContext ?? 0);
   const layoutTables = { GDEF: gdef, GPOS: gpos, GSUB: layout?.gsub ?? null };
@@ -66,7 +67,7 @@ export function buildStaticFont<O extends CompiledOutlines>(
     outlines,
     tables: [
       ...outlines.tables,
-      { tag: "head", data: buildHeadTable(project, outlines, Math.floor(Date.now() / 1000)) },
+      { tag: "head", data: buildHeadTable(project, outlines, Math.floor(Date.now() / 1000), isHinted) },
       { tag: "hhea", data: buildHheaTable(project, outlines) },
       { tag: "hmtx", data: outlines.hmtx },
       ...(project.verticalText ? verticalTables(project, outlines.glyphs, outlines.tables.some(({ tag }) => tag === "CFF ")) : []),

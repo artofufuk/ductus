@@ -294,6 +294,21 @@ feature test { lookupflag UseMarkFilteringSet [grave]; sub a by b; } test;
     assert.deepEqual(compileTTF(p, { subset: { codepoints: [0xa0] } }).report.subset?.glyphs, [".notdef", "space"]);
   });
 
+  it("keeps smart part extremes and prunes per-master kerning", () => {
+    const p = project([
+      glyph("A", 0x41, [], { components: [{ baseGlyph: "_part.arch", xOffset: 0, yOffset: 0, smart: { Width: 0.5 } }] }),
+      glyph("B", 0x42, [rect(0, 0, 500, 700)]),
+      glyph("_part.arch", null, [rect(0, 0, 100, 100)]),
+      glyph("_part.arch.Width", null, [rect(0, 0, 200, 100)]),
+    ]);
+    p.masters = [
+      { id: "r", name: "Regular", location: {}, metrics: p.metrics, kerning: [{ left: "A", right: "B", value: -30 }] },
+    ];
+    const result = subsetProject(p, { codepoints: [0x41] });
+    assert.ok(result.project.glyphs["_part.arch.Width"]);
+    assert.deepEqual(result.project.masters[0].kerning, []);
+  });
+
   it("compiles a subset variable TTF that fontTools reads back", needsWoff2Reader, () => {
     const p = variableProject(7);
     const { bytes, report } = compileVariableTTF(p, { subset: { codepoints: [0x41] } });

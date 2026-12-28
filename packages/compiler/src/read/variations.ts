@@ -114,13 +114,13 @@ export class VariationStore {
   /** How much each region of VarData `outer` counts at `place`. */
   scalars(outer: number, place: Place): number[] {
     const at = this.data[outer];
-    if (at === undefined) return [];
+    if (at === undefined || at === 0) return [];
     return Array.from({ length: this.t.u16(at + 4) }, (_, i) => scalarAt(this.regions[this.t.u16(at + 6 + i * 2)] ?? [], place));
   }
 
   delta(outer: number, inner: number, place: Place): number {
     const at = this.data[outer];
-    if (at === undefined || inner >= this.t.u16(at)) return 0;
+    if (at === undefined || at === 0 || inner >= this.t.u16(at)) return 0;
     const wordCount = this.t.u16(at + 2) & 0x7fff;
     const isLong = (this.t.u16(at + 2) & 0x8000) !== 0;
     const scalars = this.scalars(outer, place);
