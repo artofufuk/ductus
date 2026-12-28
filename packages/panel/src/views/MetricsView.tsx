@@ -1,466 +1,113 @@
-import { VerticalPlaceFields } from "../components/VerticalPlaceFields";
-import { sideBounds } from "../lib/outlines";
+import { applyMetricsKeys, autoSpaceProject } from "@ductus/font-engine";
+import type { FontProject } from "@ductus/shared";
 import { useMemo, useState } from "react";
 import { FieldIcon, Icon } from "../components/Icons";
+import { MenuSelect } from "../components/MenuSelect";
+import { StepperField } from "../components/StepperField";
 import { ToolbarFooter } from "../components/ToolbarFooter";
-import { applyMetricsKeys, autoSpaceProject, hasOutline } from "@ductus/font-engine";
-import { shiftContoursX } from "../lib/glyph-metrics";
-import { activeDrawing, getActiveGlyphLayer, updateActiveGlyphLayer, updateActiveGlyphLayers, useStudio } from "../state/project-store";
+import { VerticalPlaceFields } from "../components/VerticalPlaceFields";
+import { withSpacing } from "../lib/spacing";
 import { writeChangesBack } from "../lib/write-back";
-import { MenuSelect, type MenuOption } from "../components/MenuSelect";
-import { StepperField, type StepperPreset } from "../components/StepperField";
+import { activeDrawing, useStudio } from "../state/project-store";
+import { KEY_FIELDS, OPTICAL_FIELDS, WIDTH_PRESETS, type MetricsKey } from "./metrics/fields";
+import { KeyField } from "./metrics/KeyField";
+import { centered, lettersIn, SCOPES, spacedOptically, STANDARD_SPACING, type OpticalSpacing, type Scope } from "./metrics/optical-spacing";
 
-type SpacingScope = "all" | "upper" | "lower" | "figures" | "selected";
+/** What values can be multiples of. */
+const GRIDS = [1, 2, 5, 10];
 
-const SCOPE_OPTIONS: MenuOption[] = [
-  { value: "all", label: "All Drawn Glyphs" },
-  { value: "upper", label: "Uppercase (A–Z)" },
-  { value: "lower", label: "Lowercase (a–z)" },
-  { value: "figures", label: "Figures (0–9)" },
-  { value: "selected", label: "Selected Glyph" }
-];
-
-const BASE_PRESETS: StepperPreset[] = [
-  { label: "30 Tight", value: 30 },
-  { label: "45 Compact", value: 45 },
-  { label: "60 Standard", value: 60 },
-  { label: "75 Open", value: 75 },
-  { label: "95 Loose", value: 95 },
-  { label: "120 Display", value: 120 }
-];
-
-const ROUND_PRESETS: StepperPreset[] = [
-  { label: "55%", value: 55 },
-  { label: "65%", value: 65 },
-  { label: "68%", value: 68 },
-  { label: "80%", value: 80 },
-  { label: "100%", value: 100 }
-];
-
-const DIAG_PRESETS: StepperPreset[] = [
-  { label: "20%", value: 20 },
-  { label: "30%", value: 30 },
-  { label: "38%", value: 38 },
-  { label: "55%", value: 55 },
-  { label: "75%", value: 75 }
-];
-
-const DELTA_PRESETS: StepperPreset[] = [
-  { label: "-20", value: -20 },
-  { label: "-10", value: -10 },
-  { label: "0", value: 0 },
-  { label: "+10", value: 10 },
-  { label: "+20", value: 20 },
-  { label: "+30", value: 30 }
-];
-
-const MIN_SB_PRESETS: StepperPreset[] = [
-  { label: "0", value: 0 },
-  { label: "10", value: 10 },
-  { label: "20", value: 20 },
-  { label: "30", value: 30 }
-];
-
-const BIAS_PRESETS: StepperPreset[] = [
-  { label: "-15%", value: -15 },
-  { label: "-5%", value: -5 },
-  { label: "0%", value: 0 },
-  { label: "+5%", value: 5 },
-  { label: "+15%", value: 15 }
-];
-
-const ROUND_LEFT = new Set(["O", "C", "G", "Q", "S", "o", "c", "e", "d", "q", "g", "a", "s", "0", "6", "8", "9"]);
-const ROUND_RIGHT = new Set(["O", "D", "P", "B", "R", "Q", "S", "o", "b", "p", "e", "s", "0", "3", "6", "8", "9"]);
-const DIAG_LEFT = new Set(["A", "V", "W", "Y", "X", "T", "Z", "v", "w", "y", "x", "z", "4", "7"]);
-const DIAG_RIGHT = new Set(["A", "V", "W", "Y", "X", "K", "T", "L", "Z", "v", "w", "y", "x", "k", "z", "7"]);
-
+/** Spaces many letters by their shapes, and one by keys and its width. */
 export function MetricsView() {
   const { state, dispatch } = useStudio();
   const { project, selectedGlyphName } = state;
+  const glyph = project.glyphs[selectedGlyphName];
 
-  const [scope, setScope] = useState<SpacingScope>("all");
-  const [baseSb, setBaseSb] = useState<number>(60);
-  const [roundPct, setRoundPct] = useState<number>(68);
-  const [diagPct, setDiagPct] = useState<number>(38);
-  const [delta, setDelta] = useState<number>(0);
-  const [minSb, setMinSb] = useState<number>(10);
-  const [biasPct, setBiasPct] = useState<number>(0);
-  const [gridStep, setGridStep] = useState<number>(1);
+  const [scope, setScope] = useState<Scope>("all");
+  const [spacing, setSpacing] = useState<OpticalSpacing>(STANDARD_SPACING);
+  const [grid, setGrid] = useState(1);
+  const names = useMemo(() => lettersIn(project, scope, selectedGlyphName), [project, scope, selectedGlyphName]);
 
-  const activeGlyph = selectedGlyphName ? project.glyphs[selectedGlyphName] : undefined;
-  const activeLayer = activeGlyph ? getActiveGlyphLayer(project, activeGlyph) : null;
-
-  const activeMetrics = useMemo(() => {
-    if (!activeLayer) return { lsb: 0, rsb: 0, width: 0, hasContours: false };
-    const b = sideBounds(project, activeLayer.contours);
-    if (!b) return { lsb: 0, rsb: 0, width: Math.round(activeLayer.advanceWidth), hasContours: false };
-    const lsb = Math.round(b.minX);
-    const width = Math.round(activeLayer.advanceWidth);
-    const rsb = Math.round(width - b.maxX);
-    return { lsb, rsb, width, hasContours: true };
-  }, [activeLayer]);
-
-  const targetNames = useMemo(() => {
-    const names: string[] = [];
-    for (const g of Object.values(project.glyphs)) {
-      if (g.name === ".notdef" || g.name === "space") continue;
-      if (!hasOutline(activeDrawing(project, g))) continue;
-      if (scope === "selected") {
-        if (g.name === selectedGlyphName) names.push(g.name);
-        continue;
-      }
-      const ch = g.character ?? "";
-      if (scope === "upper" && !/^[A-ZÇĞİÖŞÜ]$/.test(ch)) continue;
-      if (scope === "lower" && !/^[a-zçğıöşü]$/.test(ch)) continue;
-      if (scope === "figures" && !/^[0-9]$/.test(ch)) continue;
-      names.push(g.name);
-    }
-    return names;
-  }, [project, scope, selectedGlyphName]);
-
-  const commit = (next: typeof project, message?: string) => {
+  const commit = (next: FontProject, message?: string) => {
     writeChangesBack(project, next);
     dispatch({ type: "COMMIT_PROJECT", project: next, ...(message !== undefined && { message }) });
   };
-
-  const applyLiveOpticalSpacing = (params: {
-    base: number;
-    round: number;
-    diag: number;
-    del: number;
-    floor: number;
-    bias: number;
-    step?: number;
-  }) => {
-    if (targetNames.length === 0) return;
-    const snapStep = params.step ?? gridStep;
-    const snap = (v: number) => (snapStep > 1 ? Math.round(v / snapStep) * snapStep : Math.round(v));
-    const touched: string[] = [];
-    const next = updateActiveGlyphLayers(project, targetNames, (layer, g) => {
-      const bounds = sideBounds(project, layer.contours);
-      if (!bounds) return layer;
-
-      const ch = g.character ?? g.name;
-      const lFactor = ROUND_LEFT.has(ch)
-        ? params.round / 100
-        : DIAG_LEFT.has(ch)
-          ? params.diag / 100
-          : 1;
-      const rFactor = ROUND_RIGHT.has(ch)
-        ? params.round / 100
-        : DIAG_RIGHT.has(ch)
-          ? params.diag / 100
-          : 1;
-
-      const biasRatio = params.bias / 100;
-      const targetLsb = Math.max(params.floor, snap(params.base * lFactor * (1 + biasRatio) + params.del));
-      const targetRsb = Math.max(params.floor, snap(params.base * rFactor * (1 - biasRatio) + params.del));
-      const glyphW = Math.round(bounds.maxX - bounds.minX);
-      const nextWidth = Math.max(20, snap(glyphW + targetLsb + targetRsb));
-      const dx = Math.round(targetLsb - bounds.minX);
-
-      touched.push(g.name);
-      return { ...layer, advanceWidth: nextWidth, contours: dx !== 0 ? shiftContoursX(layer.contours, dx) : layer.contours };
-    });
-
-    const cascaded = applyMetricsKeys(next, undefined, project.activeMasterId);
-    const allChanged = Array.from(new Set([...touched, ...cascaded.changed]));
-    commit(cascaded.project, `Spaced ${allChanged.length} glyph(s)`);
+  const space = (wanted: OpticalSpacing, step = grid) => {
+    if (names.length === 0) return;
+    const { project: next, changed } = spacedOptically(project, names, wanted, step);
+    commit(next, `Spaced ${changed} glyph(s)`);
   };
-
-  const handleUpdateMetricKey = (
-    field: "leftMetricsKey" | "rightMetricsKey" | "widthMetricsKey",
-    val: string
-  ) => {
-    if (!activeGlyph) return;
-    const cleaned = val.trim();
-    const withKey = {
-      ...project,
-      glyphs: {
-        ...project.glyphs,
-        [activeGlyph.name]: {
-          ...activeGlyph,
-          [field]: cleaned || undefined
-        }
-      }
-    };
-    const cascaded = applyMetricsKeys(withKey, undefined, project.activeMasterId);
-    commit(cascaded.project);
+  const change = (key: keyof OpticalSpacing, value: number) => {
+    const next = { ...spacing, [key]: value };
+    setSpacing(next);
+    space(next);
   };
-
-  const handleEqualizeSidebearings = () => {
-    if (targetNames.length === 0) return;
-    const next = updateActiveGlyphLayers(project, targetNames, (layer) => {
-      const b = sideBounds(project, layer.contours);
-      if (!b) return layer;
-      const totalSb = Math.max(0, layer.advanceWidth - (b.maxX - b.minX));
-      const targetLsb = Math.round(totalSb / 2);
-      const dx = Math.round(targetLsb - b.minX);
-      return dx !== 0 ? { ...layer, contours: shiftContoursX(layer.contours, dx) } : layer;
-    });
-    commit(next, `Centered ${targetNames.length} glyph(s)`);
+  const changeGrid = () => {
+    const next = GRIDS[(GRIDS.indexOf(grid) + 1) % GRIDS.length];
+    setGrid(next);
+    if (next > 1) space(spacing, next);
   };
-
-  const handleCycleGridSnap = () => {
-    const order = [1, 2, 5, 10];
-    const nextStep = order[(order.indexOf(gridStep) + 1) % order.length];
-    setGridStep(nextStep);
-    if (targetNames.length > 0 && nextStep > 1) {
-      applyLiveOpticalSpacing({
-        base: baseSb,
-        round: roundPct,
-        diag: diagPct,
-        del: delta,
-        floor: minSb,
-        bias: biasPct,
-        step: nextStep
-      });
-    }
+  const reset = () => {
+    setSpacing(STANDARD_SPACING);
+    setGrid(1);
   };
-
-  const handleResetDefaults = () => {
-    setBaseSb(60);
-    setRoundPct(68);
-    setDiagPct(38);
-    setDelta(0);
-    setMinSb(10);
-    setBiasPct(0);
-    setGridStep(1);
+  const setKey = (key: MetricsKey, value: string) => {
+    const withKey = { ...project, glyphs: { ...project.glyphs, [glyph.name]: { ...glyph, [key]: value || undefined } } };
+    commit(applyMetricsKeys(withKey, undefined, project.activeMasterId).project);
   };
-
-  const handleApplyKeysOnly = () => {
-    const res = applyMetricsKeys(project, undefined, project.activeMasterId);
-    if (res.changed.length > 0) commit(res.project);
+  const applyKeys = () => {
+    const { project: next, changed } = applyMetricsKeys(project, undefined, project.activeMasterId);
+    if (changed.length > 0) commit(next);
   };
-
-  const handleAutoSpaceAll = () => {
-    const res = autoSpaceProject(project, { masterId: project.activeMasterId });
-    if (res.spaced.length > 0) commit(res.project);
+  const spaceAll = () => {
+    const { project: next, spaced } = autoSpaceProject(project, { masterId: project.activeMasterId });
+    if (spaced.length > 0) commit(next);
   };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", minWidth: 0 }}>
       <div className="ai-char-panel" style={{ flex: 1, overflowY: "auto" }}>
-        <MenuSelect
-          value={scope}
-          options={SCOPE_OPTIONS}
-          onChange={(v) => setScope(v as SpacingScope)}
-          className="ai-menu-select--char"
-          width="100%"
-        />
-
-        {/* 2x3 Live Parametric Optical Rhythm Controls */}
+        <MenuSelect value={scope} options={SCOPES} onChange={(value) => setScope(value as Scope)} className="ai-menu-select--char" width="100%" />
         <div className="ai-char-grid">
-          <StepperField
-            icon={<FieldIcon name="spacingStraight" />}
-            value={baseSb}
-            min={0}
-            max={300}
-            step={5}
-            title="Base Sidebearing — straight stems (UPM)"
-            presets={BASE_PRESETS}
-            onChange={(v) => {
-              setBaseSb(v);
-              applyLiveOpticalSpacing({ base: v, round: roundPct, diag: diagPct, del: delta, floor: minSb, bias: biasPct });
-            }}
-          />
-          <StepperField
-            icon={<FieldIcon name="spacingRound" />}
-            value={roundPct}
-            min={20}
-            max={120}
-            step={5}
-            suffix="%"
-            title="Round Optical Factor (O, C, G, o, e, c)"
-            presets={ROUND_PRESETS}
-            onChange={(v) => {
-              setRoundPct(v);
-              applyLiveOpticalSpacing({ base: baseSb, round: v, diag: diagPct, del: delta, floor: minSb, bias: biasPct });
-            }}
-          />
-          <StepperField
-            icon={<FieldIcon name="spacingDiagonal" />}
-            value={diagPct}
-            min={0}
-            max={120}
-            step={5}
-            suffix="%"
-            title="Diagonal Optical Factor (A, V, W, Y, K, v, w)"
-            presets={DIAG_PRESETS}
-            onChange={(v) => {
-              setDiagPct(v);
-              applyLiveOpticalSpacing({ base: baseSb, round: roundPct, diag: v, del: delta, floor: minSb, bias: biasPct });
-            }}
-          />
-          <StepperField
-            icon={<FieldIcon name="delta" />}
-            value={delta}
-            min={-150}
-            max={250}
-            step={5}
-            title="Tracking Delta — uniform +/- adjustment"
-            presets={DELTA_PRESETS}
-            onChange={(v) => {
-              setDelta(v);
-              applyLiveOpticalSpacing({ base: baseSb, round: roundPct, diag: diagPct, del: v, floor: minSb, bias: biasPct });
-            }}
-          />
-          <StepperField
-            icon={<FieldIcon name="floor" />}
-            value={minSb}
-            min={-50}
-            max={150}
-            step={5}
-            title="Minimum Sidebearing Floor (UPM)"
-            presets={MIN_SB_PRESETS}
-            onChange={(v) => {
-              setMinSb(v);
-              applyLiveOpticalSpacing({ base: baseSb, round: roundPct, diag: diagPct, del: delta, floor: v, bias: biasPct });
-            }}
-          />
-          <StepperField
-            icon={<FieldIcon name="bias" />}
-            value={biasPct}
-            min={-40}
-            max={40}
-            step={5}
-            suffix="%"
-            title="Left / Right Sidebearing Optical Bias"
-            presets={BIAS_PRESETS}
-            onChange={(v) => {
-              setBiasPct(v);
-              applyLiveOpticalSpacing({ base: baseSb, round: roundPct, diag: diagPct, del: delta, floor: minSb, bias: v });
-            }}
-          />
+          {OPTICAL_FIELDS.map(({ key, icon, ...field }) => (
+            <StepperField key={key} {...field} icon={<FieldIcon name={icon} />} step={5} value={spacing[key]} onChange={(value) => change(key, value)} />
+          ))}
         </div>
 
         <div className="ai-char-divider" />
-
-        {/* Matching 2x2 Native Illustrator Grid (Left Key / Right Key / Width Key / Advance W) */}
         <div className="ai-char-grid">
-          <div className="ai-char-field" title="Left Sidebearing Metrics Key (=H, =O*0.95, =|n)">
-            <span className="ai-char-icon" aria-hidden="true">
-              <FieldIcon name="keyLeft" />
-            </span>
-            <div className="ai-char-combo">
-              <input
-                className="ai-char-input ai-mono"
-                disabled={!activeGlyph}
-                placeholder="=H"
-                value={activeGlyph?.leftMetricsKey ?? ""}
-                onChange={(e) => handleUpdateMetricKey("leftMetricsKey", e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="ai-char-field" title="Right Sidebearing Metrics Key (=H, =O, =|n)">
-            <span className="ai-char-icon" aria-hidden="true">
-              <FieldIcon name="keyRight" />
-            </span>
-            <div className="ai-char-combo">
-              <input
-                className="ai-char-input ai-mono"
-                disabled={!activeGlyph}
-                placeholder="=H"
-                value={activeGlyph?.rightMetricsKey ?? ""}
-                onChange={(e) => handleUpdateMetricKey("rightMetricsKey", e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="ai-char-field" title="Advance Width Metrics Key (=H, =O, =n)">
-            <span className="ai-char-icon" aria-hidden="true">
-              <FieldIcon name="keyWidth" />
-            </span>
-            <div className="ai-char-combo">
-              <input
-                className="ai-char-input ai-mono"
-                disabled={!activeGlyph}
-                placeholder="=H"
-                value={activeGlyph?.widthMetricsKey ?? ""}
-                onChange={(e) => handleUpdateMetricKey("widthMetricsKey", e.target.value)}
-              />
-            </div>
-          </div>
-
+          {KEY_FIELDS.map(({ key, icon, title }) => (
+            <KeyField key={`${selectedGlyphName} ${key}`} icon={icon} title={title} isDisabled={!glyph} value={glyph?.[key] ?? ""} onCommit={(value) => setKey(key, value)} />
+          ))}
           <StepperField
-            icon={
-              <FieldIcon name="advance" />
-            }
-            value={activeMetrics.width}
+            icon={<FieldIcon name="advance" />}
+            value={glyph ? Math.round(activeDrawing(project, glyph).advanceWidth) : 0}
             min={0}
             max={2000}
             step={10}
-            title={activeGlyph ? `${activeGlyph.name} — Advance Width (UPM)` : "Advance Width (UPM)"}
-            presets={[
-              { label: "400", value: 400 },
-              { label: "500", value: 500 },
-              { label: "600", value: 600 },
-              { label: "700", value: 700 },
-              { label: "850", value: 850 }
-            ]}
-            onChange={(v) => {
-              if (!activeGlyph) return;
-              const clamped = Math.max(0, Math.round(v));
-              const next = updateActiveGlyphLayer(project, activeGlyph.name, (l) => ({
-                ...l,
-                advanceWidth: clamped
-              }));
-              commit(next);
-            }}
+            title={glyph ? `${glyph.name} — Advance Width (UPM)` : "Advance Width (UPM)"}
+            presets={WIDTH_PRESETS}
+            onChange={(width) => glyph && commit(withSpacing(project, glyph.name, { width }))}
           />
         </div>
-        <VerticalPlaceFields project={project} glyphName={activeGlyph?.name ?? ""} onChange={(next, message) => dispatch({ type: "COMMIT_PROJECT", project: next, message })} />
+        <VerticalPlaceFields project={project} glyphName={glyph?.name ?? ""} onChange={(next, message) => dispatch({ type: "COMMIT_PROJECT", project: next, message })} />
       </div>
 
-      {/* Uniform 26px Engineering Footer (Reset, Snap Grid, Symmetrize, Apply Keys, Auto-Space) */}
       <ToolbarFooter>
-        <button
-          type="button"
-          className="ai-flat-icon-btn"
-          title="Reset Optical Parameters to Defaults"
-          aria-label="Reset Defaults"
-          onClick={handleResetDefaults}
-        >
+        <button type="button" className="ai-flat-icon-btn" title="Reset Optical Parameters to Defaults" aria-label="Reset Defaults" onClick={reset}>
           <Icon name="reset" />
         </button>
-        <button
-          type="button"
-          className={`ai-flat-icon-btn ${gridStep > 1 ? "is-active" : ""}`}
-          title={`Metrics Snap Grid: ${gridStep} UPM (click to cycle 1 / 2 / 5 / 10)`}
-          aria-label="Grid Snap"
-          onClick={handleCycleGridSnap}
-        >
+        <button type="button" className={`ai-flat-icon-btn ${grid > 1 ? "is-active" : ""}`} title={`Metrics Snap Grid: ${grid} UPM (click to cycle 1 / 2 / 5 / 10)`} aria-label="Grid Snap" onClick={changeGrid}>
           <span className="ai-mono" style={{ fontSize: 9.5, fontWeight: 600 }}>
-            {gridStep}
+            {grid}
           </span>
         </button>
-        <button
-          type="button"
-          className="ai-flat-icon-btn"
-          title="Center / Equalize Left & Right Sidebearings"
-          aria-label="Equalize Sidebearings"
-          disabled={targetNames.length === 0}
-          onClick={handleEqualizeSidebearings}
-        >
+        <button type="button" className="ai-flat-icon-btn" title="Center / Equalize Left & Right Sidebearings" aria-label="Equalize Sidebearings" disabled={names.length === 0} onClick={() => commit(centered(project, names), `Centered ${names.length} glyph(s)`)}>
           <Icon name="equalize" />
         </button>
-        <button
-          type="button"
-          className="ai-flat-icon-btn"
-          title="Recalculate All Parametric Metrics Keys (=)"
-          aria-label="Apply Metrics Keys"
-          onClick={handleApplyKeysOnly}
-        >
+        <button type="button" className="ai-flat-icon-btn" title="Recalculate All Parametric Metrics Keys (=)" aria-label="Apply Metrics Keys" onClick={applyKeys}>
           <Icon name="applyKeys" />
         </button>
-        <button
-          type="button"
-          className="ai-flat-icon-btn"
-          title="Smart Optical Auto-Space All Drawn Glyphs"
-          aria-label="Auto-Space All"
-          onClick={handleAutoSpaceAll}
-        >
+        <button type="button" className="ai-flat-icon-btn" title="Smart Optical Auto-Space All Drawn Glyphs" aria-label="Auto-Space All" onClick={spaceAll}>
           <Icon name="autoSpace" />
         </button>
       </ToolbarFooter>

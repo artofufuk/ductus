@@ -9,7 +9,7 @@ import { defaultMasterId, masterLayer } from "../interpolation/index.js";
 import { setGlyphClass, setKerningPair } from "../kerning.js";
 import { contoursBounds, flattenContour } from "../outline/index.js";
 import { applyMetricsKeys } from "./keys.js";
-import { masterMetrics, setSidebearings, upright } from "./sidebearings.js";
+import { masterMetrics, partsFirst, partUsers, setSidebearings, upright } from "./sidebearings.js";
 
 const SCANLINE_COUNT = 24;
 
@@ -121,13 +121,14 @@ export function autoSpaceProject(
   const baseSb = options.baseSidebearing ?? Math.round(upm * 0.065);
   const minSb = options.minSidebearing ?? Math.round(upm * 0.015);
   const ys = buildScanlineYs(project);
+  const users = partUsers(project, masterId);
 
   let current = project;
   const spaced: string[] = [];
 
-  for (const glyph of Object.values(project.glyphs)) {
-    if (glyph.name === ".notdef" || glyph.name === "space") continue;
-    const profile = computeProfile(current, glyph.name, ys, masterId);
+  for (const name of partsFirst(project, Object.keys(project.glyphs), masterId)) {
+    if (name === ".notdef" || name === "space") continue;
+    const profile = computeProfile(current, name, ys, masterId);
     if (!profile) continue;
 
     const leftOpen = edgeOpenness(profile, "left", upm);
@@ -136,8 +137,8 @@ export function autoSpaceProject(
     const lsb = Math.max(minSb, Math.round(baseSb * (1 - 0.65 * leftOpen)));
     const rsb = Math.max(minSb, Math.round(baseSb * (1 - 0.65 * rightOpen)));
 
-    current = setSidebearings(current, glyph.name, { lsb, rsb }, masterId);
-    spaced.push(glyph.name);
+    current = setSidebearings(current, name, { lsb, rsb }, masterId, users);
+    spaced.push(name);
   }
 
   const cascaded = applyMetricsKeys(current, undefined, masterId);

@@ -1,6 +1,7 @@
 /** Metrics keys: sidebearings and widths that follow those of other glyphs. */
 import type { FontProject, GlyphData } from "@ductus/shared";
-import { getSidebearings, setAdvanceWidth, setSidebearings } from "./sidebearings.js";
+import { defaultMasterId } from "../interpolation/index.js";
+import { getSidebearings, partsFirst, partUsers, setAdvanceWidth, setSidebearings } from "./sidebearings.js";
 
 type Side = "left" | "right" | "width";
 
@@ -70,7 +71,7 @@ function evaluate(project: FontProject, key: MetricsKey, side: Side, masterId?: 
 type GlyphKeys = Map<Side, MetricsKey>;
 
 /** The keys of each glyph in `names` that has any. */
-function parseKeys(project: FontProject, names: string[], errors: MetricsKeyError[]): Map<string, GlyphKeys> {
+function parseKeys(project: FontProject, names: readonly string[], errors: MetricsKeyError[]): Map<string, GlyphKeys> {
   const parsed = new Map<string, GlyphKeys>();
   for (const name of names) {
     const glyph = project.glyphs[name];
@@ -128,11 +129,13 @@ function dependencyOrder(parsed: Map<string, GlyphKeys>, errors: MetricsKeyError
  */
 export function applyMetricsKeys(
   project: FontProject,
-  glyphNames = Object.keys(project.glyphs),
-  masterId?: string
+  glyphNames: readonly string[] = Object.keys(project.glyphs),
+  masterId = defaultMasterId(project)
 ): { project: FontProject; changed: string[]; errors: MetricsKeyError[] } {
   const errors: MetricsKeyError[] = [];
-  const parsed = parseKeys(project, glyphNames, errors);
+  const parsed = parseKeys(project, partsFirst(project, glyphNames, masterId), errors);
+  if (parsed.size === 0) return { project, changed: [], errors };
+  const users = partUsers(project, masterId);
   const changed: string[] = [];
   let current = project;
   for (const name of dependencyOrder(parsed, errors)) {
@@ -143,8 +146,8 @@ export function applyMetricsKeys(
       else errors.push({ glyph: name, message: value });
     }
     const before = getSidebearings(current, name, masterId);
-    current = setSidebearings(current, name, { lsb: values.left, rsb: values.right }, masterId);
-    if (values.width !== undefined) current = setAdvanceWidth(current, name, values.width, masterId);
+    current = setSidebearings(current, name, { lsb: values.left, rsb: values.right }, masterId, users);
+    if (values.width !== undefined) current = setAdvanceWidth(current, name, values.width, masterId, users);
     const after = getSidebearings(current, name, masterId);
     if ((["lsb", "rsb", "advanceWidth"] as const).some((field) => Math.abs(after[field] - before[field]) > 1e-6)) changed.push(name);
   }

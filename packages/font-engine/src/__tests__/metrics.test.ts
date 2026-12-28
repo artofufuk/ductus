@@ -1,7 +1,7 @@
 /** Sidebearings and metrics keys. */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { applyMetricsKeys, getSidebearings, glyphBounds, setAdvanceWidth, setSidebearings } from "../index.js";
+import { applyMetricsKeys, autoSpaceProject, decomposeGlyph, getSidebearings, glyphBounds, setAdvanceWidth, setSidebearings } from "../index.js";
 import { makeBaseProject, makeGlyph, rectCCW } from "./helpers.js";
 
 describe("metrics and metrics keys", () => {
@@ -52,5 +52,39 @@ describe("metrics and metrics keys", () => {
       errors.some((e) => e.glyph === "Y" && /cyclic/i.test(e.message)),
       "expected cycle error for Y"
     );
+  });
+
+  it("keeps accents on their letters when either is spaced", () => {
+    const accented = (name: string, advanceWidth: number, parts: [string, number, number][]) => ({ ...makeGlyph(name, null, advanceWidth, []), anchors: [{ name: "top", x: 300, y: 900 }], components: parts.map(([baseGlyph, xOffset, yOffset]) => ({ baseGlyph, xOffset, yOffset })) });
+    const project = makeBaseProject({
+      // Before the letter that it is made of, as in fonts that are sorted by name
+      Adouble: accented("Adouble", 600, [["Aacute", 0, 0], ["acute", 230, 180]]),
+      Aacute: accented("Aacute", 600, [["A", 0, 0], ["acute", 200, 150]]),
+      A: { ...makeGlyph("A", 0x41, 600, [rectCCW(50, 0, 550, 700)]), anchors: [{ name: "top", x: 300, y: 700 }] },
+      acute: makeGlyph("acute", 0xb4, 200, [rectCCW(60, 600, 140, 700)]),
+      period: makeGlyph("period", 0x2e, 200, [rectCCW(60, 0, 140, 80)]),
+      colon: accented("colon", 200, [["period", 0, 0], ["period", 0, 400]])
+    });
+    /** Where the accents are, from the left side of the letter. */
+    const places = (font: typeof project, name: string) => {
+      const [first, ...others] = decomposeGlyph(font, name).map(({ nodes }) => Math.min(...nodes.map(({ x }) => x)));
+      return others.map((x) => x - first);
+    };
+    const names = ["Aacute", "Adouble", "colon"];
+    const before = names.map((name) => places(project, name));
+
+    const spaced = setSidebearings(project, "A", { lsb: 80, rsb: 60 });
+    assert.deepEqual(names.map((name) => places(spaced, name)), before);
+    for (const name of ["A", "Aacute", "Adouble"]) assert.deepEqual(getSidebearings(spaced, name), { lsb: 80, rsb: 60, advanceWidth: 640 }, name);
+    assert.deepEqual([spaced.glyphs.A.anchors[0].x, spaced.glyphs.Aacute.anchors[0].x], [330, 330]);
+    assert.equal(spaced.glyphs.colon, project.glyphs.colon);
+
+    // The accent by itself: letters with it stay as they are
+    const moved = setSidebearings(project, "acute", { lsb: 10 });
+    assert.deepEqual(names.map((name) => decomposeGlyph(moved, name)), names.map((name) => decomposeGlyph(project, name)));
+    const all = autoSpaceProject(project).project;
+    assert.deepEqual(names.map((name) => places(all, name)), before);
+    const keyed = applyMetricsKeys({ ...project, glyphs: { ...project.glyphs, A: { ...project.glyphs.A, leftMetricsKey: "=100" } } }).project;
+    assert.deepEqual([places(keyed, "Adouble"), getSidebearings(keyed, "Adouble").lsb], [before[1], 100]);
   });
 });
