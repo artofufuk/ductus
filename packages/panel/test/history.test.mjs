@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { loadModules } from "./load.mjs";
 
-const [{ NO_HISTORY, putAwayOutlines, remember, withoutNewest }, { isPacked }] = await loadModules("/src/lib/history.ts", "@ductus/font-engine");
+const [{ carriedOver, NO_HISTORY, putAwayOutlines, remember, withoutNewest }, { isPacked }] = await loadModules("/src/lib/history.ts", "@ductus/font-engine");
 
 const glyph = (name, advanceWidth, points = 0) => ({ name, advanceWidth, contours: points ? [{ closed: true, nodes: Array.from({ length: points }, (_, x) => ({ x })) }] : [] });
 const font = (glyphs, more) => ({ familyName: "One", kerning: [], ...more, glyphs: Object.fromEntries(glyphs.map((own) => [own.name, own])) });
@@ -71,5 +71,51 @@ describe("the history of a font", () => {
     history = withoutNewest(history);
     assert.equal(history.newest.glyphs.g3, states[1].glyphs.g3);
     assert.deepEqual(history.newest.glyphs.g3, letter("g3", 2));
+  });
+
+  it("takes back edits, and leaves what was drawn or changed elsewhere meanwhile", () => {
+    // Each letter and field is changed either by edits of this panel or by others, so that every state is known without the history
+    let seed = 11;
+    const random = (below) => (seed = (seed * 48271) % 2147483647) % below;
+    const set = (project, whose, value) => {
+      const glyphs = { ...project.glyphs };
+      const name = `${whose}${random(6)}`;
+      if (glyphs[name] && random(3) === 0) delete glyphs[name];
+      else glyphs[name] = glyph(name, value);
+      return { ...project, glyphs, ...(random(3) === 0 && { [whose === "own" ? "kerning" : "note"]: value }) };
+    };
+    const part = ({ glyphs, kerning, note }, whose) => [Object.fromEntries(Object.entries(glyphs).filter(([name]) => name.startsWith(whose))), whose === "own" ? kerning : note];
+    let project = font(["own0", "own1", "else0", "else1"].map((name) => glyph(name, 0)));
+    let [past, future] = [NO_HISTORY, NO_HISTORY];
+    const states = [];
+    for (let i = 1; i < 400; i++) {
+      const kind = random(6);
+      if (kind < 2) {
+        states.push(project);
+        past = remember(past, project);
+        future = NO_HISTORY;
+        project = set(project, "own", i);
+      } else if (kind < 4) {
+        const next = set(project, "else", i);
+        [past, future] = [carriedOver(past, project, next), carriedOver(future, project, next)];
+        project = next;
+      } else if (past.newest && states.length > 0) {
+        const wanted = states.pop();
+        assert.deepEqual(part(past.newest, "own"), part(wanted, "own"));
+        assert.deepEqual(part(past.newest, "else"), part(project, "else"));
+        // Back again, and once more
+        future = remember(future, project);
+        project = past.newest;
+        past = withoutNewest(past);
+        if (random(2)) {
+          const redone = future.newest;
+          assert.deepEqual(part(redone, "else"), part(project, "else"));
+          states.push(project);
+          past = remember(past, project);
+          future = withoutNewest(future);
+          project = redone;
+        }
+      }
+    }
   });
 });

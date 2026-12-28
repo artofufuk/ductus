@@ -6,7 +6,7 @@ import { broadcastProjectSync, isRunningInIllustrator, onProjectRequest, request
 
 import { LARGE_FONT } from "../lib/font-data";
 import { takeOver } from "../lib/handover";
-import { NO_HISTORY, putAwayOutlines, remember, withoutNewest, type History } from "../lib/history";
+import { carriedOver, NO_HISTORY, putAwayOutlines, remember, withoutNewest, type History } from "../lib/history";
 import { leaveProject, readLeftProject } from "../lib/project-file";
 import { SharedProject } from "../lib/project-sync";
 import { inSlices } from "../lib/slices";
@@ -137,7 +137,9 @@ function reducer(state: StudioState, action: StudioAction): StudioState {
     case "REPLACE_PROJECT_TRANSIENT":
       return {
         ...state,
-        project: action.project
+        project: action.project,
+        past: carriedOver(state.past, state.project, action.project),
+        future: carriedOver(state.future, state.project, action.project)
       };
     case "LOAD_PROJECT":
       return {
