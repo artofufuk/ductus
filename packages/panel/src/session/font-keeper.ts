@@ -27,6 +27,8 @@ export class FontKeeper {
 
   /** What a document has of a font that is not large. */
   private savedData = "";
+  /** The document has data that nobody could read, and keeps it. */
+  private isLeftAlone = false;
   /** The font as it was last saved, and the parts of a large one that the document has. */
   private savedFont: FontProject | null = null;
   private parts: FontParts | null = null;
@@ -45,6 +47,7 @@ export class FontKeeper {
 
   /** `font` is what the document has, `parts` for a large one. */
   hasSaved(font: FontProject, parts: FontParts | null): void {
+    this.isLeftAlone = false;
     this.parts = parts;
     this.savedData = isLargeFont(font) ? "" : encodeFontData(font);
     this.savedFont = font;
@@ -52,16 +55,23 @@ export class FontKeeper {
 
   /** The document has something else than the font, all of which is saved next. */
   hasNothing(): void {
+    this.isLeftAlone = false;
     this.parts = null;
     this.savedData = "";
     this.savedFont = null;
+  }
+
+  /** Nothing of `font` is saved in the document. */
+  leavesAlone(font: FontProject): void {
+    this.hasSaved(font, null);
+    this.isLeftAlone = true;
   }
 
   async save(): Promise<void> {
     // One after the other: the second would not know what the first has written
     while (this.saving) await this.saving;
     const font = this.currentFont();
-    if (!this.document || font === this.savedFont) return;
+    if (!this.document || this.isLeftAlone || font === this.savedFont) return;
     this.saving = isLargeFont(font) ? this.saveLarge(this.document, font) : this.saveSmall(this.document, font);
     try {
       await this.saving;

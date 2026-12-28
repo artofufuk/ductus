@@ -69,6 +69,9 @@ export interface Drawing {
 /** The heights that the guides show. */
 export const metricsOnArtboards = (font: FontProject): FontVerticalMetrics => font.masters.find(({ id }) => id === artboardMasterId(font))?.metrics ?? font.metrics;
 
+const UNREADABLE =
+  "The kerning, features and names in this document are damaged, or were saved by a later version of Ductus. Do you want to begin anew with the letters on the artboards? They take the place of what is there. With No the document keeps its data, and what you change in the panel is not saved in it.";
+
 export class ArtboardSession {
   /** The font as the panel shows it, or is about to. */
   font: FontProject;
@@ -122,10 +125,13 @@ export class ArtboardSession {
       const large = await FontParts.read(data, rest).catch(() => null);
       const own = large?.project ?? decodeFontData(data);
       const copy = await recovered(document, data, own, artboards);
+      // Data that is damaged, or from a later version: a new font must not take its place unasked
+      const isUnreadable = data !== "" && !own && !copy && !(await askUser("Font Data Could Not Be Read", UNREADABLE));
       const stored = copy ?? own ?? createBlankProject();
       const loaded = { ...stored, activeMasterId: artboardMasterId(stored) };
       this.font = loaded;
-      if (copy) this.keeper.hasNothing();
+      if (isUnreadable) this.keeper.leavesAlone(loaded);
+      else if (copy) this.keeper.hasNothing();
       else this.keeper.hasSaved(loaded, large?.parts ?? null);
       this.dispatch({ type: "LOAD_PROJECT", project: loaded });
       chooseKernMaster("");

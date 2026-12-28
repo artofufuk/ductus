@@ -185,6 +185,29 @@ describe("the main panel and its document", () => {
     }
   });
 
+  it("keeps data that it cannot read, unless somebody wants to begin anew", async () => {
+    for (const yes of [false, true]) {
+      ai = start();
+      const { session, idle } = open();
+      await session.draw(font());
+      await idle();
+      const { document } = session.keeper;
+      ai.call("writeFontData", { document, data: "z:damaged" });
+      const { call } = ai;
+      ai.call = (name, opts) => (name === "askUser" ? { yes } : call(name, opts));
+      const next = open();
+      const stop = next.session.watch();
+      await wait(() => next.session.keeper.document === document);
+      await next.idle();
+      stop();
+      next.session.font = { ...next.session.font, familyName: "New" };
+      await next.session.save();
+      const { data } = ai.call("readFontData", null);
+      if (yes) assert.equal(decodeFontData(data).familyName, "New");
+      else assert.equal(data, "z:damaged");
+    }
+  });
+
   it("puts another master on the artboards, and keeps both", async () => {
     const { session, actions, idle } = open();
     await session.draw(font());
