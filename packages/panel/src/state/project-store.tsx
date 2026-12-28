@@ -118,6 +118,16 @@ function loadInitialProject(): { project: FontProject; selectedGlyphName?: strin
   return { project: normalizeDemoProject(DEMO_PROJECT) };
 }
 
+/** The letter that the sheet marks at first. It stays the chosen one in an empty document, where a space would have no outline to change. */
+const FIRST_LETTER = "A";
+
+/** What is chosen after a font was opened: what was before, or its first letter. */
+function chosenIn({ glyphs }: FontProject, before: string): string {
+  if (glyphs[before]) return before;
+  const names = Object.keys(glyphs).filter((name) => name !== "space" && name !== ".notdef");
+  return names.length === 0 || glyphs[FIRST_LETTER] ? FIRST_LETTER : names[0];
+}
+
 function reducer(state: StudioState, action: StudioAction): StudioState {
   switch (action.type) {
     case "COMMIT_PROJECT": {
@@ -148,9 +158,7 @@ function reducer(state: StudioState, action: StudioAction): StudioState {
         past: NO_HISTORY,
         future: NO_HISTORY,
         selectedNodes: [],
-        selectedGlyphName: action.project.glyphs[state.selectedGlyphName]
-          ? state.selectedGlyphName
-          : Object.keys(action.project.glyphs)[0] ?? ""
+        selectedGlyphName: chosenIn(action.project, state.selectedGlyphName)
       };
     case "UNDO": {
       if (!state.past.newest) return state;
@@ -277,8 +285,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       project,
       past: NO_HISTORY,
       future: NO_HISTORY,
-      selectedGlyphName:
-        selectedGlyphName ?? (project.glyphs.A ? "A" : Object.keys(project.glyphs)[0] ?? ""),
+      selectedGlyphName: selectedGlyphName ?? chosenIn(project, FIRST_LETTER),
       selectedNodes: [],
       statusMessage: "",
       historySteps: 0

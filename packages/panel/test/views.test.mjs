@@ -19,6 +19,20 @@ afterEach(async () => {
   shown = null;
 });
 
+it("the letter that the sheet marks at first is the chosen one, also when a font comes into an empty document", async () => {
+  shown = await show(StudioShell, createBlankProject(), {});
+  assert.equal(shown.state().selectedGlyphName, "A");
+  await shown.run({ type: "LOAD_PROJECT", project: one });
+  assert.equal(shown.state().selectedGlyphName, "A");
+  await shown.run({ type: "SELECT_GLYPH", name: "space" });
+  await shown.run({ type: "LOAD_PROJECT", project: one });
+  assert.equal(shown.state().selectedGlyphName, "space");
+  const { A, space, ...others } = one.glyphs;
+  await shown.run({ type: "SELECT_GLYPH", name: "A" });
+  await shown.run({ type: "LOAD_PROJECT", project: { ...one, glyphs: { space, ...others } } });
+  assert.equal(shown.state().selectedGlyphName, Object.keys(others)[0]);
+});
+
 describe("the kerning panel", () => {
   const values = ({ rows }) => Object.fromEntries(rows().map((row) => row.title.match(/^(\S+) \/ (\S+) · (\S+)/).slice(1)).map(([left, right, value]) => [`${left} ${right}`, value]));
   const row = (view, name) => view.rows().find(({ title }) => title.startsWith(`${name} · `));
