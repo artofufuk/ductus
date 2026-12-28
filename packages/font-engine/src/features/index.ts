@@ -35,6 +35,14 @@ function manualFeature({ tag, code }: OpenTypeFeatureSpec): string[] {
   return section([`feature ${tag} {`, ...source.split(/\r?\n/).map((line) => `  ${line}`), `} ${tag};`]);
 }
 
+const exportedGlyphs = ({ glyphs }: FontProject): ReadonlySet<string> => new Set(Object.keys(glyphs).filter((name) => glyphs[name].export !== false));
+
+/** The kerning alone, with the classes that it names. Empty without any. */
+export function kerningCode(project: FontProject): string {
+  const { classes, kern } = kerningRules(project, exportedGlyphs(project));
+  return kern.length > 0 ? `${[...section(classes), ...featureBlock("kern", kern)].join("\n").trimEnd()}\n` : "";
+}
+
 export interface FeatureSource {
   tag: string;
   /** The rules, without the feature block around them. */
@@ -48,7 +56,7 @@ export interface FeatureSource {
  * are not among them, since such formats have those as data.
  */
 export function featureSources(project: FontProject): { header: string; features: FeatureSource[] } {
-  const exported = new Set(Object.keys(project.glyphs).filter((name) => project.glyphs[name].export !== false));
+  const exported = exportedGlyphs(project);
   const generated = SUBSTITUTIONS.flatMap(([tag, rules]): FeatureSource[] => {
     const spec = project.features.find((feature) => feature.tag === tag);
     if (spec && !(spec.enabled && spec.autoGenerate)) return [];
@@ -66,7 +74,7 @@ export function featureSources(project: FontProject): { header: string; features
  * plus any manual features (autoGenerate === false).
  */
 export function generateFeatures(project: FontProject): string {
-  const exported = new Set(Object.keys(project.glyphs).filter((name) => project.glyphs[name].export !== false));
+  const exported = exportedGlyphs(project);
   const isGenerated = (tag: string) => {
     const spec = project.features.find((feature) => feature.tag === tag);
     return !spec || (spec.enabled && spec.autoGenerate);

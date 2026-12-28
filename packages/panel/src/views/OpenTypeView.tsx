@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import { applyFeatureCode, generateFeatures, hasFeature, setFeatureEnabled } from "@ductus/font-engine";
+import { copyText } from "../lib/clipboard";
 import { useStudio } from "../state/project-store";
 
 interface OtFeatureDef {
@@ -147,12 +148,7 @@ export function OpenTypeView() {
   }, [features, filter, showFilter]);
 
   const handleCopyFea = () => {
-    try {
-      navigator.clipboard?.writeText(unifiedFea).catch(() => {});
-      dispatch({ type: "SET_STATUS", message: "Copied OpenType FEA" });
-    } catch {
-      // Ignore clipboard errors
-    }
+    void copyText(unifiedFea, "Copied OpenType FEA").then((message) => dispatch({ type: "SET_STATUS", message }));
   };
 
   const toggleFilterBar = () => {

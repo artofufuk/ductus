@@ -7,6 +7,7 @@ import { addExtremes, correctDirection, hasOutline, roundContours } from "@ductu
 import { diagnosticErrorCode } from "../lib/diagnostic-codes";
 import { useAudit } from "../lib/outlines";
 import { writeChangesBack } from "../lib/write-back";
+import { copyText } from "../lib/clipboard";
 import { updateActiveGlyphLayer, updateActiveGlyphLayers, useStudio } from "../state/project-store";
 
 interface DiagnosticsViewProps {
@@ -95,12 +96,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
             (i, idx) =>
               `${idx + 1}\t${diagnosticErrorCode(i.code, i.severity)}\t${i.message}`
           );
-    try {
-      navigator.clipboard?.writeText(lines.join("\n")).catch(() => {});
-      dispatch({ type: "SET_STATUS", message: "Copied diagnostics log" });
-    } catch {
-      // Ignore clipboard errors
-    }
+    void copyText(lines.join("\n"), "Copied diagnostics log").then((message) => dispatch({ type: "SET_STATUS", message }));
   };
 
   const occupiedCount = Math.max(1, items.length);

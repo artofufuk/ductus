@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import { codepointForGlyphName, hasFeatureRule, setFeatureRule } from "@ductus/font-engine";
+import { copyText } from "../lib/clipboard";
 import { useStudio } from "../state/project-store";
 
 interface AlternatesViewProps {
@@ -132,12 +133,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
     const text = rows
       .map((r) => `feature ${r.tag} { sub ${r.input} by ${r.target}; } ${r.tag};`)
       .join("\n");
-    try {
-      navigator.clipboard?.writeText(text).catch(() => {});
-      dispatch({ type: "SET_STATUS", message: "Copied ligature rules" });
-    } catch {
-      // Ignore clipboard errors
-    }
+    void copyText(text, "Copied ligature rules").then((message) => dispatch({ type: "SET_STATUS", message }));
   };
 
   return (

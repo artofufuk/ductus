@@ -5,8 +5,8 @@ import { Windowed } from "../components/Windowed";
 import { Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import { codepointForGlyphName } from "@ductus/font-engine";
-import { isRunningInIllustrator } from "../lib/cep";
-import { deleteGlyphArtboardInIllustrator } from "../lib/illustrator";
+import { copyText } from "../lib/clipboard";
+import { useDeleteLetters } from "../lib/use-delete-letters";
 import { useStudio } from "../state/project-store";
 
 interface UnicodeViewProps {
@@ -119,27 +119,12 @@ export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {
     const text = addedGlyphs
       .map((g) => `${formatHex(g.unicode)}\t${g.name}`)
       .join("\n");
-    try {
-      navigator.clipboard?.writeText(text).catch(() => {});
-      dispatch({ type: "SET_STATUS", message: "Copied Unicode table" });
-    } catch {
-      // Ignore clipboard errors
-    }
+    void copyText(text, "Copied Unicode table").then((message) => dispatch({ type: "SET_STATUS", message }));
   };
 
+  const deleteLetters = useDeleteLetters();
   const handleDeleteSelected = () => {
-    if (!selectedGlyphName || !project.glyphs[selectedGlyphName]) return;
-    if (selectedGlyphName === ".notdef" || selectedGlyphName === "space") return;
-    const nextGlyphs = { ...project.glyphs };
-    delete nextGlyphs[selectedGlyphName];
-    dispatch({
-      type: "COMMIT_PROJECT",
-      project: { ...project, glyphs: nextGlyphs },
-      message: `Deleted '${selectedGlyphName}'`
-    });
-    if (isRunningInIllustrator()) {
-      deleteGlyphArtboardInIllustrator({ glyphName: selectedGlyphName }).catch(() => {});
-    }
+    if (project.glyphs[selectedGlyphName] && selectedGlyphName !== ".notdef" && selectedGlyphName !== "space") void deleteLetters([selectedGlyphName]);
   };
 
   return (

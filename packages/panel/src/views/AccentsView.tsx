@@ -4,6 +4,7 @@ import { Icon } from "../components/Icons";
 import { ComponentParts } from "../components/ComponentParts";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import { buildAllComposites, DIACRITIC_RECIPES, hasOutline } from "@ductus/font-engine";
+import { copyText } from "../lib/clipboard";
 import { useStudio } from "../state/project-store";
 
 interface AccentsViewProps {
@@ -69,12 +70,7 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
 
   const handleCopyRecipes = () => {
     const text = DIACRITIC_ROWS.map((r) => `${r.name}\t${r.parts}`).join("\n");
-    try {
-      navigator.clipboard?.writeText(text).catch(() => {});
-      dispatch({ type: "SET_STATUS", message: "Copied diacritic recipes" });
-    } catch {
-      // Ignore clipboard errors
-    }
+    void copyText(text, "Copied diacritic recipes").then((message) => dispatch({ type: "SET_STATUS", message }));
   };
 
   return (

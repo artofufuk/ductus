@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { askUser } from "../lib/alert";
-import { isRunningInIllustrator } from "../lib/cep";
-import { deleteGlyphArtboardInIllustrator } from "../lib/illustrator";
-import { deleteLetters, exportLetters, labelLetters, LABELS } from "../lib/letters";
+import { exportLetters, labelLetters, LABELS } from "../lib/letters";
+import { useDeleteLetters } from "../lib/use-delete-letters";
 import { useStudio } from "../state/project-store";
 import { Icon } from "./Icons";
 
@@ -34,11 +32,9 @@ export function LettersMenu({ names, onDeleted }: { names: readonly string[]; on
   };
   const commit = (next: typeof project, message: string) => dispatch({ type: "COMMIT_PROJECT", project: next, message });
 
+  const deleteLetters = useDeleteLetters();
   const remove = async () => {
-    if (!(await askUser(`Delete ${count}?`, "The artboards are deleted with their drawings, in every master, and so is the kerning."))) return;
-    commit(deleteLetters(project, letters), `Deleted ${count}`);
-    onDeleted();
-    if (isRunningInIllustrator()) for (const glyphName of letters) await deleteGlyphArtboardInIllustrator({ glyphName }).catch(() => {});
+    if (await deleteLetters(letters)) onDeleted();
   };
 
   return (

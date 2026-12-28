@@ -10,6 +10,7 @@ import { settlePanel } from "../lib/panel-window";
 import { withSpacing } from "../lib/spacing";
 import { useIllustratorTheme } from "../lib/use-illustrator-theme";
 import { writeChangesBack } from "../lib/write-back";
+import { copyText } from "../lib/clipboard";
 import { getActiveGlyphLayer, useStudio } from "../state/project-store";
 import { FactTable } from "./spacing/FactTable";
 import { LetterTable } from "./spacing/LetterTable";
@@ -152,11 +153,7 @@ export function SpacingView() {
   }, [findings, activeGlyphName, activeGlyph, activeLayer]);
 
   const copyReport = () => {
-    try {
-      navigator.clipboard?.writeText(reportOf(letters, activeGlyphName, pairs)).catch(() => {});
-    } catch {
-      // Ignore clipboard errors
-    }
+    void copyText(reportOf(letters, activeGlyphName, pairs), "Copied the tables").then((message) => dispatch({ type: "SET_STATUS", message }));
   };
 
   /** A letter as it looks, a class by its short name. */
