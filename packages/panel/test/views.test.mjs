@@ -1,0 +1,362 @@
+/** The views of the panel, used as somebody does: buttons are pressed, fields filled in and menus opened. */
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
+import { clipboard, dialogs, loadViews, show } from "./dom.mjs";
+import { smallFont, withMasters } from "./letters-for-tests.mjs";
+
+const NAMES = ["Accents", "Alternates", "Anchors", "Diagnostics", "Features", "Glyphs", "Kerning", "Languages", "Masters", "Metrics", "OpenType", "Outline", "Proof", "Spacing", "Unicode", "Export"];
+const [{ createBlankProject }, engine, { StudioShell }, ...modules] = await loadViews("@ductus/font-engine", "/src/components/StudioShell.tsx", ...NAMES.map((name) => `/src/views/${name}View.tsx`));
+const views = Object.fromEntries(NAMES.map((name, i) => [name, modules[i][`${name}View`]]));
+const { contoursBounds, decomposeGlyph, getKerningValue, getSidebearings } = engine;
+const one = smallFont(createBlankProject());
+const three = withMasters(engine, one);
+const nothing = () => {};
+
+let shown = null;
+const open = async (name, font = one, options = {}) => (shown = await show(views[name], font, { selected: "A", ...options }));
+afterEach(async () => {
+  await shown?.close();
+  shown = null;
+});
+
+describe("the kerning panel", () => {
+  const values = ({ rows }) => Object.fromEntries(rows().map((row) => row.title.match(/^(\S+) \/ (\S+) · (\S+)/).slice(1)).map(([left, right, value]) => [`${left} ${right}`, value]));
+  const row = (view, name) => view.rows().find(({ title }) => title.startsWith(`${name} · `));
+
+  it("adds a pair by its letters or names, and says what the font does not have", async () => {
+    const view = await open("Kerning");
+    await view.press("Add Pair");
+    await view.fill("A", "O", null);
+    await view.fill("V", "A");
+    assert.equal(getKerningValue(view.font(), "O", "A").value, -20);
+    assert.equal(view.state().statusMessage, "O/A: -20");
+    await view.press("Add Pair");
+    await view.fill("A", "zero", null);
+    await view.fill("V", "Q");
+    assert.equal(view.state().statusMessage, "The font has no Q");
+    assert.equal(view.font().kerning.length, 2);
+    await view.fill("V", "V");
+    assert.equal(getKerningValue(view.font(), "zero", "V").value, -20);
+  });
+
+  it("kerns with what is typed and with the arrow keys, and Escape leaves it", async () => {
+    const view = await open("Kerning");
+    const edit = () => view.pressOn(row(view, "A / V").childNodes[2]);
+    await edit();
+    const field = () => row(view, "A / V").querySelector("input");
+    await view.typeIn(field(), "-75");
+    await view.key("Enter");
+    assert.equal(getKerningValue(view.font(), "A", "V").value, -75);
+    await edit();
+    await view.key("ArrowUp");
+    await view.key("ArrowDown", { shiftKey: true });
+    assert.equal(getKerningValue(view.font(), "A", "V").value, -84);
+    await view.typeIn(field(), "5");
+    await view.key("Escape");
+    assert.equal(getKerningValue(view.font(), "A", "V").value, -84);
+  });
+
+  it("takes kerning away, hides an offered pair, and never deletes a letter", async () => {
+    const view = await open("Kerning");
+    await view.pressOn(row(view, "A / V"));
+    await view.press("Remove Pair");
+    assert.equal(view.font().kerning.length, 0);
+    assert.equal(values(view)["A V"], "0");
+    await view.pressOn(row(view, "A / A"));
+    await view.press("Remove Pair");
+    assert.equal(row(view, "A / A"), undefined);
+    assert.deepEqual(view.font().glyphs, one.glyphs);
+  });
+
+  it("finds pairs by letters and by value", async () => {
+    const view = await open("Kerning");
+    await view.press("Filter");
+    await view.fill("Search pair (e.g. AV or -20)...", "-60");
+    assert.deepEqual(values(view), { "A V": "-60" });
+    await view.key("Escape");
+    assert.ok(view.rows().length > 20);
+  });
+
+  it("copies code that has the classes it names", async () => {
+    const classes = { left: { "@MMK_L_A": ["A", "Aacute"] }, right: {} };
+    const view = await open("Kerning", { ...one, kerningClasses: classes, kerning: [{ left: "@MMK_L_A", right: "V", value: -50 }] });
+    await view.press("Copy FEA");
+    assert.match(clipboard.text, /^@MMK_L_A = \[A Aacute\];\n\nfeature kern \{\n(  .*\n)*  enum pos @MMK_L_A V -50;\n\} kern;\n$/);
+    assert.equal(view.state().statusMessage, "Copied kerning FEA");
+  });
+
+  it("sets two letters apart from their classes, and shows the chosen ones alone", async () => {
+    const font = { ...one, kerningClasses: { left: { "@MMK_L_A": ["A", "Aacute"] }, right: {} }, kerning: [{ left: "@MMK_L_A", right: "V", value: -50 }] };
+    const chosen = [];
+    const view = await open("Kerning", font, { props: { selectedSequence: ["Aacute", "V"], onSelectPair: (...pair) => chosen.push(pair) } });
+    assert.deepEqual(values(view), { "Aacute V": "-50" });
+    assert.deepEqual(chosen, [["Aacute", "V"]]);
+    await view.press("Kerning Exception");
+    await view.pressOn(row(view, "Aacute / V").childNodes[2]);
+    await view.key("ArrowDown");
+    assert.deepEqual(["A", "Aacute"].map((name) => getKerningValue(view.font(), name, "V").value), [-50, -51]);
+  });
+
+  it("makes, changes and deletes classes", async () => {
+    const view = await open("Kerning");
+    await view.press("Classes");
+    await view.press("New Class");
+    await view.fill("Letters of the New Class", "AÁ");
+    assert.deepEqual(view.font().kerningClasses.left, { "@MMK_L_A": ["A", "Aacute"] });
+    await view.fill("Letters of @A", "A V");
+    assert.deepEqual(view.font().kerningClasses.left, { "@MMK_L_A": ["A", "V"] });
+    await view.press("Delete Class");
+    assert.deepEqual(view.font().kerningClasses.left, {});
+  });
+});
+
+describe("the metrics panel", () => {
+  const sides = (view, name) => getSidebearings(view.font(), name);
+
+  it("spaces letters by their kind, and those that are made of them go along", async () => {
+    const view = await open("Metrics");
+    await view.fill("Base Sidebearing — straight stems (UPM)", "100");
+    assert.deepEqual([sides(view, "e").lsb, sides(view, "O").rsb, sides(view, "A").lsb, sides(view, "acute").lsb], [68, 68, 38, 100]);
+    assert.deepEqual(sides(view, "Aacute"), sides(view, "A"));
+    assert.equal(view.font().glyphs.A.anchors[0].x - 300, sides(view, "A").lsb - 50);
+    const [letter, accent] = decomposeGlyph(view.font(), "Aacute").map((contour) => contoursBounds([contour]).xMin);
+    assert.equal(accent - letter, 200);
+  });
+
+  it("changes only the letters that are chosen, in steps", async () => {
+    const view = await open("Metrics");
+    await view.choose("All Drawn Glyphs", "Figures (0–9)");
+    await view.press("Grid Snap");
+    await view.press("Grid Snap");
+    await view.fill("Base Sidebearing — straight stems (UPM)", "63");
+    for (const name of ["A", "e", "O"]) assert.equal(view.font().glyphs[name], view.state().past.newest.glyphs[name]);
+    assert.equal(sides(view, "zero").lsb % 5, 0);
+    await view.press("Reset Defaults");
+    assert.equal(view.field("Base Sidebearing — straight stems (UPM)").value, "60");
+  });
+
+  it("takes a key when it is typed to its end, and leaves the letter alone when it is taken away", async () => {
+    const view = await open("Metrics");
+    const title = "Left Sidebearing Metrics Key (=H, =O*0.95, =|n)";
+    await view.fill(title, "=O*0.5", null);
+    assert.equal(view.state().past.newest, null);
+    await view.key("Enter");
+    assert.equal(view.font().glyphs.A.leftMetricsKey, "=O*0.5");
+    assert.equal(sides(view, "A").lsb, 30);
+    assert.equal(view.state().past.steps.length, 0);
+    await view.fill(title, "");
+    assert.equal(view.font().glyphs.A.leftMetricsKey, undefined);
+    assert.equal(sides(view, "A").lsb, 30);
+    await view.fill("Advance Width Metrics Key (=H, =O, =n)", "=-30");
+    assert.equal(view.font().glyphs.A.advanceWidth, 0);
+  });
+
+  it("puts letters in the middle, and sets the width of one", async () => {
+    const view = await open("Metrics");
+    await view.press("Equalize Sidebearings");
+    assert.deepEqual([sides(view, "V").lsb, sides(view, "V").rsb], [20, 20]);
+    await view.fill("A — Advance Width (UPM)", "640");
+    assert.deepEqual([view.font().glyphs.A.advanceWidth, view.font().glyphs.Aacute.advanceWidth, view.font().glyphs.V.advanceWidth], [640, 640, 620]);
+  });
+});
+
+describe("the masters panel", () => {
+  const openMasters = async (font) => {
+    const asked = [];
+    const view = await open("Masters", font, { props: { onMaster: (...what) => asked.push(what) } });
+    return { ...view, asked };
+  };
+
+  it("adds a master with its styles, from a copy or a draft", async () => {
+    const view = await openMasters(one);
+    await view.press("New Master");
+    await view.choose("Bold", "Black");
+    await view.press("Add Black");
+    const { masters, axes, instances } = view.font();
+    assert.deepEqual([masters.map(({ name }) => name), axes.map(({ tag, max }) => [tag, max])], [["Regular", "Black"], [["wght", 900]]]);
+    assert.ok(instances.some(({ name }) => name === "Bold"));
+    assert.deepEqual(view.asked, [["show", masters[1].id]]);
+    assert.notDeepEqual(view.font().glyphs.O.layers[masters[1].id].contours, one.glyphs.O.contours);
+  });
+
+  it("changes the name, the heights and the em of a master", async () => {
+    const view = await openMasters(three);
+    await view.fill("Name of the Master", "Book");
+    assert.equal(view.font().masters[0].name, "Book");
+    await view.fill("x-Height", "510");
+    assert.equal(view.font().masters[0].metrics.xHeight, 510);
+    await view.fill("Units per Em, of All Masters", "2000");
+    assert.deepEqual([view.font().metrics.unitsPerEm, view.font().glyphs.A.advanceWidth, view.font().kerning[0].value], [2000, 1200, -120]);
+    await view.press("Auto-Space Master");
+    assert.deepEqual(view.asked, [["redraw", view.font().activeMasterId]]);
+  });
+
+  it("drafts letters that a master does not have", async () => {
+    const bold = three.masters[1].id;
+    const { [bold]: _gone, ...layers } = three.glyphs.e.layers;
+    const view = await openMasters({ ...three, activeMasterId: bold, glyphs: { ...three.glyphs, e: { ...three.glyphs.e, layers } } });
+    await view.press("Draft 1 Missing Letter");
+    assert.ok(view.font().glyphs.e.layers[bold].contours.length > 0);
+    assert.throws(() => view.button(/Missing/));
+  });
+
+  it("asks before it deletes, and does nothing after a no", async () => {
+    const view = await openMasters({ ...three, activeMasterId: three.masters[1].id });
+    dialogs.answers.push(false, true);
+    await view.press("Delete Master");
+    assert.deepEqual(view.asked, []);
+    await view.press("Delete Master");
+    assert.deepEqual(view.asked, [["delete", three.masters[1].id]]);
+    assert.match(dialogs.shown[0], /^Delete Bold\?/);
+  });
+
+  it("changes, adds and deletes axes, but not under the master that is shown", async () => {
+    const view = await openMasters({ ...three, activeMasterId: three.masters[1].id });
+    await view.press("Axes");
+    await view.press("Delete Weight");
+    assert.match(dialogs.shown.at(-1), /^Choose Another Master First/);
+    assert.equal(view.font().axes.length, 2);
+    await view.press(/^Delete (Slant|Italic)/);
+    assert.deepEqual([view.font().axes.map(({ tag }) => tag), view.font().masters.length], [["wght"], 2]);
+    await view.fill("Weight: max", "800");
+    assert.equal(view.font().axes[0].max, 800);
+    await view.choose("Add Axis", "Width");
+    assert.deepEqual(view.font().axes.map(({ tag }) => tag), ["wght", "wdth"]);
+  });
+
+  it("names, adds and deletes styles", async () => {
+    const view = await openMasters(three);
+    await view.press("Styles");
+    const names = () => view.font().instances.map(({ name }) => name);
+    const row = (name) => view.rows().find(({ title }) => title.startsWith(name));
+    await view.pressOn(row("Medium"));
+    await view.press("Delete Style");
+    assert.ok(!names().includes("Medium"));
+    await view.press("Add Style");
+    assert.ok(names().includes("Medium"));
+    await view.doublePressOn(row("Medium"));
+    await view.fill("Name of the Style", "Halfway");
+    assert.ok(names().includes("Halfway"));
+    await view.pressOn(row("Halfway"));
+    await view.press("Delete Style");
+    await view.press("Add All Styles");
+    assert.ok(names().includes("Medium"));
+  });
+
+  it("adds a zone and measures again", async () => {
+    const view = await openMasters(three);
+    await view.press("Hinting");
+    await view.press("Add Zone");
+    assert.ok(view.font().masters[0].hinting.zones.length > 1);
+    await view.press("Measure Hinting");
+    assert.equal(view.font().masters[0].hinting, undefined);
+  });
+});
+
+describe("the letters panel and the menus of letters", () => {
+  it("deletes a letter after a question, with its kerning, and leaves letters that are made of it whole", async () => {
+    const view = await open("Unicode");
+    dialogs.answers.push(false);
+    await view.press("Delete Glyph");
+    assert.ok(view.font().glyphs.A);
+    await view.press("Delete Glyph");
+    const { glyphs, kerning } = view.font();
+    assert.deepEqual([glyphs.A, kerning], [undefined, []]);
+    assert.deepEqual(glyphs.Aacute.contours, decomposeGlyph(one, "Aacute"));
+  });
+
+  it("says so when the clipboard cannot be used", async (t) => {
+    const view = await open("Unicode");
+    await view.press("Copy Table");
+    assert.match(clipboard.text, /U\+0041\tA/);
+    t.mock.method(clipboard, "writeText", () => Promise.reject(new Error("no")));
+    await view.press("Copy Table");
+    assert.equal(view.state().statusMessage, "The clipboard cannot be used now");
+  });
+});
+
+describe("the outline panel", () => {
+  it("scales a letter from how it was, and begins anew with another one", async () => {
+    const view = await open("Outline");
+    await view.fill("Horizontal Scale (%)", "150");
+    await view.fill("Horizontal Scale (%)", "200");
+    assert.equal(view.font().glyphs.A.advanceWidth, 1200);
+    await view.fill("Horizontal Scale (%)", "100");
+    assert.deepEqual(view.font().glyphs.A.contours, one.glyphs.A.contours);
+    await view.fill("Horizontal Scale (%)", "50");
+    await view.run({ type: "SELECT_GLYPH", name: "V" });
+    assert.equal(view.field("Horizontal Scale (%)").value, "100%");
+    await view.fill("Vertical Baseline Shift (UPM)", "10");
+    assert.deepEqual(contoursBounds(view.font().glyphs.V.contours), { xMin: 20, yMin: 10, xMax: 600, yMax: 710 });
+  });
+});
+
+describe("the main panel", () => {
+  it("takes back an edit and leaves what was drawn in Illustrator meanwhile", async () => {
+    shown = await show(StudioShell, one);
+    const drawn = { ...one.glyphs.V, contours: [{ ...one.glyphs.V.contours[0], nodes: one.glyphs.V.contours[0].nodes.map((node) => ({ ...node, y: node.y + 5 })) }] };
+    await shown.fill("e LSB (Left Sidebearing)", "70");
+    assert.equal(getSidebearings(shown.font(), "e").lsb, 70);
+    const { font, run } = shown;
+    await run({ type: "REPLACE_PROJECT_TRANSIENT", project: { ...font(), glyphs: { ...font().glyphs, V: drawn } } });
+    await run({ type: "UNDO" });
+    assert.equal(font().glyphs.V, drawn);
+    assert.equal(getSidebearings(font(), "e").lsb, 40);
+    await run({ type: "REDO" });
+    assert.deepEqual([font().glyphs.V, getSidebearings(font(), "e").lsb], [drawn, 70]);
+  });
+
+  it("shows warnings, corrects them, and opens a panel at its side", async () => {
+    const wrong = { ...one.glyphs.V, contours: [...one.glyphs.V.contours, ...one.glyphs.V.contours.map(({ nodes, ...rest }) => ({ ...rest, nodes: nodes.map((node) => ({ ...node, x: node.x / 2 + 100, inX: node.inX / 2 + 100, outX: node.outX / 2 + 100, y: node.y / 2 + 100, inY: node.inY / 2 + 100, outY: node.outY / 2 + 100 })) }))] };
+    shown = await show(StudioShell, { ...one, glyphs: { ...one.glyphs, V: wrong } });
+    await shown.press(/\d Warnings?$/);
+    await shown.press("Problems Log…");
+    await shown.settle(300);
+    assert.ok(shown.container.querySelectorAll(".ai-term-row").length > 0);
+    await shown.press(/\d Warnings?$/);
+    await shown.press("Fix All");
+    assert.throws(() => shown.button(/\d Warnings?$/));
+  });
+});
+
+describe("every view", () => {
+  /** What a font has to be whatever was pressed. */
+  const check = ({ glyphs, kerning }, where) => {
+    for (const [name, glyph] of Object.entries(glyphs)) {
+      assert.equal(glyph.name, name, where);
+      for (const { advanceWidth, contours, components = [] } of [glyph, ...Object.values(glyph.layers ?? {})]) {
+        assert.ok(advanceWidth >= 0, `${where}: the width of ${name} is ${advanceWidth}`);
+        assert.ok(contours.every(({ nodes }) => nodes.every(({ x, y, inX, inY, outX, outY }) => [x, y, inX, inY, outX, outY].every(Number.isFinite))), `${where}: the points of ${name}`);
+        for (const { baseGlyph } of components) assert.ok(glyphs[baseGlyph], `${where}: ${name} is made of ${baseGlyph}, which is gone`);
+      }
+    }
+    for (const { left, right, value } of kerning) assert.ok(Number.isFinite(value) && [left, right].every((name) => name.startsWith("@") || glyphs[name]), `${where}: the kerning of ${left} and ${right}`);
+  };
+  const TYPED = ["=O", "-30", "120", "", "abc", "A V", "1e9", "=e*0.5"];
+  const props = { onMaster: nothing, onOpenGlyph: nothing, onSelectGlyph: nothing, onActivateSlot: nothing, onHoverSlot: nothing, onMultiSelectSlot: nothing, blockId: "entire", search: "", multiSelectedNames: [] };
+
+  for (const [name, View] of [...Object.entries(views), ["Main", StudioShell]]) {
+    it(`leaves the font whole whatever is pressed and typed: ${name}`, async () => {
+      // By chance, and the same each time the test runs
+      let seed = 41;
+      const random = (below) => (seed = (seed * 48271) % 2147483647) % below;
+      for (const font of [one, three]) {
+        shown = await show(View, font, { selected: "A", props });
+        for (let i = 0; i < 40; i++) {
+          const isUsed = (element) => ["ai-term-row", "ai-term-hex"].some((own) => element.classList.contains(own)) || (["button", "input", "textarea"].includes(element.localName) && !element.disabled);
+          const all = shown.elements().filter(isUsed).slice(0, 90);
+          if (all.length === 0) break;
+          const element = all[random(all.length)];
+          await shown.pressOn(element);
+          if (element.localName !== "button" && element.type !== "checkbox" && element.isConnected && "value" in element) {
+            await shown.typeIn(element, TYPED[random(TYPED.length)]);
+            await shown.key(random(4) ? "Enter" : "Escape");
+          }
+          check(shown.font(), `${name}, step ${i}, ${element.getAttribute("aria-label") ?? element.title}`);
+        }
+        await shown.close();
+      }
+      shown = null;
+    });
+  }
+});

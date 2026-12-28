@@ -1,0 +1,133 @@
+/** The export dialog: which files it writes, under which names, and what it says. */
+import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, afterEach, describe, it } from "node:test";
+import { dialogs, loadViews, show } from "./dom.mjs";
+import { smallFont, withMasters } from "./letters-for-tests.mjs";
+
+const [{ createBlankProject }, engine, { ExportView }] = await loadViews("@ductus/font-engine", "/src/views/ExportView.tsx");
+const one = smallFont(createBlankProject());
+const three = withMasters(engine, one);
+
+const folder = mkdtempSync(join(tmpdir(), "ductus-export-"));
+after(() => rmSync(folder, { recursive: true }));
+
+/** What the save dialog was opened with, and what it answers: a name in `folder`, or null for Cancel. */
+const save = { asked: [], answer: undefined };
+const revealed = [];
+const require = createRequire(import.meta.url);
+Object.assign(globalThis, {
+  cep_node: { require: (id) => (id === "child_process" ? { execFile: (...command) => revealed.push(command) } : require(id)) },
+  cep: {
+    fs: {
+      showSaveDialogEx: (_title, _start, types, name) => {
+        save.asked.push([name, ...types]);
+        return { err: 0, data: save.answer === null ? "" : join(folder, save.answer ?? name) };
+      },
+    },
+  },
+});
+
+const fontIn = (...path) => engine.openFont(join(folder, ...path), { readBytes: (file) => new Uint8Array(readFileSync(file)), readText: (file) => readFileSync(file, "utf8"), list: () => [] }).project;
+
+let shown = null;
+const open = async (font, props = {}) => (shown = await show(ExportView, font, { props }));
+afterEach(async () => {
+  await shown?.close();
+  shown = null;
+  save.asked.length = revealed.length = 0;
+  save.answer = undefined;
+});
+
+describe("the export dialog", () => {
+  it("writes one font, which has the letters and the kerning, and shows it", async () => {
+    const view = await open(one);
+    await view.press("Export…");
+    assert.deepEqual(save.asked, [["MyFont-Regular.otf", "otf"]]);
+    const written = fontIn("MyFont-Regular.otf");
+    assert.deepEqual([written.glyphs.A.advanceWidth, engine.getKerningValue(written, "A", "V").value], [600, -60]);
+    assert.match(view.text(), /Exported MyFont-Regular\.otf/);
+    assert.equal(revealed.length, 1);
+  });
+
+  it("adds the extension that somebody leaves out, and writes nothing after Cancel", async () => {
+    const view = await open(one);
+    await view.choose("OpenType (.otf)", "TrueType (.ttf)");
+    save.answer = null;
+    await view.press("Export…");
+    assert.ok(!readdirSync(folder).includes("MyFont-Regular.ttf"));
+    save.answer = "Mine";
+    await view.pressOn(view.field("Include Kerning and Marks"));
+    assert.equal(view.field("Include Kerning and Marks").checked, false);
+    await view.press("Export…");
+    assert.equal(engine.getKerningValue(fontIn("Mine.ttf"), "A", "V").value, 0);
+  });
+
+  it("writes every style as a font of its own into a folder with what belongs to it", async () => {
+    const view = await open({ ...three, license: "OFL-1.1" });
+    await view.choose("Regular", `All ${three.instances.length} Styles`);
+    save.answer = "All";
+    await view.press("Export…");
+    assert.deepEqual(save.asked, [["MyFont-Styles-0.1"]]);
+    assert.deepEqual(readdirSync(join(folder, "All")).sort(), ["LICENSE.txt", "features.fea", "fonts", "metadata.json", "specimen.html"]);
+    const fonts = readdirSync(join(folder, "All", "fonts"));
+    assert.equal(fonts.length, three.instances.length);
+    assert.ok(fonts.includes("MyFont-Bold.otf"));
+    assert.ok(fontIn("All", "fonts", "MyFont-Bold.otf").glyphs.A.contours.length > 0);
+  });
+
+  it("writes variable fonts, web fonts and sources", async () => {
+    const view = await open(three);
+    await view.choose("OpenType (.otf)", "Variable TrueType (.ttf)");
+    await view.press("Export…");
+    assert.equal(fontIn("MyFont-VF.ttf").axes.length, 2);
+    await view.choose("Variable TrueType (.ttf)", "Web Font (.woff2)");
+    await view.press("Export…");
+    assert.equal(String.fromCharCode(...readFileSync(join(folder, "MyFont-Regular.woff2")).subarray(0, 4)), "wOF2");
+    await view.choose("Web Font (.woff2)", "RoboFont, FontForge (.ufo)");
+    save.answer = "Sources";
+    await view.press("Export…");
+    assert.ok(readdirSync(join(folder, "Sources")).some((name) => name.endsWith(".designspace")));
+  });
+
+  it("keeps only the characters that somebody wants", async () => {
+    const view = await open(one);
+    await view.choose("All", "Only These…");
+    assert.equal(view.button("Export…").disabled, true);
+    await view.fill("Characters to Keep", "AO", null);
+    save.answer = "Two.otf";
+    await view.press("Export…");
+    const { glyphs } = fontIn("Two.otf");
+    assert.deepEqual([Boolean(glyphs.A), Boolean(glyphs.O), Boolean(glyphs.V)], [true, true, false]);
+  });
+
+  it("goes by Return once, as in every dialog, and not when there is nothing to export or another button has the focus", async () => {
+    const view = await open(one, { standalone: true });
+    await view.choose("All", "Only These…");
+    await view.key("Enter");
+    assert.equal(save.asked.length, 0);
+    await view.fill("Characters to Keep", "A");
+    assert.equal(save.asked.length, 1);
+    view.button("Cancel").focus();
+    await view.key("Enter");
+    assert.equal(save.asked.length, 1);
+  });
+
+  it("asks before it exports letters with errors, and says why a font cannot be made", async () => {
+    const contour = { ...one.glyphs.V.contours[0], closed: false };
+    const view = await open({ ...one, glyphs: { ...one.glyphs, V: { ...one.glyphs.V, contours: [contour] } } });
+    dialogs.answers.push(false);
+    await view.press("Export…");
+    assert.match(dialogs.shown[0], /^The Font Has 1 Error\n/);
+    assert.equal(save.asked.length, 0);
+    save.answer = join("missing", "Font.otf");
+    await view.press("Export…");
+    assert.match(dialogs.shown.at(-1), /^The Font Could Not Be Exported\n\nThe folder is gone/);
+    assert.match(view.text(), /Not exported/);
+  });
+});
+
+
