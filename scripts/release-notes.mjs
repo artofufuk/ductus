@@ -6,6 +6,11 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SYSTEMS = { "Ductus-macOS.pkg": "macOS", "Ductus-Windows.exe": "Windows" };
+/** The installers have no developer certificate, for which both systems stop them at first. */
+const OPENING = {
+  "Ductus-macOS.pkg": "macOS says that it could not verify the package. Click Done, open System Settings > Privacy & Security, and click Open Anyway next to its name.",
+  "Ductus-Windows.exe": "Windows may say that it protected your PC. Click More info, then Run anyway.",
+};
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
@@ -24,7 +29,7 @@ if (!section) {
 
 console.log(`${installers.length > 1 ? "Installers" : "Installer"} for Adobe Illustrator 2021 to 2027:
 
-${installers.map((name) => `- ${SYSTEMS[name]}: \`${name}\``).join("\n")}
+${installers.map((name) => `- ${SYSTEMS[name]}: \`${name}\`. ${OPENING[name]}`).join("\n")}
 
 Restart Illustrator after installing and open \`Window > Extensions > Ductus\`. A newer installer replaces an earlier one in place.
 

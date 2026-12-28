@@ -100,4 +100,11 @@ productbuild \
   --package-path "$WORK_DIR" \
   "$OUTPUT_PKG"
 
+# What Installer would put on a Mac is the staged folder, file by file
+pkgutil --expand-full "$OUTPUT_PKG" "$WORK_DIR/expanded"
+diff -r "$STAGED_DIR" "$WORK_DIR/expanded/component.pkg/Payload" || {
+  echo "build-pkg: the package differs from $STAGED_DIR" >&2
+  exit 1
+}
+
 echo "build-pkg: wrote $OUTPUT_PKG"

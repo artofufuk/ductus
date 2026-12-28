@@ -26,7 +26,13 @@
 - Return in the export dialog exports once. `Include Kerning and Marks` leaves both out when it is off.
 - Kerning that is copied as feature code comes with its classes, and `Copied` is only said when it is so.
 
+- The text of every row stands on one line. In the glyph sheet, the lists, the Outline and the Masters panel numbers were up to 2 pixels above the names beside them.
+- The glyph sheet shows letters whole, also of a font with a high ascender, whose g and p were cut off, and in one size for every em. The fields under a letter are equally wide and have room for `-102`.
+- Menus are as wide as their longest entry and open where there is room. In a narrow panel entries were cut off, and those at the bottom lay below the panel.
+
 ### no edit is lost
+
+- The font data of a large font, which comes in parts, is read once and from one document. After a document with thousands of letters was opened, two readings could get in each other's way, and the panel said `Font Data Could Not Be Read`. With `Yes` the kerning, the features and all letters without an artboard were gone.
 
 - A letter that is drawn in Illustrator and changed in a panel within the same seconds keeps both. The panel put its older drawing back.
 - `Undo` in a panel takes back what was done in the panels, and not what was drawn in Illustrator or changed in another panel since.
@@ -45,6 +51,14 @@
 - Edits of all panels go to the artboards one after the other, and nothing is read back in between.
 - A font that was recovered after a crash is saved in its document at once, not only with the next edit.
 
+- Scaling all letters of a font with 22,000 characters holds the panel for 8 seconds in place of 37, and takes 0.8 GB in place of 2.7. Paths keep their direction when they are only scaled.
+
+### fonts that are opened and exported again
+
+- Text is set as the font did that was opened: marks on marks and on parts of ligatures, kerning with marks in between, and the kerning of Indic scripts. Checked letter by letter with HarfBuzz for Arabic, Nastaliq, Devanagari, Latin, Korean, Chinese and Japanese fonts.
+- A contextual rule whose own classes share letters is written so that all of its letters count. Some were left out of the exported font.
+- Outlines of TrueType fonts are kept as short texts as well: a font of 22,000 characters took 247 MB in place of 1.1 GB to open.
+
 ### artboards
 
 - Rows of letters go to the right edge of Illustrator's canvas and on from the left below, beside artboards that are there already, and with the letters of a row on one baseline. When letters become wider, those that would leave the canvas move to the end of the last row.
@@ -52,6 +66,7 @@
 
 ### installers
 
+- The package for macOS is compared with what it was made from, file by file.
 - The package for macOS finds home folders with a space in their path. Uninstalling on Windows leaves CEP's debug mode on, which other panels may need.
 - The release workflow builds the installers without publishing them when it is started by hand.
 
