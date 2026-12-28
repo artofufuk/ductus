@@ -5,7 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import type { FontProject } from "@ductus/shared";
-import { contoursBounds, decomposeGlyph, generateFeatures, parseDesignspace, parseGlyphs, parseGlyphsPackage, serializeGlyphs, serializeUfoSources } from "../index.js";
+import { checkCompatibility, contoursBounds, decomposeGlyph, generateFeatures, parseDesignspace, parseGlyphs, parseGlyphsPackage, serializeGlyphs, serializeUfoSources } from "../index.js";
+import { serializeMasterUfo } from "../ufo/font.js";
+import { packed } from "../packed-glyph.js";
 import { compileAllFormats, openFontFile } from "../node/index.js";
 import { makeBaseProject, makeGlyph, rectCCW } from "./helpers.js";
 
@@ -108,6 +110,41 @@ glyphs = ( { glyphname = dollar; unicode = 0024; layers = ( ${layer("m1", 500)},
   it("says where a file is damaged", () => {
     assert.throws(() => parseGlyphs("{\nfontMaster = (\n{ id = 1; }"), /Line 3: ',' or '\)' expected/);
     assert.throws(() => parseGlyphs("( a, b )"), /not a Glyphs file/);
+    assert.throws(() => parseGlyphs('{ familyName = "abc\\'), /does not end/);
+  });
+
+  it("handles packed outlines in compatibility checks and UFO/Glyphs export, and escapes newlines", () => {
+    const { project } = parseGlyphs(VERSION_1);
+    const baseA = {
+      ...project.glyphs.A,
+      note: "first line\nsecond\tline\rthird",
+      layers: Object.fromEntries(Object.entries(project.glyphs.A.layers ?? {}).map(([id, layer]) => [id, packed(layer)])),
+    };
+    project.glyphs.A = packed(baseA);
+    assert.deepEqual(
+      checkCompatibility(project, "A").filter((d) => d.severity === "error"),
+      []
+    );
+    const incompatible = {
+      ...project,
+      glyphs: {
+        ...project.glyphs,
+        A: packed({
+          ...baseA,
+          layers: { M2: { ...baseA.layers!.M2, contours: [] } },
+        }),
+      },
+    };
+    assert.ok(checkCompatibility(incompatible, "A").some((d) => d.code === "MASTER_CONTOUR_MISMATCH"));
+
+    const written = serializeGlyphs(project);
+    assert.ok(written.includes('note = "first line\\nsecond\\tline\\rthird";'));
+    const roundTripped = parseGlyphs(written).project;
+    assert.equal(roundTripped.glyphs.A.note, "first line\nsecond\tline\rthird");
+    assert.ok(roundTripped.glyphs.A.contours.length > 0);
+
+    const ufo = serializeMasterUfo(project, project.masters[0], true);
+    assert.match(ufo.get("glyphs/A_.glif") ?? "", /<contour>/);
   });
 });
 

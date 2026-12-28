@@ -54,6 +54,7 @@ export function parseOpenStep(source: string): Value {
         text += char;
         continue;
       }
+      if (at >= source.length) fail("a string does not end");
       const next = source[at++];
       const octal = /^[0-7]{1,3}/.exec(source.slice(at - 1, at + 2))?.[0];
       if (octal) {
@@ -118,7 +119,14 @@ export function parseOpenStep(source: string): Value {
 const PLAIN = /^[A-Za-z_.][\w.]*$/;
 
 function writeString(text: string): string {
-  return PLAIN.test(text) ? text : `"${text.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+  return PLAIN.test(text)
+    ? text
+    : `"${text
+        .replace(/\\/g, "\\\\")
+        .replace(/"/g, '\\"')
+        .replace(/\n/g, "\\n")
+        .replace(/\r/g, "\\r")
+        .replace(/\t/g, "\\t")}"`;
 }
 
 /** A list on one line, as Glyphs writes points. */
@@ -130,7 +138,7 @@ export type Writable = string | number | Tuple | Writable[] | { [key: string]: W
 
 /** Keys in alphabetical order and one item per line, as Glyphs saves them. */
 export function writeOpenStep(value: Writable): string {
-  if (typeof value === "number") return String(Math.round(value * 1000) / 1000);
+  if (typeof value === "number") return Number.isFinite(value) ? String(Math.round(value * 1000) / 1000) : "0";
   if (typeof value === "string") return writeString(value);
   if (value instanceof Tuple) return `(${value.items.map(writeOpenStep).join(",")})`;
   if (Array.isArray(value)) return `(\n${value.map(writeOpenStep).join(",\n")}\n)`;

@@ -2,6 +2,7 @@
 import { pairDirection, rightToLeftGlyphs, smartAxes } from "@ductus/compiler";
 import type { FontMaster, FontProject, GlyphComponent, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
 import { decomposeGlyph } from "../components.js";
+import { outlineOf } from "../packed-glyph.js";
 import { featureSources } from "../features/index.js";
 import { defaultMasterId, kerningOfMaster, masterLayer } from "../interpolation/index.js";
 import { isLeftClass, isRightClass } from "../kerning.js";
@@ -143,7 +144,7 @@ export function serializeGlyphs(project: FontProject): string {
 
   const writeLayer = (glyph: GlyphData, layer: GlyphLayer, masterId: string, place?: Tuple): Record<string, Writable> => {
     const components = (layer.components ?? []).map(writeComponent);
-    const drawn = components.includes(null) ? { contours: decomposeGlyph(project, glyph.name, masterId), components: [] } : { contours: layer.contours, components };
+    const drawn = components.includes(null) ? { contours: decomposeGlyph(project, glyph.name, masterId), components: [] } : { contours: outlineOf(layer), components };
     return {
       ...(layer.anchors.length > 0 && { anchors: layer.anchors.map(({ name, x, y }) => ({ name, pos: new Tuple([round(x), round(y)]) })) }),
       ...(place

@@ -1,6 +1,6 @@
 /** The masters of a project, and their layers. */
 import { mapValue, normalizeValue, verticalFields } from "@ductus/compiler";
-import { withOutlineOf } from "../packed-glyph.js";
+import { outlineOf, withOutlineOf } from "../packed-glyph.js";
 import type { DesignAxis, FontProject, GlyphData, GlyphLayer, QADiagnostic } from "@ductus/shared";
 
 /**
@@ -49,13 +49,15 @@ export function normalizeLocation(location: Record<string, number>, axes: Design
 
 /** Differences between the outline of one master and the default one. */
 function compareLayers(glyphName: string, masterId: string, base: GlyphLayer, layer: GlyphLayer): QADiagnostic[] {
-  const contourCount = base.contours.length;
-  if (layer.contours.length !== contourCount) {
-    const message = `Master '${masterId}' has ${layer.contours.length} contours vs default ${contourCount}.`;
+  const baseContours = outlineOf(base);
+  const layerContours = outlineOf(layer);
+  const contourCount = baseContours.length;
+  if (layerContours.length !== contourCount) {
+    const message = `Master '${masterId}' has ${layerContours.length} contours vs default ${contourCount}.`;
     return [{ code: "MASTER_CONTOUR_MISMATCH", severity: "error", glyphName, message }];
   }
-  return base.contours.flatMap(({ nodes: expected }, contourIndex): QADiagnostic[] => {
-    const { nodes } = layer.contours[contourIndex];
+  return baseContours.flatMap(({ nodes: expected }, contourIndex): QADiagnostic[] => {
+    const { nodes } = layerContours[contourIndex];
     const contour = `Master '${masterId}' contour #${contourIndex}`;
     if (nodes.length !== expected.length) {
       const message = `${contour} has ${nodes.length} nodes vs default ${expected.length}.`;

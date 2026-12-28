@@ -5,6 +5,7 @@ import { generateFeatures } from "../features/index.js";
 import { parseFeatureCode } from "../features/parse.js";
 import { asOpened } from "../import/opened.js";
 import { decomposeGlyph } from "../components.js";
+import { outlineOf } from "../packed-glyph.js";
 import { kerningOfMaster, masterLayer } from "../interpolation/index.js";
 import { blueValuesOf, zonesOfBlues } from "../hinting.js";
 import { isLeftClass, isRightClass } from "../kerning.js";
@@ -154,7 +155,7 @@ export function serializeMasterUfo(project: FontProject, master: FontMaster, isD
     const { advanceWidth, anchors } = layer;
     // A UFO has no parts with settings, nor those that are no glyphs of the font: such a letter is drawn out in every master
     const isDrawnOut = [glyph, ...Object.values(glyph.layers ?? {})].some((own) => own.components?.some(({ baseGlyph, smart }) => smart || project.glyphs[baseGlyph]?.export === false));
-    const [contours, components] = isDrawnOut ? [decomposeGlyph(project, name, glyph.layers?.[master.id] ? master.id : undefined), []] : [layer.contours, layer.components ?? []];
+    const [contours, components] = isDrawnOut ? [decomposeGlyph(project, name, glyph.layers?.[master.id] ? master.id : undefined), []] : [outlineOf(layer), layer.components ?? []];
     files.set(`glyphs/${file}`, renderGlifXml({ ...glyph, ...verticalFields(masterLayer(project, name, master.id) ?? glyph), advanceWidth, contours, anchors, components }));
   }
   files.set("glyphs/contents.plist", serializePlist(Object.fromEntries(fileNames)));
