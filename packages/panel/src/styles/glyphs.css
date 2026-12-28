@@ -282,26 +282,28 @@
 
 .ai-glyph-tile-foot {
   height: 19px;
-  padding: 2px 1px 0 1px;
-  display: grid;
-  /* Both fields are equally wide, whatever letter is between them */
-  grid-template-columns: minmax(0, 1fr) minmax(10px, auto) minmax(0, 1fr);
+  padding: 3px 1px 0 1px;
+  /* No grid: in one that is aligned by baseline, Chromium 74 makes fields as wide as they are by themselves */
+  display: flex;
   align-items: baseline;
-  align-content: center;
   gap: 2px;
   font-size: 10px;
   color: #666666;
 }
 
 .ai-glyph-tile-char {
+  flex: none;
+  min-width: 10px;
   font-weight: 500;
   color: #333333;
   text-align: center;
   line-height: 1;
 }
 
+/* Both are equally wide, whatever letter is between them */
 .ai-glyph-sb-input {
-  width: 100%;
+  flex: 1 1 0;
+  width: 0;
   min-width: 0;
   height: 14px;
   padding: 0;

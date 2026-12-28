@@ -7,7 +7,7 @@ export function TextInput({ value, title, onCommit, autoFocus = false, placehold
   return (
     <input
       type="text"
-      className="ai-kern-val ai-mono"
+      className="ai-kern-val"
       title={title}
       aria-label={title}
       autoFocus={autoFocus}

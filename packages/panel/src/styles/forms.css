@@ -73,22 +73,6 @@
 }
 
 /* Native Adobe Illustrator Thin Spectrum Slider & Masters List */
-.ai-axis-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.ai-axis-label {
-  width: 48px;
-  flex-shrink: 0;
-  font-size: 11px;
-  color: var(--ai-text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .ai-slider {
   -webkit-appearance: none;
   appearance: none;

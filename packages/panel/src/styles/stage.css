@@ -87,7 +87,9 @@
 /* Parts of one panel, like the tabs of Illustrator's panel groups */
 .ai-subtabs {
   display: flex;
-  margin: 0 -10px;
+  /* Not above: Illustrator 25.0 to 25.2 have the gap of the panel there */
+  margin-right: -10px;
+  margin-left: -10px;
   padding: 0 10px;
   border-bottom: 1px solid var(--ai-border);
 }
@@ -115,7 +117,7 @@
 .ai-axis-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 44px 44px 44px 21px;
-  align-items: baseline;
+  align-items: center;
   gap: 5px;
   font-size: 11px;
   color: var(--ink-d8);
@@ -125,12 +127,6 @@
   font-size: 10px;
   text-align: right;
   color: var(--ink-96);
-}
-
-/* Icons have no line of text to stand on */
-.ai-axis-row > button:not(.ai-kern-val),
-.ai-hint-bar > button {
-  align-self: center;
 }
 
 .ai-axis-row .ai-kern-val {
@@ -147,7 +143,7 @@
 .ai-stem-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   font-size: 11px;
   color: var(--ink-d8);
@@ -259,7 +255,7 @@
 .ai-hint-bar {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 40px auto 21px;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
   font-size: 11px;
   color: var(--ink-a8);

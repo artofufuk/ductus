@@ -178,7 +178,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
           }}
         >
           <input
-            className="ai-kern-val ai-mono"
+            className="ai-kern-val"
             placeholder="liga"
             title="Feature tag (liga, dlig, ss01...)"
             value={newTag}
@@ -202,9 +202,8 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
           />
           <button
             type="button"
-            className="ai-kern-chip ai-mono"
+            className="ai-kern-chip"
             style={{
-              fontSize: 10,
               cursor: derivedTarget ? "pointer" : "default",
               color: derivedTarget ? "var(--ink-ff)" : "var(--ink-8e)"
             }}
