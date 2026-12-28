@@ -15,6 +15,8 @@ export interface TransformedGlyf {
   indexFormat: 0 | 1;
   /** Length of that loca table. */
   locaLength: number;
+  /** Left edge (xMin) of each glyph, 0 for empty glyphs. */
+  xMins: number[];
 }
 
 const POINT_FLAG = { onCurve: 0x01, xShort: 0x02, yShort: 0x04, repeat: 0x08, xSameOrPositive: 0x10, ySameOrPositive: 0x20, overlap: 0x40 } as const;
@@ -95,6 +97,7 @@ class GlyfTransform {
   private readonly bboxBitmap: Uint8Array;
   private readonly bboxes: number[] = [];
   private readonly instructions: number[] = [];
+  private readonly xMins: number[];
   /**
    * Decoders rebuild glyf with every glyph padded to 4 bytes and their own
    * flag and coordinate packing; this bounds its size, to choose the loca
@@ -104,6 +107,7 @@ class GlyfTransform {
 
   constructor(private readonly glyphCount: number) {
     this.bboxBitmap = new Uint8Array(((glyphCount + 31) >> 5) << 2);
+    this.xMins = new Array<number>(glyphCount).fill(0);
   }
 
   add(gid: number, record: Uint8Array): void {
@@ -116,6 +120,7 @@ class GlyfTransform {
     const [xMin, yMin, xMax, yMax] = [reader.int16(), reader.int16(), reader.int16(), reader.int16()];
     const bbox: BBox = { xMin, yMin, xMax, yMax };
     if (contours === 0) reader.fail("has data but no contours");
+    this.xMins[gid] = xMin;
     push16(this.contourCounts, contours);
     if (contours < 0) {
       this.addComposite(reader);
@@ -209,7 +214,12 @@ class GlyfTransform {
     w.uint16(this.glyphCount).uint16(rebuiltFormat);
     for (const stream of streams) w.uint32(stream.length);
     for (const stream of streams) w.bytes(Uint8Array.from(stream));
-    return { data: w.toUint8Array(), indexFormat: rebuiltFormat, locaLength: (this.glyphCount + 1) * (rebuiltFormat ? 4 : 2) };
+    return {
+      data: w.toUint8Array(),
+      indexFormat: rebuiltFormat,
+      locaLength: (this.glyphCount + 1) * (rebuiltFormat ? 4 : 2),
+      xMins: this.xMins,
+    };
   }
 }
 

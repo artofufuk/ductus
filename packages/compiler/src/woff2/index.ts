@@ -2,11 +2,11 @@
  * WOFF2 encoder (W3C WOFF File Format 2.0) for TrueType and CFF fonts.
  *
  * Tables go in tag order into one Brotli stream. glyf and loca use the glyf
- * transform (see glyf.ts), which makes files markedly smaller; every other
- * table, and glyf and loca when `transformGlyf` is false, uses the null
- * transform. The hmtx transform is not implemented. The caller supplies the
- * Brotli compressor, so this module stays free of Node built-ins:
- * @ductus/font-engine/node passes node:zlib's brotliCompressSync.
+ * transform (see glyf.ts), and hmtx uses the hmtx transform when side bearings
+ * match glyph xMins, which makes files markedly smaller. Every other table, and
+ * glyf and loca when `transformGlyf` is false, uses the null transform. The
+ * caller supplies the Brotli compressor, so this module stays free of Node
+ * built-ins: @ductus/font-engine/node passes node:zlib's brotliCompressSync.
  */
 import { BinaryWriter, concatBytes } from "../binary.js";
 import { readSfntTables, type TableEntry } from "../sfnt.js";
@@ -20,6 +20,8 @@ const HEADER_SIZE = 48;
 const ARBITRARY_TAG = 63;
 /** Transform version 3 of glyf and loca: none. */
 const NULL_TRANSFORM_GLYF_LOCA = 3 << 6;
+/** Transform version 1 of hmtx: omit side bearings matching glyph xMins. */
+const TRANSFORM_HMTX = 1 << 6;
 
 const HEAD = { fontRevision: 4, flags: 16, indexToLocFormat: 50, size: 54 } as const;
 
@@ -60,6 +62,46 @@ function glyfTransform(tables: TableEntry[]): TransformedGlyf | null {
   }
 }
 
+/** The hmtx transform (WOFF2 section 5.4), or null when no side bearings can be omitted. */
+function transformHmtx(tables: TableEntry[], xMins: readonly number[]): Uint8Array | null {
+  const get = (tag: string) => tables.find((t) => t.tag === tag)?.data;
+  const [hmtx, hhea] = [get("hmtx"), get("hhea")];
+  const glyphCount = xMins.length;
+  if (!hmtx || !hhea || hhea.length < 36 || glyphCount === 0) return null;
+  const longCount = (hhea[34] << 8) | hhea[35];
+  if (longCount < 1 || longCount > glyphCount) return null;
+  const monoCount = glyphCount - longCount;
+  if (hmtx.length !== longCount * 4 + monoCount * 2) return null;
+  const view = new DataView(hmtx.buffer, hmtx.byteOffset, hmtx.byteLength);
+  let omitProportional = true;
+  for (let gid = 0; gid < longCount; gid++) {
+    if (view.getInt16(gid * 4 + 2) !== xMins[gid]) {
+      omitProportional = false;
+      break;
+    }
+  }
+  let omitMono = monoCount > 0;
+  for (let i = 0; i < monoCount; i++) {
+    if (view.getInt16(longCount * 4 + i * 2) !== xMins[longCount + i]) {
+      omitMono = false;
+      break;
+    }
+  }
+  const flags = (omitProportional ? 1 : 0) | (omitMono ? 2 : 0);
+  if (flags === 0) return null;
+  const size = 1 + longCount * 2 + (omitProportional ? 0 : longCount * 2) + (omitMono ? 0 : monoCount * 2);
+  const w = new BinaryWriter(size);
+  w.uint8(flags);
+  for (let gid = 0; gid < longCount; gid++) w.uint16(view.getUint16(gid * 4));
+  if (!omitProportional) {
+    for (let gid = 0; gid < longCount; gid++) w.int16(view.getInt16(gid * 4 + 2));
+  }
+  if (!omitMono) {
+    for (let i = 0; i < monoCount; i++) w.int16(view.getInt16(longCount * 4 + i * 2));
+  }
+  return w.toUint8Array();
+}
+
 /** A table as WOFF2 stores it. */
 interface StoredTable {
   tag: string;
@@ -70,7 +112,7 @@ interface StoredTable {
   transformed: boolean;
 }
 
-function storeTable({ tag, data }: TableEntry, glyf: TransformedGlyf | null): StoredTable {
+function storeTable({ tag, data }: TableEntry, glyf: TransformedGlyf | null, hmtx: Uint8Array | null): StoredTable {
   const known = KNOWN_TAGS.indexOf(tag);
   const flags = known >= 0 ? known : ARBITRARY_TAG;
   const plain: StoredTable = { tag, flags, data, originalLength: data.length, transformed: false };
@@ -80,6 +122,8 @@ function storeTable({ tag, data }: TableEntry, glyf: TransformedGlyf | null): St
       return { ...plain, data: glyf.data, transformed: true };
     case "loca": // rebuilt from glyf
       return { ...plain, data: new Uint8Array(0), originalLength: glyf.locaLength, transformed: true };
+    case "hmtx":
+      return hmtx ? { ...plain, flags: flags | TRANSFORM_HMTX, data: hmtx, transformed: true } : plain;
     case "head": {
       const head = data.slice();
       head[HEAD.flags] |= 0x08; // bit 11: transformed losslessly for compression
@@ -111,7 +155,8 @@ export function encodeWoff2(font: Uint8Array, compress: BrotliCompress, options:
   const { flavor, tables } = readSfntTables(font);
   tables.sort((a, b) => (a.tag < b.tag ? -1 : 1));
   const glyf = options.transformGlyf === false ? null : glyfTransform(tables);
-  const stored = tables.map((table) => storeTable(table, glyf));
+  const hmtx = glyf ? transformHmtx(tables, glyf.xMins) : null;
+  const stored = tables.map((table) => storeTable(table, glyf, hmtx));
   const directory = stored.flatMap(directoryEntry);
   // Table data back to back, without padding, in directory order.
   const compressed = compress(concatBytes(stored.map(({ data }) => data)));

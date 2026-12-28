@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { brotliCompressSync, brotliDecompressSync } from "node:zlib";
 import { compileTTF, encodeWoff2, readSfntTables } from "../index.js";
+import { rebuildWoff2 } from "../read/woff2.js";
 import { FEA, needsWoff2Reader, sampleProject } from "./helpers.js";
 
 describe("WOFF2", () => {
@@ -69,7 +70,7 @@ describe("WOFF2", () => {
     };
     for (const t of sfnt) {
       const flags = woff2[at++];
-      const transformed = (t.tag === "glyf" || t.tag === "loca") && flags >> 6 === 0;
+      const transformed = t.tag === "glyf" || t.tag === "loca" ? flags >> 6 === 0 : flags >> 6 !== 0;
       const orig = base128();
       entries.push({ tag: t.tag, orig, length: transformed ? base128() : orig });
     }
@@ -134,6 +135,52 @@ print("WOFF2_OK")
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("transforms hmtx and round-trips byte-identically, falling back when an lsb differs from xMin", () => {
+    const { bytes } = compileTTF(sampleProject(), { features: FEA });
+    const origTables = readSfntTables(bytes).tables;
+    const origHmtx = origTables.find((t) => t.tag === "hmtx")!.data;
+    const woff2 = encodeWoff2(bytes, brotli);
+    const rebuilt = rebuildWoff2(woff2, (d) => new Uint8Array(brotliDecompressSync(d)));
+    assert.deepEqual(rebuilt.get("hmtx"), origHmtx);
+
+    // Check hmtx directory entry uses transform version 1 and is smaller than original.
+    const sorted = [...origTables].sort((a, b) => (a.tag < b.tag ? -1 : 1));
+    let at = 48;
+    const base128 = () => {
+      let v = 0;
+      for (;;) {
+        const b = woff2[at++];
+        v = v * 128 + (b & 0x7f);
+        if (!(b & 0x80)) return v;
+      }
+    };
+    let hmtxVersion = -1;
+    let hmtxStored = -1;
+    for (const t of sorted) {
+      const flags = woff2[at++];
+      const version = flags >> 6;
+      const orig = base128();
+      const isTransformed = t.tag === "glyf" || t.tag === "loca" ? version === 0 : version !== 0;
+      const stored = isTransformed ? base128() : orig;
+      if (t.tag === "hmtx") {
+        hmtxVersion = version;
+        hmtxStored = stored;
+      }
+    }
+    assert.equal(hmtxVersion, 1);
+    assert.ok(hmtxStored < origHmtx.length, `${hmtxStored} >= ${origHmtx.length}`);
+
+    // Perturb one glyph's proportional LSB so it no longer matches xMin; fallback must keep hmtx untransformed.
+    const altered = bytes.slice();
+    const hmtxTable = origTables.find((t) => t.tag === "hmtx")!;
+    const hmtxAt = hmtxTable.data.byteOffset - bytes.byteOffset;
+    const lsbView = new DataView(altered.buffer, altered.byteOffset + hmtxAt, hmtxTable.data.length);
+    lsbView.setInt16(6, lsbView.getInt16(6) + 17);
+    const fallbackWoff2 = encodeWoff2(altered, brotli);
+    const fallbackRebuilt = rebuildWoff2(fallbackWoff2, (d) => new Uint8Array(brotliDecompressSync(d)));
+    assert.deepEqual(fallbackRebuilt.get("hmtx"), altered.subarray(hmtxAt, hmtxAt + origHmtx.length));
   });
 
   it("rejects input that is not an sfnt", () => {
