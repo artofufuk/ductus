@@ -2,8 +2,20 @@
 // without throwing or hanging.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { compileOTF, compileTTF, compileVariableTTF, validateFont, type ValidationReport } from "../index.js";
-import { FEA, rng, sampleProject, variableProject } from "./helpers.js";
+import type { Gradient } from "@ductus/shared";
+import { compileOTF, compileTTF, compileVariableOTF, compileVariableTTF, validateFont, type ValidationReport } from "../index.js";
+import { FEA, glyph, project, rect, rng, sampleProject, variableProject } from "./helpers.js";
+
+function colorV1Project() {
+  const linear: Gradient = {
+    type: "linear",
+    stops: [{ offset: 0, color: "#ff0000" }, { offset: 1, color: "#0000ff" }],
+    start: [0, 0],
+    end: [0, 700],
+    side: [-500, 0],
+  };
+  return project([glyph("A", 0x41, [{ ...rect(50, 0, 550, 700), fill: "#808080", gradient: linear }])]);
+}
 
 function fonts(): [string, Uint8Array][] {
   const cps = (s: string) => [...s].map((c) => c.codePointAt(0)!);
@@ -14,6 +26,8 @@ function fonts(): [string, Uint8Array][] {
     ["otf", compileOTF(sampleProject(), { features: FEA }).bytes],
     ["variable", compileVariableTTF(variableProject(1)).bytes],
     ["variable 2", compileVariableTTF(variableProject(7), { features: FEA }).bytes],
+    ["variable otf", compileVariableOTF(variableProject(1)).bytes],
+    ["color v1", compileTTF(colorV1Project()).bytes],
     ["subset ttf", compileTTF(sampleProject(), { features: FEA, subset: { codepoints: cps("Afi") } }).bytes],
     ["subset otf", compileOTF(sampleProject(), { features: FEA, subset: { codepoints: cps("AV") } }).bytes],
   ];
@@ -180,5 +194,46 @@ describe("validateFont", () => {
     v.setUint16(gsub + v.getUint16(gsub + 8), 0xffff);
     const r = validateFont(b);
     assert.equal(r.ok, false);
+  });
+
+  it("reports corrupted CPAL, COLR, fvar, HVAR, MVAR and STAT tables", () => {
+    const colorFont = compileTTF(colorV1Project()).bytes;
+    const badCpal = colorFont.slice();
+    view(badCpal).setUint16(table(badCpal, "CPAL").offset + 4, 0);
+    assert.ok(mentions(validateFont(badCpal), "CPAL", /numPalettes/));
+
+    const badColr = colorFont.slice();
+    const colrAt = table(badColr, "COLR").offset;
+    view(badColr).setUint32(colrAt + 22, 0xfffffff0);
+    assert.ok(mentions(validateFont(badColr), "COLR", /clipListOffset/));
+
+    const varFont = compileVariableTTF(variableProject(1)).bytes;
+    const badFvar = varFont.slice();
+    const fvarAt = table(badFvar, "fvar").offset;
+    const axesAt = fvarAt + view(badFvar).getUint16(fvarAt + 4);
+    view(badFvar).setInt32(axesAt + 4, view(badFvar).getInt32(axesAt + 12) + 65536);
+    assert.ok(mentions(validateFont(badFvar), "fvar", /out-of-order/));
+
+    const badHvar = varFont.slice();
+    view(badHvar).setUint32(table(badHvar, "HVAR").offset + 4, 0);
+    assert.ok(mentions(validateFont(badHvar), "HVAR", /itemVariationStoreOffset/));
+
+    const badMvar = varFont.slice();
+    const mvarAt = table(badMvar, "MVAR").offset;
+    const mvarCount = view(badMvar).getUint16(mvarAt + 8);
+    if (mvarCount >= 2) {
+      const mvarSize = view(badMvar).getUint16(mvarAt + 6);
+      const first = badMvar.slice(mvarAt + 12, mvarAt + 12 + mvarSize);
+      badMvar.copyWithin(mvarAt + 12, mvarAt + 12 + mvarSize, mvarAt + 12 + mvarSize * 2);
+      badMvar.set(first, mvarAt + 12 + mvarSize);
+      assert.ok(mentions(validateFont(badMvar), "MVAR", /not sorted/));
+    }
+
+    const badStat = varFont.slice();
+    const statAt = table(badStat, "STAT").offset;
+    const valuesAt = statAt + view(badStat).getUint32(statAt + 14);
+    const firstValue = valuesAt + view(badStat).getUint16(valuesAt);
+    view(badStat).setUint16(firstValue, 99);
+    assert.ok(mentions(validateFont(badStat), "STAT", /unknown format/));
   });
 });
