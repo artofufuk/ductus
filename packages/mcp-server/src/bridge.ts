@@ -1,5 +1,6 @@
 /** The connection to the Ductus panel in Illustrator, which calls in over a local WebSocket. */
 import crypto from "node:crypto";
+import type { IncomingMessage } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import type { BridgeRequest, BridgeResponse } from "@ductus/shared";
 
@@ -20,8 +21,17 @@ export class IllustratorBridge {
 
   constructor(
     readonly port: number,
-    private readonly connectMs = CONNECT_MS
+    private readonly connectMs = CONNECT_MS,
+    private readonly token = process.env.DUCTUS_WS_TOKEN
   ) {}
+
+  private rejectPending(reason: string): void {
+    for (const [id, call] of this.pending) {
+      this.pending.delete(id);
+      clearTimeout(call.timer);
+      call.reject(new Error(reason));
+    }
+  }
 
   /** Gives the panel the time to notice a server that has just started. */
   private async connected(): Promise<WebSocket> {
@@ -36,23 +46,42 @@ export class IllustratorBridge {
    * port, as when another server has it, all calls fail with a message.
    */
   listen(): Promise<void> {
-    const server = new WebSocketServer({ host: "127.0.0.1", port: this.port });
+    const server = new WebSocketServer({
+      host: "127.0.0.1",
+      port: this.port,
+      verifyClient: ({ req }: { origin: string; req: IncomingMessage }) => {
+        const origin = req.headers.origin;
+        if (origin && /^https?:/i.test(origin)) return false;
+        if (this.token) {
+          const url = new URL(req.url ?? "/", "http://127.0.0.1");
+          if (url.searchParams.get("token") !== this.token) return false;
+        }
+        return true;
+      },
+    });
     this.server = server;
     server.on("connection", (socket) => {
       this.socket = socket;
       socket.on("message", (raw) => this.receive(raw.toString()));
       socket.on("close", () => {
-        if (this.socket === socket) this.socket = null;
+        if (this.socket === socket) {
+          this.socket = null;
+          this.rejectPending("Adobe Illustrator CEP panel disconnected.");
+        }
       });
     });
     return new Promise((resolve) => {
       server.on("listening", resolve);
-      server.on("error", () => resolve());
+      server.on("error", (error) => {
+        console.error(`ductus mcp bridge: ${error.message}`);
+        resolve();
+      });
     });
   }
 
   /** Disconnects the panel and frees the port. */
   close(): Promise<void> {
+    this.rejectPending("Illustrator bridge closed.");
     this.socket?.terminate();
     return new Promise((resolve) => (this.server ? this.server.close(() => resolve()) : resolve()));
   }

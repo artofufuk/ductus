@@ -19,6 +19,12 @@ export interface BridgeHandlers {
 /**
  * Local WebSocket client connecting the CEP panel to @ductus/mcp-server.
  */
+function isProject(value: unknown): value is FontProject {
+  if (!value || typeof value !== "object") return false;
+  const project = value as Partial<FontProject>;
+  return project.schemaVersion === "1.0" && Boolean(project.glyphs) && typeof project.glyphs === "object" && Boolean(project.metrics) && typeof project.metrics === "object";
+}
+
 export function connectMcpBridge(
   handlers: BridgeHandlers,
   port = 47831
@@ -63,19 +69,19 @@ export function connectMcpBridge(
       case "panel.getProject":
         return handlers.getProject();
       case "panel.setProject":
-        if (p.project && typeof p.project === "object") {
-          handlers.setProject(p.project as FontProject);
+        if (isProject(p.project)) {
+          handlers.setProject(p.project);
           return { ok: true };
         }
-        throw new Error("Missing project payload.");
+        throw new Error("Invalid project payload.");
       case "panel.drawFont":
-        if (p.project && typeof p.project === "object") {
+        if (isProject(p.project)) {
           return handlers.drawFont(
-            p.project as FontProject,
+            p.project,
             Array.isArray(p.glyphNames) ? (p.glyphNames as string[]) : undefined
           );
         }
-        throw new Error("Missing project payload.");
+        throw new Error("Invalid project payload.");
       case "panel.notifyProjectUpdated":
         return { ok: true };
       default:
@@ -85,19 +91,22 @@ export function connectMcpBridge(
 
   function open() {
     if (closed) return;
+    let socket: WebSocket;
     try {
-      ws = new WebSocket(`ws://127.0.0.1:${port}`);
+      socket = new WebSocket(`ws://127.0.0.1:${port}`);
+      ws = socket;
     } catch {
       scheduleReconnect();
       return;
     }
 
-    ws.onopen = () => {
+    socket.onopen = () => {
+      if (ws !== socket) return;
       retryDelay = 1500;
       handlers.onStatusChange(true);
     };
 
-    ws.onmessage = async (ev) => {
+    socket.onmessage = async (ev) => {
       let req: BridgeRequest;
       try {
         req = JSON.parse(String(ev.data)) as BridgeRequest;
@@ -111,18 +120,19 @@ export function connectMcpBridge(
         response.ok = false;
         response.error = err instanceof Error ? err.message : String(err);
       }
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify(response));
+      if (socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify(response));
       }
     };
 
-    ws.onclose = () => {
+    socket.onclose = () => {
+      if (ws !== socket || closed) return;
       handlers.onStatusChange(false);
       scheduleReconnect();
     };
 
-    ws.onerror = () => {
-      ws?.close();
+    socket.onerror = () => {
+      socket.close();
     };
   }
 

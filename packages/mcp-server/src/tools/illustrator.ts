@@ -39,14 +39,16 @@ export function registerIllustratorTools(server: McpServer, workspace: Workspace
       const { unitsPerEm, descender } = workspace.project.metrics;
       const drawing = (await bridge.call("illustrator.pullSelection", { unitsPerEm, descender })) as IllustratorDrawing;
       const contours = illustratorDrawingToContours(drawing, true);
+      const existing = workspace.project.glyphs[glyphName];
       const glyph: GlyphData = {
+        ...existing,
         name: glyphName,
-        unicode,
-        status: "draft",
+        unicode: unicode !== null ? unicode : (existing?.unicode ?? null),
+        status: existing?.status ?? "draft",
         advanceWidth,
         contours,
-        anchors: [],
-        components: [],
+        anchors: existing?.anchors ?? [],
+        components: existing?.components ?? [],
         sourceDrawing: drawing,
       };
       workspace.setGlyph(glyph);

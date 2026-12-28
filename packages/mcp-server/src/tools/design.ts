@@ -220,12 +220,21 @@ export function registerDesignTools(server: McpServer, workspace: Workspace): vo
       const isDefault = (location: Record<string, number>) => axes.every((axis) => (location[axis.tag] ?? axis.default) === axis.default);
       const first = masters.find(({ location }) => isDefault(location));
       if (!first) throw new Error("No master is at the default of every axis.");
+      const existing = new Map(project.masters.map((item) => [item.id, item]));
       workspace.project = {
         ...project,
         axes,
         instances,
         activeMasterId: first.id,
-        masters: masters.map((item) => ({ ...item, illustratorLayerName: `Master_${item.name.replace(/\s+/g, "")}`, metrics: project.metrics })),
+        masters: masters.map((item) => {
+          const prev = existing.get(item.id);
+          return {
+            ...prev,
+            ...item,
+            illustratorLayerName: prev?.illustratorLayerName ?? `Master_${item.name.replace(/\s+/g, "")}`,
+            metrics: prev?.metrics ?? project.metrics,
+          };
+        }),
       };
       return json({ axes: axes.map(({ tag }) => tag), masters: masters.map(({ id }) => id), defaultMaster: first.id });
     }

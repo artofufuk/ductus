@@ -44,27 +44,57 @@ interface Edge {
   y1: number;
 }
 
-/** Adds the filled area of one glyph (nonzero winding) to `coverage`. */
-function fill(edges: Edge[], coverage: Float32Array, width: number, height: number): void {
+/** Blends one glyph's filled area (nonzero winding) into `pixels`, allocating coverage only for its bounding box. */
+function fillGlyph(edges: Edge[], pixels: Uint8Array, width: number, height: number): void {
   if (edges.length === 0) return;
-  const top = Math.max(0, Math.floor(Math.min(...edges.map(({ y0, y1 }) => Math.min(y0, y1)))));
-  const bottom = Math.min(height, Math.ceil(Math.max(...edges.map(({ y0, y1 }) => Math.max(y0, y1)))));
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const { x0, y0, x1, y1 } of edges) {
+    if (x0 < minX) minX = x0;
+    if (x1 < minX) minX = x1;
+    if (x0 > maxX) maxX = x0;
+    if (x1 > maxX) maxX = x1;
+    if (y0 < minY) minY = y0;
+    if (y1 < minY) minY = y1;
+    if (y0 > maxY) maxY = y0;
+    if (y1 > maxY) maxY = y1;
+  }
+  const left = Math.max(0, Math.floor(minX));
+  const right = Math.min(width, Math.ceil(maxX));
+  const top = Math.max(0, Math.floor(minY));
+  const bottom = Math.min(height, Math.ceil(maxY));
+  const boxWidth = right - left;
+  const boxHeight = bottom - top;
+  if (boxWidth <= 0 || boxHeight <= 0) return;
+  const coverage = new Float32Array(boxWidth * boxHeight);
   for (let line = top * SCAN_LINES_PER_PIXEL; line < bottom * SCAN_LINES_PER_PIXEL; line++) {
     const y = (line + 0.5) / SCAN_LINES_PER_PIXEL;
-    const row = Math.floor(line / SCAN_LINES_PER_PIXEL) * width;
-    const crossings = edges
-      .filter(({ y0, y1 }) => y0 > y !== y1 > y)
-      .map(({ x0, y0, x1, y1 }) => ({ x: x0 + ((y - y0) / (y1 - y0)) * (x1 - x0), turn: y1 > y0 ? 1 : -1 }))
-      .sort((a, b) => a.x - b.x);
+    const row = (Math.floor(line / SCAN_LINES_PER_PIXEL) - top) * boxWidth;
+    const crossings: { x: number; turn: number }[] = [];
+    for (const { x0, y0, x1, y1 } of edges) {
+      if ((y0 > y) !== (y1 > y)) crossings.push({ x: x0 + ((y - y0) / (y1 - y0)) * (x1 - x0), turn: y1 > y0 ? 1 : -1 });
+    }
+    crossings.sort((a, b) => a.x - b.x);
     let winding = 0;
-    crossings.forEach(({ x, turn }, i) => {
-      winding += turn;
-      if (winding === 0 || i + 1 === crossings.length) return;
-      const [from, to] = [Math.max(0, x), Math.min(width, crossings[i + 1].x)];
+    for (let i = 0; i < crossings.length; i++) {
+      winding += crossings[i].turn;
+      if (winding === 0 || i + 1 === crossings.length) continue;
+      const from = Math.max(left, crossings[i].x);
+      const to = Math.min(right, crossings[i + 1].x);
       for (let pixel = Math.floor(from); pixel < to; pixel++) {
-        coverage[row + pixel] += (Math.min(to, pixel + 1) - Math.max(from, pixel)) / SCAN_LINES_PER_PIXEL;
+        coverage[row + (pixel - left)] += (Math.min(to, pixel + 1) - Math.max(from, pixel)) / SCAN_LINES_PER_PIXEL;
       }
-    });
+    }
+  }
+  for (let py = 0; py < boxHeight; py++) {
+    const src = py * boxWidth;
+    const dst = (top + py) * width + left;
+    for (let px = 0; px < boxWidth; px++) {
+      const cov = coverage[src + px];
+      if (cov > 0) pixels[dst + px] = Math.round(pixels[dst + px] * (1 - Math.min(1, cov)));
+    }
   }
 }
 
@@ -76,12 +106,13 @@ export function renderText(project: FontProject, text: string, size: number, mas
   }
   const missing = new Set<string>();
   const kerned = { ...project, kerning: kerningOfMaster(project, masterId) };
-  const { unitsPerEm, ascender } = project.metrics;
+  const masterMetrics = project.masters.find(({ id }) => id === masterId)?.metrics ?? project.metrics;
+  const { unitsPerEm, ascender } = masterMetrics;
   const scale = size / unitsPerEm;
   const lines = text.split("\n").map((line) => {
-    const names = [...line.matchAll(/\/([\w.]+)(?: |$)|([\s\S])/gu)].flatMap(([, name, character]) => {
+    const names = [...line.matchAll(/(\/([\w.-]+)(?: |$))|([\s\S])/gu)].flatMap(([match, slashToken, name, character]) => {
       if (name !== undefined && project.glyphs[name]) return [name];
-      return [...(character ?? `/${name} `)].flatMap((c) => {
+      return [...(character ?? slashToken ?? match)].flatMap((c) => {
         const found = byCharacter.get(c.codePointAt(0) as number);
         if (found === undefined && c.trim()) missing.add(c);
         return found ?? (c === " " ? ["space"] : []);
@@ -111,9 +142,7 @@ export function renderText(project: FontProject, text: string, size: number, mas
           return { x0, y0, x1, y1 };
         });
       });
-      const coverage = new Float32Array(width * height);
-      fill(edges, coverage, width, height);
-      for (let i = 0; i < coverage.length; i++) if (coverage[i] > 0) pixels[i] = Math.round(pixels[i] * (1 - Math.min(1, coverage[i])));
+      fillGlyph(edges, pixels, width, height);
     }
   });
   return { png: encodePng(pixels, width, height), width, height, missing: [...missing] };

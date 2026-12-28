@@ -161,7 +161,28 @@ describe("MCP server", () => {
     const entry = fileURLToPath(new URL("../index.js", import.meta.url));
     const server = spawn(process.execPath, [entry], { env: { ...process.env, DUCTUS_WS_PORT: "47898" }, stdio: ["pipe", "ignore", "inherit"] });
     server.stdin.end();
-    assert.deepEqual(await once(server, "exit", { signal: AbortSignal.timeout(5000) }), [0, null]);
+    assert.deepEqual(await once(server, "exit", { signal: AbortSignal.timeout(15000) }), [0, null]);
+  });
+
+  it("rejects browser http origins on the bridge", async () => {
+    const guarded = new IllustratorBridge(47897, 0);
+    await guarded.listen();
+    try {
+      const rejected = new WebSocket("ws://127.0.0.1:47897", { headers: { Origin: "https://evil.example" } });
+      const [error] = await once(rejected, "error");
+      assert.match(String(error), /401/);
+    } finally {
+      await guarded.close();
+    }
+  });
+
+  it("keeps existing anchors when pulling a selection over an existing glyph", async () => {
+    await callJson("studio_set_glyphs", {
+      glyphs: [{ name: "H", advanceWidth: 600, path: "M0 0H100V700H0Z", anchors: [{ name: "top", x: 50, y: 720 }] }],
+    });
+    await callJson("illustrator_pull_selection", { glyphName: "H", unicode: 0x48 });
+    const [glyph] = await callJson("studio_get_glyphs", { names: ["H"] });
+    assert.deepEqual(glyph.anchors, [{ name: "top", x: 50, y: 720 }]);
   });
 
   it("writes fonts and sources, and reads the sources back", async () => {

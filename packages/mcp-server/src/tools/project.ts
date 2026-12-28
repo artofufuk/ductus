@@ -15,6 +15,7 @@ import {
   instantiateProject,
   interpolateGlyph,
   kerningOfMaster,
+  masterLayer,
   setGlyphClass,
   setKerningPair,
   setSidebearings,
@@ -102,13 +103,21 @@ export function registerProjectTools(server: McpServer, workspace: Workspace): v
     "studio_fix_outline",
     {
       description: "Normalize contour direction (PostScript winding) and insert missing cubic extrema on a glyph.",
-      inputSchema: { glyphName: z.string().min(1) },
+      inputSchema: { glyphName: z.string().min(1), masterId: z.string().optional() },
     },
-    async ({ glyphName }) => {
+    async ({ glyphName, masterId }) => {
       const glyph = workspace.glyph(glyphName);
-      const fixed = { ...glyph, contours: addExtremes(correctDirection(glyph.contours)) };
+      const id = masterId ?? defaultMasterId(workspace.project);
+      if (!workspace.project.masters.some((m) => m.id === id)) throw new Error(`Master '${id}' not found.`);
+      const isDefault = id === defaultMasterId(workspace.project);
+      const layer = masterLayer(workspace.project, glyphName, id);
+      if (!layer) throw new Error(`Glyph '${glyphName}' has no layer for master '${id}'.`);
+      const contours = addExtremes(correctDirection(layer.contours));
+      const fixed = isDefault
+        ? { ...glyph, contours }
+        : { ...glyph, layers: { ...glyph.layers, [id]: { ...layer, contours } } };
       workspace.setGlyph(fixed);
-      return json({ glyphName, contours: fixed.contours.length, diagnostics: auditGlyph(fixed) });
+      return json({ glyphName, masterId: id, contours: contours.length, diagnostics: auditGlyph({ ...fixed, ...layer, contours, components: layer.components ?? [] }) });
     }
   );
 
@@ -120,12 +129,14 @@ export function registerProjectTools(server: McpServer, workspace: Workspace): v
         glyphName: z.string().optional(),
         lsb: z.number().int().optional(),
         rsb: z.number().int().optional(),
+        masterId: z.string().optional(),
         applyKeys: z.boolean().default(false),
       },
     },
-    async ({ glyphName, lsb, rsb, applyKeys }) => {
+    async ({ glyphName, lsb, rsb, masterId, applyKeys }) => {
+      if (masterId !== undefined && !workspace.project.masters.some((m) => m.id === masterId)) throw new Error(`Master '${masterId}' not found.`);
       if (glyphName && (lsb !== undefined || rsb !== undefined)) {
-        workspace.project = setSidebearings(workspace.project, glyphName, { lsb, rsb });
+        workspace.project = setSidebearings(workspace.project, glyphName, { lsb, rsb }, masterId);
       }
       if (!applyKeys) return json({ status: "updated" });
       const { project, changed, errors } = applyMetricsKeys(workspace.project, glyphName ? [glyphName] : undefined);

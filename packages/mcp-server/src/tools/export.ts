@@ -8,6 +8,23 @@ import type { Workspace } from "../project.js";
 import { json } from "./result.js";
 
 const autohint = z.boolean().default(true).describe("Hint static fonts for small sizes, with zones and stems measured from the letters");
+const subsetSchema = z
+  .object({
+    codepoints: z.array(z.number().int().min(0).max(0x10ffff)).optional(),
+    glyphs: z.array(z.string().min(1)).optional(),
+    keepFeatures: z.boolean().optional(),
+  })
+  .optional()
+  .describe("Keep only these characters or glyphs, with their closure");
+
+function cleanSubset(subset: z.infer<typeof subsetSchema>) {
+  if (!subset) return undefined;
+  return {
+    ...(subset.codepoints !== undefined && { codepoints: subset.codepoints }),
+    ...(subset.glyphs !== undefined && { glyphs: subset.glyphs }),
+    ...(subset.keepFeatures !== undefined && { keepFeatures: subset.keepFeatures }),
+  };
+}
 
 export function registerExportTools(server: McpServer, workspace: Workspace): void {
   server.registerTool(
@@ -27,11 +44,13 @@ export function registerExportTools(server: McpServer, workspace: Workspace): vo
         outputPath: z.string().min(1),
         quadraticTolerance: z.number().positive().default(1),
         autohint,
+        subset: subsetSchema,
       },
     },
-    async ({ outputPath, quadraticTolerance, autohint }) => {
+    async ({ outputPath, quadraticTolerance, autohint, subset }) => {
       const resolved = path.resolve(outputPath);
-      const { bytes, report } = compileStaticFont(workspace.project, "ttf", { quadraticTolerance, autohint });
+      const picked = cleanSubset(subset);
+      const { bytes, report } = compileStaticFont(workspace.project, "ttf", { quadraticTolerance, autohint, ...(picked && { subset: picked }) });
       await fs.mkdir(path.dirname(resolved), { recursive: true });
       await fs.writeFile(resolved, bytes);
       return json({ outputPath: resolved, byteLength: bytes.byteLength, report });
@@ -48,10 +67,12 @@ export function registerExportTools(server: McpServer, workspace: Workspace): vo
           .array(z.enum(["ttf", "otf", "woff2", "variable-ttf", "variable-otf", "variable-woff2", "ufo", "glyphs"]))
           .default(["ttf", "otf", "woff2", "variable-ttf", "ufo"]),
         autohint,
+        subset: subsetSchema,
       },
     },
-    async ({ outputDir, formats, autohint }) => {
-      const results = await compileAllFormats(workspace.project, path.resolve(outputDir), formats, { autohint });
+    async ({ outputDir, formats, autohint, subset }) => {
+      const picked = cleanSubset(subset);
+      const results = await compileAllFormats(workspace.project, path.resolve(outputDir), formats, { autohint, ...(picked && { subset: picked }) });
       return json(results, results.some(({ ok }) => !ok));
     }
   );
