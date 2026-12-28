@@ -44,6 +44,9 @@ export function hotInstallLiveFont(font: FontProject): {
   const fs = nodeModule<{
     mkdirSync: (p: string, opts?: { recursive?: boolean }) => void;
     writeFileSync: (p: string, data: Uint8Array) => void;
+    renameSync?: (from: string, to: string) => void;
+    readdirSync?: (p: string) => string[];
+    unlinkSync?: (p: string) => void;
   }>("fs");
   const path = nodeModule<{ join: (...parts: string[]) => string }>("path");
   const os = nodeModule<{ homedir: () => string; platform: () => string }>("os");
@@ -73,14 +76,54 @@ export function hotInstallLiveFont(font: FontProject): {
       includeMarks: true
     });
 
-    const fontsDir =
-      os.platform() === "darwin"
-        ? path.join(os.homedir(), "Library", "Application Support", "Adobe", "Fonts")
-        : path.join(os.homedir(), "AppData", "Roaming", "Adobe", "Fonts");
+    const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+    const isMac = os.platform() === "darwin";
+    const candidates = isMac
+      ? [path.join(os.homedir(), "Library", "Application Support", "Adobe", "Fonts")]
+      : [
+          path.join(env?.CommonProgramFiles || "C:\\Program Files\\Common Files", "Adobe", "Fonts"),
+          path.join(env?.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), "Adobe", "Fonts")
+        ];
 
-    fs.mkdirSync(fontsDir, { recursive: true });
-    const targetPath = path.join(fontsDir, `${livePs}.ttf`);
-    fs.writeFileSync(targetPath, bytes);
+    let targetPath = "";
+    let lastErr: unknown;
+    for (const fontsDir of candidates) {
+      try {
+        fs.mkdirSync(fontsDir, { recursive: true });
+        const mainPath = path.join(fontsDir, `${livePs}.ttf`);
+        const tmpPath = `${mainPath}.${Date.now()}.tmp`;
+        fs.writeFileSync(tmpPath, bytes);
+        try {
+          if (fs.renameSync) fs.renameSync(tmpPath, mainPath);
+          else fs.writeFileSync(mainPath, bytes);
+          targetPath = mainPath;
+        } catch (err) {
+          const code = (err as { code?: string })?.code;
+          if (!isMac && (code === "EBUSY" || code === "EPERM")) {
+            const rotated = path.join(fontsDir, `${livePs}-${Date.now()}.ttf`);
+            if (fs.renameSync) fs.renameSync(tmpPath, rotated);
+            else fs.writeFileSync(rotated, bytes);
+            targetPath = rotated;
+            try {
+              for (const entry of fs.readdirSync?.(fontsDir) ?? []) {
+                if (entry.startsWith(`${livePs}-`) && entry.endsWith(".ttf") && path.join(fontsDir, entry) !== rotated) {
+                  fs.unlinkSync?.(path.join(fontsDir, entry));
+                }
+              }
+            } catch {
+              // Locked earlier versions are cleaned up on the next write
+            }
+          } else {
+            try { fs.unlinkSync?.(tmpPath); } catch {}
+            throw err;
+          }
+        }
+        break;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    if (!targetPath) throw lastErr ?? new Error("Could not write live font.");
 
     return {
       ok: true,

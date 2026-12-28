@@ -51,11 +51,11 @@ function openInBrowser(url: string): void {
     cep.util.openURLInDefaultBrowser(url);
     return;
   }
-  const cp = nodeModule<{ execFile: (file: string, args: string[]) => void }>("child_process");
+  const cp = nodeModule<{ execFile: (file: string, args: string[], cb?: () => void) => void }>("child_process");
   const system = nodeSystem();
   if (cp && system) {
-    if (system.os.platform() === "darwin") cp.execFile("open", [url]);
-    else cp.execFile("rundll32.exe", ["url.dll,FileProtocolHandler", url]);
+    if (system.os.platform() === "darwin") cp.execFile("open", [url], () => {});
+    else cp.execFile("rundll32.exe", ["url.dll,FileProtocolHandler", url], () => {});
     return;
   }
   window.open(url, "_blank", "noopener");

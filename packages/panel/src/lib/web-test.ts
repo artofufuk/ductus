@@ -32,9 +32,11 @@ export function webTestPage(project: FontProject, compress?: (data: Uint8Array) 
 
 export function openWebTest(project: FontProject): void {
   const system = nodeSystem();
-  const processes = nodeModule<{ execFile: (file: string, args: string[]) => void }>("child_process");
+  const processes = nodeModule<{ execFile: (file: string, args: string[], cb?: () => void) => void }>("child_process");
   if (!system || !processes) {
-    window.open(URL.createObjectURL(new Blob([webTestPage(project)], { type: "text/html" })));
+    const url = URL.createObjectURL(new Blob([webTestPage(project)], { type: "text/html" }));
+    window.open(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
     return;
   }
   const { fs, path, os, zlib } = system;
@@ -43,6 +45,6 @@ export function openWebTest(project: FontProject): void {
   fs.mkdirSync(directory, { recursive: true });
   const file = path.join(directory, `${project.postscriptName.replace(/[^A-Za-z0-9-]/g, "") || "font"}.html`);
   fs.writeFileSync(file, page);
-  if (os.platform() === "darwin") processes.execFile("open", [file]);
-  else processes.execFile("explorer.exe", [file]);
+  if (os.platform() === "darwin") processes.execFile("open", [file], () => {});
+  else processes.execFile("explorer.exe", [file], () => {});
 }

@@ -7,18 +7,34 @@ import { nodeSystem } from "./system";
 
 const KEPT = 20;
 
+function appDataBase(path: { join: (...parts: string[]) => string }, os: { homedir(): string; platform(): string }): string {
+  if (os.platform() === "darwin") return path.join(os.homedir(), "Library", "Application Support");
+  const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+  return env?.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
+}
+
 function backupFile(document: string): { directory: string; file: string } | null {
   const system = nodeSystem();
   if (!system || !document) return null;
   const { path, os } = system;
-  const base = os.platform() === "darwin" ? path.join(os.homedir(), "Library", "Application Support") : path.join(os.homedir(), "AppData", "Roaming");
-  const directory = path.join(base, "Ductus", "Recovery");
+  const directory = path.join(appDataBase(path, os), "Ductus", "Recovery");
   // By the name of the document, which Illustrator adds to when it recovers one. Documents of the same kind share their ID
-  const name = decodeURIComponent(document.split("#")[0].split(/[\\/]/).pop() ?? "");
+  const isPath = /[\\/]/.test(document);
+  const rawName = (isPath ? document : document.split("#")[0]).split(/[\\/]/).pop() ?? "";
+  let name = rawName;
+  if (document.startsWith("file://")) {
+    try {
+      name = decodeURIComponent(rawName);
+    } catch {
+      name = rawName;
+    }
+  }
   const id = name.replace(/\.ait?$/i, "").replace(/\s*\[[^\]]*\]/g, "").replace(/[^\p{L}\p{N}.-]+/gu, "_").slice(0, 80);
   if (!id) return null;
   return { directory, file: path.join(directory, `${id}.ductus`) };
 }
+
+const tempName = (file: string) => `${file}.${Date.now()}.${Math.random().toString(36).slice(2)}.new`;
 
 /** Keeps a large copy without standing still. */
 export function keepLargeBackup(document: string, data: string): Promise<void> {
@@ -30,9 +46,10 @@ export function keepLargeBackup(document: string, data: string): Promise<void> {
   } catch {
     return Promise.resolve();
   }
+  const draft = tempName(place.file);
   return new Promise((resolve) =>
-    fs.writeFile!(`${place.file}.new`, data, { mode: 0o600 }, (error) => {
-      if (!error) settle(place);
+    fs.writeFile!(draft, data, { mode: 0o600 }, (error) => {
+      if (!error) settle(place, draft);
       resolve();
     })
   );
@@ -42,22 +59,23 @@ export function keepBackup(document: string, data: string): void {
   const place = backupFile(document);
   if (!place) return;
   const { fs } = nodeSystem()!;
+  const draft = tempName(place.file);
   try {
     fs.mkdirSync(place.directory, { recursive: true });
     // Written beside and then moved, so that a crash in between leaves the old copy whole
-    fs.writeFileSync(`${place.file}.new`, data, { mode: 0o600 });
+    fs.writeFileSync(draft, data, { mode: 0o600 });
   } catch {
     // A full disk must not stop the work on the font
     return;
   }
-  settle(place);
+  settle(place, draft);
 }
 
 /** Puts a copy that is written in the place of the last one, and drops the oldest. */
-function settle(place: { directory: string; file: string }): void {
+function settle(place: { directory: string; file: string }, draft: string): void {
   const { fs, path } = nodeSystem()!;
   try {
-    fs.renameSync(`${place.file}.new`, place.file);
+    fs.renameSync(draft, place.file);
     const age = (name: string) => fs.statSync(path.join(place.directory, name)).mtimeMs;
     const copies = fs.readdirSync(place.directory).filter((name) => name.endsWith(".ductus"));
     for (const name of copies.sort((a, b) => age(b) - age(a)).slice(KEPT)) fs.unlinkSync(path.join(place.directory, name));

@@ -338,7 +338,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       if (broadcastTimerRef.current !== null) return;
       const heard = shared.hear(message);
       if (heard === "missed") {
-        if (hasProjectRef.current && message.kind === "changes") requestProjectSync(sourceIdRef.current, from);
+        if (hasProjectRef.current && (message.kind === "changes" || message.kind === "whole")) requestProjectSync(sourceIdRef.current, from);
       } else if (heard) {
         hasProjectRef.current = true;
         dispatch({ type: "REPLACE_PROJECT_TRANSIENT", project: heard.project });
@@ -375,13 +375,17 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
         return;
       }
       const mod = e.metaKey || e.ctrlKey;
-      if (mod && e.key.toLowerCase() === "z") {
+      const key = e.key.toLowerCase();
+      if (mod && key === "z") {
         e.preventDefault();
         dispatch({ type: e.shiftKey ? "REDO" : "UNDO" });
+      } else if (e.ctrlKey && !e.metaKey && !e.shiftKey && key === "y") {
+        e.preventDefault();
+        dispatch({ type: "REDO" });
       }
     };
     window.addEventListener("keydown", onKeyDown);

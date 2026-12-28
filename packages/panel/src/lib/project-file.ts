@@ -27,16 +27,25 @@ export function leaveProject(name: string, project: FontProject, mark = ""): boo
   const file = place(name);
   if (!file) return false;
   // Under its name only once it is whole
-  const draft = `${file.path}.new`;
-  const out = file.fs.openSync(draft, "w", 0o600);
+  const draft = `${file.path}.${Date.now()}.${Math.random().toString(36).slice(2)}.new`;
   try {
-    file.fs.writeSync(out, mark);
-    for (const part of packProject(project)) file.fs.writeSync(out, `\n${part}`);
-  } finally {
-    file.fs.closeSync(out);
+    const out = file.fs.openSync(draft, "w", 0o600);
+    try {
+      file.fs.writeSync(out, mark);
+      for (const part of packProject(project)) file.fs.writeSync(out, `\n${part}`);
+    } finally {
+      file.fs.closeSync(out);
+    }
+    file.fs.renameSync(draft, file.path);
+    return true;
+  } catch {
+    try {
+      file.fs.unlinkSync(draft);
+    } catch {
+      // Nothing to remove
+    }
+    return false;
   }
-  file.fs.renameSync(draft, file.path);
-  return true;
 }
 
 /** The font that was left with this mark. */

@@ -72,12 +72,21 @@ function shortened(steps: readonly Step[]): readonly Step[] {
 }
 
 /** The outlines of earlier states become text while nothing else is to be done. False when the time was up before the end. */
-export function putAwayOutlines({ steps }: History, hasTime: () => boolean): boolean {
+export function putAwayOutlines({ newest, steps }: History, hasTime: () => boolean): boolean {
+  const live = new Set<object>();
+  if (newest) {
+    for (const glyph of Object.values(newest.glyphs)) {
+      live.add(glyph);
+      for (const layer of Object.values(glyph.layers ?? {})) live.add(layer);
+    }
+  }
   for (let i = steps.length - 1; i >= 0; i--) {
     if (areAway.has(steps[i])) continue;
     for (const glyph of steps[i].glyphs.values()) {
       if (!hasTime()) return false;
-      for (const drawing of [glyph, ...Object.values(glyph.layers ?? {})]) if (!isPacked(drawing)) putAway(drawing);
+      for (const drawing of [glyph, ...Object.values(glyph.layers ?? {})]) {
+        if (!live.has(drawing) && !isPacked(drawing)) putAway(drawing);
+      }
     }
     areAway.add(steps[i]);
   }

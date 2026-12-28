@@ -187,7 +187,7 @@ export interface ActiveIllustratorGlyph {
 
 export function focusExistingGlyphArtboardInIllustrator(glyphName: string): void {
   if (!isRunningInIllustrator() || !glyphName) return;
-  const safe = JSON.stringify(glyphName);
+  const safe = JSON.stringify(glyphName).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
   window.__adobe_cep__?.evalScript(
     `(function(){try{if(!app.documents.length)return;var d=app.activeDocument;for(var i=0;i<d.artboards.length;i++){if(d.artboards[i].name===${safe}){d.artboards.setActiveArtboardIndex(i);var r=d.artboards[i].artboardRect;d.activeView.centerPoint=[(r[0]+r[2])/2,(r[1]+r[3])/2];return;}}}catch(e){}})()`
   );

@@ -213,18 +213,34 @@ export function subscribeThemeChanges(
     );
 }
 
+function escapeExtendScript(text: string): string {
+  return text.replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+}
+
+const HOST_TIMEOUT_MS = 120_000;
+
 /** Loads the host script of this version; Illustrator keeps the one it started with when Ductus is updated. */
 export function reloadHost(): Promise<void> {
   const cep = window.__adobe_cep__ as { getSystemPath?: (type: string) => string } | undefined;
-  const folder = decodeURI(cep?.getSystemPath?.("extension") ?? "").replace(/^file:\/\/(?=\/)/, "").replace(/^\/(?=[A-Za-z]:)/, "");
+  const raw = cep?.getSystemPath?.("extension") ?? "";
+  let folder = raw;
+  if (raw.startsWith("file://")) {
+    try {
+      folder = decodeURI(raw.replace(/^file:\/\/(?=\/)/, ""));
+    } catch {
+      folder = raw.replace(/^file:\/\/(?=\/)/, "");
+    }
+  }
+  folder = folder.replace(/^\/(?=[A-Za-z]:)/, "");
   return new Promise((resolve) => {
     if (!folder) resolve();
-    else window.__adobe_cep__!.evalScript(`$.evalFile(${JSON.stringify(`${folder}/host/index.jsx`)});"loaded"`, () => resolve());
+    else window.__adobe_cep__!.evalScript(`$.evalFile(${escapeExtendScript(JSON.stringify(`${folder}/host/index.jsx`))});"loaded"`, () => resolve());
   });
 }
 
 /** Calls a function of the script inside Illustrator, and gives back what it answers. */
-export const callHost = <T = unknown>(name: string, ...args: readonly unknown[]): Promise<T> => evalHost<T>(`DuctusHost.${name}(${args.map((arg) => JSON.stringify(arg)).join()})`);
+export const callHost = <T = unknown>(name: string, ...args: readonly unknown[]): Promise<T> =>
+  evalHost<T>(`DuctusHost.${name}(${args.map((arg) => escapeExtendScript(JSON.stringify(arg))).join()})`);
 
 function evalHost<T>(expression: string, isAgain = false): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -232,7 +248,16 @@ function evalHost<T>(expression: string, isAgain = false): Promise<T> {
       reject(new Error("This works in Illustrator only"));
       return;
     }
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error("Illustrator did not answer in time. Try again"));
+    }, HOST_TIMEOUT_MS);
     window.__adobe_cep__!.evalScript(expression, (raw) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
       if (!raw || raw === "EvalScript error.") {
         reject(new Error("Illustrator is busy or did not answer. Finish what is open there and try again"));
         return;

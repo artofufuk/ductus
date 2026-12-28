@@ -89,7 +89,11 @@ export class FontKeeper {
     this.savedData = data;
     if (Date.now() - this.copiedAt > BACKUP_INTERVAL_MS) {
       this.copiedAt = Date.now();
-      keepBackup(document, encodeProject(font));
+      try {
+        keepBackup(document, encodeProject(font));
+      } catch {
+        // Backup failures must not prevent saving in the document
+      }
     }
     const forget = () => {
       if (this.document === document) [this.savedData, this.savedFont] = ["", null];
@@ -111,6 +115,7 @@ export class FontKeeper {
     this.savedData = "";
     this.savedFont = font;
     let longest = 0;
+    let failed = false;
     try {
       const written = await parts.save(
         withoutDrawings(font),
@@ -126,13 +131,17 @@ export class FontKeeper {
       if (!written && this.document === document) this.savedFont = null;
     } catch (error) {
       // Tried again with the next change; the copy has it until then
+      failed = true;
       if (this.document === document) this.savedFont = null;
       this.copiedAt = 0;
       this.report(`Not saved in the document yet: ${reasonOf(error)}`);
     }
     if (Date.now() - this.copiedAt > LARGE_BACKUP_INTERVAL_MS) {
-      this.copiedAt = Date.now();
-      await keepLargeBackup(document, parts.copy(font));
+      const copy = failed ? null : parts.copy(font);
+      if (copy) {
+        this.copiedAt = Date.now();
+        await keepLargeBackup(document, copy);
+      }
     }
   }
 }

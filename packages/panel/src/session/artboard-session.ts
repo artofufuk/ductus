@@ -336,6 +336,7 @@ export class ArtboardSession {
       } else if (drawnCount === 0) this.report("No drawn artboards yet");
       else this.report(`Synced ${drawnCount} glyph(s)${(await this.liveFont.install(this.font)).ok ? " · Live font ready" : ""}`);
     } catch (error) {
+      this.partlyRead = null;
       if (!silent) this.report(messageOf(error));
     } finally {
       this.isSyncing = false;
@@ -410,8 +411,9 @@ export class ArtboardSession {
       this.isLoading = false;
     }
     // Read before the sync, so that the first tick of the timer does not repeat it
-    const { sig } = await getDocumentSignatureFromIllustrator().catch(() => ({ sig: "" }));
+    const { sig, open = [] } = await getDocumentSignatureFromIllustrator().catch(() => ({ sig: "", open: [] }));
     this.lastSignature = sig;
+    this.openDocuments = open;
     await this.sync(true);
   }
 

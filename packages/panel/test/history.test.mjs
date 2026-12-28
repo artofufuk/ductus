@@ -118,4 +118,15 @@ describe("the history of a font", () => {
       }
     }
   });
+
+  it("keeps live layers shared with the newest state unpacked", () => {
+    const sharedLayer = { advanceWidth: 500, contours: [{ closed: true, nodes: [{ x: 0, y: 0, inX: 0, inY: 0, outX: 0, outY: 0, degree: 1 }, { x: 100, y: 0, inX: 100, inY: 0, outX: 100, outY: 0, degree: 1 }, { x: 100, y: 100, inX: 100, inY: 100, outX: 100, outY: 100, degree: 1 }] }], anchors: [], components: [] };
+    const otherLayer = { advanceWidth: 500, contours: [{ closed: true, nodes: [{ x: 0, y: 0, inX: 0, inY: 0, outX: 0, outY: 0, degree: 1 }, { x: 200, y: 0, inX: 200, inY: 0, outX: 200, outY: 0, degree: 1 }, { x: 200, y: 200, inX: 200, inY: 200, outX: 200, outY: 200, degree: 1 }] }], anchors: [], components: [] };
+    const base = font([glyph("A", 500)]);
+    const first = { ...base, glyphs: { ...base.glyphs, A: { ...base.glyphs.A, layers: { bold: sharedLayer } } } };
+    const second = { ...base, glyphs: { ...base.glyphs, A: { ...base.glyphs.A, contours: otherLayer.contours, layers: { bold: sharedLayer } } } };
+    const history = remember(remember(NO_HISTORY, first), second);
+    putAwayOutlines(history, () => true);
+    assert.equal(isPacked(sharedLayer), false);
+  });
 });

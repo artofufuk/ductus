@@ -16,9 +16,16 @@ export interface Export {
   options: FontOptions;
 }
 
+const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+function safeFileBase(name: string): string {
+  const cleaned = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/g, "") || "font";
+  return RESERVED_NAME.test(cleaned) ? `_${cleaned}` : cleaned;
+}
+
 function filesOf({ fonts, name, format, options }: Export, zlib: NodeSystem["zlib"] = null): { files: FontFile[]; notes: string[] } {
   const compress = zlib && ((data: Uint8Array) => new Uint8Array(zlib.brotliCompressSync(data)));
-  const made = fonts.map((font) => fontFilesOf(font, fonts.length > 1 ? font.postscriptName : name, format, options, compress));
+  const made = fonts.map((font) => fontFilesOf(font, fonts.length > 1 ? safeFileBase(font.postscriptName) : name, format, options, compress));
   return { files: made.flatMap(({ files }) => files), notes: made.flatMap(({ notes }) => notes) };
 }
 
