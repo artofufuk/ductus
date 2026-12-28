@@ -141,6 +141,7 @@ expose({
       var command = String(opts.command);
       var glyphs = opts.glyphs || [];
       var changed = 0;
+      var unread = 0;
       var art = settledArtwork(doc, opts.unitsPerEm, opts.descender);
       var indexes = boardsByName(doc);
       function pathsNamed(name) {
@@ -176,6 +177,11 @@ expose({
             app.executeMenuCommand("OffsetPath v22");
           } else if (command === "unite") {
             if (!glyphs[i].contours || glyphs[i].contours.length === 0) continue;
+            // The panel does not have the last strokes yet, and would bring back the letter without them
+            if (isUnread(art.ids[index])) {
+              unread++;
+              continue;
+            }
             // Pathfinder takes groups only, and has to know which contours are counters
             var drawn = [];
             replaceOutline(doc, art, index, glyphs[i], opts, drawn, true);
@@ -197,7 +203,7 @@ expose({
         }
         doc.selection = null;
         app.redraw();
-        return ok({ changed: changed });
+        return ok({ changed: changed, unread: unread });
       });
     } catch (e) {
       return fail(e);

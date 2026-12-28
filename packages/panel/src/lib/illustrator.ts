@@ -9,6 +9,7 @@ import type {
   IllustratorPath,
   IllustratorPathPoint
 } from "@ductus/shared";
+import type { Matrix } from "@ductus/font-engine";
 import { callHost, isRunningInIllustrator } from "./cep";
 import type { PartsAnswer, WriteParts } from "./font-data";
 
@@ -16,7 +17,7 @@ export type PulledArtboard = {
   glyphName: string;
   /** Changes with the artwork; give it back as `known` to skip the artboard while it is the same. */
   key: string;
-} & ({ advanceWidthPt: number; drawing: IllustratorDrawing } | { unchanged: true } | { pending: true });
+} & ({ advanceWidthPt: number; drawing: IllustratorDrawing; isUnread?: boolean } | { unchanged: true } | { pending: true });
 
 export async function getIllustratorStatus(): Promise<IllustratorDocumentStatus> {
   if (!isRunningInIllustrator()) {
@@ -67,6 +68,8 @@ export interface WrittenGlyph {
   contours: GlyphContour[];
   advanceWidth: number;
   room?: Pick<GlyphRoom, "left" | "right" | "top" | "bottom">;
+  /** What was done to the outline that the artboard has, for a letter that somebody has drawn on meanwhile. Null when no matrix says it. */
+  move: Matrix | null;
 }
 
 export async function replaceOutlinesInIllustrator(opts: {
@@ -133,8 +136,8 @@ export async function runPathCommandInIllustrator(opts: {
   glyphs: { glyphName: string; contours: GlyphContour[] }[];
   unitsPerEm: number;
   descender: number;
-}): Promise<{ changed: number }> {
-  return callHost<{ changed: number }>("runPathCommand", opts);
+}): Promise<{ changed: number; unread?: number }> {
+  return callHost<{ changed: number; unread?: number }>("runPathCommand", opts);
 }
 
 export interface DocumentFontData {
@@ -252,6 +255,11 @@ export async function pullArtboardsFromIllustrator(opts: {
     artboard.drawing.paths = artboard.drawing.paths.map((path) => ("points" in path ? unpackPath(path as unknown as FlatPath) : path));
   }
   return { artboards, pending: pending ?? 0 };
+}
+
+/** The font has these letters now as they were read. Until then the host does not let a panel draw over them. */
+export async function confirmReadingInIllustrator(glyphNames: string[]): Promise<void> {
+  await callHost("confirmReading", { glyphNames });
 }
 
 export async function createGlyphArtboardsInIllustrator(opts: {

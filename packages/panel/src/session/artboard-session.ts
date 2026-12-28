@@ -20,6 +20,7 @@ import { readBackup } from "../lib/backup";
 import { isRunningInIllustrator, readAutoFitSetting, reloadHost } from "../lib/cep";
 import {
   autoFitArtboardsInIllustrator,
+  confirmReadingInIllustrator,
   documentNameFromIllustrator,
   drawGlyphsInIllustrator,
   getDocumentSignatureFromIllustrator,
@@ -83,7 +84,7 @@ export class ArtboardSession {
   /** What the artboard of a glyph looked like when the glyph was read from it; a changed glyph has none. */
   private readonly artboardKeys = new WeakMap<GlyphData, string>();
   /** A large font that is still being read: what has come so far, shown when it is whole. */
-  private partlyRead: { base: FontProject; read: FontProject } | null = null;
+  private partlyRead: { base: FontProject; read: FontProject; drawnOn: string[] } | null = null;
 
   constructor(
     font: FontProject,
@@ -341,13 +342,15 @@ export class ArtboardSession {
 
     const { project: synced, drawnCount, changed, keys } = mergeReading(start, known, this.font, artboards);
     for (const [name, key] of keys) if (synced.glyphs[name]) this.artboardKeys.set(synced.glyphs[name], key);
+    const drawnOn = [...(this.partlyRead?.base === start ? this.partlyRead.drawnOn : []), ...artboards.flatMap((own) => ("isUnread" in own && own.isUnread && keys.has(own.glyphName) ? [own.glyphName] : []))];
     if (pending > 0) {
-      this.partlyRead = { base: this.font, read: synced };
+      this.partlyRead = { base: this.font, read: synced, drawnOn };
       this.report(`Reading ${artboards.length - pending} of ${artboards.length}`);
       return null;
     }
     this.partlyRead = null;
     if (changed || synced !== this.font) this.show(synced);
+    if (drawnOn.length > 0) await confirmReadingInIllustrator(drawnOn);
     return drawnCount;
   }
 

@@ -177,6 +177,30 @@ function replaceOutline(doc, art, index, glyph, opts, drawn, always) {
   delete fittedArtwork[String(glyph.glyphName)];
 }
 
+/** Changes what the user has drawn for a glyph meanwhile in the way in which the panel has changed the glyph: `map` is [a, b, c, d, x, y], in units. */
+function moveDrawing(art, index, map) {
+  var frame = art.frames[index];
+  function moved(point) {
+    var at = mapped(map, [(point[0] - frame.x) / frame.scale, (point[1] - frame.y) / frame.scale]);
+    return [frame.x + at[0] * frame.scale, frame.y + at[1] * frame.scale];
+  }
+  var leaves = pathsOf(art, index);
+  for (var i = 0; i < leaves.length; i++) {
+    if (isMove(map)) leaves[i].item.translate(map[4] * frame.scale, map[5] * frame.scale);
+    else {
+      var points = leaves[i].item.pathPoints;
+      for (var k = 0; k < points.length; k++) {
+        var to = [moved(points[k].anchor), moved(points[k].leftDirection), moved(points[k].rightDirection)];
+        points[k].anchor = to[0];
+        points[k].leftDirection = to[1];
+        points[k].rightDirection = to[2];
+      }
+    }
+    leaves[i].bounds = leaves[i].item.geometricBounds;
+    leaves[i].spots = null;
+  }
+}
+
 /** Moves the points of paths to those of contours that have as many. */
 function movePoints(leaves, contours, frame) {
   // What was only moved to the side, as by another sidebearing, is moved as a whole
@@ -209,7 +233,7 @@ function fitGlyph(doc, art, index, glyph) {
   var bounds = [];
   if (room) bounds.push([frame.x + room.left * frame.scale, frame.y + room.top * frame.scale, frame.x + room.right * frame.scale, frame.y - room.bottom * frame.scale]);
   var before = art.rects[index];
-  setGlyphWidth(doc, art, index, frame.x, Math.max(0, Number(glyph.advanceWidth)) * frame.scale, bounds);
+  setGlyphWidth(doc, art, index, frame.x, Math.max(0, Number(glyph.advanceWidth)) * frame.scale, glyph.isMoved ? null : bounds);
   return !isSameRect(before, art.rects[index]);
 }
 
@@ -252,7 +276,9 @@ expose({
   },
 
   // Glyphs that were changed in the panel: their outlines, and their widths where
-  // these are given
+  // these are given. One that the user has drawn on, which the panel does not know
+  // yet, stays that drawing: it is changed in the same way, by the `move` of the
+  // glyph, or left alone where no such move says it all
   replaceOutlines: function (opts) {
     try {
       var doc = fontDocument();
@@ -266,8 +292,13 @@ expose({
       for (var i = 0; i < glyphs.length; i++) {
         var index = indexes["_" + glyphs[i].glyphName];
         if (index === undefined) continue;
-        if (glyphs[i].contours) replaceOutline(doc, art, index, glyphs[i], opts, drawn);
-        if (glyphs[i].advanceWidth !== undefined && fitGlyph(doc, art, index, glyphs[i])) isResized = true;
+        var glyph = glyphs[i];
+        if (glyph.contours && glyph.move !== undefined && isUnread(art.ids[index])) {
+          if (!glyph.move) continue;
+          moveDrawing(art, index, glyph.move);
+          glyph = { glyphName: glyph.glyphName, advanceWidth: glyph.advanceWidth, isMoved: true };
+        } else if (glyph.contours) replaceOutline(doc, art, index, glyph, opts, drawn);
+        if (glyph.advanceWidth !== undefined && fitGlyph(doc, art, index, glyph)) isResized = true;
         replaced++;
       }
       finishDrawing(doc, art, drawn, isResized);
@@ -319,7 +350,10 @@ expose({
           continue;
         }
         // A letter that the panel does not have may be on the layer all the same
-        if (glyphs[i].contours) replaceOutline(doc, art, index, glyphs[i], frameOpts, drawn);
+        if (glyphs[i].contours) {
+          replaceOutline(doc, art, index, glyphs[i], frameOpts, drawn);
+          noteRead(art.ids[index]);
+        }
         if (fitGlyph(doc, art, index, glyphs[i])) isResized = true;
       }
       if (art) {

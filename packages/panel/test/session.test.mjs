@@ -36,7 +36,14 @@ globalThis.window = Object.assign(globalThis, {
     dispatchEvent() {},
   },
 });
-const [{ ArtboardSession }, { createBlankProject }, { decodeFontData }] = await loadModules("/src/session/artboard-session.ts", "/src/state/project-store.tsx", "/src/lib/font-data.ts");
+const [{ ArtboardSession }, { createBlankProject }, { decodeFontData }, { withSpacing }, { transformedBy }, { writeChangesBack }] = await loadModules(
+  "/src/session/artboard-session.ts",
+  "/src/state/project-store.tsx",
+  "/src/lib/font-data.ts",
+  "/src/lib/spacing.ts",
+  "/src/lib/transform-fields.ts",
+  "/src/lib/write-back.ts"
+);
 
 const point = (x, y) => ({ x, y, inX: x, inY: y, outX: x, outY: y, degree: 1 });
 const box = (x0, y0, x1, y1) => ({ closed: true, nodes: [point(x0, y0), point(x1, y0), point(x1, y1), point(x0, y1)] });
@@ -63,6 +70,20 @@ const wait = async (isDone, ms = 3000) => {
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 };
+/** The path on the artboard of a letter. */
+const pathOf = (name) => {
+  const [left, , end] = ai.document.artboards.find((board) => board.name === name).artboardRect;
+  return ai.layer("Master_Regular").list.find(({ geometricBounds: [from, , to] }) => from >= left - 1 && to <= end + 1);
+};
+/** Somebody pulls the first point of the top of a letter up, by 200 units. */
+const pullUp = (name) =>
+  ai.edit(() => {
+    const letter = pathOf(name);
+    const [, top] = letter.geometricBounds;
+    const point = letter.list[0].pathPoints.find(({ anchor }) => anchor[1] === top);
+    for (const key of ["anchor", "leftDirection", "rightDirection"]) point[key] = [point[key][0], point[key][1] + 36];
+  });
+const top = ({ contours }) => Math.round(Math.max(...contours.flatMap(({ nodes }) => nodes.map(({ y }) => y))));
 const right = ({ contours }) => Math.max(...contours.flatMap(({ nodes }) => nodes.map(({ x }) => x)));
 
 /** A session with a panel that shows what it is told to. */
@@ -116,6 +137,52 @@ describe("the main panel and its document", () => {
     assert.equal(Math.round(right(session.font.glyphs.H)), 325);
     assert.equal(right(H), 600);
     assert.equal(session.font.glyphs.O, O);
+  });
+
+  it("never puts an older outline in the place of one that was just drawn", async () => {
+    const plain = { wh: 0, wv: 0, sx: 100, sy: 100, sl: 0, rot: 0, dx: 0, dy: 0 };
+    const edits = {
+      spacing: [(font) => withSpacing(font, "I", { width: 340, deltaLsb: 20 }), [900, 340, 270]],
+      width: [(font) => withSpacing(font, "I", { width: 420 }), [900, 420, 250]],
+      scale: [(font) => transformedBy(font, font, ["I"], false, { ...plain, sx: 200, sy: 50 }), [450, 600, 500]],
+      // No matrix says what this does, so that the drawing stays as it is
+      points: [(font) => ({ ...font, glyphs: { ...font.glyphs, I: { ...font.glyphs.I, contours: [{ closed: true, nodes: [point(50, 0), point(250, 0), point(150, 700)] }] } } }), [900, 300, 250]],
+    };
+    for (const [name, [edit, expected]] of Object.entries(edits)) {
+      ai = start();
+      const { session, idle } = open();
+      await session.draw(font());
+      await idle();
+      pullUp("I");
+      const before = session.font;
+      session.font = edit(before);
+      writeChangesBack(before, session.font);
+      await idle();
+      await session.sync(true);
+      const { I } = session.font.glyphs;
+      assert.deepEqual([top(I), I.advanceWidth, Math.round(right(I))], expected, name);
+      assert.equal(session.font.glyphs.H.advanceWidth, 650);
+      // Once the panel has it, its own edits count again
+      const now = session.font;
+      session.font = transformedBy(now, now, ["I"], false, { ...plain, wh: 40 });
+      writeChangesBack(now, session.font);
+      await idle();
+      await session.sync(true);
+      assert.ok(right(session.font.glyphs.I) > expected[2] + 5, name);
+    }
+  });
+
+  it("reads what is drawn right after the letters were put on the artboards", async () => {
+    for (const isNew of [false, true]) {
+      ai = start();
+      const { session, idle } = open();
+      const { call } = ai;
+      ai.call = (name, opts) => (name === "newDocument" ? { document: "" } : call(name, opts));
+      await session.draw(font(), undefined, isNew);
+      pullUp("H");
+      await idle();
+      assert.deepEqual([top(session.font.glyphs.H), top(session.font.glyphs.I)], [900, 700]);
+    }
   });
 
   it("puts another master on the artboards, and keeps both", async () => {

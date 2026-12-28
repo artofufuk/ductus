@@ -214,6 +214,21 @@ expose({
     }
   },
 
+  /** The font has taken over these glyphs as pullArtboards() gave them. An edit in a panel may have come before that, so only this counts. */
+  confirmReading: function (opts) {
+    try {
+      var doc = fontDocument();
+      if (!doc) return ok({});
+      var read = {};
+      for (var i = 0; i < opts.glyphNames.length; i++) read["_" + opts.glyphNames[i]] = true;
+      var ids = boardIds(doc);
+      for (var b = 0; b < ids.length; b++) if (read["_" + boardName(doc.artboards[b])]) noteRead(ids[b]);
+      return ok({});
+    } catch (e) {
+      return fail(e);
+    }
+  },
+
   pullArtboards: function (opts) {
     try {
       if (app.documents.length === 0) return fail("No active Illustrator document.");
@@ -240,6 +255,7 @@ expose({
       var budget = (opts && opts.budgetMs) || 1e9;
       var pending = 0;
       var results = [];
+      var ids = boardIds(doc);
       for (var ai = 0, artboardCount = doc.artboards.length; ai < artboardCount; ai++) {
         var ab = doc.artboards[ai];
         var name = String(ab.name || "").replace(/^\s+|\s+$/g, "");
@@ -254,10 +270,11 @@ expose({
           continue;
         }
         if (known[name] === key) {
+          noteRead(ids[ai]);
           results.push({ glyphName: name, key: key, unchanged: true });
           continue;
         }
-        if (known[name] !== undefined && known[name] === TRUSTED) {
+        if (known[name] === TRUSTED && !isUnread(ids[ai])) {
           results.push({ glyphName: name, key: key, unchanged: true });
           continue;
         }
@@ -274,6 +291,7 @@ expose({
         results.push({
           glyphName: name,
           key: key,
+          isUnread: isUnread(ids[ai]),
           advanceWidthPt: frame.width,
           drawing: {
             origin: [frame.x - away.x, frame.y - away.y],

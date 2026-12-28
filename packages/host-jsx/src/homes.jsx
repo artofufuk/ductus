@@ -117,7 +117,7 @@ function isResized(leaf) {
 }
 
 function homesInUse() {
-  return measuresInUse.homes || (measuresInUse.homes = { states: [], drawn: {}, drawnBoards: {}, hasDrawn: false });
+  return measuresInUse.homes || (measuresInUse.homes = { states: [], drawn: {}, drawnAt: {}, drawnBoards: {}, hasDrawn: false, unread: {} });
 }
 
 // Whether the document looks as it did once before, as after Edit > Undo: then
@@ -138,6 +138,7 @@ function isRecognized(memory, art) {
     if (state !== last) {
       state.isUndone = true;
       useMeasures(state.measures);
+      noteDifferences(memory, last.leaves, state.leaves);
     }
     var indexes = indexesOf(art.ids);
     for (var k = 0; k < art.leaves.length; k++) {
@@ -172,6 +173,7 @@ function lettersChanged(memory, art) {
     var home = drawn || (leaf.was ? leaf.was.home : leaf.home);
     var owner = indexNamed(indexes, home);
     leaf.owner = owner;
+    leaf.isOurs = Boolean(drawn) && areNear(leaf.bounds, memory.drawnAt["_" + (leaf.id || keyOf(leaf.bounds))], MOVED);
     if (owner < 0) continue;
     var letter = letters[owner] || (letters[owner] = { index: owner, changed: [], isWhole: true, away: (last && last.away[home]) || { x: 0, y: 0 } });
     var old = indexNamed(before, home);
@@ -270,6 +272,7 @@ function artworkOf(doc, rects, frames, isFitting) {
   for (var l in letters) if (letters.hasOwnProperty(l) && letters[l].changed.length > 0) changed.push(letters[l]);
   var ways = waysHome(art, changed, isFitting);
   giveAway(art, changed);
+  noteUnread(memory, art, changed);
   if (isFitting) scaleEach(art, changed);
   // What was away after an undo goes home as soon as something else is done
   var indexes = indexesOf(art.ids);
@@ -284,6 +287,51 @@ function artworkOf(doc, rects, frames, isFitting) {
     moveArtwork(art, ways);
   }
   return art;
+}
+
+// Letters that the user has drawn on are `unread` until the panel has them. What it
+// draws meanwhile comes from the letter as it was, and must not take their place.
+function noteUnread(memory, art, changed) {
+  var last = memory.states[memory.states.length - 1];
+  // What was there before anybody looked is read for the first time
+  if (!last && !memory.hasDrawn) return;
+  var found = [];
+  for (var i = 0; i < art.leaves.length; i++) {
+    var leaf = art.leaves[i];
+    if (leaf.was) found.push(leaf.was);
+    var home = leaf.owner >= 0 ? art.ids[leaf.owner] : "";
+    if (home && !leaf.isOurs && (!leaf.was || leaf.was.home !== home)) memory.unread[home] = true;
+  }
+  for (var c = 0; c < changed.length; c++) memory.unread[art.ids[changed[c].index]] = true;
+  // Paths that are gone, unless Ductus has drawn others for them
+  if (last) noteDifferences(memory, last.leaves, found);
+}
+
+/** Marks the letters of leaves that only one of two states has as `unread`. States share what they have in common. */
+function noteDifferences(memory, before, after) {
+  function note(leaves, isMarked) {
+    for (var i = 0; i < leaves.length; i++) {
+      if (leaves[i].isMarked !== isMarked && leaves[i].home && !memory.drawnBoards[leaves[i].home]) memory.unread[leaves[i].home] = true;
+    }
+  }
+  function mark(leaves, isMarked) {
+    for (var i = 0; i < leaves.length; i++) leaves[i].isMarked = isMarked;
+  }
+  mark(before, true);
+  note(after, true);
+  mark(before, false);
+  mark(after, true);
+  note(before, true);
+  mark(after, false);
+}
+
+function isUnread(id) {
+  return homesInUse().unread[id] === true;
+}
+
+/** The panel has the letter of an artboard as it is there, or has drawn it. */
+function noteRead(id) {
+  delete homesInUse().unread[id];
 }
 
 /** How far letters that were changed together have to go to be on their artboards, by the index of these. Their widths follow when `isFitting`. */
@@ -371,6 +419,7 @@ function keepArtwork(art, away) {
   memory.states.push(state);
   if (memory.states.length > STATES) memory.states.shift();
   memory.drawn = {};
+  memory.drawnAt = {};
   memory.drawnBoards = {};
   memory.hasDrawn = false;
 }
@@ -383,6 +432,11 @@ function noteDrawing(id, items) {
   for (var i = 0; i < items.length; i++) {
     var paths = [];
     collectPathItems(items[i], paths);
-    for (var p = 0; p < paths.length; p++) memory.drawn["_" + (idOf(paths[p]) || keyOf(paths[p].geometricBounds))] = id;
+    for (var p = 0; p < paths.length; p++) {
+      var bounds = paths[p].geometricBounds;
+      var key = "_" + (idOf(paths[p]) || keyOf(bounds));
+      memory.drawn[key] = id;
+      memory.drawnAt[key] = bounds;
+    }
   }
 }

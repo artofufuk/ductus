@@ -4,8 +4,8 @@
  * again before its turn only the latest state is drawn, and meanwhile no panel
  * reads the artboards, which would bring the old letters back.
  */
-import type { FontProject } from "@ductus/shared";
-import { artboardMasterId, contoursBounds, masterLayer } from "@ductus/font-engine";
+import type { FontProject, GlyphContour } from "@ductus/shared";
+import { artboardMasterId, contoursBounds, masterLayer, matrixBetween } from "@ductus/font-engine";
 import { LARGE_FONT } from "./font-data";
 import { isRunningInIllustrator, onWritingElsewhere, tellWriting } from "./cep";
 import { replaceOutlinesInIllustrator, type WrittenGlyph } from "./illustrator";
@@ -25,7 +25,8 @@ let timer: number | null = null;
 let isWriting = false;
 let failures = 0;
 let quietUntil = 0;
-const pending = new Set<string>();
+/** Letters by name, each with the outline that its artboard has as far as this panel knows. */
+const pending = new Map<string, readonly GlyphContour[]>();
 /** Runs when Illustrator's canvas has no room for all artboards. */
 let whenCrowded = (): void => {};
 
@@ -55,20 +56,20 @@ export function changedOnArtboards(before: FontProject, after: FontProject): str
   return Object.keys(after.glyphs).filter((name) => isRedrawn(before, after, name, masterId) && (!isLarge || after.glyphs[name].sourceDrawing));
 }
 
-function writtenGlyph(project: FontProject, name: string): WrittenGlyph | null {
+function writtenGlyph(project: FontProject, name: string, onArtboard: readonly GlyphContour[]): WrittenGlyph | null {
   const layer = masterLayer(project, name, artboardMasterId(project));
   if (!layer) return null;
   const { advanceWidth, contours } = layer;
   const box = contoursBounds(contours);
-  return { glyphName: name, contours, advanceWidth, ...(box && { room: { left: box.xMin, right: box.xMax, top: box.yMax, bottom: -box.yMin } }) };
+  return { glyphName: name, contours, advanceWidth, move: matrixBetween(onArtboard, contours), ...(box && { room: { left: box.xMin, right: box.xMax, top: box.yMax, bottom: -box.yMin } }) };
 }
 
 /** The next letters of the queue, as many as Illustrator draws in one go. */
 function nextPart(project: FontProject): WrittenGlyph[] {
   const part: WrittenGlyph[] = [];
   let nodes = 0;
-  for (const name of pending) {
-    const glyph = writtenGlyph(project, name);
+  for (const [name, onArtboard] of pending) {
+    const glyph = writtenGlyph(project, name, onArtboard);
     if (glyph) {
       nodes += glyph.contours.reduce((sum, contour) => sum + contour.nodes.length, 0);
       if (part.length > 0 && nodes > MOST_NODES) break;
@@ -87,6 +88,7 @@ async function flush(): Promise<void> {
   try {
     while (pending.size > 0 && latest) {
       const project = latest;
+      const before = new Map(pending);
       const glyphs = nextPart(project);
       if (glyphs.length === 0) break;
       tellWriting(true);
@@ -101,7 +103,7 @@ async function flush(): Promise<void> {
           pending.clear();
           break;
         }
-        for (const { glyphName } of glyphs) pending.add(glyphName);
+        for (const { glyphName } of glyphs) pending.set(glyphName, before.get(glyphName) ?? []);
         if (timer === null) timer = window.setTimeout(() => void flush(), RETRY_MS);
         break;
       }
@@ -115,21 +117,23 @@ async function flush(): Promise<void> {
   }
 }
 
-/** Draws letters of `project` again on their artboards. Calls in quick succession, as from a held arrow, go together. */
-export function writeGlyphsBack(project: FontProject, names: Iterable<string>): void {
+/**
+ * Puts on the artboards whatever has changed from `before` to `after`. Every edit
+ * of outlines or widths in a panel ends here. Calls in quick succession, as from a
+ * held arrow, go together.
+ */
+export function writeChangesBack(before: FontProject, after: FontProject): void {
   if (!isRunningInIllustrator()) return;
-  const before = pending.size;
-  for (const name of names) pending.add(name);
+  const wasIdle = pending.size === 0;
+  const masterId = artboardMasterId(before);
+  for (const name of changedOnArtboards(before, after)) {
+    if (!pending.has(name)) pending.set(name, masterLayer(before, name, masterId)?.contours ?? []);
+  }
   if (pending.size === 0) return;
-  latest = project;
+  latest = after;
   // The other panels hear of the change after this, and do not read before it is drawn
-  if (before === 0 && !isWriting) tellWriting(true);
+  if (wasIdle && !isWriting) tellWriting(true);
   if (isWriting) return;
   if (timer !== null) window.clearTimeout(timer);
   timer = window.setTimeout(() => void flush(), DELAY_MS);
-}
-
-/** Puts on the artboards whatever has changed from `before` to `after`. Every edit of outlines or widths in a panel ends here. */
-export function writeChangesBack(before: FontProject, after: FontProject): void {
-  writeGlyphsBack(after, changedOnArtboards(before, after));
 }
