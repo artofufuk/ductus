@@ -43,7 +43,7 @@ export function StudioShell() {
   const { state, dispatch } = useStudio();
   const { project } = state;
   useIllustratorTheme();
-  const { session, isMcpConnected } = useArtboardSession(state, dispatch);
+  const { session } = useArtboardSession(state, dispatch);
   const { report } = session;
 
   const [blockId, setBlockId] = useState("entire");
@@ -66,14 +66,15 @@ export function StudioShell() {
   const hasLetters = useMemo(() => Object.keys(project.glyphs).some((name) => name !== ".notdef" && name !== "space"), [project.glyphs]);
 
   // Drawers that say nothing about a font without letters close
+  const { open: openDrawers } = drawers;
+  const closeDrawer = useStableCallback(drawers.close);
   useEffect(() => {
     if (hasLetters) return;
     for (const side of SIDES) {
-      const view = drawers.open[side];
-      if (view && !panelOf(view).worksWithoutGlyphs) drawers.close(side);
+      const view = openDrawers[side];
+      if (view && !panelOf(view).worksWithoutGlyphs) closeDrawer(side);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasLetters, drawers.open]);
+  }, [hasLetters, openDrawers, closeDrawer]);
 
   const openStage = () => (drawers.isStageOut ? openPanel("stage") : stage.open());
   const toggleStage = () => (stage.isOpen ? stage.close() : openStage());
@@ -256,7 +257,7 @@ export function StudioShell() {
             </div>
             <div className="ai-main" style={{ borderTop: "none", borderBottom: "none" }}>
               <Suspense fallback={null}>
-                <ExportView mcpConnected={isMcpConnected} onSelectGlyph={(name) => project.glyphs[name] && actions.showGlyph(name)} />
+                <ExportView />
               </Suspense>
             </div>
           </aside>
