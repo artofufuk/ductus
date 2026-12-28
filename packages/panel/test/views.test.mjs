@@ -5,9 +5,9 @@ import { clipboard, dialogs, loadViews, show } from "./dom.mjs";
 import { smallFont, withMasters } from "./letters-for-tests.mjs";
 
 const NAMES = ["Accents", "Alternates", "Anchors", "Diagnostics", "Features", "Glyphs", "Kerning", "Languages", "Masters", "Metrics", "OpenType", "Outline", "Proof", "Spacing", "Unicode", "Export"];
-const [{ createBlankProject }, engine, { StudioShell }, ...modules] = await loadViews("@ductus/font-engine", "/src/components/StudioShell.tsx", ...NAMES.map((name) => `/src/views/${name}View.tsx`));
+const [{ createBlankProject }, engine, { StudioShell }, { placeOfList, widestList }, ...modules] = await loadViews("@ductus/font-engine", "/src/components/StudioShell.tsx", "/src/lib/menu-place.ts", ...NAMES.map((name) => `/src/views/${name}View.tsx`));
 const views = Object.fromEntries(NAMES.map((name, i) => [name, modules[i][`${name}View`]]));
-const { contoursBounds, decomposeGlyph, getKerningValue, getSidebearings } = engine;
+const { contoursBounds, decomposeGlyph, getKerningValue, getSidebearings, transformContours } = engine;
 const one = smallFont(createBlankProject());
 const three = withMasters(engine, one);
 const nothing = () => {};
@@ -268,6 +268,33 @@ describe("the masters panel", () => {
 });
 
 describe("the letters panel and the menus of letters", () => {
+  it("shows letters whole and on one line, wherever the font has its ascender", async () => {
+    const boxOf = async (font) => {
+      const view = await open("Glyphs", font, { props: { blockId: "drawn", search: "", selectedSlot: null, multiSelectedNames: [], onActivateSlot: nothing, onMultiSelectSlot: nothing, onHoverSlot: nothing } });
+      const [, y, , height] = view.all(".ai-glyph-tile-stage")[0].querySelector("svg").getAttribute("viewBox").split(" ").map(Number);
+      await view.close();
+      shown = null;
+      // From the baseline, in thousandths of the em
+      const { ascender, unitsPerEm } = font.metrics;
+      return [y - ascender, y + height - ascender].map((at) => Math.round((at * 1000) / unitsPerEm));
+    };
+    const withMetrics = (metrics) => ({ ...one, metrics: { ...one.metrics, ...metrics } });
+    assert.deepEqual(await boxOf(withMetrics({ ascender: 800 })), [-1100, 460]);
+    assert.deepEqual(await boxOf(withMetrics({ ascender: 1210 })), [-1100, 460]);
+    assert.deepEqual(await boxOf(withMetrics({ unitsPerEm: 2048, ascender: 1900 })), [-1100, 460]);
+    const deep = { ...one, glyphs: { ...one.glyphs, A: { ...one.glyphs.A, contours: transformContours(one.glyphs.A.contours, [1, 0, 0, 1, 0, -900]) } } };
+    assert.deepEqual(await boxOf({ ...deep, glyphs: { A: deep.glyphs.A } }), [-1100, 960]);
+  });
+
+  it("puts a list where all of it is seen", () => {
+    const area = { left: 0, right: 236, top: 0, bottom: 434 };
+    const at = (left, top) => ({ left, right: left + 100, top, bottom: top + 22 });
+    assert.deepEqual(placeOfList(at(10, 10), { width: 150, height: 100 }, area, "down", "left"), { isUp: false, maxHeight: 390, shift: 0 });
+    assert.deepEqual(placeOfList(at(126, 340), { width: 150, height: 100 }, area, "down", "left"), { isUp: true, maxHeight: 336, shift: -44 });
+    assert.deepEqual(placeOfList(at(10, 20), { width: 150, height: 100 }, area, "up", "right"), { isUp: false, maxHeight: 388, shift: 44 });
+    assert.equal(widestList(at(10, 10), area), 228);
+  });
+
   it("deletes a letter after a question, with its kerning, and leaves letters that are made of it whole", async () => {
     const view = await open("Unicode");
     dialogs.answers.push(false);

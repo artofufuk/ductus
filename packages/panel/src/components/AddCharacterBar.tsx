@@ -14,7 +14,7 @@ export function AddCharacterBar({ text, onChange, onAdd, onClose }: AddCharacter
         className="ai-form-input"
         style={{ flex: 1, minWidth: 0 }}
         autoFocus
-        placeholder="Type any char in the world or U+XXXX (Enter)..."
+        placeholder="Any character or U+XXXX"
         value={text}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {

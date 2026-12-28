@@ -70,7 +70,7 @@ export function LetterTable({ activeGlyphName, activeQuery, rows, dispatch }: Le
                   display: "grid",
                   gridTemplateColumns: "1fr 1fr 1fr",
                   gap: 2,
-                  padding: "0 5px",
+                  padding: "0 8px 0 5px",
                   fontSize: 10
                 }}
               >

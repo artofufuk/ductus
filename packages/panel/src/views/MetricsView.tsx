@@ -97,7 +97,7 @@ export function MetricsView() {
           <Icon name="reset" />
         </button>
         <button type="button" className={`ai-flat-icon-btn ${grid > 1 ? "is-active" : ""}`} title={`Metrics Snap Grid: ${grid} UPM (click to cycle 1 / 2 / 5 / 10)`} aria-label="Grid Snap" onClick={changeGrid}>
-          <span className="ai-mono" style={{ fontSize: 9.5, fontWeight: 600 }}>
+          <span className="ai-mono" style={{ fontSize: 10, fontWeight: 600 }}>
             {grid}
           </span>
         </button>

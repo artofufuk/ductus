@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { placeOfList, visibleArea, widestList } from "../lib/menu-place";
 
 export interface MenuOption {
   value: string;
@@ -16,6 +17,15 @@ interface MenuSelectProps {
   className?: string;
 }
 
+function placeList(list: HTMLElement, field: HTMLElement, wish: "down" | "up", align: "left" | "right"): void {
+  const [area, box] = [visibleArea(field), field.getBoundingClientRect()];
+  list.style.maxWidth = `${widestList(box, area)}px`;
+  const { isUp, maxHeight, shift } = placeOfList(box, list.getBoundingClientRect(), area, wish, align);
+  list.classList.toggle("dir-up", isUp);
+  list.style.maxHeight = `${maxHeight}px`;
+  list.style.transform = shift === 0 ? "" : `translateX(${shift}px)`;
+}
+
 /**
  * Custom Adobe Illustrator-style popover dropdown matching Illustrator's
  * dark #484848 menu list with checkmark and neutral selected state.
@@ -31,6 +41,11 @@ export function MenuSelect({
 }: MenuSelectProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (open && listRef.current && rootRef.current) placeList(listRef.current, rootRef.current, direction, align);
+  }, [open, direction, align]);
 
   useEffect(() => {
     if (!open) return;
@@ -81,11 +96,7 @@ export function MenuSelect({
       </button>
 
       {open && (
-        <div
-          className={`ai-menu-popover ${align === "right" ? "align-right" : ""} ${
-            direction === "up" ? "dir-up" : ""
-          }`}
-        >
+        <div ref={listRef} className={`ai-menu-popover ${align === "right" ? "align-right" : ""}`}>
           {options.map((opt) => {
             const active = opt.value === value;
             return (

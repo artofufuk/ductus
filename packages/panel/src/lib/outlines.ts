@@ -1,6 +1,6 @@
 import type { FontProject, GlyphContour, GlyphData, GlyphLayer, QADiagnostic } from "@ductus/shared";
 import { useEffect, useMemo, useReducer, useRef } from "react";
-import { createOutlineResolver, createProjectAuditor, isPacked, masterMetrics, outlineOf, upright } from "@ductus/font-engine";
+import { contoursBounds, createOutlineResolver, createProjectAuditor, isPacked, masterMetrics, outlineOf, upright } from "@ductus/font-engine";
 import { getContoursHorizontalBounds } from "./glyph-metrics";
 import { inSlices, timeFor } from "./slices";
 import { contoursToSvgPath } from "./svg-path";
@@ -27,9 +27,12 @@ export interface GlyphOutline {
   /** SVG path data, empty for a glyph without an outline. */
   path: string;
   bounds: { minX: number; maxX: number } | null;
+  /** How far it goes up and down from the baseline. */
+  lowest: number;
+  highest: number;
 }
 
-const NO_OUTLINE: GlyphOutline = { path: "", bounds: null };
+const NO_OUTLINE: GlyphOutline = { path: "", bounds: null, lowest: 0, highest: 0 };
 const outlines = new WeakMap<GlyphContour[], { key: string; outline: GlyphOutline }>();
 
 type Sides = { minX: number; maxX: number } | null;
@@ -67,7 +70,8 @@ export function glyphOutline(project: FontProject, glyphName: string): GlyphOutl
   const key = `${ascender} ${italicAngle} ${xHeight}`;
   const known = outlines.get(contours);
   if (known?.key === key) return known.outline;
-  const outline = { path: contoursToSvgPath(contours, ascender), bounds: sideBounds(project, contours) };
+  const box = contoursBounds(contours);
+  const outline = { path: contoursToSvgPath(contours, ascender), bounds: sideBounds(project, contours), lowest: box?.yMin ?? 0, highest: box?.yMax ?? 0 };
   outlines.set(contours, { key, outline });
   return outline;
 }

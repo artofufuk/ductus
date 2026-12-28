@@ -4,6 +4,7 @@
   grid-template-columns: minmax(0, 1fr) auto auto;
   column-gap: 14px;
   row-gap: 5px;
+  align-items: baseline;
   padding: 1px 4px 0 2px;
   font-size: 10.5px;
   color: var(--ink-a4);

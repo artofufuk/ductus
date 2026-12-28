@@ -146,8 +146,10 @@
 .ai-term-row {
   display: grid;
   grid-template-columns: 25px minmax(0, 1fr) 64px;
-  align-items: center;
+  /* The columns have letters of different sizes, which stand on one line */
+  align-items: baseline;
   height: 22px;
+  line-height: 22px;
   padding-right: 8px;
   font-size: 11px;
   color: var(--ink-dc);

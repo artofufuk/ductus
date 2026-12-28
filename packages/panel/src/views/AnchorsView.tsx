@@ -212,7 +212,7 @@ export function AnchorsView() {
                       display: "grid",
                       gridTemplateColumns: "1fr 6px 1fr",
                       padding: "0 5px",
-                      alignItems: "center"
+                      alignItems: "baseline"
                     }}
                   >
                     <input
@@ -229,7 +229,7 @@ export function AnchorsView() {
                       onFocus={() => setSelectedIdx(idx)}
                       onChange={(e) => handleUpdateAnchor(origIdx, { x: Number(e.target.value) || 0 })}
                     />
-                    <span style={{ fontSize: 9.5, color: "var(--ink-68)", textAlign: "center" }}>,</span>
+                    <span style={{ fontSize: 10.5, color: "var(--ink-68)", textAlign: "center" }}>,</span>
                     <input
                       type="number"
                       className="ai-inline-plain ai-mono"

@@ -11,6 +11,11 @@
   flex-shrink: 0;
 }
 
+/* What the sheet shows, on one line of text */
+.ai-native-topbar > .ai-row {
+  align-items: baseline;
+}
+
 .ai-drawer-title {
   flex: 1;
   min-width: 0;

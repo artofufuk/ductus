@@ -40,7 +40,7 @@ interface MiniBearingInputProps {
 function MiniBearingInput({ value, isDefault, title, onCommit }: MiniBearingInputProps) {
   return (
     <ValueField
-      className={`ai-glyph-sb-input ${isDefault ? "is-default" : ""}`}
+      className={`ai-glyph-sb-input ${isDefault ? "is-default" : ""} ${String(value).length > 3 ? "is-long" : ""}`}
       title={title}
       value={String(value)}
       step={stepNumber}
@@ -103,12 +103,15 @@ const GlyphTile = memo(function GlyphTile({
   const isMultiSelected = multiIdx >= 0;
   const { bounds } = outline;
   const hasOutline = outline.path !== "";
-  const stageAdv = Math.max(adv, 240);
-  const padX = Math.max(260, Math.round((1380 - stageAdv) / 2));
-  const padTop = 300;
-  const padBottom = 260;
+  // The same part of the em for every font, with the baseline at one height: the ascender may be anywhere
+  const unit = upm / 1000;
+  const stageAdv = Math.max(adv, 240 * unit);
+  const padX = Math.max(260 * unit, Math.round((1380 * unit - stageAdv) / 2));
   const vbW = stageAdv + padX * 2;
-  const vbH = upm + padTop + padBottom;
+  // Letters that reach farther, as in Nastaliq, are shown smaller and not cut off
+  const top = asc - Math.max(1100 * unit, outline.highest + 60 * unit);
+  const bottom = asc - Math.min(-460 * unit, outline.lowest - 60 * unit);
+  const line = { stroke: "#dcdcdc", strokeWidth: 12 * unit, strokeDasharray: `${24 * unit} ${22 * unit}` };
 
   const defSb = defaultSidebearingsForGlyph(char, unicode, upm);
   const lsb = bounds ? Math.round(bounds.minX) : defSb.lsb;
@@ -145,38 +148,14 @@ const GlyphTile = memo(function GlyphTile({
           <span className="ai-glyph-multi-badge ai-mono">{multiIdx + 1}</span>
         )}
         <svg
-          viewBox={`${-padX} ${-padTop} ${vbW} ${vbH}`}
+          viewBox={`${-padX} ${top} ${vbW} ${bottom - top}`}
           width="100%"
           height="100%"
           preserveAspectRatio="xMidYMid meet"
         >
-          <line
-            x1={0}
-            y1={-padTop}
-            x2={0}
-            y2={upm + padBottom}
-            stroke="#dcdcdc"
-            strokeWidth="12"
-            strokeDasharray="24 22"
-          />
-          <line
-            x1={stageAdv}
-            y1={-padTop}
-            x2={stageAdv}
-            y2={upm + padBottom}
-            stroke="#dcdcdc"
-            strokeWidth="12"
-            strokeDasharray="24 22"
-          />
-          <line
-            x1={0}
-            y1={asc}
-            x2={stageAdv}
-            y2={asc}
-            stroke="#dcdcdc"
-            strokeWidth="12"
-            strokeDasharray="24 22"
-          />
+          <line x1={0} y1={top} x2={0} y2={bottom} {...line} />
+          <line x1={stageAdv} y1={top} x2={stageAdv} y2={bottom} {...line} />
+          <line x1={0} y1={asc} x2={stageAdv} y2={asc} {...line} />
           {hasOutline && (
             <path d={outline.path} fill="#111111" fillRule="nonzero" />
           )}

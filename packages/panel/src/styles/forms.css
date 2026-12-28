@@ -260,11 +260,6 @@
   opacity: 1;
 }
 
-.ai-menu-select--char .ai-menu-popover {
-  min-width: 100%;
-  width: 100%;
-}
-
 .ai-char-select-input {
   flex: 1;
   min-width: 0;

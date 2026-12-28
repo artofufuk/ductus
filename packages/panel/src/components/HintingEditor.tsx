@@ -34,13 +34,15 @@ export function HintingEditor({ project, master, onChange }: { project: FontProj
   return (
     <div className="ai-char-panel" style={{ flex: 1, overflowY: "auto" }}>
       <HintPreview project={project} master={master} onChange={onChange} />
-      <div className="ai-char-divider" />
-      <div className="ai-axis-row ai-zone-row ai-axis-head">
-        <span />
-        <span>Height</span>
-        <span>Overshoot</span>
-        <span />
-      </div>
+      {zones.length > 0 && <div className="ai-char-divider" />}
+      {zones.length > 0 && (
+        <div className="ai-axis-row ai-zone-row ai-axis-head">
+          <span />
+          <span>Height</span>
+          <span>Overshoot</span>
+          <span />
+        </div>
+      )}
       {zones.map((zone, i) => {
         const name = zoneName(zone, master);
         const replace = (change: Partial<AlignmentZone>) => setZones(zones.map((own, k) => (k === i ? { ...own, ...change } : own)), name);
@@ -55,7 +57,7 @@ export function HintingEditor({ project, master, onChange }: { project: FontProj
           </div>
         );
       })}
-      <div className="ai-char-divider" />
+      {zones.length > 0 && <div className="ai-char-divider" />}
       {(
         [
           ["horizontalStems", "Horizontal Stems"],

@@ -191,7 +191,7 @@ export function FeaturesView() {
           <span className="ai-form-label">Description</span>
           <input
             className="ai-form-input"
-            placeholder="Typeface summary / classification"
+            placeholder="Typeface summary"
             value={project.description ?? ""}
             onChange={(e) => updateFontInfo({ description: e.target.value })}
           />

@@ -191,7 +191,7 @@ export function StageTools({ activeLeft, activeRight, align, bypassKerning, clam
           title={`Kerning Step Increment: ±${stepSize} UPM (click: 1 / 5 / 10 / 20)`}
           aria-label="Step Increment"
         >
-          <span className="ai-mono" style={{ fontSize: 9.5, fontWeight: 600 }}>
+          <span className="ai-mono" style={{ fontSize: 10, fontWeight: 600 }}>
             {stepSize}
           </span>
         </button>

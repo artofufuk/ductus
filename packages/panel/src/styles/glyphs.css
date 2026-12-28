@@ -93,6 +93,11 @@
   white-space: nowrap;
 }
 
+.ai-menu-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .ai-menu-item:hover {
   background: var(--face-62);
 }
@@ -279,8 +284,10 @@
   height: 19px;
   padding: 2px 1px 0 1px;
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: center;
+  /* Both fields are equally wide, whatever letter is between them */
+  grid-template-columns: minmax(0, 1fr) minmax(10px, auto) minmax(0, 1fr);
+  align-items: baseline;
+  align-content: center;
   gap: 2px;
   font-size: 10px;
   color: #666666;
@@ -297,7 +304,7 @@
   width: 100%;
   min-width: 0;
   height: 14px;
-  padding: 0 2px;
+  padding: 0;
   border: 1px solid #d4d4d4;
   border-radius: 2px;
   background: #fafafa;
@@ -309,6 +316,11 @@
   outline: none;
   box-sizing: border-box;
   -moz-appearance: textfield;
+}
+
+/* A minus and three digits */
+.ai-glyph-sb-input.is-long {
+  letter-spacing: -0.6px;
 }
 
 .ai-glyph-sb-input.is-default {
@@ -417,7 +429,7 @@
   }
 
   .ai-infobox-input {
-    width: 34px;
+    width: 36px;
   }
 
   .ai-infobox-uni {

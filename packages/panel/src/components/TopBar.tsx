@@ -40,7 +40,7 @@ export function TopBar({ glyphs, blockId, onChangeBlock, selectedSlot, chosenNam
   return (
     <header className="ai-native-topbar">
       <div className="ai-row" style={{ flex: 1, minWidth: 0 }}>
-        <span style={{ color: "var(--ai-text-muted)", fontSize: 11 }}>Show:</span>
+        <span style={{ color: "var(--ai-text-muted)", fontSize: 11, minWidth: 33 }}>Show:</span>
         <MenuSelect value={blockId} options={blocks} onChange={onChangeBlock} width={148} />
         <CodepointReadout selectedSlot={selectedSlot} message={message} hoverListener={hoverListener} />
       </div>

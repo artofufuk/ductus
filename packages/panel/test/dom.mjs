@@ -194,6 +194,7 @@ class Element extends Node {
       contains: (name) => names().includes(name),
       add: (...more) => set([...new Set([...names(), ...more])]),
       remove: (...gone) => set(names().filter((name) => !gone.includes(name))),
+      toggle: (name, isOn) => set([...names().filter((own) => own !== name), ...(isOn ? [name] : [])]),
     };
   }
 
@@ -380,7 +381,7 @@ Object.assign(globalThis, {
   innerHeight: 480,
   requestAnimationFrame: (run) => setTimeout(() => run(performance.now()), 0),
   cancelAnimationFrame: clearTimeout,
-  getComputedStyle: () => ({ overflowY: "visible", display: "block", gridTemplateColumns: "", rowGap: "" }),
+  getComputedStyle: () => ({ overflowX: "visible", overflowY: "visible", display: "block", gridTemplateColumns: "", rowGap: "" }),
   getSelection: () => ({ anchorNode: null, focusNode: null, anchorOffset: 0, focusOffset: 0, rangeCount: 0 }),
   alert: (text) => dialogs.shown.push(text),
   confirm: (text) => (dialogs.shown.push(text), dialogs.answers.shift() ?? true),
@@ -499,6 +500,7 @@ export async function show(View, project, { props = {}, selected } = {}) {
   if (selected) await run({ type: "SELECT_GLYPH", name: selected });
   return {
     ...screenOf(container),
+    all: (selector) => container.querySelectorAll(selector),
     state: () => studio.state,
     font: () => studio.state.project,
     run,

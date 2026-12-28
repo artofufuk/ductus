@@ -119,7 +119,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
             className="ai-kern-filter-input"
             autoFocus
             style={{ flex: 1, minWidth: 0 }}
-            placeholder="Filter by code (E101, W101) or message..."
+            placeholder="Code (W101) or words…"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             onKeyDown={(e) => {
@@ -173,8 +173,10 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
                     style={{
                       display: "flex",
                       alignItems: "center",
+                      alignSelf: "stretch",
                       justifyContent: "center",
-                      paddingLeft: 4
+                      // The triangle stands on the line of the text
+                      padding: "0 0 2px 4px"
                     }}
                   >
                     <SeverityIcon severity={issue.severity} width={12} height={11} label={issue.severity} />
