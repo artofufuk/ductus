@@ -116,7 +116,7 @@ describe("a glyph whose outline is a text", () => {
 
   it("stays as it is with colors, parts of units or nothing drawn", () => {
     const colored: GlyphContour[] = [{ ...contours[0], fill: "#ff0000" } as GlyphContour];
-    const half = contours.map((contour) => ({ ...contour, nodes: contour.nodes.map((node) => ({ ...node, x: node.x + 0.5 })) }));
+    const half = contours.map((contour) => ({ ...contour, nodes: contour.nodes.map((node) => ({ ...node, x: node.x + 0.25 })) }));
     for (const own of [colored, half, []]) assert.equal(isPacked(packed({ ...glyph, contours: own })), false);
   });
 

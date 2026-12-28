@@ -31,9 +31,23 @@ describe("fonts as text", () => {
     assert.ok(text.length * 4 < JSON.stringify(contours).length);
   });
 
+  it("keeps the curves of a TrueType font, whose handles are at thirds of a unit", () => {
+    const half = () => Math.round((random() - 0.5) * 6000) / 2;
+    const curve = (): GlyphNode => {
+      const [x, y] = [half(), half()];
+      const towards = (from: number, control: number) => from + (2 / 3) * (control - from);
+      return { x, y, inX: towards(x, unit()), inY: towards(y, unit()), outX: towards(x, unit()), outY: towards(y, unit()), degree: 3, ...(random() > 0.5 && { smooth: true }) };
+    };
+    const contours: GlyphContour[] = [{ closed: true, nodes: [{ ...lineNode(-0.5, 0.5), smooth: false }, ...Array.from({ length: 3000 }, curve)] }];
+    const text = packContours(contours);
+    assert.ok(text !== null);
+    assert.deepEqual(unpackContours(text), contours);
+    assert.ok(text.length * 3 < JSON.stringify(contours).length);
+  });
+
   it("leaves outlines as they are that have more to them", () => {
     const [plain] = [rectCCW(0, 0, 10, 10)];
-    for (const own of [{ ...plain, fill: "#ff0000" }, { ...plain, nodes: [{ ...lineNode(0.5, 0) }, lineNode(1, 1)] }] as GlyphContour[]) {
+    for (const own of [{ ...plain, fill: "#ff0000" }, { ...plain, nodes: [{ ...lineNode(0.25, 0) }, lineNode(1, 1)] }] as GlyphContour[]) {
       assert.equal(packContours([own]), null);
       const glyph = makeGlyph("a", 97, 500, [own]);
       assert.deepEqual(unpackGlyphs(packGlyphs([glyph])), [glyph]);
