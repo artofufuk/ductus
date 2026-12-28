@@ -18,7 +18,7 @@ globalThis.window = Object.assign(globalThis, {
   },
 });
 
-const [{ transformedBy, isAsLeft }, { mergeReading }, { changedOnArtboards, isWritingBack, writeChangesBack }] = await loadModules("/src/lib/transform-fields.ts", "/src/lib/merge-reading.ts", "/src/lib/write-back.ts");
+const [{ transformedBy, isAsLeft }, { mergeReading }, { changedOnArtboards, isWritingBack, writeChangesBack }, { packGlyphs, unpackGlyphs }] = await loadModules("/src/lib/transform-fields.ts", "/src/lib/merge-reading.ts", "/src/lib/write-back.ts", "@ductus/font-engine");
 
 const point = (x, y) => ({ x, y, inX: x, inY: y, outX: x, outY: y, degree: 1 });
 const box = (x0, y0, x1, y1) => ({ closed: true, nodes: [point(x0, y0), point(x1, y0), point(x1, y1), point(x0, y1)] });
@@ -50,6 +50,24 @@ describe("changing many letters", () => {
     assert.ok(!isAsLeft(withN({ advanceWidth: 700 }), made, ["n", "o"], true));
     assert.ok(!isAsLeft(withN({ anchors: [{ name: "top", x: 1, y: 2 }] }), made, ["n", "o"], true));
     assert.ok(isAsLeft(withN({ anchors: [] }), made, ["n", "o"], true), "a letter that was read back is another object");
+  });
+
+  it("goes through a large font without leaving the points of all its letters in memory", () => {
+    const packedFont = (width) => font(unpackGlyphs(packGlyphs([glyph("n", width, [box(50, 0, 450, 500)], { sourceDrawing: {} }), glyph("o", 520, [box(40, 0, 480, 500)], { sourceDrawing: {} })])));
+    const [from, same, wider] = [packedFont(500), packedFont(500), packedFont(600)];
+    assert.ok(isAsLeft(from, same, ["n", "o"], true));
+    assert.deepEqual([changedOnArtboards(from, same), changedOnArtboards(from, wider)], [[], ["n"]]);
+    const next = transformedBy(from, from, ["n", "o"], true, { ...plain, sy: 50 });
+    assert.deepEqual(changedOnArtboards(from, next), ["n", "o"]);
+    for (const own of [from, same, wider, next].flatMap(({ glyphs }) => Object.values(glyphs))) {
+      for (const key of Object.getOwnPropertySymbols(own)) assert.ok(!Array.isArray(own[key]), `the points of ${own.name}`);
+    }
+  });
+
+  it("leaves the direction of paths alone when it only scales them", () => {
+    const from = font([glyph("n", 500, [{ closed: true, nodes: box(50, 0, 450, 500).nodes.reverse() }])]);
+    const { nodes } = transformedBy(from, from, ["n"], false, { ...plain, sy: 200 }).glyphs.n.contours[0];
+    assert.deepEqual(nodes.map(({ x, y }) => [x, y]), [[50, 1000], [450, 1000], [450, 0], [50, 0]]);
   });
 
   it("slants letters to the side and not along the line", () => {

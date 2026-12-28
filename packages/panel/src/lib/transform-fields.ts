@@ -1,6 +1,6 @@
 /** What the transform fields of the Outline panel do to letters. */
-import type { FontProject } from "@ductus/shared";
-import { correctDirection, hasSameContours, scaleKerning, transformGlyphs, type Matrix } from "@ductus/font-engine";
+import type { FontProject, GlyphContour } from "@ductus/shared";
+import { correctDirection, hasSameContours, hasSameOutline, scaleKerning, transformGlyphs, type Matrix } from "@ductus/font-engine";
 import { getActiveGlyphLayer } from "../state/project-store";
 import { isEqual } from "./is-equal";
 import { offsetContourAnisotropic } from "./offset-contour";
@@ -34,7 +34,8 @@ function matrixOf({ sx, sy, sl, rot, dx, dy }: TransformFields): Matrix {
 export function transformedBy(project: FontProject, from: FontProject, names: readonly string[], isWholeFont: boolean, fields: TransformFields): FontProject {
   const { wh, wv, sx } = fields;
   const masterId = project.activeMasterId;
-  const reshape = (contours: Parameters<typeof correctDirection>[0]) => offsetContourAnisotropic(correctDirection(contours), wh, wv);
+  // Only a new weight needs to know where the inside is. It takes long to find out for a font of tens of thousands of letters
+  const reshape = wh === 0 && wv === 0 ? undefined : (contours: GlyphContour[]) => offsetContourAnisotropic(correctDirection(contours), wh, wv);
   const next = transformGlyphs(project, isWholeFont && from.glyphs.space ? [...names, "space"] : names, { matrix: matrixOf(fields), reshape }, { masterId, from });
   return isWholeFont ? scaleKerning(next, sx / 100, masterId, from) : next;
 }
@@ -52,7 +53,7 @@ export function isAsLeft(a: FontProject, b: FontProject, names: readonly string[
     if (own === other) return true;
     if (!own || !other) return false;
     const [now, was] = [getActiveGlyphLayer(a, own), getActiveGlyphLayer(b, other)];
-    const isSameShape = now.contours === was.contours || hasSameContours(now.contours, was.contours);
+    const isSameShape = hasSameOutline(now, was, (a, b) => a === b || hasSameContours(a as GlyphContour[], b as GlyphContour[]));
     return isSameShape && now.advanceWidth === was.advanceWidth && isEqual([now.anchors, now.components], [was.anchors, was.components]);
   });
 }

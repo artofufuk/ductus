@@ -6,7 +6,7 @@ import { runInNewContext } from "node:vm";
 import { compileTTF } from "@ductus/compiler";
 import type { FontProject, GlyphContour, GlyphData } from "@ductus/shared";
 import { hasSameOutline, isPacked, packed, withOutline } from "../packed-glyph.js";
-import { createOutlineResolver, createProjectAuditor, hasOutline, isColorFont, mergeArtboards, openBinaryFont, outlineOf, packProject, roundContours, unpackProject, withoutDrawings } from "../index.js";
+import { createOutlineResolver, createProjectAuditor, hasOutline, isColorFont, mergeArtboards, openBinaryFont, outlineOf, packProject, roundContours, transformGlyphs, unpackProject, withoutDrawings } from "../index.js";
 import { openFontInSteps } from "../import/open.js";
 import { drawnCharacters } from "../languages/index.js";
 import { makeBaseProject, makeGlyph, rectCCW } from "./helpers.js";
@@ -118,6 +118,17 @@ describe("a glyph whose outline is a text", () => {
     const colored: GlyphContour[] = [{ ...contours[0], fill: "#ff0000" } as GlyphContour];
     const half = contours.map((contour) => ({ ...contour, nodes: contour.nodes.map((node) => ({ ...node, x: node.x + 0.25 })) }));
     for (const own of [colored, half, []]) assert.equal(isPacked(packed({ ...glyph, contours: own })), false);
+  });
+
+  it("stays a text when many letters are changed together", () => {
+    const drawn = (name: string) => makeGlyph(name, null, 500, [rectCCW(50, 0, 450, 500)]);
+    const font = makeBaseProject({ n: packed(drawn("n")), o: drawn("o") });
+    const next = transformGlyphs(font, ["n", "o"], { matrix: [2, 0, 0, 1, 0, 0] });
+    assert.deepEqual([isPacked(next.glyphs.n), isPacked(next.glyphs.o)], [true, false]);
+    assert.deepEqual(next.glyphs.n.contours, next.glyphs.o.contours);
+    assert.deepEqual([next.glyphs.n.contours[0].nodes[1].x, next.glyphs.n.advanceWidth], [900, 2 * font.glyphs.n.advanceWidth]);
+    // The points of those that it was made from were not left in memory either
+    assert.ok(Object.getOwnPropertySymbols(font.glyphs.n).every((key) => !Array.isArray((font.glyphs.n as unknown as Record<symbol, unknown>)[key])));
   });
 
   it("is compared and copied without its points", () => {

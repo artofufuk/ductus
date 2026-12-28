@@ -96,11 +96,21 @@ export function hasSameOutline(a: Drawn, b: Drawn, isEqual: (a: unknown, b: unkn
   return one !== undefined && other !== undefined ? one === other : isEqual(outlineOf(a), outlineOf(b));
 }
 
+/** All fields but the outline, which is not unpacked for it. */
+function fieldsOf(own: object): Record<string, unknown> {
+  const fields: Record<string, unknown> = {};
+  for (const [key, field] of Object.entries(Object.getOwnPropertyDescriptors(own))) if (field.enumerable && key !== "contours") fields[key] = field.value;
+  return fields;
+}
+
 /** A copy with other contours, for which those that it has are not unpacked. */
-export function withOutline<T extends Drawn>(own: T, outline: GlyphContour[]): T {
-  const copy = {} as Record<string, unknown>;
-  for (const [key, field] of Object.entries(Object.getOwnPropertyDescriptors(own))) if (field.enumerable && key !== "contours") copy[key] = field.value;
-  return { ...copy, contours: outline } as unknown as T;
+export const withOutline = <T extends Drawn>(own: T, outline: GlyphContour[]): T => ({ ...fieldsOf(own), contours: outline }) as unknown as T;
+
+/** A copy with the outline of `drawn`, a text if it is one there, and with other `fields`; undefined leaves one out. */
+export function withOutlineFrom<T extends Drawn>(own: T, drawn: Drawn, fields: Partial<Omit<T, "contours">>): T {
+  const copy: Record<string, unknown> = { ...fieldsOf(own), ...fields };
+  for (const key in copy) if (copy[key] === undefined) delete copy[key];
+  return withOutlineOf(copy, drawn) as unknown as T;
 }
 
 /**

@@ -5,7 +5,7 @@
  * reads the artboards, which would bring the old letters back.
  */
 import type { FontProject, GlyphContour } from "@ductus/shared";
-import { artboardMasterId, contoursBounds, masterLayer, matrixBetween } from "@ductus/font-engine";
+import { artboardMasterId, contoursBounds, hasSameOutline, masterLayer, matrixBetween } from "@ductus/font-engine";
 import { LARGE_FONT } from "./font-data";
 import { isRunningInIllustrator, onWritingElsewhere, tellWriting } from "./cep";
 import { replaceOutlinesInIllustrator, type WrittenGlyph } from "./illustrator";
@@ -45,7 +45,7 @@ export function isWritingBack(): boolean {
 function isRedrawn(before: FontProject, after: FontProject, name: string, masterId: string): boolean {
   if (before.glyphs[name] === after.glyphs[name]) return false;
   const [old, now] = [masterLayer(before, name, masterId), masterLayer(after, name, masterId)];
-  return now !== null && (old?.contours !== now.contours || old.advanceWidth !== now.advanceWidth);
+  return now !== null && (!old || old.advanceWidth !== now.advanceWidth || !hasSameOutline(old, now, Object.is));
 }
 
 /** The glyphs that look different on the artboards after a change of the font. */
@@ -53,7 +53,7 @@ export function changedOnArtboards(before: FontProject, after: FontProject): str
   const masterId = artboardMasterId(after);
   // Of a large font most letters have no artboard
   const isLarge = Object.keys(after.glyphs).length >= LARGE_FONT;
-  return Object.keys(after.glyphs).filter((name) => isRedrawn(before, after, name, masterId) && (!isLarge || after.glyphs[name].sourceDrawing));
+  return Object.keys(after.glyphs).filter((name) => (!isLarge || after.glyphs[name].sourceDrawing) && isRedrawn(before, after, name, masterId));
 }
 
 function writtenGlyph(project: FontProject, name: string, onArtboard: readonly GlyphContour[]): WrittenGlyph | null {

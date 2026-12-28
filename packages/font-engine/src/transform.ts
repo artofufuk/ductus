@@ -3,7 +3,7 @@ import { verticalFields } from "@ductus/compiler";
 import type { FontProject, FontVerticalMetrics, GlyphComponent, GlyphContour, GlyphData, GlyphLayer, KerningPair, MasterHinting } from "@ductus/shared";
 import { scaleFeatureCode } from "./features/scale.js";
 import { scaleMetricsKeys } from "./metrics/keys.js";
-import { withOutline } from "./packed-glyph.js";
+import { isPacked, outlineOf, packed, withOutlineFrom } from "./packed-glyph.js";
 import { componentMatrix, decomposeGlyph, matrixAfter } from "./components.js";
 import { defaultLayer, defaultMasterId, masterLayer } from "./interpolation/index.js";
 import { contoursBounds, roundContours, transformContours, type BoundingBox, type Matrix } from "./outline/index.js";
@@ -43,9 +43,9 @@ function changedLayer(layer: GlyphLayer, matrix: Matrix, reshape: GlyphChange["r
   const [a, b, c, d, , f] = matrix;
   const isTurned = Math.abs(b) > 1e-9;
   const { advanceHeight, verticalOrigin } = layer;
-  const contours = reshape ? reshape(layer.contours) : layer.contours;
+  const contours = reshape ? reshape(outlineOf(layer)) : outlineOf(layer);
   const isSame = matrix.every((value, i) => value === UNCHANGED[i]);
-  if (isSame && !(layer.components ?? []).some(({ baseGlyph }) => ofPart(baseGlyph) !== UNCHANGED)) return { ...layer, contours };
+  if (isSame && !(layer.components ?? []).some(({ baseGlyph }) => ofPart(baseGlyph) !== UNCHANGED)) return reshape ? { ...layer, contours } : layer;
   return {
     ...layer,
     advanceWidth: isTurned ? layer.advanceWidth : rounded(layer.advanceWidth * Math.abs(a)),
@@ -62,8 +62,7 @@ function changedLayer(layer: GlyphLayer, matrix: Matrix, reshape: GlyphChange["r
 export function withLayer(project: FontProject, glyph: GlyphData, masterId: string, layer: GlyphLayer): GlyphData {
   if (masterId !== defaultMasterId(project)) return { ...glyph, layers: { ...glyph.layers, [masterId]: layer } };
   // A place in vertical text that is as usual is left out
-  const { advanceHeight: _height, verticalOrigin: _origin, ...plain } = withOutline(glyph, layer.contours);
-  return { ...plain, ...verticalFields(layer), advanceWidth: layer.advanceWidth, anchors: layer.anchors, components: layer.components ?? glyph.components };
+  return withOutlineFrom(glyph, layer, { advanceHeight: undefined, verticalOrigin: undefined, ...verticalFields(layer), advanceWidth: layer.advanceWidth, anchors: layer.anchors, components: layer.components ?? glyph.components });
 }
 
 /**
@@ -91,7 +90,12 @@ export function transformGlyphs(
   }
   const ofPart = (name: string) => matrices.get(name) ?? UNCHANGED;
   const glyphs = { ...project.glyphs };
-  for (const [name, own] of matrices) glyphs[name] = withLayer(project, glyphs[name], masterId, changedLayer(layerOf(name)!, own, reshape, ofPart));
+  for (const [name, own] of matrices) {
+    const layer = layerOf(name)!;
+    const changed = changedLayer(layer, own, reshape, ofPart);
+    // The points of tens of thousands of letters are gigabytes: what was a text becomes one again
+    glyphs[name] = withLayer(project, glyphs[name], masterId, isPacked(layer) ? packed(changed) : changed);
+  }
   return { ...project, glyphs };
 }
 
