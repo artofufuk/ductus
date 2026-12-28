@@ -25,7 +25,7 @@ const STEPS = [
     { name: "embedded wasm", command: () => npm("native-core", "check:wasm") },
   ],
   ...["shared", "native-core", "compiler", "font-engine"].map((name) => [{ name: `build of ${name}`, command: () => npm(name, "build") }]),
-  ["mcp-server", "host-jsx", "panel"].map((name) => ({ name: `build of ${name}`, command: () => npm(name, "build") })),
+  ["mcp-server", "host-jsx", "panel"].map((name) => ({ name: `build of ${name}`, command: () => npm(name, "build") })).concat({ name: "reading of fonts", command: () => ["node", "scripts/check-reading.mjs"] }),
   [...TYPESCRIPT.map((name) => tests(name, "dist/__tests__", ".test.js")), tests("host-jsx", "test", ".test.js"), tests("panel", "test", ".test.mjs")],
 ];
 

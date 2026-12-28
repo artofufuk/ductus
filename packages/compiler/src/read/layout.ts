@@ -38,7 +38,7 @@ export { tail };
 
 export function readLayout(t: View | undefined, kind: "GSUB" | "GPOS"): LayoutTable {
   if (!t) return { lookups: [], uses: [], conditional: [] };
-  const [scriptsAt, featuresAt, lookupsAt] = [4, 6, 8].map((at) => t.u16(at));
+  const [scriptsAt, featuresAt, lookupsAt] = [t.u16(4), t.u16(6), t.u16(8)];
   // Some fonts have the table and nothing in it
   if (lookupsAt === 0 || featuresAt === 0) return { lookups: [], uses: [], conditional: [] };
   const lookups = list16(t, lookupsAt + 2, t.u16(lookupsAt)).map((offset): Lookup => {
@@ -86,9 +86,11 @@ export function readLayout(t: View | undefined, kind: "GSUB" | "GPOS"): LayoutTa
   }
   const variationsAt = t.u16(2) === 1 ? t.u32(10) : 0;
   const conditional = variationsAt === 0 ? [] : readVariations(tail(t, variationsAt), (index, all) => {
-    const own = new Set(features[index]?.lookups);
+    const feature = features[index];
+    if (!feature) return [];
+    const own = new Set(feature.lookups);
     const lookups = all.filter((lookup) => !own.has(lookup));
-    return lookups.length === 0 ? [] : (systemsOf.get(index) ?? []).map((system) => ({ ...system, tag: features[index].tag, lookups }));
+    return lookups.length === 0 ? [] : (systemsOf.get(index) ?? []).map((system) => ({ ...system, tag: feature.tag, lookups }));
   });
   return { lookups, uses, conditional };
 }

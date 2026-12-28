@@ -5,6 +5,7 @@
  */
 import type { OpenTypeFeatureSpec } from "@ductus/shared";
 import type { View } from "../validate/context.js";
+import { at as itemAt } from "./present.js";
 import { list16, membersOf, readClasses, readCoverage, type LayoutTable, type Lookup } from "./layout.js";
 import { contextRules, featureCode, LookupWriter, type ClassNames, type GlyphNames, type RuleWriter } from "./rules.js";
 import { isKerning } from "./positioning.js";
@@ -98,12 +99,15 @@ function pairRules(t: View, { names, group }: RuleWriter): string[] {
     return isZero(b) ? `pos ${left} ${right} ${valueText(a)};` : `pos ${left} ${valueText(a)} ${right} ${valueText(b)};`;
   };
   if (t.u16(0) === 1) {
-    return list16(t, 10, t.u16(8)).flatMap((set, i) =>
-      Array.from({ length: t.u16(set) }, (_, p) => {
+    return list16(t, 10, t.u16(8)).flatMap((set, i) => {
+      const left = covered[i];
+      // Nothing leads to a set without a glyph
+      if (left === undefined) return [];
+      return Array.from({ length: t.u16(set) }, (_, p) => {
         const at = set + 2 + p * (2 + first.size + second.size);
-        return rule(names.nameOf(covered[i]), at + 2, names.nameOf(t.u16(at)));
-      })
-    );
+        return rule(names.nameOf(left), at + 2, names.nameOf(t.u16(at)));
+      });
+    });
   }
   const [leftOf, rightOf] = [readClasses(t, t.u16(8)), readClasses(t, t.u16(10))];
   const lefts = membersOf(new Map(covered.map((gid) => [gid, leftOf.get(gid) ?? 0])));
@@ -154,7 +158,7 @@ function markRules(type: number, subtables: View[], index: number, writer: RuleW
     const anchorsAt = (table: number, row: number) =>
       classNames.flatMap((name, cls) => {
         const offset = t.u16(row + cls * 2);
-        return offset === 0 || members[cls].length === 0 ? [] : [`${anchorText(t, table, offset)} mark ${name}`];
+        return offset === 0 || itemAt(members, cls).length === 0 ? [] : [`${anchorText(t, table, offset)} mark ${name}`];
       });
     const rules = bases.flatMap((gid, i) => {
       if (type !== TYPE.markToLigature) {
@@ -166,7 +170,7 @@ function markRules(type: number, subtables: View[], index: number, writer: RuleW
       if (components.every((anchors) => anchors.length === 0)) return [];
       return [`pos ligature ${nameOf(gid)} ${components.map((anchors) => (anchors.length > 0 ? anchors.join(" ") : "<anchor NULL>")).join(" ligComponent ")};`];
     });
-    const placed = members.flatMap((own, cls) => own.map(({ gid }) => [gid, classNames[cls]] as const));
+    const placed = members.flatMap((own, cls) => own.map(({ gid }) => [gid, itemAt(classNames, cls)] as const));
     const last = passes.at(-1);
     const fits = last && placed.every(([gid, name]) => (last.classOfMark.get(gid) ?? name) === name);
     const pass = fits ? last : { classOfMark: new Map<number, string>(), rules: [] };

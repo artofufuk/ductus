@@ -1,5 +1,6 @@
 /** The rules of GSUB and GPOS as feature code: named lookups, and features that refer to them. */
 import type { View } from "../validate/context.js";
+import { at as itemAt } from "./present.js";
 import { list16, membersOf, readClasses, readCoverage, tail, type FeatureUse, type LayoutTable, type Lookup } from "./layout.js";
 
 export interface GlyphNames {
@@ -36,7 +37,7 @@ export class ClassNames {
   constructor(private readonly nameOf: (gid: number) => string) {}
 
   group(gids: readonly number[], define: (statement: string) => void): string {
-    if (gids.length === 1) return this.nameOf(gids[0]);
+    if (gids.length === 1) return this.nameOf(itemAt(gids, 0));
     const members = gids.map((gid) => this.nameOf(gid)).join(" ");
     if (gids.length <= INLINE) return `[${members}]`;
     let name = this.known.get(members);
@@ -126,7 +127,7 @@ export function featureCode(uses: FeatureUse[], call: Call): string {
 
 function flagOf({ flag, markSet }: Lookup, names: GlyphNames, group: (gids: readonly number[]) => string): string {
   // A class even of one glyph
-  const classOf = (gids: number[]) => (gids.length === 1 ? `[${names.nameOf(gids[0])}]` : group(gids));
+  const classOf = (gids: number[]) => (gids.length === 1 ? `[${names.nameOf(itemAt(gids, 0))}]` : group(gids));
   const parts = ["RightToLeft", "IgnoreBaseGlyphs", "IgnoreLigatures", "IgnoreMarks"].filter((_, bit) => flag & (1 << bit));
   const attachment = names.markClass(flag >> 8);
   if (flag >> 8 !== 0 && attachment.length > 0) parts.push(`MarkAttachmentType ${classOf(attachment)}`);
@@ -170,19 +171,22 @@ export function contextRules(t: View, isChained: boolean, keyword: "sub" | "pos"
     // Sets of rules by the first glyph, or by its class
     const covered = readCoverage(t, t.u16(2));
     const byClass = format === 2;
-    const classes = byClass ? (isChained ? [4, 6, 8] : [4]).map((at) => readClasses(t, t.u16(at))) : [];
-    const [backOf, inputOf, aheadOf] = byClass
-      ? (isChained ? classes : [classes[0], classes[0], classes[0]]).map((own) => {
-          const members = membersOf(own);
-          return (value: number) =>
-            value !== 0 ? (members.get(value) ?? []) : Array.from({ length: names.glyphCount }, (_, gid) => gid).filter((gid) => !own.has(gid));
-        })
-      : Array.from({ length: 3 }, () => (gid: number) => [gid]);
+    /** The glyphs that a number in a rule stands for: a class of the table at `at`, or one glyph. */
+    const glyphsBy = (at: number): ((value: number) => number[]) => {
+      if (!byClass) return (gid) => [gid];
+      const own = readClasses(t, t.u16(at));
+      const members = membersOf(own);
+      return (value) => (value !== 0 ? (members.get(value) ?? []) : Array.from({ length: names.glyphCount }, (_, gid) => gid).filter((gid) => !own.has(gid)));
+    };
+    const backOf = glyphsBy(4);
+    const [inputOf, aheadOf] = isChained ? [glyphsBy(6), glyphsBy(8)] : [backOf, backOf];
     const setsAt = byClass ? (isChained ? 10 : 6) : 4;
     list16(t, setsAt + 2, t.u16(setsAt)).forEach((setOffset, index) => {
-      if (setOffset === 0) return;
+      const glyph = covered[index];
+      // Nothing leads to a set without a glyph
+      if (setOffset === 0 || (!byClass && glyph === undefined)) return;
       const set = tail(t, setOffset);
-      const first = byClass ? inputOf(index).filter((gid) => covered.includes(gid)) : [covered[index]];
+      const first = byClass ? inputOf(index).filter((gid) => covered.includes(gid)) : glyph === undefined ? [] : [glyph];
       for (const offset of list16(set, 2, set.u16(0))) {
         let at = offset;
         const values = (count: number) => {
@@ -190,14 +194,14 @@ export function contextRules(t: View, isChained: boolean, keyword: "sub" | "pos"
           at += count * 2;
           return read;
         };
-        const next = () => values(1)[0];
+        const next = () => itemAt(values(1), 0);
         if (isChained) {
           const back = values(next()).map(backOf);
           const input = [first, ...values(next() - 1).map(inputOf)];
           const ahead = values(next()).map(aheadOf);
           rules.push({ back, input, ahead, calls: callsAt(set, at + 2, set.u16(at)) });
         } else {
-          const [glyphCount, callCount] = values(2);
+          const [glyphCount, callCount] = [next(), next()];
           const input = [first, ...values(glyphCount - 1).map(inputOf)];
           rules.push({ back: [], input, ahead: [], calls: callsAt(set, at, callCount) });
         }

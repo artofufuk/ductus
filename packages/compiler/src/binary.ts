@@ -160,27 +160,14 @@ export function concatBytes(parts: readonly Uint8Array[]): Uint8Array {
 }
 
 export function calcTableChecksum(data: Uint8Array): number {
+  const view = new DataView(data.buffer, data.byteOffset, data.length);
+  const fullLongs = data.length & ~3;
   let sum = 0;
-  const len = data.length;
-  const fullLongs = len & ~3;
-  for (let i = 0; i < fullLongs; i += 4) {
-    const val =
-      ((data[i] << 24) |
-        (data[i + 1] << 16) |
-        (data[i + 2] << 8) |
-        data[i + 3]) >>>
-      0;
-    sum = (sum + val) >>> 0;
-  }
-  const rem = len - fullLongs;
-  if (rem > 0) {
-    let val = 0;
-    for (let i = 0; i < rem; i++) {
-      val |= data[fullLongs + i] << (24 - i * 8);
-    }
-    sum = (sum + (val >>> 0)) >>> 0;
-  }
-  return sum >>> 0;
+  for (let i = 0; i < fullLongs; i += 4) sum = (sum + view.getUint32(i)) >>> 0;
+  // The rest as if zeros followed it
+  let rest = 0;
+  for (let i = fullLongs; i < data.length; i++) rest |= view.getUint8(i) << (24 - (i - fullLongs) * 8);
+  return (sum + (rest >>> 0)) >>> 0;
 }
 
 export function encodeUtf16BE(str: string): Uint8Array {

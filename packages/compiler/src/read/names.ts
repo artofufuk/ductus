@@ -10,7 +10,8 @@ export function readNames(t: View | undefined): Map<number, string> {
   const strings = t.u16(4);
   for (let i = 0; i < t.u16(2); i++) {
     const at = 6 + i * 12;
-    const [platform, encoding, language, id, length, offset] = [0, 2, 4, 6, 8, 10].map((field) => t.u16(at + field));
+    const [platform, encoding, language, id] = [t.u16(at), t.u16(at + 2), t.u16(at + 4), t.u16(at + 6)];
+    const [length, offset] = [t.u16(at + 8), t.u16(at + 10)];
     const isUnicode = platform === 3 || platform === 0;
     if (!isUnicode && !(platform === 1 && encoding === 0)) continue;
     const rank = platform === 3 ? (language === 0x409 ? 3 : 2) : platform === 0 ? 2 : language === 0 ? 1 : 0;
@@ -73,9 +74,13 @@ export function readCmap(t: View | undefined): Map<number, number> {
   else if (format === 6) for (let i = 0; i < t.u16(at + 8); i++) add(t.u16(at + 6) + i, t.u16(at + 10 + i * 2));
   else if (format === 4) {
     const segments = t.u16(at + 6) / 2;
-    const [ends, starts, deltas, offsets] = [14, 16 + segments * 2, 16 + segments * 4, 16 + segments * 6].map((o) => at + o);
+    const ends = at + 14;
+    const starts = ends + 2 + segments * 2;
+    const deltas = starts + segments * 2;
+    const offsets = deltas + segments * 2;
     for (let s = 0; s < segments; s++) {
-      const [start, end, delta, offset] = [starts, ends, deltas, offsets].map((from) => t.u16(from + s * 2));
+      const [start, end] = [t.u16(starts + s * 2), t.u16(ends + s * 2)];
+      const [delta, offset] = [t.u16(deltas + s * 2), t.u16(offsets + s * 2)];
       for (let cp = start; cp <= end && cp < 0xffff; cp++) {
         const place = offsets + s * 2 + offset + (cp - start) * 2;
         const gid = offset === 0 ? cp : t.has(place, 2) ? t.u16(place) : 0;
@@ -84,7 +89,8 @@ export function readCmap(t: View | undefined): Map<number, number> {
     }
   } else if (format === 12 || format === 13) {
     for (let g = 0; g < t.u32(at + 12); g++) {
-      const [start, end, gid] = [0, 4, 8].map((field) => t.u32(at + 16 + g * 12 + field));
+      const group = at + 16 + g * 12;
+      const [start, end, gid] = [t.u32(group), t.u32(group + 4), t.u32(group + 8)];
       for (let cp = start; cp <= Math.min(end, 0x10ffff); cp++) add(cp, format === 12 ? gid + cp - start : gid);
     }
   }

@@ -25,6 +25,7 @@
     "check": "node scripts/check.mjs",
     "check:boundaries": "node scripts/check-boundaries.mjs",
     "check:project": "node scripts/check-project.mjs",
+    "check:reading": "node scripts/check-reading.mjs",
     "dev:panel": "npm run dev --workspace=@ductus/panel",
     "dev:mcp": "npm run dev --workspace=@ductus/mcp-server",
     "typecheck": "npm run typecheck --workspaces --if-present",

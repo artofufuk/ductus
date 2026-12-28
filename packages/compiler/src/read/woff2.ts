@@ -1,6 +1,7 @@
 /** WOFF2 back to tables: the reverse of ../woff2, with the glyf and hmtx transforms. */
 import { BinaryWriter } from "../binary.js";
 import { KNOWN_TAGS } from "../woff2/tags.js";
+import { at, present } from "./present.js";
 
 /** Reads one of the streams that WOFF2 takes tables apart into. */
 class Stream {
@@ -19,12 +20,11 @@ class Stream {
   }
 
   u8(): number {
-    return this.bytes(1)[0];
+    return at(this.bytes(1), 0);
   }
 
   u16(): number {
-    const [high, low] = this.bytes(2);
-    return (high << 8) | low;
+    return (this.u8() << 8) | this.u8();
   }
 
   i16(): number {
@@ -70,7 +70,7 @@ function triplet(flag: number, glyphs: Stream): [dx: number, dy: number] {
     return [signed(1, 1 + (Math.floor(b / 12) << 8) + glyphs.u8()), signed(2, 1 + (((b % 12) >> 2) << 8) + glyphs.u8())];
   }
   if (flag < 124) {
-    const [a, b, c] = glyphs.bytes(3);
+    const [a, b, c] = [glyphs.u8(), glyphs.u8(), glyphs.u8()];
     return [signed(1, (a << 4) + (b >> 4)), signed(2, ((b & 0x0f) << 8) + c)];
   }
   return [signed(1, glyphs.u16()), signed(2, glyphs.u16())];
@@ -84,7 +84,9 @@ function rebuildGlyf(data: Uint8Array): { glyf: Uint8Array; loca: Uint8Array; xM
   const glyphCount = header.u16();
   header.u16();
   const lengths = Array.from({ length: 7 }, () => header.u32());
-  const [contourCounts, pointCounts, flags, glyphs, components, boxes, instructions] = lengths.map((length) => new Stream(header.bytes(length)));
+  const next = () => new Stream(header.bytes(present(lengths.shift())));
+  const [contourCounts, pointCounts, flags, glyphs] = [next(), next(), next(), next()];
+  const [components, boxes, instructions] = [next(), next(), next()];
   const bitmap = boxes.bytes(((glyphCount + 31) >> 5) << 2);
 
   const w = new BinaryWriter(data.length * 2);
@@ -95,10 +97,10 @@ function rebuildGlyf(data: Uint8Array): { glyf: Uint8Array; loca: Uint8Array; xM
     xMins.push(0);
     const contours = contourCounts.i16();
     if (contours === 0) continue;
-    const ownBox = bitmap[gid >> 3] & (0x80 >> (gid & 7)) ? [boxes.i16(), boxes.i16(), boxes.i16(), boxes.i16()] : null;
+    const ownBox = at(bitmap, gid >> 3) & (0x80 >> (gid & 7)) ? [boxes.i16(), boxes.i16(), boxes.i16(), boxes.i16()] : null;
     if (contours < 0) {
       const box = ownBox ?? [0, 0, 0, 0];
-      xMins[gid] = box[0];
+      xMins[gid] = at(box, 0);
       w.int16(-1);
       for (const value of box) w.int16(value);
       let hasInstructions = false;
@@ -116,25 +118,27 @@ function rebuildGlyf(data: Uint8Array): { glyf: Uint8Array; loca: Uint8Array; xM
       continue;
     }
     const ends: number[] = [];
-    for (let i = 0, end = -1; i < contours; i++) ends.push((end += pointCounts.u255()));
-    const points = Array.from({ length: ends[contours - 1] + 1 }, () => {
+    let end = -1;
+    for (let i = 0; i < contours; i++) ends.push((end += pointCounts.u255()));
+    const points = Array.from({ length: end + 1 }, () => {
       const flag = flags.u8();
       const [dx, dy] = triplet(flag & 0x7f, glyphs);
       return { onCurve: flag < 128, dx, dy };
     });
-    const box = [Infinity, Infinity, -Infinity, -Infinity];
+    const drawn = { left: Infinity, bottom: Infinity, right: -Infinity, top: -Infinity };
     let [x, y] = [0, 0];
     for (const { dx, dy } of points) {
       x += dx;
       y += dy;
-      box[0] = Math.min(box[0], x);
-      box[1] = Math.min(box[1], y);
-      box[2] = Math.max(box[2], x);
-      box[3] = Math.max(box[3], y);
+      drawn.left = Math.min(drawn.left, x);
+      drawn.bottom = Math.min(drawn.bottom, y);
+      drawn.right = Math.max(drawn.right, x);
+      drawn.top = Math.max(drawn.top, y);
     }
+    const box = ownBox ?? [drawn.left, drawn.bottom, drawn.right, drawn.top];
     w.int16(contours);
-    for (const value of ownBox ?? box) w.int16(value);
-    xMins[gid] = (ownBox ?? box)[0];
+    for (const value of box) w.int16(value);
+    xMins[gid] = at(box, 0);
     for (const end of ends) w.uint16(end);
     const length = glyphs.u255();
     w.uint16(length).bytes(instructions.bytes(length));
@@ -154,7 +158,7 @@ function rebuildHmtx(data: Uint8Array, longCount: number, xMins: number[]): Uint
   const advances = Array.from({ length: longCount }, () => stream.u16());
   const w = new BinaryWriter(xMins.length * 4);
   xMins.forEach((xMin, gid) => {
-    if (gid < longCount) w.uint16(advances[gid]);
+    if (gid < longCount) w.uint16(at(advances, gid));
     w.int16(flags & (gid < longCount ? 1 : 2) ? xMin : stream.i16());
   });
   return w.toUint8Array();
@@ -172,7 +176,7 @@ export function rebuildWoff2(bytes: Uint8Array, decompress: ((data: Uint8Array) 
   file.bytes(24);
   const directory = Array.from({ length: count }, () => {
     const flags = file.u8();
-    const tag = (flags & 0x3f) === 63 ? String.fromCharCode(...file.bytes(4)) : KNOWN_TAGS[flags & 0x3f];
+    const tag = (flags & 0x3f) === 63 ? String.fromCharCode(...file.bytes(4)) : at(KNOWN_TAGS, flags & 0x3f);
     const version = flags >> 6;
     const length = file.base128();
     // Version 3 of glyf and loca, and version 0 of every other table, is the table itself
@@ -198,7 +202,7 @@ export function rebuildWoff2(bytes: Uint8Array, decompress: ((data: Uint8Array) 
     }
     const hhea = tables.get("hhea");
     if (transformed.has("hmtx") && hhea) {
-      tables.set("hmtx", rebuildHmtx(tables.get("hmtx")!, (hhea[34] << 8) | hhea[35], xMins));
+      tables.set("hmtx", rebuildHmtx(tables.get("hmtx")!, (at(hhea, 34) << 8) | at(hhea, 35), xMins));
     }
   }
   return tables;

@@ -14,6 +14,7 @@ import { fontTables, type FontDecoders } from "./container.js";
 import { trueTypeOutlines, type OutlineReader } from "./glyf.js";
 import { list16, membersOf, readClasses, readCoverage, readLayout } from "./layout.js";
 import { nameFields, readCmap, readNames, readPostNames } from "./names.js";
+import { at as itemAt } from "./present.js";
 import { anchorAt, kerningVaries, readAnchors, readKerning, type ReadAnchor } from "./positioning.js";
 import { GLYPH_CLASS } from "../otl/gdef.js";
 import { readPositionRules } from "./position-rules.js";
@@ -145,7 +146,7 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
     markSet: (index) => (setsAt === 0 ? [] : readCoverage(gdef!.part(setsAt, gdef!.length - setsAt), gdef!.u32(setsAt + 4 + index * 4))),
   };
   const classNames = new ClassNames(nameOf);
-  const substitutions = readSubstitutions(readLayout(table("GSUB"), "GSUB"), ruleNames, classNames, space ? (axis, normalized) => ({ tag: space.axes[axis].tag, value: plainValue(space.userValue(axis, normalized)) }) : undefined);
+  const substitutions = readSubstitutions(readLayout(table("GSUB"), "GSUB"), ruleNames, classNames, space ? (axis, normalized) => ({ tag: itemAt(space.axes, axis).tag, value: plainValue(space.userValue(axis, normalized)) }) : undefined);
   const positions = readPositionRules(gpos, ruleNames, classNames);
   warnings.push(...substitutions.warnings, ...positions.warnings);
   let featureHeader = [substitutions.header, positions.header].filter(Boolean).join("\n\n");
@@ -170,8 +171,8 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
         return { advanceWidth: hmtx.u16(Math.min(gid, longCount - 1) * 4), contours: [], anchors: [], components: [] };
       }
     };
-    const own = layer(places[0]);
-    const others = places.slice(1).map((place, i) => [masters[i + 1].id, layer(place)] as const);
+    const own = layer(itemAt(places, 0));
+    const others = places.slice(1).map((place, i) => [itemAt(masters, i + 1).id, layer(place)] as const);
     return {
       name,
       unicode,
@@ -228,7 +229,10 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
   for (const { glyph, contours, masters: others } of colored) {
     glyph.contours = contours;
     glyph.components = [];
-    for (const [id, own] of others) glyph.layers![id] = { ...glyph.layers![id], contours: own, components: [] };
+    for (const [id, own] of others) {
+      const layer = glyph.layers?.[id];
+      if (layer) glyph.layers![id] = { ...layer, contours: own, components: [] };
+    }
   }
   if (colors.isPartial) warnings.push("Parts of color glyphs that are cut out of each other were not read");
   // The glyphs of the layers are made again when the font is compiled
@@ -236,7 +240,7 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
   const mentioned = new Set(code.match(/[A-Za-z0-9._-]+/g));
   const inUse = new Set(Object.values(glyphs).flatMap(({ name, components }) => (layerNames.has(name) ? [] : components.map(({ baseGlyph }) => baseGlyph))));
   for (const name of layerNames) {
-    if (glyphs[name].unicode === null && !mentioned.has(name) && !inUse.has(name)) delete glyphs[name];
+    if (glyphs[name]?.unicode === null && !mentioned.has(name) && !inUse.has(name)) delete glyphs[name];
   }
   // Glyphs that the rules skip or stop at, where the anchors do not tell: a dot without an anchor, a filler
   const classOf = gdef && gdef.u16(4) !== 0 ? readClasses(gdef, gdef.u16(4)) : new Map<number, number>();
@@ -254,7 +258,7 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
   if (store && kerningVaries(gpos)) {
     places.slice(1).forEach((place, i) => {
       const own = readKerning(gpos, undefined, nameOf, (outer, inner) => store.delta(outer, inner, place));
-      masters[i + 1].kerning = own.kerning;
+      itemAt(masters, i + 1).kerning = own.kerning;
       // A class that this master alone kerns
       Object.assign(kerningClasses.left, { ...own.kerningClasses.left, ...kerningClasses.left });
       Object.assign(kerningClasses.right, { ...own.kerningClasses.right, ...kerningClasses.right });
@@ -283,7 +287,7 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
     metrics,
     axes: space?.axes ?? [],
     masters,
-    activeMasterId: masters[0].id,
+    activeMasterId: itemAt(masters, 0).id,
     glyphs,
     kerning,
     kerningClasses,
@@ -336,7 +340,7 @@ function masterPlaces(peaks: number[][], axisCount: number, warnings: string[]):
 function masterAt(place: Place, index: number, space: FontAxes | null, styleName: string, metrics: FontVerticalMetrics): FontMaster {
   if (!space) return { id: "master-1", name: styleName, location: {}, metrics };
   const location = Object.fromEntries(space.axes.map(({ tag }, axis) => [tag, space.userValue(axis, place[axis] ?? 0)]));
-  const instance = space.instances.find((own) => space.axes.every(({ tag }) => Math.abs((own.location[tag] ?? 0) - location[tag]) < 0.5));
+  const instance = space.instances.find((own) => space.axes.every(({ tag }) => Math.abs((own.location[tag] ?? 0) - (location[tag] ?? 0)) < 0.5));
   const moved = space.axes.filter((_, axis) => place[axis]).map(({ tag, name }) => `${name} ${location[tag]}`);
   return { id: `master-${index + 1}`, name: instance?.name ?? (moved.join(" ") || styleName), location, metrics: { ...metrics } };
 }
@@ -344,14 +348,14 @@ function masterAt(place: Place, index: number, space: FontAxes | null, styleName
 function readMetrics(table: (tag: string) => View | undefined, head: View): FontVerticalMetrics {
   const [os2, hhea, post] = [table("OS/2"), table("hhea"), table("post")];
   const hasTypo = os2?.has(68, 6) && (os2.i16(68) !== 0 || os2.i16(70) !== 0);
-  const [ascender, descender, lineGap] = hasTypo ? list16(os2!, 68, 3) : hhea ? list16(hhea, 4, 3) : [800, -200, 0];
-  const signed = (v: number) => (v << 16) >> 16;
+  const linesAt = (t: View, at: number) => [t.i16(at), t.i16(at + 2), t.i16(at + 4)] as const;
+  const [ascender, descender, lineGap] = hasTypo ? linesAt(os2!, 68) : hhea ? linesAt(hhea, 4) : ([800, -200, 0] as const);
   const hasHeights = os2 && os2.u16(0) >= 2 && os2.has(86, 4);
   return {
     unitsPerEm: head.u16(18),
-    ascender: signed(ascender),
-    descender: signed(descender),
-    lineGap: signed(lineGap),
+    ascender,
+    descender,
+    lineGap,
     capHeight: hasHeights ? os2.i16(88) : 0,
     xHeight: hasHeights ? os2.i16(86) : 0,
     baseline: 0,

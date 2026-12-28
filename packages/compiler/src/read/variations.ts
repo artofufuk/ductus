@@ -1,6 +1,7 @@
 /** Where the masters of a variable font are, and what its tables add at a place of the design space. */
 import type { DesignAxis, FontInstance } from "@ductus/shared";
 import type { View } from "../validate/context.js";
+import { at as itemAt } from "./present.js";
 
 /** A place in the design space: a value from -1 to 1 for every axis, in fvar order. */
 export type Place = readonly number[];
@@ -48,8 +49,10 @@ function segmentMaps(avar: View | undefined, count: number): [number, number][][
 
 /** The value that `map` turns into `value`. */
 function beforeMap(map: [number, number][], value: number): number {
-  for (let i = 1; i < map.length; i++) {
-    const [[fromA, toA], [fromB, toB]] = [map[i - 1], map[i]];
+  for (const [i, [fromB, toB]] of map.entries()) {
+    const before = map[i - 1];
+    if (!before) continue;
+    const [fromA, toA] = before;
     if (value >= toA && value <= toB && toB > toA) return fromA + ((value - toA) / (toB - toA)) * (fromB - fromA);
   }
   return value;
@@ -84,7 +87,7 @@ export function readAxes(fvar: View, avar: View | undefined, nameOf: (id: number
     instances,
     hasLinkedAxes: (avar?.u16(0) ?? 1) > 1,
     userValue(axis, normalized) {
-      const { min, default: standard, max } = axes[axis];
+      const { min, default: standard, max } = itemAt(axes, axis);
       const v = beforeMap(maps[axis] ?? [], normalized);
       return Math.round((standard + (v < 0 ? v * (standard - min) : v * (max - standard))) * 100) / 100;
     },

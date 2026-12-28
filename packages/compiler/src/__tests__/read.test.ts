@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import zlib from "node:zlib";
 import type { FontProject, GlyphContour } from "@ductus/shared";
-import { compileOTF, compileTTF, compileVariableTTF, encodeWoff2, readFont } from "../index.js";
+import { compileOTF, compileTTF, compileVariableTTF, encodeWoff2, readFont, readSfntTables } from "../index.js";
 import { ellipse, glyph, project, rect } from "./helpers.js";
 
 const decoders = { brotliDecompress: (data: Uint8Array) => new Uint8Array(zlib.brotliDecompressSync(data)) };
@@ -202,6 +202,29 @@ table GDEF { GlyphClassDef [A o], [f_i], [acutecomb V],; } GDEF;`;
       }
     }
     assert.ok(failed > 5);
+  });
+
+  it("computes with nothing that a damaged font does not hold", () => {
+    const isSound = (value: unknown): boolean =>
+      typeof value === "number" ? Number.isFinite(value) : typeof value !== "object" || value === null || Object.values(value).every(isSound);
+    const { bytes } = compileOTF(project([glyph("A", 0x41, [rect(50, 0, 550, 700)]), glyph("o", 0x6f, [ellipse(250, 250, 200, 260)])]));
+    const outlines = readSfntTables(bytes).tables.find(({ tag }) => tag === "CFF ")!.data;
+    let unreadable = 0;
+    // Other operators, for which there are too few numbers
+    for (let at = outlines.byteOffset - bytes.byteOffset, end = at + outlines.length; at < end; at++) {
+      for (const operator of [12, 24, 25]) {
+        const changed = bytes.slice();
+        changed[at] = operator;
+        try {
+          const { project: read, warnings } = readFont(changed);
+          assert.ok(isSound(read), `byte ${at} as ${operator}`);
+          if (warnings.some((warning) => warning.startsWith("Outlines that could not be read"))) unreadable++;
+        } catch (error) {
+          assert.match((error as Error).message, /damaged|not/);
+        }
+      }
+    }
+    assert.ok(unreadable > 20, `${unreadable} say so`);
   });
 
   it("never fails in an unexpected way on bytes that were changed", () => {

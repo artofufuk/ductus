@@ -1,6 +1,7 @@
 /** TrueType outlines, at any place of the design space. */
 import type { GlyphComponent, GlyphContour, GlyphNode } from "@ductus/shared";
 import type { View } from "../validate/context.js";
+import { at as itemAt } from "./present.js";
 import { scalarAt, type Place, type Region } from "./variations.js";
 
 export interface Outline {
@@ -33,7 +34,7 @@ function isSmooth(inX: number, inY: number, outX: number, outY: number): boolean
 export function cubicContour(source: Point[]): GlyphContour | null {
   if (source.length < 2) return null;
   const points = [...source].reverse().flatMap((point, i, all) => {
-    const next = all[(i + 1) % all.length];
+    const next = itemAt(all, (i + 1) % all.length);
     return point.onCurve || next.onCurve ? [point] : [point, between(point, next)];
   });
   const first = points.findIndex(({ onCurve }) => onCurve);
@@ -42,8 +43,8 @@ export function cubicContour(source: Point[]): GlyphContour | null {
   ordered.forEach((point, i) => {
     if (!point.onCurve) return;
     const { x, y } = point;
-    const control = ordered[(i + 1) % ordered.length];
-    const before = ordered[(i - 1 + ordered.length) % ordered.length];
+    const control = itemAt(ordered, (i + 1) % ordered.length);
+    const before = itemAt(ordered, (i - 1 + ordered.length) % ordered.length);
     // The control point of a quadratic curve is two thirds of the way to those of the same cubic
     const towards = (c: Point): [number, number] => (c.onCurve ? [x, y] : [x + (2 / 3) * (c.x - x), y + (2 / 3) * (c.y - y)]);
     const [inX, inY] = towards(before);
@@ -98,7 +99,7 @@ class GlyphVariations {
       if (index & 0x4000) {
         const [from, to] = [this.tuple(header), this.tuple(header + this.axisCount * 2)];
         header += this.axisCount * 4;
-        region = region.map(([, p], a) => [from[a], p, to[a]] as const);
+        region = region.map(([, p], a) => [itemAt(from, a), p, itemAt(to, a)] as const);
       }
       yield { region, own: (index & 0x2000) !== 0, at, shared: count & 0x8000 ? data : -1 };
       at += size;
@@ -155,12 +156,11 @@ class GlyphVariations {
       const count = numbers?.length ?? points.length;
       const xs = this.deltas(end, count);
       const ys = this.deltas(xs.end, count);
-      const [dx, dy] = [xs.values, ys.values].map((values, axis) =>
-        numbers ? inferred(numbers, values, original.map((p) => (axis === 0 ? p.x : p.y)), ends) : values
-      );
+      const forAll = (values: number[], axis: "x" | "y") => (numbers ? inferred(numbers, values, original.map((p) => p[axis]), ends) : values);
+      const [dx, dy] = [forAll(xs.values, "x"), forAll(ys.values, "y")];
       points.forEach((point, i) => {
-        point.x += scalar * dx[i];
-        point.y += scalar * dy[i];
+        point.x += scalar * itemAt(dx, i);
+        point.y += scalar * itemAt(dy, i);
       });
     }
   }
@@ -172,7 +172,7 @@ function inferred(numbers: number[], values: number[], coordinates: number[], en
   const touched = new Array<boolean>(coordinates.length).fill(false);
   numbers.forEach((point, i) => {
     if (point >= all.length) return;
-    all[point] = values[i];
+    all[point] = itemAt(values, i);
     touched[point] = true;
   });
   let start = 0;
@@ -180,14 +180,18 @@ function inferred(numbers: number[], values: number[], coordinates: number[], en
     const own: number[] = [];
     for (let i = start; i <= end; i++) if (touched[i]) own.push(i);
     own.forEach((from, k) => {
-      const to = own[(k + 1) % own.length];
+      const to = itemAt(own, (k + 1) % own.length);
+      // The neighbor with the lower coordinate, and the one with the higher
+      const isRising = itemAt(coordinates, from) <= itemAt(coordinates, to);
+      const [low, high] = isRising ? [from, to] : [to, from];
+      const [a, b] = [itemAt(coordinates, low), itemAt(coordinates, high)];
+      const [first, last] = [itemAt(all, low), itemAt(all, high)];
       for (let i = from === end ? start : from + 1; i !== to; i = i === end ? start : i + 1) {
-        const [low, high] = coordinates[from] <= coordinates[to] ? [from, to] : [to, from];
-        const [a, b, c] = [coordinates[low], coordinates[high], coordinates[i]];
-        if (a === b) all[i] = all[low] === all[high] ? all[low] : 0;
-        else if (c <= a) all[i] = all[low];
-        else if (c >= b) all[i] = all[high];
-        else all[i] = all[low] + ((c - a) / (b - a)) * (all[high] - all[low]);
+        const c = itemAt(coordinates, i);
+        if (a === b) all[i] = first === last ? first : 0;
+        else if (c <= a) all[i] = first;
+        else if (c >= b) all[i] = last;
+        else all[i] = first + ((c - a) / (b - a)) * (last - first);
       }
     });
     start = end + 1;
@@ -207,7 +211,7 @@ export function trueTypeOutlines(glyf: View, loca: View, longOffsets: boolean, g
 
   const simple = (t: View, contourCount: number): { points: Point[]; ends: number[] } => {
     const ends = Array.from({ length: contourCount }, (_, i) => t.u16(10 + i * 2));
-    const count = contourCount > 0 ? ends[contourCount - 1] + 1 : 0;
+    const count = contourCount > 0 ? itemAt(ends, contourCount - 1) + 1 : 0;
     let at = 10 + contourCount * 2;
     at += 2 + t.u16(at);
     const flags: number[] = [];
@@ -229,7 +233,7 @@ export function trueTypeOutlines(glyf: View, loca: View, longOffsets: boolean, g
     };
     const xs = axis(FLAG.xShort, FLAG.xSame);
     const ys = axis(FLAG.yShort, FLAG.ySame);
-    return { ends, points: xs.map((x, i) => ({ x, y: ys[i], onCurve: (flags[i] & FLAG.onCurve) !== 0 })) };
+    return { ends, points: xs.map((x, i) => ({ x, y: itemAt(ys, i), onCurve: (itemAt(flags, i) & FLAG.onCurve) !== 0 })) };
   };
 
   const composite = (t: View): GlyphComponent[] => {
@@ -268,17 +272,19 @@ export function trueTypeOutlines(glyf: View, loca: View, longOffsets: boolean, g
       if (variations && place.some((v) => v !== 0)) {
         // Origin, advance, top and bottom follow the points; of a composite, its offsets are the points
         const moved: Point[] = contourCount < 0 ? components.map((c) => ({ x: c.xOffset, y: c.yOffset, onCurve: true })) : points;
-        const phantom = Array.from({ length: 4 }, () => ({ x: 0, y: 0, onCurve: true }));
-        const all = [...moved, ...phantom];
+        const corner = (): Point => ({ x: 0, y: 0, onCurve: true });
+        const [origin, advance] = [corner(), corner()];
+        const all = [...moved, origin, advance, corner(), corner()];
         const single = moved.map((_, i) => i);
         variations.move(gid, place, all, contourCount < 0 ? single : ends);
-        advanceDelta = phantom[1].x - phantom[0].x;
+        advanceDelta = advance.x - origin.x;
         components.forEach((component, i) => {
-          component.xOffset = all[i].x;
-          component.yOffset = all[i].y;
+          const { x, y } = itemAt(all, i);
+          component.xOffset = x;
+          component.yOffset = y;
         });
       }
-      const contours = ends.flatMap((end, i) => cubicContour(points.slice(i === 0 ? 0 : ends[i - 1] + 1, end + 1)) ?? []);
+      const contours = ends.flatMap((end, i) => cubicContour(points.slice(i === 0 ? 0 : itemAt(ends, i - 1) + 1, end + 1)) ?? []);
       return { contours, components, advanceDelta };
     },
   };

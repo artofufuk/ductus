@@ -23,6 +23,7 @@ TypeScript modules are named in kebab case (`glyph-names.ts`), React components 
 ```sh
 npm run check:boundaries   # imports between packages and modules
 npm run check:project      # versions, file names, links in the documentation
+npm run check:reading      # what reads fonts checks everything that a damaged one may lack
 npm run check:wasm --workspace=@ductus/native-core
 npm run build
 npm run typecheck          # packages read each other's built types

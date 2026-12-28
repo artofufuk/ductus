@@ -1,6 +1,7 @@
 /** Kerning and anchors from GPOS, or from the older kern table, as the data that ../positioning builds them from. */
 import type { GlyphAnchor, KerningClasses, KerningPair } from "@ductus/shared";
 import type { View } from "../validate/context.js";
+import { at as itemAt } from "./present.js";
 import { list16, readClasses, readCoverage, type LayoutTable, type Lookup } from "./layout.js";
 
 export interface Kerning {
@@ -98,8 +99,11 @@ export function readKerning(gpos: LayoutTable, kern: View | undefined, nameOf: (
       const [firstSize, secondSize] = [bits(first) * 2, bits(second) * 2];
       if (t.u16(0) === 1) {
         list16(t, 10, t.u16(8)).forEach((set, i) => {
+          const left = coverage[i];
+          // Nothing leads to a set without a glyph
+          if (left === undefined) return;
           const size = 2 + firstSize + secondSize;
-          for (let p = 0; p < t.u16(set); p++) addPair(coverage[i], t.u16(set + 2 + p * size), valueAt(set + 4 + p * size, set), lookup);
+          for (let p = 0; p < t.u16(set); p++) addPair(left, t.u16(set + 2 + p * size), valueAt(set + 4 + p * size, set), lookup);
         });
       } else if (t.u16(0) === 2) {
         const rightCount = t.u16(14);
@@ -187,9 +191,9 @@ function classKerning(matrices: Matrix[], nameOf: (gid: number) => string): { pa
   const pairs: KerningPair[] = [];
   for (const [l, { rows }] of [...lefts.values()].entries()) {
     for (const [r, { classes }] of [...rights.values()].entries()) {
-      const value = rows.reduce((sum, { matrix, cls }) => sum + matrices[matrix].value(cls, classes[matrix]), 0);
+      const value = rows.reduce((sum, { matrix, cls }) => sum + itemAt(matrices, matrix).value(cls, itemAt(classes, matrix)), 0);
       if (value === 0) continue;
-      pairs.push({ left: leftNames[l], right: rightNames[r], value, exception: false });
+      pairs.push({ left: itemAt(leftNames, l), right: itemAt(rightNames, r), value, exception: false });
     }
   }
   const used = new Set(pairs.flatMap(({ left, right }) => [left, right]));

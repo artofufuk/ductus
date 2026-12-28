@@ -3,6 +3,7 @@ import type { GlyphContour, GlyphNode } from "@ductus/shared";
 import { CFF_STANDARD_STRINGS } from "../tables/cff-strings.js";
 import type { View } from "../validate/context.js";
 import type { Outline } from "./glyf.js";
+import { at as itemAt } from "./present.js";
 import { VariationStore, type Place } from "./variations.js";
 
 /** Glyphs of the StandardEncoding from code 161 on, for accents that `endchar` puts together; 32 to 126 are SID 1 to 95. */
@@ -65,6 +66,15 @@ function readDict(t: View): Dict {
 
 const OP = { charset: 15, charStrings: 17, private: 18, subrs: 19, vsindex: 22, varStore: 24, ros: 1230, fdArray: 1236, fdSelect: 1237 } as const;
 
+/** A list of N numbers. */
+type Tuple<N extends number, T extends number[] = []> = T["length"] extends N ? T : Tuple<N, [...T, number]>;
+
+/** The `count` operands from `from` on, all of which have to be there. */
+function take<N extends number>(operands: number[], from: number, count: N): Tuple<N> {
+  if (from + count > operands.length) throw new Error("An outline operator has too few operands");
+  return operands.slice(from, from + count) as Tuple<N>;
+}
+
 /** Turns the lines and curves of a charstring into contours. */
 class Pen {
   readonly contours: GlyphContour[] = [];
@@ -85,8 +95,9 @@ class Pen {
   }
 
   private last(): GlyphNode {
-    if (this.nodes.length === 0) this.nodes = [this.node()];
-    return this.nodes[this.nodes.length - 1];
+    const last = this.nodes.at(-1) ?? this.node();
+    if (this.nodes.length === 0) this.nodes.push(last);
+    return last;
   }
 
   line(dx: number, dy: number): void {
@@ -108,8 +119,8 @@ class Pen {
   close(): void {
     const { nodes } = this;
     this.nodes = [];
-    const [first, last] = [nodes[0], nodes[nodes.length - 1]];
-    if (nodes.length > 2 && Math.abs(first.x - last.x) < 0.01 && Math.abs(first.y - last.y) < 0.01) {
+    const [first, last] = [nodes[0], nodes.at(-1)];
+    if (first && last && nodes.length > 2 && Math.abs(first.x - last.x) < 0.01 && Math.abs(first.y - last.y) < 0.01) {
       [first.inX, first.inY] = [last.inX, last.inY];
       nodes.pop();
     }
@@ -148,7 +159,7 @@ export function cffOutlines(t: View, isCff2: boolean): CffOutlines {
   } else {
     const names = readIndex(t, headerSize, false);
     const tops = readIndex(t, names.end, false);
-    top = readDict(tops.items[0]);
+    top = readDict(itemAt(tops.items, 0));
     const stringIndex = readIndex(t, tops.end, false);
     strings = stringIndex.items;
     globalSubrs = readIndex(t, stringIndex.end, false).items;
@@ -193,8 +204,8 @@ export function cffOutlines(t: View, isCff2: boolean): CffOutlines {
     /** Curves that start and end along an axis in turn. */
     const alternating = (values: number[], horizontal: boolean) => {
       for (let i = 0; i + 4 <= values.length; i += 4) {
-        const [a, b, c, d] = values.slice(i, i + 4);
-        const extra = values.length - i === 5 ? values[i + 4] : 0;
+        const [a, b, c, d] = take(values, i, 4);
+        const extra = values.length - i === 5 ? itemAt(values, i + 4) : 0;
         if (horizontal) pen.curve(a, 0, b, c, extra, d);
         else pen.curve(0, a, b, c, d, extra);
         horizontal = !horizontal;
@@ -239,7 +250,7 @@ export function cffOutlines(t: View, isCff2: boolean): CffOutlines {
             pen.move(0, args(1)[0] ?? 0);
             break;
           case 5:
-            for (let i = 0; i + 2 <= stack.length; i += 2) pen.line(stack[i], stack[i + 1]);
+            for (let i = 0; i + 2 <= stack.length; i += 2) pen.line(...take(stack, i, 2));
             stack = [];
             break;
           case 6:
@@ -250,15 +261,15 @@ export function cffOutlines(t: View, isCff2: boolean): CffOutlines {
           case 8:
           case 24: {
             let i = 0;
-            for (; i + 6 <= stack.length; i += 6) pen.curve(stack[i], stack[i + 1], stack[i + 2], stack[i + 3], stack[i + 4], stack[i + 5]);
-            if (b === 24) pen.line(stack[i], stack[i + 1]);
+            for (; i + 6 <= stack.length; i += 6) pen.curve(...take(stack, i, 6));
+            if (b === 24) pen.line(...take(stack, i, 2));
             stack = [];
             break;
           }
           case 25: {
             let i = 0;
-            for (; i + 8 <= stack.length; i += 2) pen.line(stack[i], stack[i + 1]);
-            pen.curve(stack[i], stack[i + 1], stack[i + 2], stack[i + 3], stack[i + 4], stack[i + 5]);
+            for (; i + 8 <= stack.length; i += 2) pen.line(...take(stack, i, 2));
+            pen.curve(...take(stack, i, 6));
             stack = [];
             break;
           }
@@ -266,7 +277,7 @@ export function cffOutlines(t: View, isCff2: boolean): CffOutlines {
           case 27: {
             const extra = stack.length % 4 === 1 ? stack.shift()! : 0;
             for (let i = 0; i + 4 <= stack.length; i += 4) {
-              const [p, q, r, s] = stack.slice(i, i + 4);
+              const [p, q, r, s] = take(stack, i, 4);
               const off = i === 0 ? extra : 0;
               if (b === 26) pen.curve(off, p, q, r, 0, s);
               else pen.curve(p, off, q, r, s, 0);
@@ -292,8 +303,8 @@ export function cffOutlines(t: View, isCff2: boolean): CffOutlines {
             const accent = args(stack.length >= 4 ? 4 : 0);
             pen.close();
             if (accent.length === 4) {
-              const [dx, dy, base, mark] = accent;
-              for (const [code, x, y] of [[base, 0, 0], [mark, dx, dy]]) {
+              const [dx, dy, base, mark] = take(accent, 0, 4);
+              for (const [code, x, y] of [[base, 0, 0], [mark, dx, dy]] as const) {
                 const part = new Pen();
                 [part.x, part.y] = [x, y];
                 const gidOfPart = sids.indexOf(standardSid(code));
@@ -311,7 +322,7 @@ export function cffOutlines(t: View, isCff2: boolean): CffOutlines {
             const deltas = stack.splice(stack.length - count * scalars.length);
             const base = stack.length - count;
             for (let i = 0; i < count; i++) {
-              scalars.forEach((scalar, r) => (stack[base + i] += scalar * deltas[i * scalars.length + r]));
+              stack[base + i] = scalars.reduce((sum, scalar, r) => sum + scalar * itemAt(deltas, i * scalars.length + r), itemAt(stack, base + i));
             }
             break;
           }
@@ -319,15 +330,24 @@ export function cffOutlines(t: View, isCff2: boolean): CffOutlines {
             const s = stack;
             stack = [];
             const op = code.u8(at++);
-            if (op === 35) (pen.curve(s[0], s[1], s[2], s[3], s[4], s[5]), pen.curve(s[6], s[7], s[8], s[9], s[10], s[11]));
-            else if (op === 34) (pen.curve(s[0], 0, s[1], s[2], s[3], 0), pen.curve(s[4], 0, s[5], -s[2], s[6], 0));
-            else if (op === 36) (pen.curve(s[0], s[1], s[2], s[3], s[4], 0), pen.curve(s[5], 0, s[6], s[7], s[8], -(s[1] + s[3] + s[7])));
-            else if (op === 37) {
-              const dx = s[0] + s[2] + s[4] + s[6] + s[8];
-              const dy = s[1] + s[3] + s[5] + s[7] + s[9];
+            if (op === 35) {
+              pen.curve(...take(s, 0, 6));
+              pen.curve(...take(s, 6, 6));
+            } else if (op === 34) {
+              const [dx1, dx2, dy2, dx3, dx4, dx5, dx6] = take(s, 0, 7);
+              pen.curve(dx1, 0, dx2, dy2, dx3, 0);
+              pen.curve(dx4, 0, dx5, -dy2, dx6, 0);
+            } else if (op === 36) {
+              const [dx1, dy1, dx2, dy2, dx3, dx4, dx5, dy5, dx6] = take(s, 0, 9);
+              pen.curve(dx1, dy1, dx2, dy2, dx3, 0);
+              pen.curve(dx4, 0, dx5, dy5, dx6, -(dy1 + dy2 + dy5));
+            } else if (op === 37) {
+              const [dx1, dy1, dx2, dy2, dx3, dy3, dx4, dy4, dx5, dy5, last] = take(s, 0, 11);
+              const dx = dx1 + dx2 + dx3 + dx4 + dx5;
+              const dy = dy1 + dy2 + dy3 + dy4 + dy5;
               const isWide = Math.abs(dx) > Math.abs(dy);
-              pen.curve(s[0], s[1], s[2], s[3], s[4], s[5]);
-              pen.curve(s[6], s[7], s[8], s[9], isWide ? s[10] : -dx, isWide ? -dy : s[10]);
+              pen.curve(dx1, dy1, dx2, dy2, dx3, dy3);
+              pen.curve(dx4, dy4, dx5, dy5, isWide ? last : -dx, isWide ? -dy : last);
             } else throw new Error(`Glyph ${gid} uses an outline operator that is not supported`);
             break;
           }
@@ -337,7 +357,7 @@ export function cffOutlines(t: View, isCff2: boolean): CffOutlines {
       }
       return false;
     };
-    execute(charStrings[gid], 0);
+    execute(itemAt(charStrings, gid), 0);
     pen.close();
   };
 
@@ -382,5 +402,5 @@ function fontOfGlyph(t: View, at: number | undefined, glyphCount: number): (gid:
     const [first, font, next] = wide ? [t.u32(range), t.u16(range + 4), t.u32(range + 6)] : [t.u16(range), t.u8(range + 2), t.u16(range + 3)];
     fonts.fill(font, first, Math.min(next, glyphCount));
   }
-  return (gid) => fonts[gid];
+  return (gid) => fonts[gid] ?? 0;
 }

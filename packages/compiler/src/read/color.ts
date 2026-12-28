@@ -40,7 +40,8 @@ export function readColorLayers(colr: View | undefined, cpal: View | undefined):
   const hex = (value: number) => Math.round(value).toString(16).padStart(2, "0");
   const colorOf = (index: number, alpha = 1): string | undefined => {
     if (index >= colorCount) return undefined;
-    const [b, g, r, a] = [0, 1, 2, 3].map((i) => cpal.u8(colors + index * 4 + i));
+    const at = colors + index * 4;
+    const [b, g, r, a] = [cpal.u8(at), cpal.u8(at + 1), cpal.u8(at + 2), cpal.u8(at + 3)];
     const opacity = Math.max(0, Math.min(255, a * alpha));
     return `#${hex(r)}${hex(g)}${hex(b)}${opacity >= 254.5 ? "" : hex(opacity)}`;
   };
@@ -111,7 +112,7 @@ export function readColorLayers(colr: View | undefined, cpal: View | undefined):
     let gradient: Gradient;
     if (format >= 8) {
       const [x, y] = [v(0), v(1)];
-      const [from, to] = [f2dot14(at + 8), f2dot14(at + 10)].map((value) => (value + 1) / 2);
+      const [from, to] = [(f2dot14(at + 8) + 1) / 2, (f2dot14(at + 10) + 1) / 2];
       if (to <= from) return null;
       gradient = { type: "sweep", stops: stops.map(({ offset, color }) => ({ offset: from + offset * (to - from), color })), start: place(x, y), end: place(x + SWEEP_AXIS, y), side: place(x, y + SWEEP_AXIS) };
     } else if (format < 6) {
