@@ -2,6 +2,7 @@
 import type { FontProject } from "@ductus/shared";
 import { correctDirection, hasSameContours, scaleKerning, transformGlyphs, type Matrix } from "@ductus/font-engine";
 import { getActiveGlyphLayer } from "../state/project-store";
+import { isEqual } from "./is-equal";
 import { offsetContourAnisotropic } from "./offset-contour";
 
 export interface TransformFields {
@@ -18,6 +19,8 @@ export interface TransformFields {
   dx: number;
   dy: number;
 }
+
+const kerningIn = ({ activeMasterId, kerning, masters }: FontProject) => [kerning, masters.find(({ id }) => id === activeMasterId)?.kerning];
 
 function matrixOf({ sx, sy, sl, rot, dx, dy }: TransformFields): Matrix {
   const [scaleX, scaleY] = [sx / 100, sy / 100];
@@ -36,14 +39,20 @@ export function transformedBy(project: FontProject, from: FontProject, names: re
   return isWholeFont ? scaleKerning(next, sx / 100, masterId, from) : next;
 }
 
-/** Whether these letters look the same in both, whoever has drawn them. */
-export function hasSameOutlines(a: FontProject, b: FontProject, names: readonly string[]): boolean {
+/**
+ * Whether these letters are the same in both, whoever has drawn them, and so is
+ * the kerning that goes along with the whole font. The fields begin anew where
+ * they are not: they would bring back widths, anchors and kerning from before.
+ */
+export function isAsLeft(a: FontProject, b: FontProject, names: readonly string[], isWholeFont: boolean): boolean {
   if (a.activeMasterId !== b.activeMasterId) return false;
+  if (isWholeFont && !isEqual(kerningIn(a), kerningIn(b))) return false;
   return names.every((name) => {
     const [own, other] = [a.glyphs[name], b.glyphs[name]];
     if (own === other) return true;
     if (!own || !other) return false;
     const [now, was] = [getActiveGlyphLayer(a, own), getActiveGlyphLayer(b, other)];
-    return now.contours === was.contours || hasSameContours(now.contours, was.contours);
+    const isSameShape = now.contours === was.contours || hasSameContours(now.contours, was.contours);
+    return isSameShape && now.advanceWidth === was.advanceWidth && isEqual([now.anchors, now.components], [was.anchors, was.components]);
   });
 }

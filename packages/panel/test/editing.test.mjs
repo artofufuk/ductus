@@ -18,7 +18,7 @@ globalThis.window = Object.assign(globalThis, {
   },
 });
 
-const [{ transformedBy, hasSameOutlines }, { mergeReading }, { changedOnArtboards, isWritingBack, writeChangesBack }] = await loadModules("/src/lib/transform-fields.ts", "/src/lib/merge-reading.ts", "/src/lib/write-back.ts");
+const [{ transformedBy, isAsLeft }, { mergeReading }, { changedOnArtboards, isWritingBack, writeChangesBack }] = await loadModules("/src/lib/transform-fields.ts", "/src/lib/merge-reading.ts", "/src/lib/write-back.ts");
 
 const point = (x, y) => ({ x, y, inX: x, inY: y, outX: x, outY: y, degree: 1 });
 const box = (x0, y0, x1, y1) => ({ closed: true, nodes: [point(x0, y0), point(x1, y0), point(x1, y1), point(x0, y1)] });
@@ -37,7 +37,19 @@ describe("changing many letters", () => {
     for (const sx of [105, 110, 115, 120]) project = transformedBy(project, from, ["n", "o"], true, { ...plain, sx, sy: sx });
     assert.deepEqual(["space", "n", "o"].map((name) => project.glyphs[name].advanceWidth), [312, 600, 624]);
     assert.deepEqual([project.glyphs.n.contours[0].nodes[2].x, project.glyphs.n.contours[0].nodes[2].y, project.kerning[0].value], [540, 600, -24]);
-    assert.ok(hasSameOutlines(transformedBy(project, from, ["n", "o"], true, plain), from, ["n", "o"]));
+    assert.ok(isAsLeft(transformedBy(project, from, ["n", "o"], true, plain), from, ["n", "o"], true));
+  });
+
+  it("begins anew after widths, anchors or kerning were changed elsewhere", () => {
+    const from = letters();
+    const made = transformedBy(from, from, ["n", "o"], true, { ...plain, sx: 110 });
+    const withN = (change) => ({ ...made, glyphs: { ...made.glyphs, n: { ...made.glyphs.n, ...change } } });
+    assert.ok(isAsLeft({ ...made }, made, ["n", "o"], true));
+    assert.ok(!isAsLeft({ ...made, kerning: [{ left: "n", right: "o", value: -80 }] }, made, ["n", "o"], true));
+    assert.ok(isAsLeft({ ...made, kerning: [] }, made, ["n"], false), "kerning is no matter of single letters");
+    assert.ok(!isAsLeft(withN({ advanceWidth: 700 }), made, ["n", "o"], true));
+    assert.ok(!isAsLeft(withN({ anchors: [{ name: "top", x: 1, y: 2 }] }), made, ["n", "o"], true));
+    assert.ok(isAsLeft(withN({ anchors: [] }), made, ["n", "o"], true), "a letter that was read back is another object");
   });
 
   it("slants letters to the side and not along the line", () => {

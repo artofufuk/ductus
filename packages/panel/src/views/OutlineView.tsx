@@ -5,7 +5,7 @@ import type { FontProject, GlyphContour } from "@ductus/shared";
 import { FieldIcon } from "../components/Icons";
 import { isRunningInIllustrator } from "../lib/cep";
 import { runPathCommandInIllustrator, type PathCommand } from "../lib/illustrator";
-import { hasSameOutlines, transformedBy, type TransformFields } from "../lib/transform-fields";
+import { isAsLeft, transformedBy, type TransformFields } from "../lib/transform-fields";
 import { writeChangesBack } from "../lib/write-back";
 import { contoursBounds, measureStems, transformContours, transformGlyphs, type GlyphChange, type StemWidths } from "@ductus/font-engine";
 import { activeDrawing, getActiveGlyphLayer, isDrawn, updateActiveGlyphLayer, useStudio } from "../state/project-store";
@@ -86,7 +86,7 @@ export function OutlineView() {
   useEffect(() => {
     const session = sessionRef.current;
     if (!session || project === session.made) return;
-    if (hasSameOutlines(project, session.made, targetNames)) session.made = project;
+    if (isAsLeft(project, session.made, targetNames, scope === "all")) session.made = project;
     else resetInputs();
   });
 
@@ -133,7 +133,7 @@ export function OutlineView() {
   const runPathCommand = async (label: string, command: PathCommand) => {
     resetInputs();
     try {
-      const { changed } = await runPathCommandInIllustrator({
+      const { changed, unread = 0 } = await runPathCommandInIllustrator({
         command,
         glyphs: targetNames.flatMap((name) => {
           const glyph = project.glyphs[name];
@@ -142,7 +142,7 @@ export function OutlineView() {
         unitsPerEm: project.metrics.unitsPerEm,
         descender: project.metrics.descender
       });
-      dispatch({ type: "SET_STATUS", message: changed > 0 ? `${label} (${changed})` : `${label}: nothing to do` });
+      dispatch({ type: "SET_STATUS", message: changed > 0 ? `${label} (${changed})` : unread > 0 ? "The last strokes are being read. Try again in a moment" : `${label}: nothing to do` });
     } catch (err) {
       dispatch({ type: "SET_STATUS", message: err instanceof Error ? err.message : String(err) });
     }
