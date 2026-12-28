@@ -81,6 +81,8 @@ export class ArtboardSession {
   readonly liveFont: LiveFont;
 
   private isSyncing = false;
+  /** The font of the document is being read, of a large one for seconds. */
+  private isLoading = false;
   private isSwitching = false;
   private lastSignature = "";
   private openDocuments: string[] = [];
@@ -99,7 +101,7 @@ export class ArtboardSession {
   }
 
   /** Whether Illustrator has no time for anything that can wait. */
-  isBusyNow = (): boolean => this.isSyncing || this.isSwitching || this.isOpening || isWritingBack();
+  isBusyNow = (): boolean => this.isSyncing || this.isLoading || this.isSwitching || this.isOpening || isWritingBack();
 
   report = (message: string): void => this.dispatch({ type: "SET_STATUS", message });
 
@@ -117,8 +119,19 @@ export class ArtboardSession {
 
   /** Goes over to the font of `document`: what it has saved, or a new one. */
   private async loadFontOf(document: string, mayBeRenamed: boolean): Promise<void> {
+    this.isLoading = true;
+    try {
+      await this.takeOver(document, mayBeRenamed);
+    } finally {
+      this.isLoading = false;
+    }
+  }
+
+  private async takeOver(document: string, mayBeRenamed: boolean): Promise<void> {
     if (!mayBeRenamed) await this.save().catch(() => {});
-    const { data, artboards } = await readFontDataFromIllustrator();
+    const { document: inFront, data, artboards } = await readFontDataFromIllustrator();
+    // Somebody has gone on to another document meanwhile, and this is what that one has
+    if (inFront !== document) throw new Error("Another document is in front");
     const hasOurGlyphs = artboards.some((name) => this.font.glyphs[name]);
     if (mayBeRenamed && hasOurGlyphs) this.keeper.hasNothing();
     else {
@@ -149,7 +162,7 @@ export class ArtboardSession {
       this.dispatch({ type: "COMMIT_PROJECT", project: next, message: `Received '${next.familyName}'` });
       return { drawn: 0, note: "The panel runs outside Illustrator; the project was taken over." };
     }
-    while (this.isSyncing) await pause(50);
+    while (this.isSyncing || this.isLoading) await pause(50);
     this.isSyncing = true;
     try {
       if (newDocument) {
@@ -367,7 +380,7 @@ export class ArtboardSession {
     let nextAsk = 0;
     const interval = window.setInterval(async () => {
       // A busy Illustrator answers late; asking again meanwhile only makes a queue
-      if (this.isSyncing || isAsking || Date.now() < nextAsk) return;
+      if (this.isSyncing || this.isLoading || isAsking || Date.now() < nextAsk) return;
       isAsking = true;
       const asked = Date.now();
       let answered = asked;
@@ -387,10 +400,15 @@ export class ArtboardSession {
   }
 
   private async begin(): Promise<void> {
-    await reloadHost();
-    await prepareDocumentInIllustrator({ familyName: this.font.familyName, layerName: layerNameOf(this.font, this.font.activeMasterId) });
-    const { document } = await readFontDataFromIllustrator();
-    await this.loadFontOf(document, false);
+    // Nobody looks at the document before its font is here, or it would be read twice at once
+    this.isLoading = true;
+    try {
+      await reloadHost();
+      await prepareDocumentInIllustrator({ familyName: this.font.familyName, layerName: layerNameOf(this.font, this.font.activeMasterId) });
+      await this.takeOver(await documentNameFromIllustrator(), false);
+    } finally {
+      this.isLoading = false;
+    }
     // Read before the sync, so that the first tick of the timer does not repeat it
     const { sig } = await getDocumentSignatureFromIllustrator().catch(() => ({ sig: "" }));
     this.lastSignature = sig;
@@ -415,7 +433,13 @@ export class ArtboardSession {
     if (document && document !== this.keeper.document) {
       // Saved under a (new) name, and not another document
       const isRenamed = !open.includes(this.keeper.document) && !this.openDocuments.includes(document) && open.length === this.openDocuments.length;
-      await this.loadFontOf(document, isRenamed);
+      try {
+        await this.loadFontOf(document, isRenamed);
+      } catch (error) {
+        // Not yet: once more with the next look
+        this.lastSignature = "";
+        throw error;
+      }
     }
     this.openDocuments = open;
     await this.sync(true);

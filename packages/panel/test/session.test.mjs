@@ -16,6 +16,8 @@ const start = () => {
 };
 let ai = start();
 const asked = [];
+/** How long Illustrator takes for an answer. */
+let slowness = () => 0;
 globalThis.window = Object.assign(globalThis, {
   localStorage: { getItem: () => null, setItem() {} },
   addEventListener() {},
@@ -31,7 +33,7 @@ globalThis.window = Object.assign(globalThis, {
       } catch (error) {
         done(JSON.stringify({ ok: false, error: error.message }));
       }
-    }, 0),
+    }, slowness(script)),
     addEventListener() {},
     dispatchEvent() {},
   },
@@ -206,6 +208,31 @@ describe("the main panel and its document", () => {
       if (yes) assert.equal(decodeFontData(data).familyName, "New");
       else assert.equal(data, "z:damaged");
     }
+  });
+
+  it("reads the data of a large font once, however long that takes", async () => {
+    ai = start();
+    const { session, idle } = open();
+    const long = { ...font(), description: "0123456789".repeat(250_000) };
+    await session.draw(long);
+    await idle();
+    await session.save();
+    const { document } = session.keeper;
+    const { call } = ai;
+    let questions = 0;
+    ai.call = (name, opts) => (name === "askUser" ? (questions++, { yes: false }) : call(name, opts));
+    // The look at the document comes round while the pieces are on their way
+    slowness = (script) => (/readFontData/.test(script) ? 600 : 0);
+    asked.length = 0;
+    const next = open();
+    const stop = next.session.watch();
+    await wait(() => next.session.keeper.document === document, 8000);
+    stop();
+    slowness = () => 0;
+    await next.idle();
+    assert.equal(questions, 0);
+    assert.equal(next.session.font.description, long.description);
+    assert.equal(asked.filter((name) => name === "readFontData").length, 4);
   });
 
   it("puts another master on the artboards, and keeps both", async () => {

@@ -54,7 +54,15 @@ var PIECE = 1e6;
 
 var stagedParts = null;
 
-var dataBeingRead = null;
+// Data on its way to a panel, by number: two may read at once, each of the
+// document that was in front when it began. More than that were given up
+var readings = [];
+var readingCount = 0;
+
+function readingOf(id) {
+  for (var i = 0; i < readings.length; i++) if (readings[i].id === id) return i;
+  return -1;
+}
 
 /** Data has no characters that JSON writes in another way. */
 function writtenData(data) {
@@ -63,15 +71,17 @@ function writtenData(data) {
 
 expose({
   // What the document keeps for the panel. More than a million characters come
-  // in pieces, the next of which is asked for by where it begins.
+  // in pieces, the next of which is asked for by where it begins and the number
+  // of the reading.
   readFontData: function (opts) {
     try {
-      if (opts && opts.from && dataBeingRead) {
-        var next = dataBeingRead.substr(opts.from, PIECE);
-        if (opts.from + PIECE >= dataBeingRead.length) dataBeingRead = null;
-        return ok({ data: writtenData(next) });
+      if (opts && opts.from) {
+        var place = readingOf(opts.reading);
+        if (place < 0) return ok({ data: "" });
+        var whole = readings[place].data;
+        if (opts.from + PIECE >= whole.length) readings.splice(place, 1);
+        return ok({ data: writtenData(whole.substr(opts.from, PIECE)) });
       }
-      dataBeingRead = null;
       var doc = fontDocument();
       if (!doc) return ok({ document: "", data: "", artboards: [] });
       if (opts && opts.isNameOnly) return ok({ document: documentKey(doc), data: "", artboards: [] });
@@ -79,8 +89,9 @@ expose({
       for (var i = 0; i < doc.artboards.length; i++) names.push(String(doc.artboards[i].name || ""));
       var data = readData(String(doc.XMPString));
       if (data.length <= PIECE) return ok({ document: documentKey(doc), data: writtenData(data), artboards: names });
-      dataBeingRead = data;
-      return ok({ document: documentKey(doc), data: writtenData(data.substr(0, PIECE)), length: data.length, artboards: names });
+      readings.push({ id: ++readingCount, data: data });
+      if (readings.length > 3) readings.shift();
+      return ok({ document: documentKey(doc), data: writtenData(data.substr(0, PIECE)), length: data.length, reading: readingCount, artboards: names });
     } catch (e) {
       return fail(e);
     }

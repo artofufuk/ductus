@@ -148,11 +148,11 @@ export interface DocumentFontData {
 }
 
 export async function readFontDataFromIllustrator(): Promise<DocumentFontData> {
-  const { document, data, artboards, length } = await callHost<DocumentFontData & { length?: number }>("readFontData");
+  const { document, data, artboards, length, reading } = await callHost<DocumentFontData & { length?: number; reading?: number }>("readFontData");
   // That of a large font comes in pieces
   const pieces = [data];
   for (let at = data.length; length !== undefined && at < length; at += pieces[pieces.length - 1].length) {
-    const next = await callHost<{ data: string }>("readFontData", { from: at });
+    const next = await callHost<{ data: string }>("readFontData", { from: at, reading });
     if (!next.data) throw new Error("The font data of the document could not be read");
     pieces.push(next.data);
   }

@@ -563,9 +563,18 @@ describe("host script", () => {
     const host = hostWith(document);
     const long = "0123456789".repeat(250_000);
     host.writeFontData({ document: "Font.ai", data: long });
-    let { data, length } = JSON.parse(host.readFontData()).result;
-    while (data.length < length) data += JSON.parse(host.readFontData({ from: data.length })).result.data;
-    assert.ok(data === long);
+    const next = (reading) => (reading.data += JSON.parse(host.readFontData({ from: reading.data.length, reading: reading.reading })).result.data);
+    const first = JSON.parse(host.readFontData()).result;
+    next(first);
+    // Another panel reads as well, after the data has become another
+    host.writeFontData({ document: "Font.ai", data: `${long}new` });
+    const second = JSON.parse(host.readFontData()).result;
+    while (second.data.length < second.length) next(second);
+    while (first.data.length < first.length) next(first);
+    assert.ok(first.data === long);
+    assert.ok(second.data === `${long}new`);
+    // Nobody gets a piece of something else
+    assert.equal(JSON.parse(host.readFontData({ from: 1_000_000, reading: first.reading })).result.data, "");
   });
 
   it("looks at a large document in parts, with the same result", () => {
