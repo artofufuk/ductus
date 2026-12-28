@@ -15,6 +15,8 @@ function pythonHas(modules: string): boolean {
 export const needsFontTools = pythonHas("fontTools") ? {} : { skip: "python3 with fontTools is not installed" };
 /** The same for tests in which fontTools reads WOFF2, for which it needs Brotli. */
 export const needsWoff2Reader = pythonHas("fontTools, brotli") || pythonHas("fontTools, brotlicffi") ? {} : { skip: "python3 with fontTools and brotli is not installed" };
+/** The same for tests that shape text in HarfBuzz. */
+export const needsHarfBuzz = pythonHas("fontTools, uharfbuzz") ? {} : { skip: "python3 with fontTools and uharfbuzz is not installed" };
 
 /** Runs `script` with `input` as JSON on its standard input, and parses the JSON it prints. */
 export function python<Result>(script: string, input: unknown): Result {

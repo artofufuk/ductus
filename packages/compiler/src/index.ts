@@ -16,7 +16,7 @@ export { moveGradient, paintKey, plainColor } from "./gradient.js";
 export { automaticHinting, resolveHinting, type Hinting } from "./hinting/zones.js";
 export { hintPreview, type HintedLetter } from "./hinting/preview.js";
 export { privateHints } from "./hinting/postscript.js";
-export { kernsMarks } from "./positioning/index.js";
+export { kerningParts, type KerningPart } from "./positioning/kerning-parts.js";
 export { pairDirection, rightToLeftGlyphs } from "./positioning/direction.js";
 export { readSfntTables } from "./sfnt.js";
 export { readFont, readFontInSteps } from "./read/index.js";

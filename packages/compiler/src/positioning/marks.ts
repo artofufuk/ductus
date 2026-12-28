@@ -43,12 +43,8 @@ function groupClasses(classes: string[], marks: AnchorsByClass): string[][] {
   return groups.map((g) => g.classes);
 }
 
-/**
- * MarkBasePos subtables, or MarkMarkPos subtables for `target` "mark". An
- * anchor `x` on a glyph without `_` anchors is a base attachment point; on a
- * mark glyph it is where other marks of class x attach.
- */
-export function markSubtables(glyphs: CompiledGlyph[], target: "base" | "mark", variations?: LayoutVariations): Uint8Array[] {
+/** The anchors that marks attach with, and those of the bases, or of the marks that other marks go on. */
+function anchorsOf(glyphs: CompiledGlyph[], target: "base" | "mark", variations?: LayoutVariations): { marks: AnchorsByClass; bases: AnchorsByClass; usable: string[] } {
   const marks: AnchorsByClass = new Map();
   const bases: AnchorsByClass = new Map();
   for (const { gid, name, glyph } of glyphs) {
@@ -64,15 +60,38 @@ export function markSubtables(glyphs: CompiledGlyph[], target: "base" | "mark", 
       }
     }
   }
+  return { marks, bases, usable: [...marks.keys()].filter((cls) => bases.has(cls)).sort() };
+}
 
+function subtablesOf(classes: string[], marks: AnchorsByClass, bases: AnchorsByClass): Uint8Array[] {
   const byGid = (a: { gid: number }, b: { gid: number }) => a.gid - b.gid;
-  const usable = [...marks.keys()].filter((cls) => bases.has(cls)).sort();
-  return groupClasses(usable, marks).flatMap((classes) => {
-    const markRows = classes.flatMap((name, cls) => [...marks.get(name)!].map(([gid, anchor]) => ({ gid, cls, anchor })));
-    const baseGids = new Set(classes.flatMap((name) => [...bases.get(name)!.keys()]));
-    const baseRows = [...baseGids].map((gid) => ({ gid, anchors: classes.map((name) => bases.get(name)!.get(gid) ?? null) }));
-    return encodeMarkAttachment(classes.length, markRows.sort(byGid), baseRows.sort(byGid), encodeCoverageList);
+  const markRows = classes.flatMap((name, cls) => [...marks.get(name)!].map(([gid, anchor]) => ({ gid, cls, anchor })));
+  const baseGids = new Set(classes.flatMap((name) => [...bases.get(name)!.keys()]));
+  const baseRows = [...baseGids].map((gid) => ({ gid, anchors: classes.map((name) => bases.get(name)!.get(gid) ?? null) }));
+  return encodeMarkAttachment(classes.length, markRows.sort(byGid), baseRows.sort(byGid), encodeCoverageList);
+}
+
+/** MarkBasePos subtables: an anchor `x` on a glyph without `_` anchors is where marks of class x attach. */
+export function markSubtables(glyphs: CompiledGlyph[], variations?: LayoutVariations): Uint8Array[] {
+  const { marks, bases, usable } = anchorsOf(glyphs, "base", variations);
+  return groupClasses(usable, marks).flatMap((classes) => subtablesOf(classes, marks, bases));
+}
+
+/**
+ * MarkMarkPos lookups, one for each class. They see no marks but those of the
+ * class and those that it goes on, so that a dot below does not keep an accent
+ * from the one that it belongs on. `known` are filtering sets that the font has.
+ */
+export function markLookups(glyphs: CompiledGlyph[], known: number[][], variations?: LayoutVariations): { lookups: { subtables: Uint8Array[]; filterSet: number }[]; filterSets: number[][] } {
+  const { marks, bases, usable } = anchorsOf(glyphs, "mark", variations);
+  const filterSets = [...known];
+  const lookups = usable.map((cls) => {
+    const seen = [...new Set([...marks.get(cls)!.keys(), ...bases.get(cls)!.keys()])].sort((a, b) => a - b);
+    let filterSet = filterSets.findIndex((set) => set.join() === seen.join());
+    if (filterSet < 0) filterSet = filterSets.push(seen) - 1;
+    return { subtables: subtablesOf([cls], marks, bases), filterSet };
   });
+  return { lookups, filterSets };
 }
 
 /** GDEF glyph classes that anchors imply: marks, ligatures (`f_i`, or anchors such as `top_2`) and bases. */

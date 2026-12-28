@@ -5,8 +5,8 @@ import type { CompiledGlyph, CompiledOutlines } from "../glyphs/extents.js";
 import { encodeLayoutTable, encodeUniformLayoutTable } from "../otl/features.js";
 import { encodeGdef } from "../otl/gdef.js";
 import type { LayoutLookup } from "../otl/layout.js";
-import { kerningSubtables } from "./kerning.js";
-import { glyphClassesFromAnchors, markSubtables, type LayoutVariations } from "./marks.js";
+import { kerningLookups } from "./kerning.js";
+import { glyphClassesFromAnchors, markLookups, markSubtables, type LayoutVariations } from "./marks.js";
 
 export type { LayoutVariations } from "./marks.js";
 
@@ -26,19 +26,14 @@ export interface PositioningTables {
 /** Lookup flag: glyphs that GDEF calls marks are not there for the lookup. */
 const IGNORE_MARKS = 0x0008;
 
-/**
- * Whether kerning has to see the marks. It has not, when none is kerned:
- * letters then keep their kerning with an accent between them, and it is as
- * ufo2ft and Glyphs write the kern feature.
- */
-export function kernsMarks({ glyphs, kerning, kerningClasses }: FontProject): boolean {
-  const marks = new Set(Object.values(glyphs).flatMap(({ name, anchors }) => (anchors?.some((anchor) => anchor.name.startsWith("_")) ? [name] : [])));
-  if (marks.size === 0) return true;
-  const membersOf = (side: string, classes: Record<string, string[]> | undefined) => classes?.[side] ?? [side];
-  return (kerning ?? []).some(({ left, right }) =>
-    [...membersOf(left, kerningClasses?.left), ...membersOf(right, kerningClasses?.right)].some((name) => marks.has(name))
-  );
-}
+/** Lookup flag: of the marks, only those of a set in GDEF are there. */
+const USE_MARK_FILTERING_SET = 0x0010;
+
+/** Scripts whose kerning is in `dist` as well, which programs leave on where people switch kerning off: it is how the letters join. */
+const DIST_SCRIPTS = new Set(
+  "bali beng bng2 cakm cham dev2 deva gjr2 gran gujr gur2 guru java khmr knd2 knda lana lepc limb mlm2 mlym mtei mym2 mymr newa ory2 orya saur shrd sinh sund takr tel2 telu tirh tml2 taml".split(" ")
+);
+const isDist = (system: string) => DIST_SCRIPTS.has(system.slice(0, 4));
 
 export function buildPositioning(
   project: FontProject,
@@ -51,39 +46,41 @@ export function buildPositioning(
   const fea = layout && (layout.gpos.count > 0 || layout.needsGlyphClasses) ? layout : null;
   const attaches = sources.mark || sources.mkmk;
   const varies = attaches || (sources.kern && variations?.kerningIndex !== undefined);
-  const gdef = varies || fea?.needsGlyphClasses ? buildGdef(glyphs, fea, varies ? variations?.varStore : undefined) : null;
+  const markToMark = sources.mkmk ? markLookups(glyphs, fea?.markFilterSets ?? [], variations) : { lookups: [], filterSets: fea?.markFilterSets ?? [] };
+  const gdef = varies || fea?.needsGlyphClasses ? buildGdef(glyphs, fea, markToMark.filterSets, varies ? variations?.varStore : undefined) : null;
 
-  const kerning = sources.kern ? kerningSubtables(project, glyphIds, variations?.kerningIndex) : { subtables: [], pairCount: 0 };
-  // Sorted by feature tag, with the GPOS lookup type of each.
-  const fromData = [
-    { tag: "kern", type: 2, subtables: kerning.subtables },
-    { tag: "mark", type: 4, subtables: sources.mark ? markSubtables(glyphs, "base", variations) : [] },
-    { tag: "mkmk", type: 6, subtables: sources.mkmk ? markSubtables(glyphs, "mark", variations) : [] },
-  ].filter(({ subtables }) => subtables.length > 0);
-  const lookups: LayoutLookup[] = fromData.map(({ tag, type, subtables }) => ({
-    type,
-    flag: tag === "kern" && attaches && !kernsMarks(project) ? IGNORE_MARKS : 0,
-    subtables,
-  }));
-  const features = fromData.map(({ tag }, i) => ({ tag, lookups: [i] }));
+  const kerning = sources.kern ? kerningLookups(project, glyphIds, variations?.kerningIndex) : [];
+  const kern = kerning.map(({ subtables, ignoresMarks }): LayoutLookup => ({ type: 2, flag: attaches && ignoresMarks ? IGNORE_MARKS : 0, subtables }));
+  const onBases = sources.mark ? markSubtables(glyphs, variations) : [];
+  const mark: LayoutLookup[] = onBases.length > 0 ? [{ type: 4, flag: 0, subtables: onBases }] : [];
+  const mkmk = markToMark.lookups.map(({ subtables, filterSet }): LayoutLookup => ({ type: 6, flag: USE_MARK_FILTERING_SET, subtables, markFilteringSet: filterSet }));
+
+  // Letters are joined and moved before marks go on them, and a mark on another after both have a place
+  // on their letter, a ligature of the code included. What the code adds to these features comes after them
+  const ofCode = fea && fea.gpos.count > 0 ? fea.gpos : null;
+  const usedBy = (...tags: string[]) => new Set(tags.flatMap((tag) => [...(ofCode?.features.get(tag)?.values() ?? [])].flat()));
+  const [attaching, adding] = [usedBy("mark"), usedBy("kern", "mkmk")];
+  const own = Array.from({ length: ofCode?.count ?? 0 }, (_, i) => i);
+  const inOrder: (LayoutLookup | number)[] = [
+    ...own.filter((i) => !attaching.has(i) && !adding.has(i)),
+    ...kern,
+    ...mark,
+    ...own.filter((i) => attaching.has(i)),
+    ...mkmk,
+    ...own.filter((i) => adding.has(i) && !attaching.has(i)),
+  ];
+  const placeOf = new Map(inOrder.map((lookup, place) => [lookup, place]));
+  const encoded = ofCode?.encode((i) => placeOf.get(i)!) ?? [];
+  const lookups = inOrder.map((lookup) => (typeof lookup === "number" ? encoded[lookup] : lookup));
+  const features = Object.entries({ kern, mark, mkmk }).flatMap(([tag, made]) => (made.length > 0 ? [{ tag, lookups: made.map((lookup) => placeOf.get(lookup)!) }] : []));
 
   let gpos: Uint8Array | null = null;
-  if (fea && fea.gpos.count > 0) {
-    // Letters are joined and moved before marks go on them; what the code adds to the generated features comes after those
-    const later = new Set(["kern", "mark", "mkmk"].flatMap((tag) => [...(fea.gpos.features.get(tag)?.values() ?? [])].flat()));
-    const all = Array.from({ length: fea.gpos.count }, (_, i) => i);
-    const [first, last] = [all.filter((i) => !later.has(i)), all.filter((i) => later.has(i))];
-    const places = new Map([...first.map((i, at) => [i, at] as const), ...last.map((i, at) => [i, first.length + lookups.length + at] as const)]);
-    const encoded = fea.gpos.encode((i) => places.get(i)!);
-    const inOrder = [...first.map((i) => encoded[i]), ...lookups, ...last.map((i) => encoded[i])];
-    const moved = features.map(({ tag, lookups: own }) => ({ tag, lookups: own.map((i) => i + first.length) }));
-    gpos = encodeLayoutTable(inOrder, mergeFeatures(moved, fea, (i) => places.get(i)!), "GPOS");
-  } else if (lookups.length > 0) {
+  if (lookups.length > 0) {
     // Programs may want the script itself in the table: without hebr, HarfBuzz sets no Hebrew marks at all
     const others = layout?.languageSystems.some((key) => !/^(DFLT|latn)\//.test(key));
-    gpos = layout && others ? encodeLayoutTable(lookups, mergeFeatures(features, layout, (i) => i), "GPOS") : encodeUniformLayoutTable(lookups, features, "GPOS");
+    gpos = layout && (ofCode || others) ? encodeLayoutTable(lookups, mergeFeatures(features, layout, (i) => placeOf.get(i)!), "GPOS") : encodeUniformLayoutTable(lookups, features, "GPOS");
   }
-  return { gdef, gpos, kerningPairs: kerning.pairCount };
+  return { gdef, gpos, kerningPairs: kerning.reduce((sum, { pairCount }) => sum + pairCount, 0) };
 }
 
 /**
@@ -92,6 +89,9 @@ export function buildPositioning(
  */
 function mergeFeatures(fromData: { tag: string; lookups: number[] }[], fea: FeaLayout, indexOf: (lookup: number) => number): Map<string, Map<string, number[]>> {
   const merged = new Map(fromData.map(({ tag, lookups }) => [tag, new Map(fea.languageSystems.map((key) => [key, lookups]))]));
+  const kern = fromData.find(({ tag }) => tag === "kern");
+  const joined = kern ? fea.languageSystems.filter(isDist) : [];
+  if (joined.length > 0) merged.set("dist", new Map(joined.map((key) => [key, kern!.lookups])));
   for (const [tag, registrations] of fea.gpos.features) {
     const feature = merged.get(tag) ?? new Map<string, number[]>();
     for (const [key, indices] of registrations) {
@@ -103,12 +103,13 @@ function mergeFeatures(fromData: { tag: string; lookups: number[] }[], fea: FeaL
 }
 
 /** Glyph classes from the anchors win over those the feature code implies, and its GlyphClassDef over both. */
-function buildGdef(glyphs: CompiledGlyph[], fea: FeaLayout | null, variationStore: Uint8Array | undefined): Uint8Array | null {
+function buildGdef(glyphs: CompiledGlyph[], fea: FeaLayout | null, markFilterSets: number[][], variationStore: Uint8Array | undefined): Uint8Array | null {
   const fromAnchors = glyphClassesFromAnchors(glyphs);
   const fromCode = fea?.glyphClasses ?? new Map<number, number>();
   return encodeGdef({
     glyphClasses: new Map(fea?.glyphClassesExplicit ? [...fromAnchors, ...fromCode] : [...fromCode, ...fromAnchors]),
-    ...(fea && { markAttachClasses: fea.markAttachClasses, markFilterSets: fea.markFilterSets }),
+    ...(fea && { markAttachClasses: fea.markAttachClasses }),
+    markFilterSets,
     ...(variationStore && { variationStore }),
   });
 }

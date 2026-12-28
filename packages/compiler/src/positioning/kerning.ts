@@ -4,6 +4,7 @@ import { encodeCoverageList } from "../otl/coverage.js";
 import { encodeClassMatrix, encodeGlyphPairs, type PairValue } from "../otl/pairs.js";
 import { X_ADVANCE, X_ADVANCE_DEVICE, X_PLACEMENT, X_PLACEMENT_DEVICE } from "../otl/values.js";
 import { pairDirection } from "./direction.js";
+import { kerningParts, type KerningPart } from "./kerning-parts.js";
 
 /** The kerning groups of one side, by name. */
 class KerningGroups {
@@ -61,32 +62,42 @@ function advances(): (value: number, isRightToLeft: boolean, vary?: number) => P
   };
 }
 
-export interface KerningSubtables {
+export interface KerningLookup {
   subtables: Uint8Array[];
+  ignoresMarks: boolean;
   /** Pairs of glyphs, and pairs of classes that are not zero. */
   pairCount: number;
 }
+
+/** A lookup for the kerning of letters, and one for that of marks where there is some. */
+export function kerningLookups(project: FontProject, glyphIds: ReadonlyMap<string, number>, variationIndex?: VariationIndex): KerningLookup[] {
+  return kerningParts(project).map((part) => kerningLookup(project, part, glyphIds, variationIndex)).filter(({ subtables }) => subtables.length > 0);
+}
+
+/** The row of the variation store for a pair as the project names it. */
+type VariationIndex = (left: string, right: string) => number | undefined;
 
 /**
  * PairPos subtables: glyph pairs, which are exceptions to the class kerning
  * that follows them. A pair of glyphs wins over a glyph and a class, and that
  * over a class and a glyph.
  */
-export function kerningSubtables(
+function kerningLookup(
   project: FontProject,
+  { kerning, kerningClasses, ignoresMarks, originOf }: KerningPart,
   glyphIds: ReadonlyMap<string, number>,
-  variationIndex?: (left: string, right: string) => number | undefined
-): KerningSubtables {
-  const left = new KerningGroups(project.kerningClasses?.left ?? {}, ["@MMK_L_", "public.kern1."], glyphIds);
-  const right = new KerningGroups(project.kerningClasses?.right ?? {}, ["@MMK_R_", "public.kern2."], glyphIds);
+  variationIndex?: VariationIndex
+): KerningLookup {
+  const left = new KerningGroups(kerningClasses.left ?? {}, ["@MMK_L_", "public.kern1."], glyphIds);
+  const right = new KerningGroups(kerningClasses.right ?? {}, ["@MMK_R_", "public.kern2."], glyphIds);
   const isRightToLeft = pairDirection(project);
-  const pairs = (project.kerning ?? []).map((pair) => ({
+  const pairs = kerning.map((pair) => ({
     left: pair.left,
     right: pair.right,
     value: Math.round(pair.value),
-    vary: variationIndex?.(pair.left, pair.right),
+    vary: variationIndex?.(originOf(pair.left), originOf(pair.right)),
     exception: pair.exception ?? false,
-    isRightToLeft: isRightToLeft(pair.left, pair.right),
+    isRightToLeft: isRightToLeft(originOf(pair.left), originOf(pair.right)),
     leftGroup: left.has(pair.left),
     rightGroup: right.has(pair.right),
   }));
@@ -142,5 +153,5 @@ export function kerningSubtables(
       encodeCoverageList
     ),
   ];
-  return { subtables, pairCount: glyphPairs.length + cells.size };
+  return { subtables, ignoresMarks, pairCount: glyphPairs.length + cells.size };
 }

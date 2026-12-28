@@ -17,6 +17,9 @@ const BEFORE_ADVANCE = 0x0003;
 const ADVANCE = 0x0004;
 const ADVANCE_DEVICE = 0x0040;
 
+/** Lookup flags: glyphs that are not there for the lookup. */
+const [IGNORE_BASES, IGNORE_LIGATURES, IGNORE_MARKS] = [0x0002, 0x0004, 0x0008];
+
 const bits = (format: number) => {
   let count = 0;
   for (let rest = format; rest > 0; rest >>= 1) count += rest & 1;
@@ -27,8 +30,9 @@ const bits = (format: number) => {
  * Whether a pair lookup only moves letters closer or apart: by the advance of
  * the first, and its placement by as much where a script runs from right to left.
  */
-export function isKerning({ type, subtables }: Lookup): boolean {
-  if (type !== LOOKUP.pair) return false;
+export function isKerning({ type, flag, subtables }: Lookup): boolean {
+  // Kerning here is between neighbors, or letters with marks between them
+  if (type !== LOOKUP.pair || (flag & (IGNORE_BASES | IGNORE_LIGATURES)) !== 0) return false;
   return subtables.every((t) => {
     const [first, second] = [t.u16(4), t.u16(6)];
     const [firstSize, secondSize] = [bits(first) * 2, bits(second) * 2];
@@ -73,7 +77,7 @@ export function kerningVaries(gpos: LayoutTable): boolean {
   return lookupsOf(gpos, KERNING_TAGS, LOOKUP.pair).some(({ subtables }) => subtables.some((t) => (t.u16(4) & ADVANCE_DEVICE) !== 0));
 }
 
-export function readKerning(gpos: LayoutTable, kern: View | undefined, nameOf: (gid: number) => string, deltaAt?: DeltaAt): Kerning {
+export function readKerning(gpos: LayoutTable, kern: View | undefined, nameOf: (gid: number) => string, isMark: (gid: number) => boolean, deltaAt?: DeltaAt): Kerning {
   const glyphPairs = new Map<string, { left: number; right: number; lookup: number; value: number }>();
   const matrices: Matrix[] = [];
   const addPair = (left: number, right: number, value: number, lookup = 0) => {
@@ -83,7 +87,9 @@ export function readKerning(gpos: LayoutTable, kern: View | undefined, nameOf: (
     if (!glyphPairs.has(key) && !decided) glyphPairs.set(key, { left, right, lookup, value });
   };
 
-  for (const [lookup, { subtables }] of lookupsOf(gpos, KERNING_TAGS, LOOKUP.pair).entries()) {
+  for (const [lookup, { flag, subtables }] of lookupsOf(gpos, KERNING_TAGS, LOOKUP.pair).entries()) {
+    /** A pair with a mark says nothing where the lookup does not see any. */
+    const isUnseen = (gid: number) => (flag & IGNORE_MARKS) !== 0 && isMark(gid);
     for (const t of subtables) {
       const coverage = readCoverage(t, t.u16(2));
       const [first, second] = [t.u16(4), t.u16(6)];
@@ -101,18 +107,21 @@ export function readKerning(gpos: LayoutTable, kern: View | undefined, nameOf: (
         list16(t, 10, t.u16(8)).forEach((set, i) => {
           const left = coverage[i];
           // Nothing leads to a set without a glyph
-          if (left === undefined) return;
+          if (left === undefined || isUnseen(left)) return;
           const size = 2 + firstSize + secondSize;
-          for (let p = 0; p < t.u16(set); p++) addPair(left, t.u16(set + 2 + p * size), valueAt(set + 4 + p * size, set), lookup);
+          for (let p = 0; p < t.u16(set); p++) {
+            const right = t.u16(set + 2 + p * size);
+            if (!isUnseen(right)) addPair(left, right, valueAt(set + 4 + p * size, set), lookup);
+          }
         });
       } else if (t.u16(0) === 2) {
         const rightCount = t.u16(14);
         const size = firstSize + secondSize;
         matrices.push({
           lookup,
-          covered: new Set(coverage),
+          covered: new Set(coverage.filter((gid) => !isUnseen(gid))),
           left: readClasses(t, t.u16(8)),
-          right: readClasses(t, t.u16(10)),
+          right: new Map([...readClasses(t, t.u16(10))].filter(([gid]) => !isUnseen(gid))),
           value: (left, right) => valueAt(16 + (left * rightCount + right) * size, 0),
         });
       }

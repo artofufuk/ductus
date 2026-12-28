@@ -17,6 +17,7 @@ import { nameFields, readCmap, readNames, readPostNames } from "./names.js";
 import { at as itemAt } from "./present.js";
 import { anchorAt, kerningVaries, readAnchors, readKerning, type ReadAnchor } from "./positioning.js";
 import { GLYPH_CLASS } from "../otl/gdef.js";
+import { isMarkCharacter } from "../positioning/kerning-parts.js";
 import { readPositionRules } from "./position-rules.js";
 import { ClassNames, type GlyphNames } from "./rules.js";
 import { readSubstitutions } from "./substitution.js";
@@ -244,6 +245,7 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
   }
   // Glyphs that the rules skip or stop at, where the anchors do not tell: a dot without an anchor, a filler
   const classOf = gdef && gdef.u16(4) !== 0 ? readClasses(gdef, gdef.u16(4)) : new Map<number, number>();
+  const isMark = (gid: number) => (classOf.size > 0 ? classOf.get(gid) === GLYPH_CLASS.mark : (codepoints.get(gid) ?? []).some(isMarkCharacter));
   const marks = [...classOf].filter(([, value]) => value === GLYPH_CLASS.mark).map(([gid]) => gid);
   if (marks.some((gid) => !anchors.get(gid)?.some(({ name }) => name.startsWith("_")))) {
     const members = Object.values(GLYPH_CLASS).map((value) => {
@@ -254,10 +256,10 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
   }
   if (damaged.length > 0) warnings.push(`Outlines that could not be read: ${[...new Set(damaged)].slice(0, 8).join(", ")}`);
 
-  const { kerning, kerningClasses } = readKerning(gpos, table("kern"), nameOf);
+  const { kerning, kerningClasses } = readKerning(gpos, table("kern"), nameOf, isMark);
   if (store && kerningVaries(gpos)) {
     places.slice(1).forEach((place, i) => {
-      const own = readKerning(gpos, undefined, nameOf, (outer, inner) => store.delta(outer, inner, place));
+      const own = readKerning(gpos, undefined, nameOf, isMark, (outer, inner) => store.delta(outer, inner, place));
       itemAt(masters, i + 1).kerning = own.kerning;
       // A class that this master alone kerns
       Object.assign(kerningClasses.left, { ...own.kerningClasses.left, ...kerningClasses.left });

@@ -8,12 +8,13 @@ const isRightToLeft = (cp: number) =>
 /** Forms of forms, such as the small capital of a ligature: more steps than that nobody takes. */
 const MAX_STEPS = 6;
 
-const known = new WeakMap<FontProject["glyphs"], ReadonlySet<string>>();
+/** The last answer for the glyphs of a font, with the rules that it was found from. */
+const known = new WeakMap<FontProject["glyphs"], { rawFeaHeader: unknown; features: unknown; found: ReadonlySet<string> }>();
 
 /** Letters by their character; forms without one by their name (beh-ar.init) or by the letter that is replaced by them. */
 export function rightToLeftGlyphs({ glyphs, rawFeaHeader, features }: Pick<FontProject, "glyphs" | "rawFeaHeader" | "features">): ReadonlySet<string> {
   const earlier = known.get(glyphs);
-  if (earlier) return earlier;
+  if (earlier && earlier.rawFeaHeader === rawFeaHeader && earlier.features === features) return earlier.found;
   const found = new Set<string>();
   const hasCharacter = new Set<string>();
   for (const { name, unicode, unicodes } of Object.values(glyphs)) {
@@ -21,7 +22,7 @@ export function rightToLeftGlyphs({ glyphs, rawFeaHeader, features }: Pick<FontP
     if (own.length > 0) hasCharacter.add(name);
     if (own.some(isRightToLeft)) found.add(name);
   }
-  known.set(glyphs, found);
+  known.set(glyphs, { rawFeaHeader, features, found });
   if (found.size === 0) return found;
   for (const name of Object.keys(glyphs)) {
     if (hasCharacter.has(name)) continue;
