@@ -16,16 +16,19 @@ const STEPS_PER_CURVE = 16;
 function runsAcross(polygons: [number, number][][], axis: 0 | 1, from: number, to: number): number[][] {
   const across = 1 - axis;
   return Array.from({ length: SCAN_LINES }, (_, i) => from + ((i + 0.5) / SCAN_LINES) * (to - from)).map((at) => {
-    const crossings = polygons
-      .flatMap((polygon) =>
-        polygon.flatMap((start, i): { position: number; turn: number }[] => {
-          const end = polygon[(i + 1) % polygon.length];
-          if (start[across] > at === end[across] > at) return [];
+    // Plain loops: a Chinese character has hundreds of corners for each of the lines
+    const crossings: { position: number; turn: number }[] = [];
+    for (const polygon of polygons) {
+      let start = polygon[polygon.length - 1];
+      for (const end of polygon) {
+        if (start[across] > at !== end[across] > at) {
           const position = start[axis] + ((at - start[across]) / (end[across] - start[across])) * (end[axis] - start[axis]);
-          return [{ position, turn: end[across] > start[across] ? 1 : -1 }];
-        })
-      )
-      .sort((a, b) => a.position - b.position);
+          crossings.push({ position, turn: end[across] > start[across] ? 1 : -1 });
+        }
+        start = end;
+      }
+    }
+    crossings.sort((a, b) => a.position - b.position);
     let winding = 0;
     let entered = 0;
     const runs: number[] = [];
