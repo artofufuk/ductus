@@ -1,3 +1,4 @@
+import type { QADiagnostic } from "@ductus/shared";
 import React from "react";
 import { FIELD_ICONS, TOOL_ICONS, type FieldIconName, type IconDrawing, type ToolIconName } from "./icon-paths";
 
@@ -49,15 +50,14 @@ export function FieldIcon({ name, width = 17, height = width, style }: IconProps
 }
 
 /** The filled warning triangle in the color of a severity. */
-export function SeverityIcon({ fill, mark, width, height, label }: { fill: string; mark: string; width: number; height: number; label?: string }) {
+export function SeverityIcon({ severity, width, height, label }: { severity: QADiagnostic["severity"]; width: number; height: number; label?: string }) {
   return (
-    <svg width={width} height={height} viewBox="0 0 16 14" aria-label={label} aria-hidden={label ? undefined : true}>
+    <svg className={`ai-severity-icon is-${severity}`} width={width} height={height} viewBox="0 0 16 14" aria-label={label} aria-hidden={label ? undefined : true}>
       <path
         d="M7.15 1.15a1 1 0 0 1 1.7 0l6.25 10.9A1 1 0 0 1 14.25 13.5H1.75a1 1 0 0 1-.85-1.45L7.15 1.15Z"
-        fill={fill}
       />
-      <rect x="7.25" y="4.8" width="1.5" height="4.4" rx="0.6" fill={mark} />
-      <circle cx="8" cy="11.1" r="0.9" fill={mark} />
+      <rect x="7.25" y="4.8" width="1.5" height="4.4" rx="0.6" className="ai-severity-icon-mark" />
+      <circle cx="8" cy="11.1" r="0.9" className="ai-severity-icon-mark" />
     </svg>
   );
 }

@@ -146,15 +146,16 @@
   color: var(--ai-text-muted);
 }
 
-.ai-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--ai-text-subtle);
-}
-.ai-dot.ok { background: var(--ai-success); }
-.ai-dot.warn { background: var(--ai-warning); }
-.ai-dot.err { background: var(--ai-error); }
+/* A warning is yellow, the one hue of the panel. On light panels its triangle has a dark edge, and its text is a dark yellow. */
+.ai-severity { color: var(--ink-9a); }
+.ai-severity.is-warning { color: var(--ai-warning-text); }
+.ai-severity.is-error { color: var(--ink-ff); }
+
+.ai-severity-icon { fill: var(--ink-7e); }
+.ai-severity-icon.is-warning { fill: var(--ai-warning); stroke: var(--ai-warning-edge); }
+.ai-severity-icon.is-error { fill: var(--ink-ff); }
+.ai-severity-icon-mark { fill: var(--face-2b); stroke: none; }
+.is-warning > .ai-severity-icon-mark { fill: #2b2b2b; }
 
 .ai-canvas-box {
   background: var(--ai-canvas-bg);

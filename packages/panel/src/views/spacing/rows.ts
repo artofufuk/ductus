@@ -110,7 +110,7 @@ export function factRows(name: string, glyph: GlyphData | undefined, layer: Glyp
     {
       key: "preflight",
       val: issue ? `${diagnosticErrorCode(issue.code, issue.severity)} (${issues.length})` : "OK",
-      tone: issue ? (issue.severity === "error" ? bright : clear) : dim
+      tone: issue ? { error: bright, warning: "var(--ai-warning-text)", info: clear }[issue.severity] : dim
     }
   ];
 }

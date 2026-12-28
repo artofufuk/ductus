@@ -13,7 +13,7 @@ The panel looks like one of Illustrator's own, in each of its four brightness se
 | Medium light | `#b8b8b8` | `#ababab` | `#c6c6c6` | `#949494` | `#1f1f1f` | `#6a6a6a` |
 | Lightest | `#f0f0f0` | `#e4e4e4` | `#ffffff` | `#cfcfcf` | `#222222` | `#6a6a6a` |
 
-The panel is grey throughout. What is selected, active or wrong stands out by being lighter or darker, never by a hue: an error is white, a warning light grey. In the kerning stage the band between two letters is darker where they are moved together than where they are moved apart.
+The panel is grey but for warnings, which are yellow as in Illustrator's own panels: `--ai-warning` fills the triangle and `--ai-warning-text` is for codes and buttons. On the two light themes the triangle has a dark edge and the text is a dark yellow, so that both can be read. What is selected or active stands out by being lighter or darker, never by a hue, and an error is the lightest on dark panels and the darkest on light ones. In the kerning stage the band between two letters is darker where they are moved together than where they are moved apart.
 
 ## icons
 

@@ -115,7 +115,7 @@ export function PanelBar({
       {panelButton("problems", "problems", warnings.length > 0 ? `Problems Log (${warnings.length})` : "Problems & Warnings Log", "Problems Log", {
         isGroupStart: true,
         overflow: 4,
-        style: { marginLeft: "auto", ...(warnings.some((w) => w.severity === "error") && { color: "var(--ink-ff)" }) }
+        style: { marginLeft: "auto", ...(warnings.length > 0 && { color: warnings.some(({ severity }) => severity === "error") ? "var(--ink-ff)" : "var(--ai-warning-text)" }) }
       })}
       <button
         className="ai-flat-icon-btn"

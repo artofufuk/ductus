@@ -327,7 +327,7 @@
   align-items: center;
 }
 
-/* Native Illustrator Topbar Warnings Indicator (amber triangle + dotted underline) */
+/* Warnings in the top bar: a triangle and a dotted underline, as in Illustrator's own panels */
 .ai-warning-wrap {
   position: relative;
   display: inline-flex;
@@ -398,9 +398,9 @@
 }
 
 .ai-warning-glyph {
+  min-width: 32px;
   font-size: 10.5px;
   font-weight: 600;
-  color: var(--ink-f0);
   flex-shrink: 0;
 }
 
@@ -410,8 +410,9 @@
   line-height: 1.3;
 }
 
+.ai-warning-item:hover .ai-warning-glyph,
 .ai-warning-item:hover .ai-warning-msg {
-  color: var(--ink-ff);
+  color: #ffffff;
 }
 
 .ai-warning-foot {

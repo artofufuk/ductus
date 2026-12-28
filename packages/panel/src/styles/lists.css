@@ -194,6 +194,7 @@
   cursor: text;
 }
 
+.ai-term-row.is-selected .ai-severity,
 .ai-term-row.is-selected .ai-term-hex {
   color: var(--ink-ff);
 }

@@ -15,19 +15,6 @@ interface DiagnosticsViewProps {
 
 const MIN_IDE_LINES = 26;
 
-function SeverityTriangle({ severity }: { severity: "error" | "warning" | "info" }) {
-  const fill =
-    severity === "error"
-      ? "var(--ink-ff)"
-      : severity === "warning"
-        ? "var(--ink-b4)"
-        : "var(--ink-7e)";
-  const fg = "#2b2b2b";
-  return (
-    <SeverityIcon fill={fill} mark={fg} width={12} height={11} label={severity} />
-  );
-}
-
 const SEVERITY_RANK: Record<string, number> = { error: 0, warning: 1, info: 2 };
 
 export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
@@ -169,12 +156,6 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
             <Windowed items={items}>{(issue, idx) => {
               const errCode = diagnosticErrorCode(issue.code, issue.severity);
               const isSelected = selectedIdx === idx;
-              const codeColor =
-                issue.severity === "error"
-                  ? "var(--ink-ff)"
-                  : issue.severity === "warning"
-                    ? "var(--ink-cf)"
-                    : "var(--ink-9a)";
               return (
                 <div
                   key={`${issue.code}-${issue.glyphName ?? idx}-${idx}`}
@@ -200,14 +181,13 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
                       paddingLeft: 4
                     }}
                   >
-                    <SeverityTriangle severity={issue.severity} />
+                    <SeverityIcon severity={issue.severity} width={12} height={11} label={issue.severity} />
                   </span>
                   <span
-                    className="ai-term-label"
+                    className={`ai-term-label ai-severity is-${issue.severity}`}
                     style={{
                       paddingLeft: 3,
                       paddingRight: 3,
-                      color: isSelected ? "var(--ink-ff)" : codeColor,
                       fontWeight: 600,
                       fontSize: 10
                     }}

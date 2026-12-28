@@ -61,8 +61,8 @@ export function WarningsMenu({ warnings, onShowProblems }: WarningsMenuProps) {
         onClick={() => setOpen((v) => !v)}
         title={hasErrors ? "View font errors & warnings" : "View font preflight warnings"}
       >
-        <SeverityIcon fill={hasErrors ? "var(--ink-ff)" : "var(--ink-b4)"} mark="#2b2b2b" width={13} height={12} />
-        <span className="ai-warning-text" style={hasErrors ? { color: "var(--ink-ff)" } : undefined}>
+        <SeverityIcon severity={hasErrors ? "error" : "warning"} width={13} height={12} />
+        <span className={`ai-warning-text ai-severity ${hasErrors ? "is-error" : "is-warning"}`}>
           {warnings.length} {warnings.length === 1 ? one : many}
         </span>
       </button>
@@ -72,7 +72,7 @@ export function WarningsMenu({ warnings, onShowProblems }: WarningsMenuProps) {
           <div className="ai-warning-list">
             {warnings.slice(0, MOST_SHOWN).map((warning, i) => (
               <button key={`${warning.code}-${warning.glyphName ?? i}-${i}`} type="button" className="ai-warning-item" onClick={() => showWarning(warning)}>
-                <span className="ai-warning-glyph ai-mono" style={{ color: warning.severity === "error" ? "var(--ink-ff)" : "var(--ink-cf)", minWidth: 32 }}>
+                <span className={`ai-warning-glyph ai-mono ai-severity is-${warning.severity}`}>
                   {diagnosticErrorCode(warning.code, warning.severity)}
                 </span>
                 <span className="ai-warning-msg">{warning.message}</span>
