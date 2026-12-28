@@ -1,6 +1,8 @@
 /** Changing the size, the place or the slant of many letters at once. */
 import { verticalFields } from "@ductus/compiler";
 import type { FontProject, FontVerticalMetrics, GlyphComponent, GlyphContour, GlyphData, GlyphLayer, KerningPair, MasterHinting } from "@ductus/shared";
+import { scaleFeatureCode } from "./features/scale.js";
+import { scaleMetricsKeys } from "./metrics/keys.js";
 import { withOutline } from "./packed-glyph.js";
 import { componentMatrix, decomposeGlyph, matrixAfter } from "./components.js";
 import { defaultLayer, defaultMasterId, masterLayer } from "./interpolation/index.js";
@@ -112,19 +114,25 @@ export function setUnitsPerEm(project: FontProject, unitsPerEm: number): FontPro
   const scale = (value: number) => rounded(value * factor);
   const metricsOf = ({ italicAngle, unitsPerEm: _em, ...heights }: FontVerticalMetrics): FontVerticalMetrics =>
     ({ ...Object.fromEntries(Object.entries(heights).map(([name, value]) => [name, scale(value)])), italicAngle, unitsPerEm }) as FontVerticalMetrics;
-  const hintingOf = ({ zones, horizontalStems, verticalStems, ...rest }: MasterHinting): MasterHinting => ({
+  const hintingOf = ({ zones, horizontalStems, verticalStems, blueShift, blueFuzz, blueScale, ...rest }: MasterHinting): MasterHinting => ({
     ...rest,
+    ...(blueShift !== undefined && { blueShift: scale(blueShift) }),
+    ...(blueFuzz !== undefined && { blueFuzz: scale(blueFuzz) }),
+    // Pixels for each unit, of which there are fewer when the units are smaller
+    ...(blueScale !== undefined && { blueScale: Math.round((blueScale / factor) * 1e6) / 1e6 }),
     ...(zones && { zones: zones.map(({ position, overshoot }) => ({ position: scale(position), overshoot: scale(overshoot) })) }),
     ...(horizontalStems && { horizontalStems: horizontalStems.map(scale) }),
     ...(verticalStems && { verticalStems: verticalStems.map(scale) }),
   });
   const matrix: Matrix = [factor, 0, 0, factor, 0, 0];
+  const code = (text: string) => scaleFeatureCode(text, factor);
   const layerOf = (layer: GlyphLayer) => changedLayer(layer, matrix, undefined, () => matrix);
   const glyphs = Object.fromEntries(
     Object.entries(project.glyphs).map(([name, glyph]): [string, GlyphData] => [
       name,
       {
         ...withLayer(project, glyph, defaultMasterId(project), layerOf(defaultLayer(glyph))),
+        ...scaleMetricsKeys(glyph, factor),
         ...(glyph.layers && { layers: Object.fromEntries(Object.entries(glyph.layers).map(([id, layer]) => [id, layerOf(layer)])) }),
         ...(glyph.nudges && { nudges: glyph.nudges.map((nudge) => ({ ...nudge, at: scale(nudge.at) })) }),
       },
@@ -140,6 +148,8 @@ export function setUnitsPerEm(project: FontProject, unitsPerEm: number): FontPro
       ...(master.hinting && { hinting: hintingOf(master.hinting) }),
     })),
     kerning: scaledPairs(project.kerning, factor),
+    features: project.features.map((own) => (own.code ? { ...own, code: code(own.code) } : own)),
+    ...(project.rawFeaHeader && { rawFeaHeader: code(project.rawFeaHeader) }),
     glyphs,
   };
 }

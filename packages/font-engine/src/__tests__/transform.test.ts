@@ -73,4 +73,39 @@ describe("changing many letters at once", () => {
     for (const { metrics } of [next, ...next.masters]) assert.deepEqual([metrics.unitsPerEm, metrics.xHeight, metrics.italicAngle], [project.metrics.unitsPerEm * 2, project.metrics.xHeight * 2, project.metrics.italicAngle]);
     assert.equal(setUnitsPerEm(project, project.metrics.unitsPerEm), project);
   });
+
+  it("takes everything else along that is measured in units when the em changes", () => {
+    const project = letters();
+    const { a, b } = project.glyphs;
+    const [master] = project.masters;
+    const code = [
+      "# up by 10",
+      "lookup low_10 { pos a.10 b' <0 -12 30 0> \\7; } low_10;",
+      "enum pos [a b] 100;",
+      "markClass [acute] <anchor 250 -40 contourpoint 5> @TOP_2;",
+      "sub a by b.20; parameters 10 0; lookupflag 8;",
+      'pos a <0 0 5 0 <device NULL> <device 11 -1, 12 -2> <device NULL> <device NULL>>;',
+    ].join("\n");
+    const next = setUnitsPerEm(
+      {
+        ...project,
+        glyphs: { ...project.glyphs, a: { ...a!, leftMetricsKey: "=b+10", rightMetricsKey: "=|b*0.95", widthMetricsKey: "=500" }, b: { ...b!, leftMetricsKey: "=|a - 4" } },
+        masters: [{ ...master!, hinting: { blueScale: 0.04, blueShift: 7, blueFuzz: 1, largestSize: 60 } }],
+        features: [{ tag: "test", title: "Test", enabled: true, autoGenerate: false, code }],
+        rawFeaHeader: "valueRecordDef -15 far;",
+      },
+      project.metrics.unitsPerEm * 2
+    );
+    assert.deepEqual([next.glyphs.a!.leftMetricsKey, next.glyphs.a!.rightMetricsKey, next.glyphs.a!.widthMetricsKey, next.glyphs.b!.leftMetricsKey], ["=b+20", "=|b*0.95", "=1000", "=|a-8"]);
+    assert.deepEqual(next.masters[0]!.hinting, { blueScale: 0.02, blueShift: 14, blueFuzz: 2, largestSize: 60 });
+    assert.equal(next.rawFeaHeader, "valueRecordDef -30 far;");
+    assert.deepEqual(next.features[0]!.code.split("\n"), [
+      "# up by 10",
+      "lookup low_10 { pos a.10 b' <0 -24 60 0> \\7; } low_10;",
+      "enum pos [a b] 200;",
+      "markClass [acute] <anchor 500 -80 contourpoint 5> @TOP_2;",
+      "sub a by b.20; parameters 10 0; lookupflag 8;",
+      "pos a <0 0 10 0 <device NULL> <device 11 -1, 12 -2> <device NULL> <device NULL>>;",
+    ]);
+  });
 });

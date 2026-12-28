@@ -1,5 +1,5 @@
 /** Metrics keys: sidebearings and widths that follow those of other glyphs. */
-import type { FontProject } from "@ductus/shared";
+import type { FontProject, GlyphData } from "@ductus/shared";
 import { getSidebearings, setAdvanceWidth, setSidebearings } from "./sidebearings.js";
 
 type Side = "left" | "right" | "width";
@@ -32,6 +32,19 @@ function parseMetricsKey(raw: string): MetricsKey | null {
   if (!match) return null;
   const [, opposite, glyph, operator, operand] = match;
   return { glyph, opposite: opposite !== undefined, operator, operand: Number(operand) };
+}
+
+/** The keys of a glyph for an em with `factor` times as many units: what is added to another letter goes along, what it is multiplied by stays. */
+export function scaleMetricsKeys(glyph: GlyphData, factor: number): Partial<GlyphData> {
+  const scaled: Partial<GlyphData> = {};
+  for (const [, field] of KEY_FIELDS) {
+    const raw = glyph[field];
+    const key = raw === undefined ? null : parseMetricsKey(raw);
+    if (!key) continue;
+    if ("literal" in key) scaled[field] = `=${Math.round(key.literal * factor)}`;
+    else if (key.operator === "+" || key.operator === "-") scaled[field] = `=${key.opposite ? "|" : ""}${key.glyph}${key.operator}${Math.round(key.operand * factor)}`;
+  }
+  return scaled;
 }
 
 /** The value a key gives, in whole units, or a message that says why it gives none. */
