@@ -34,12 +34,14 @@ Fields for vertical metrics show the letter that the metric is about, with a sol
 ## layout
 
 - **Top bar:** the `Show:` menu with the character ranges, the code point under the pointer, and the panel menu.
-- **Glyph sheet:** six columns of white cells with sidebearings, baseline and the drawn outline.
+- **Glyph sheet:** columns of white cells with sidebearings, baseline and the drawn outline. A cell shows 1.1 em above the baseline and 0.46 em below it, and more for a letter that goes farther.
 - **Footer:** icon buttons in the order of the work: which letters there are, their shapes, the room between them, trying them, the font as a whole, and at the right problems, sync and export.
 - **Dialogs:** as Illustrator's Document Setup: the panel's surface, a thin frame around the options, square check boxes, and round buttons with the default one outlined twice as thick. Where to save is asked by the system's own dialog.
 - **Drawer:** kerning, font info and OpenType, or export and preflight. The panel widens from 360 to 620 px while one is open.
 
 A footer is always one row (`ToolbarFooter`). In a narrow panel the buttons move closer together, and then those with a `data-overflow` step back, the lowest number first; the menu in the corner of the panel has all of them. Messages take the place of the code point in the top bar for four seconds.
+
+What is in one row stands on one line of text: rows are aligned by `baseline`, since the names and the numbers beside them have different typefaces. Menus (`lib/menu-place.ts`) are as wide as their longest entry and open where the panel has room.
 
 Controls have 2 px corners, scroll bars are 15 px wide with arrows, and text is 11 px for the most part, never in capitals only.
 
