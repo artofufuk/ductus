@@ -202,6 +202,34 @@ describe("MCP server", () => {
     assert.deepEqual(glyph.anchors, [{ name: "top", x: 50, y: 720 }]);
   });
 
+  it("draws out components when deleting a base glyph", async () => {
+    await callJson("studio_set_glyphs", {
+      glyphs: [
+        { name: "A", advanceWidth: 600, path: "M50 0H550V700H50Z" },
+        { name: "acutecomb", advanceWidth: 0, path: "M0 750H120V850H0Z" },
+        {
+          name: "Aacute",
+          unicode: 0x00c1,
+          advanceWidth: 600,
+          components: [
+            { baseGlyph: "A", xOffset: 0, yOffset: 0 },
+            { baseGlyph: "acutecomb", xOffset: 240, yOffset: 0 },
+          ],
+        },
+      ],
+    });
+    const [before] = await callJson("studio_get_glyphs", { names: ["Aacute"] });
+    const removed = await callJson("studio_delete_glyphs", { names: ["A"] });
+    assert.deepEqual(removed.drawnOut, ["Aacute"]);
+    const [after] = await callJson("studio_get_glyphs", { names: ["Aacute"] });
+    assert.deepEqual(after.components, []);
+    assert.deepEqual(
+      [after.xMin, after.yMin, after.xMax, after.yMax],
+      [before.xMin, before.yMin, before.xMax, before.yMax]
+    );
+    await callJson("studio_delete_glyphs", { names: ["Aacute", "acutecomb"] });
+  });
+
   it("writes fonts and sources, and reads the sources back", async () => {
     const outputPath = path.join(directory, "fonts/H.ttf");
     const { byteLength } = await callJson("studio_compile_ttf", { outputPath });
