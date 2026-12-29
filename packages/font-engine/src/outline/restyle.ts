@@ -77,7 +77,11 @@ export function growContours(contours: GlyphContour[], dx: number, dy: number): 
     if (!closed || nodes.length < 2) return contour;
     // The normal that points to the right leads out of a contour that runs counter-clockwise
     const outwards = contourArea(contour) > 0 === (depths[c] % 2 === 0) ? 1 : -1;
-    const reach = ([x, y]: Vector) => outwards * (dx * x * x + dy * y * y);
+    // A slanted side moves as far as the ellipse of `dx` and `dy` reaches there, so that slanted strokes grow like upright ones
+    const reach = ([x, y]: Vector) => {
+      const square = dx * Math.abs(dx) * x * x + dy * Math.abs(dy) * y * y;
+      return outwards * Math.sign(square) * Math.sqrt(Math.abs(square));
+    };
     const moved = nodes.map((node, i): Vector => {
       const { from, to } = directionsAt(nodes, i);
       const [x, y] = shiftOf(from, to, reach, most);

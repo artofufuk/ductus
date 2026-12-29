@@ -126,4 +126,11 @@ describe("outline geometry", () => {
     assert.equal(Math.round(b.yMin), 110);
     assert.equal(Math.round(b.yMax), 490);
   });
+
+  it("makes slanted strokes as much wider as upright ones", () => {
+    const at = (x: number, y: number) => ({ x, y, inX: x, inY: y, outX: x, outY: y, degree: 1 as const });
+    const [{ nodes }] = growContours([{ closed: true, nodes: [at(0, 0), at(80, 0), at(480, 700), at(400, 700)] }], 20, 0);
+    const middle = (from: { x: number; y: number }, to: { x: number; y: number }) => from.x + ((to.x - from.x) * (350 - from.y)) / (to.y - from.y);
+    assert.equal(Math.round(middle(nodes[1], nodes[2]) - middle(nodes[0], nodes[3])), 120);
+  });
 });
