@@ -4,7 +4,7 @@ import { artboardMasterId, correctDirection, defaultLayer, defaultMasterId, hasO
 import { DEMO_PROJECT } from "../data/demo-project";
 import { broadcastProjectSync, isRunningInIllustrator, onProjectRequest, requestProjectSync, subscribeProjectSync } from "../lib/cep";
 import { syncGuidesInIllustrator } from "../lib/illustrator";
-import { writeChangesBack } from "../lib/write-back";
+import { onRefusedLetters, onRevertGlyphs, onRollbackDeletes, onUnboardedLetters, withLettersBack, writeChangesBack } from "../lib/write-back";
 
 import { LARGE_FONT } from "../lib/font-data";
 import { takeOver } from "../lib/handover";
@@ -39,6 +39,8 @@ export interface StudioState {
 export type StudioAction =
   | { type: "COMMIT_PROJECT"; project: FontProject; message?: string }
   | { type: "REPLACE_PROJECT_TRANSIENT"; project: FontProject }
+  /** The same for something that may come at any time: `change` gets the font as it is by then. */
+  | { type: "CHANGE_PROJECT_TRANSIENT"; change: (project: FontProject) => FontProject }
   | { type: "LOAD_PROJECT"; project: FontProject }
   | { type: "UNDO" }
   | { type: "REDO" }
@@ -153,6 +155,10 @@ function reducer(state: StudioState, action: StudioAction): StudioState {
         past: carriedOver(state.past, state.project, action.project),
         future: carriedOver(state.future, state.project, action.project)
       };
+    case "CHANGE_PROJECT_TRANSIENT": {
+      const project = action.change(state.project);
+      return project === state.project ? state : reducer(state, { type: "REPLACE_PROJECT_TRANSIENT", project });
+    }
     case "LOAD_PROJECT":
       return {
         ...state,
@@ -271,6 +277,13 @@ const SYNC_FILE = {
   read: (revision: string) => readLeftProject("sync", revision)
 };
 
+/** `project` with other glyphs in the place of those of `names` that it has. */
+function withGlyphs(project: FontProject, names: readonly string[], other: (glyph: GlyphData, name: string) => GlyphData | undefined): FontProject {
+  const glyphs = { ...project.glyphs };
+  for (const name of names) if (glyphs[name]) glyphs[name] = other(glyphs[name], name) ?? glyphs[name];
+  return { ...project, glyphs };
+}
+
 const StudioContext = createContext<{
   state: StudioState;
   dispatch: React.Dispatch<StudioAction>;
@@ -308,6 +321,15 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     const heights = metricsOnArtboards(state.project);
     if (metricsOnArtboards(last.project) !== heights && isRunningInIllustrator()) syncGuidesInIllustrator(heights).catch(() => {});
   }, [state.project, state.historySteps]);
+
+  // Every panel has a queue of its own, so each brings its font back to what the artboards show
+  useEffect(() => {
+    const change = (own: (project: FontProject) => FontProject) => dispatch({ type: "CHANGE_PROJECT_TRANSIENT", change: own });
+    onRefusedLetters((reason) => dispatch({ type: "SET_STATUS", message: /\b(is|are) locked\b/.test(reason) ? reason : `The artboards keep the letters as they were: ${reason}` }));
+    onRevertGlyphs((earlier) => change((project) => withGlyphs(project, Object.keys(earlier), (_glyph, name) => earlier[name])));
+    onUnboardedLetters((names) => change((project) => withGlyphs(project, names, ({ sourceDrawing: _gone, ...glyph }) => glyph)));
+    onRollbackDeletes((names, snapshot) => change((project) => withLettersBack(project, names, snapshot)));
+  }, []);
 
   const stateRef = useRef(state);
   stateRef.current = state;

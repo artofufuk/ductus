@@ -4,7 +4,7 @@
  * again before its turn only the latest state is drawn, and meanwhile no panel
  * reads the artboards, which would bring the old letters back.
  */
-import type { FontProject, GlyphContour, GlyphData } from "@ductus/shared";
+import type { FontProject, GlyphContour, GlyphData, KerningPair } from "@ductus/shared";
 import { artboardMasterId, contoursBounds, hasSameOutline, masterLayer, matrixBetween } from "@ductus/font-engine";
 import { LARGE_FONT } from "./font-data";
 import { reasonOf } from "./alert";
@@ -43,6 +43,8 @@ const pendingDeletes = new Set<string>();
 const deleteSnapshots = new Map<string, FontProject>();
 /** Letters restored by undo that need their artboards drawn again. */
 const pendingRestores = new Set<string>();
+/** Those of them that Illustrator is drawing now. What is edited meanwhile is not in that drawing. */
+let underWay: ReadonlySet<string> = new Set();
 /** Runs when Illustrator's canvas has no room for all artboards. */
 let whenCrowded = (): void => {};
 /** Runs with a reason when letters could not be put on their artboards. */
@@ -51,7 +53,7 @@ let whenRefused = (_reason: string): void => {};
 let whenRevertGlyphs = (_glyphs: Record<string, GlyphData | undefined>): void => {};
 /** Runs when restored letters could not get an artboard (for example at the 1000-artboard limit). */
 let whenUnboarded = (_names: string[]): void => {};
-/** Runs when deleting artboards failed permanently so the font keeps the letters and kerning. */
+/** Runs when deleting artboards failed permanently so the font keeps the letters and kerning; withLettersBack() makes it whole. */
 let whenRollbackDeletes = (_names: string[], _snapshot: FontProject): void => {};
 
 export function onCrowdedCanvas(action: () => void): void {
@@ -134,6 +136,23 @@ function scheduleRetry(isBusy: boolean): void {
   if (isBusy) retryMs = Math.min(LONGEST_RETRY_MS, retryMs * 2);
 }
 
+const isAbout = (names: ReadonlySet<string>) => (pair: KerningPair) => names.has(pair.left) || names.has(pair.right);
+
+/** `project` with letters that `snapshot` still has, and their kerning. What was done since then stays. */
+export function withLettersBack(project: FontProject, names: readonly string[], snapshot: FontProject): FontProject {
+  const back = new Set(names.filter((name) => snapshot.glyphs[name] && !project.glyphs[name]));
+  if (back.size === 0) return project;
+  const isTheirs = isAbout(back);
+  const withPairs = (now: KerningPair[], then: KerningPair[] = []) => [...now, ...then.filter(isTheirs)];
+  const mastersThen = new Map(snapshot.masters.map((master) => [master.id, master.kerning]));
+  return {
+    ...project,
+    glyphs: { ...project.glyphs, ...Object.fromEntries([...back].map((name) => [name, snapshot.glyphs[name]])) },
+    kerning: withPairs(project.kerning, snapshot.kerning),
+    masters: project.masters.map((master) => (mastersThen.get(master.id)?.some(isTheirs) ? { ...master, kerning: withPairs(master.kerning ?? [], mastersThen.get(master.id)) } : master)),
+  };
+}
+
 async function flush(): Promise<void> {
   timer = null;
   if (isWriting) return;
@@ -156,14 +175,21 @@ async function flush(): Promise<void> {
           const isBusy = error instanceof IllustratorBusy;
           if (!isBusy && ++failures > MAX_TRIES) {
             failures = 0;
-            const snapshot = deleteSnapshots.get(names[0]);
+            // Those that were brought back meanwhile are in the font already
+            const kept = names.filter((name) => pendingDeletes.has(name));
+            const snapshot = kept.length > 0 ? deleteSnapshots.get(kept[0]) : undefined;
             for (const name of names) {
               pendingDeletes.delete(name);
               deleteSnapshots.delete(name);
             }
-            if (snapshot) whenRollbackDeletes(names, snapshot);
+            if (snapshot) {
+              latest = withLettersBack(latest ?? project, kept, snapshot);
+              // Some may have lost their drawing or the whole artboard before it went wrong
+              for (const name of kept) if (snapshot.glyphs[name]?.sourceDrawing) pendingRestores.add(name);
+              whenRollbackDeletes(kept, snapshot);
+            }
             whenRefused(reasonOf(error));
-            break;
+            continue;
           }
           scheduleRetry(isBusy);
           break;
@@ -186,7 +212,9 @@ async function flush(): Promise<void> {
         }
         tellWriting(true);
         try {
-          const { left } = await drawGlyphsInIllustrator({ glyphs, metrics, layerName: shownLayerName(project), isLast: true });
+          underWay = new Set(names);
+          // Not the last ones of a font that is opened, after which the window shows all artboards
+          const { left } = await drawGlyphsInIllustrator({ glyphs, metrics, layerName: shownLayerName(project), isLast: false });
           for (const name of names) pendingRestores.delete(name);
           failures = 0;
           retryMs = RETRY_MS;
@@ -198,10 +226,12 @@ async function flush(): Promise<void> {
             for (const name of names) pendingRestores.delete(name);
             whenUnboarded(names);
             whenRefused(reasonOf(error));
-            break;
+            continue;
           }
           scheduleRetry(isBusy);
           break;
+        } finally {
+          underWay = new Set();
         }
         continue;
       }
@@ -216,7 +246,12 @@ async function flush(): Promise<void> {
         retryMs = RETRY_MS;
         if (refused && refused.length > 0) {
           const revert: Record<string, GlyphData | undefined> = {};
-          for (const name of refused) revert[name] = before.get(name)?.beforeGlyph;
+          for (const name of refused) {
+            const entry = before.get(name);
+            revert[name] = entry?.beforeGlyph;
+            // Edited again meanwhile: the artboard still has what it had before the first edit
+            if (entry && pending.has(name)) pending.set(name, entry);
+          }
           whenRevertGlyphs(revert);
           whenRefused(lockedMessage(refused));
         }
@@ -272,7 +307,7 @@ export function writeChangesBack(before: FontProject, after: FontProject): void 
     }
   }
   for (const name of changedOnArtboards(before, after)) {
-    if (!pendingRestores.has(name) && !pending.has(name)) {
+    if ((!pendingRestores.has(name) || underWay.has(name)) && !pending.has(name)) {
       pending.set(name, {
         contours: masterLayer(before, name, masterId)?.contours ?? [],
         beforeGlyph: before.glyphs[name],

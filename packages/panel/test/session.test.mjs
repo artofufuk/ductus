@@ -38,7 +38,7 @@ globalThis.window = Object.assign(globalThis, {
     dispatchEvent() {},
   },
 });
-const [{ ArtboardSession }, { createBlankProject }, { decodeFontData }, { withSpacing }, { transformedBy }, { isWritingBack, onRefusedLetters, onRevertGlyphs, onRollbackDeletes, onUnboardedLetters, writeChangesBack }, { deleteLetters }] = await loadModules(
+const [{ ArtboardSession }, { createBlankProject }, { decodeFontData }, { withSpacing }, { transformedBy }, { isWritingBack, onRefusedLetters, onRevertGlyphs, onRollbackDeletes, onUnboardedLetters, withLettersBack, writeChangesBack }, { deleteLetters }] = await loadModules(
   "/src/session/artboard-session.ts",
   "/src/state/project-store.tsx",
   "/src/lib/font-data.ts",
@@ -442,11 +442,7 @@ describe("the main panel and its document", () => {
     const { session, idle } = open();
     const refused = [];
     onRefusedLetters((why) => refused.push(why));
-    onRollbackDeletes((names, snapshot) => {
-      const glyphs = { ...session.font.glyphs };
-      for (const name of names) if (snapshot.glyphs[name]) glyphs[name] = snapshot.glyphs[name];
-      session.font = { ...session.font, glyphs, kerning: snapshot.kerning, kerningClasses: snapshot.kerningClasses };
-    });
+    onRollbackDeletes((names, snapshot) => (session.font = withLettersBack(session.font, names, snapshot)));
     const base = { ...font(), kerning: [{ left: "H", right: "I", value: -24 }] };
     await session.draw(base);
     await idle();
@@ -483,5 +479,56 @@ describe("the main panel and its document", () => {
     await wait(() => !isWritingBack(), 8000);
     assert.ok(session.font.glyphs.H);
     assert.match(refused[0], /Cannot delete artboard/);
+  });
+
+  it("draws what was edited while a letter was on its way back to its artboard", async () => {
+    const { session, idle } = open();
+    await session.draw(font());
+    await idle();
+    const change = (next) => {
+      const before = session.font;
+      session.font = next;
+      writeChangesBack(before, next);
+    };
+    const whole = session.font;
+    change(deleteLetters(whole, ["I"]));
+    await idle();
+    asked.length = 0;
+    slowness = (script) => (/drawGlyphs/.test(script) ? 300 : 0);
+    change(whole);
+    // The call is out by then, and has not been answered
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.ok(isWritingBack() && !asked.includes("drawGlyphs"));
+    change(withSpacing(session.font, "I", { width: 420 }));
+    await idle();
+    slowness = () => 0;
+    await session.sync(true);
+    assert.equal(session.font.glyphs.I.advanceWidth, 420);
+  });
+
+  it("keeps drawings, later kerning and waiting edits when artboards cannot be deleted", async () => {
+    const { session, idle } = open();
+    const refused = [];
+    onRefusedLetters((why) => refused.push(why));
+    onRollbackDeletes((names, snapshot) => (session.font = withLettersBack(session.font, names, snapshot)));
+    await session.draw({ ...font(), kerning: [{ left: "H", right: "I", value: -24 }] });
+    await idle();
+    // I goes, and O has lost its drawing by the time that its artboard refuses
+    ai.document.artboards.find(({ name }) => name === "O").remove = () => {
+      throw new Error("Cannot delete artboard");
+    };
+    const before = session.font;
+    session.font = deleteLetters(before, ["I", "O"]);
+    writeChangesBack(before, session.font);
+    const deleted = session.font;
+    session.font = { ...withSpacing(deleted, "H", { width: 800 }), kerning: [{ left: "H", right: "H", value: -5 }] };
+    writeChangesBack(deleted, session.font);
+    await wait(() => refused.length > 0, 8000);
+    await idle();
+    await session.sync(true);
+    const { H, I, O } = session.font.glyphs;
+    assert.deepEqual([H.advanceWidth, Math.round(right(I)), Math.round(right(O))], [800, 250, 640]);
+    assert.deepEqual(session.font.kerning.map(({ left, right, value }) => [left, right, value]), [["H", "H", -5], ["H", "I", -24]]);
+    assert.deepEqual(ai.document.artboards.map(({ name }) => name).sort(), ["H", "I", "O"]);
   });
 });
