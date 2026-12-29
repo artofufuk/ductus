@@ -435,6 +435,23 @@ describe("the main panel", () => {
     assert.equal(shown.state().selectedGlyphName, "Zhe-cy");
     assert.equal(Object.keys(shown.font().glyphs).length, countBefore);
   });
+
+  it("finds Turkish in the Languages panel even without Intl.DisplayNames", async () => {
+    const original = Intl.DisplayNames;
+    delete Intl.DisplayNames;
+    try {
+      shown = await show(views.Languages, one);
+      await shown.press("Search Languages");
+      const input = shown.container.querySelector(".ai-kern-filter-input");
+      assert.ok(input);
+      await shown.typeIn(input, "Turkish");
+      const rows = shown.rows();
+      assert.equal(rows.length, 1);
+      assert.match(rows[0].textContent, /Turkish/);
+    } finally {
+      Intl.DisplayNames = original;
+    }
+  });
 });
 
 describe("every view", () => {

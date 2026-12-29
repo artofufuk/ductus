@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { FontProject, GlyphData } from "@ductus/shared";
-import { allLanguages, languageCoverage, projectLanguages, sampleText } from "../languages/index.js";
+import { allLanguages, countryName, languageCoverage, projectLanguages, sampleText } from "../languages/index.js";
 import { buildWebTest } from "../web-test/index.js";
 
 const codePoints = (text: string) => new Set([...text].map((char) => char.codePointAt(0)!));
@@ -57,6 +57,18 @@ describe("languages", () => {
     for (const language of allLanguages()) assert.ok(sampleText(language).length > 5, language.tag);
     const { language } = projectLanguages(fontWith(LATIN), "").find(({ language: { tag } }) => tag === "en")!;
     assert.match(sampleText(language), /^All human beings/);
+  });
+
+  it("includes English names for every language and country without Intl.DisplayNames", () => {
+    for (const language of allLanguages()) {
+      assert.ok(language.name && language.name !== language.tag, `missing name for ${language.tag}`);
+      for (const code of language.countries) {
+        const name = countryName(code);
+        assert.ok(name && name !== code, `missing country name for ${code}`);
+      }
+    }
+    const paArab = allLanguages().find(({ tag }) => tag === "pa-Arab");
+    assert.ok(paArab && /Punjabi/.test(paArab.name) && /Arabic/.test(paArab.name), `unexpected pa-Arab name: ${paArab?.name}`);
   });
 });
 

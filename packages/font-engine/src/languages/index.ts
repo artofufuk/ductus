@@ -1,12 +1,14 @@
 /** Which languages a font can set, by the letters that the Unicode CLDR gives for each. */
 import { hasOutline } from "../packed-glyph.js";
 import type { FontProject } from "@ductus/shared";
-import { LANGUAGE_ROWS } from "./languages.generated.js";
+import { COUNTRY_NAMES, LANGUAGE_ROWS } from "./languages.generated.js";
 import { SAMPLE_TEXTS } from "./samples.js";
 
 export interface Language {
   /** BCP 47: tr, sr-Latn */
   tag: string;
+  /** English display name from Unicode CLDR. */
+  name: string;
   /** ISO 15924: Latn, Cyrl */
   script: string;
   /** How many people use it, roughly. */
@@ -15,6 +17,9 @@ export interface Language {
   countries: readonly string[];
   letters: readonly number[];
 }
+
+/** English display name for an ISO 3166 country code from Unicode CLDR. */
+export const countryName = (code: string): string => COUNTRY_NAMES[code] ?? code;
 
 export interface LanguageCoverage {
   language: Language;
@@ -42,8 +47,9 @@ let languages: Language[] | null = null;
 
 /** All of them, the ones that most people use first. */
 export function allLanguages(): readonly Language[] {
-  languages ??= LANGUAGE_ROWS.map(([tag, script, thousands, countries, letters]) => ({
+  languages ??= LANGUAGE_ROWS.map(([tag, script, thousands, countries, letters, name]) => ({
     tag,
+    name,
     script,
     users: thousands * 1000,
     countries: countries === "" ? [] : countries.split(" "),

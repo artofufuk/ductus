@@ -1,7 +1,7 @@
 import { hexOf } from "../lib/codepoints";
 import React, { useMemo, useState } from "react";
 import { buildAllComposites, generateFeatures, glyphNameForCodepoint } from "@ductus/font-engine";
-import { projectLanguages, sampleText, type LanguageCoverage } from "@ductus/font-engine/languages";
+import { countryName, projectLanguages, sampleText, type LanguageCoverage } from "@ductus/font-engine/languages";
 import { Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import { useStudio } from "../state/project-store";
@@ -9,17 +9,6 @@ import { useStudio } from "../state/project-store";
 interface LanguagesViewProps {
   onOpenGlyph: (name: string, character: string, unicode: number | null) => void;
 }
-
-const names = (type: "language" | "region") => {
-  try {
-    const own = new Intl.DisplayNames(["en"], { type });
-    return (code: string) => own.of(code) ?? code;
-  } catch {
-    return (code: string) => code;
-  }
-};
-const languageName = names("language");
-const countryName = names("region");
 
 /** Of a script with thousands of letters only the first are shown. */
 const MAX_SHOWN = 240;
@@ -45,7 +34,7 @@ export function LanguagesView({ onOpenGlyph }: LanguagesViewProps) {
       if (show === "complete" && missing.length > 0) return false;
       if (show === "partly" && (missing.length === 0 || share === 0)) return false;
       if (!wanted) return true;
-      const words = [languageName(language.tag), language.tag, language.script, ...language.countries.map(countryName)];
+      const words = [language.name, language.tag, language.script, ...language.countries.map(countryName)];
       return words.some((word) => word.toLowerCase().includes(wanted));
     });
   }, [languages, query, show]);
@@ -85,12 +74,12 @@ export function LanguagesView({ onOpenGlyph }: LanguagesViewProps) {
                 <div
                   className={`ai-term-row ${isOpen ? "is-selected" : ""}`}
                   style={{ gridTemplateColumns: "25px minmax(0, 1fr) 44px" }}
-                  title={[languageName(language.tag), language.countries.map(countryName).join(", ")].filter(Boolean).join(" — ")}
+                  title={[language.name, language.countries.map(countryName).join(", ")].filter(Boolean).join(" — ")}
                   onClick={() => setOpenTag(isOpen ? null : language.tag)}
                 >
                   <span className="ai-term-ln">{i + 1}</span>
                   <span className="ai-term-label" style={{ color: missing.length === 0 || isOpen ? "var(--ink-ff)" : "var(--ink-bd)" }}>
-                    {languageName(language.tag)}
+                    {language.name}
                   </span>
                   <span style={{ textAlign: "right", color: missing.length === 0 ? "var(--ink-ff)" : "var(--ink-88)" }}>{percent(row)}</span>
                 </div>
