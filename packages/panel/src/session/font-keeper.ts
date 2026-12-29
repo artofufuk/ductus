@@ -11,6 +11,9 @@ const SAVE_DELAY_MS = 900;
 /** Illustrator may stand still for saving a large font for a twentieth of the time, but none waits longer than this. */
 const SAVE_SHARE = 20;
 const LONGEST_SAVE_DELAY_MS = 20_000;
+/** What a busy Illustrator has refused is tried again after this, and after twice as long each time. */
+const RETRY_MS = 2000;
+const LONGEST_RETRY_MS = 60_000;
 /** Between two parts of long work, for the panel to answer a click. */
 const REST_MS = 6;
 /** Between two copies of the font outside of the document. */
@@ -34,6 +37,8 @@ export class FontKeeper {
   private parts: FontParts | null = null;
   private saving: Promise<void> | null = null;
   private copiedAt = 0;
+  /** When to try once more what could not be saved, and how long that was put off. */
+  private retry: { at: number; delayMs: number } | null = null;
 
   constructor(
     private readonly currentFont: () => FontProject,
@@ -45,12 +50,18 @@ export class FontKeeper {
     return this.delayMs > SAVE_DELAY_MS;
   }
 
+  /** Whether it is time to try once more what could not be saved. */
+  get isOverdue(): boolean {
+    return this.retry !== null && Date.now() >= this.retry.at;
+  }
+
   /** `font` is what the document has, `parts` for a large one. */
   hasSaved(font: FontProject, parts: FontParts | null): void {
     this.isLeftAlone = false;
     this.parts = parts;
     this.savedData = isLargeFont(font) ? "" : encodeFontData(font);
     this.savedFont = font;
+    this.retry = null;
   }
 
   /** The document has something else than the font, all of which is saved next. */
@@ -59,6 +70,7 @@ export class FontKeeper {
     this.parts = null;
     this.savedData = "";
     this.savedFont = null;
+    this.retry = null;
   }
 
   /** Nothing of `font` is saved in the document. */
@@ -101,11 +113,12 @@ export class FontKeeper {
     try {
       const { written } = await writeFontDataToIllustrator({ document, data });
       if (!written) forget();
+      if (this.document === document) this.settle();
     } catch (error) {
-      // Tried again with the next change; the copy has it until then
+      // Tried again in a moment; the copy has it until then
       forget();
       keepBackup(document, encodeProject(this.currentFont()));
-      this.report(`Not saved in the document yet: ${reasonOf(error)}`);
+      this.putOff(document, error);
     }
   }
 
@@ -132,16 +145,31 @@ export class FontKeeper {
       this.delayMs = Math.min(LONGEST_SAVE_DELAY_MS, Math.max(SAVE_DELAY_MS, longest * SAVE_SHARE));
       isWhole = true;
       if (!written && this.document === document) this.savedFont = null;
+      if (this.document === document) this.settle();
     } catch (error) {
-      // Tried again with the next change; the copy has it until then
+      // Tried again in a moment; the copy has it until then
       if (this.document === document) this.savedFont = null;
       this.copiedAt = 0;
-      this.report(`Not saved in the document yet: ${reasonOf(error)}`);
+      this.putOff(document, error);
     }
     // Above all when the document has refused it
     if (isWhole && Date.now() - this.copiedAt > LARGE_BACKUP_INTERVAL_MS) {
       this.copiedAt = Date.now();
       await keepLargeBackup(document, parts.copy(font));
     }
+  }
+
+  /** The document has the font, or is gone. */
+  private settle(): void {
+    if (this.retry && this.savedFont) this.report("Saved in the document");
+    this.retry = null;
+  }
+
+  /** Illustrator had no time for it, and is asked again later. */
+  private putOff(document: string, error: unknown): void {
+    this.report(`Not saved in the document yet: ${reasonOf(error)}`);
+    if (this.document !== document) return;
+    const delayMs = this.retry ? Math.min(LONGEST_RETRY_MS, this.retry.delayMs * 2) : RETRY_MS;
+    this.retry = { at: Date.now() + delayMs, delayMs };
   }
 }

@@ -389,6 +389,8 @@ export class ArtboardSession {
         const look = await this.look();
         answered = Date.now();
         if (look) await this.follow(look);
+        // It answers again, so it may also take what it has refused before
+        if (look && this.keeper.isOverdue) await this.save();
       } catch {
         // Ignore transient busy states while user is mid-drag in Illustrator
       } finally {

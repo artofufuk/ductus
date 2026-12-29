@@ -1,5 +1,9 @@
 # changes
 
+## unreleased
+
+- What Illustrator is too busy to save in the document, such as the last kerning, is saved as soon as it has time again. It waited for the next edit, and was missing from a document that was saved and closed before that.
+
 ## 0.3.0
 
 ### panel

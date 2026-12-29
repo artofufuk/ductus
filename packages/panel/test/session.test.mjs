@@ -266,4 +266,36 @@ describe("the main panel and its document", () => {
     const { data } = ai.call("readFontData", null);
     assert.deepEqual([decodeFontData(data).familyName, decodeFontData(data).kerning[0].value], ["Renamed", -12]);
   });
+
+  it("saves once more what a busy Illustrator has refused, without another edit", async (t) => {
+    const many = Array.from({ length: 2000 }, (_, i) => ({ ...glyph(`g${i}`, 0x4e00 + i, 0, 0), contours: [], layers: {} }));
+    const large = { ...font(), glyphs: { ...font().glyphs, ...Object.fromEntries(many.map((own) => [own.name, own])) } };
+    for (const [own, write] of [[font(), "writeFontData"], [large, "writeFontParts"]]) {
+      ai = start();
+      const { session, actions, idle } = open();
+      const stop = session.watch();
+      t.after(stop);
+      await wait(() => session.keeper.document !== "");
+      await idle();
+      await session.draw(own);
+      await idle();
+      await session.save();
+      const { call } = ai;
+      let refused = 0;
+      ai.call = (name, opts) => {
+        if (name !== write || refused > 0) return call(name, opts);
+        refused++;
+        throw new Error("Illustrator is busy");
+      };
+      const kerning = () => decodeFontData(call("readFontData", null).data).kerning[0].value;
+      session.font = { ...session.font, kerning: [{ left: "H", right: "O", value: -40 }] };
+      await session.save();
+      assert.deepEqual([refused, kerning()], [1, -12], write);
+      await wait(() => !session.keeper.isOverdue && kerning() === -40, 8000);
+      await idle();
+      stop();
+      const said = actions.flatMap(({ message }) => (/saved/i.test(message ?? "") ? [message] : []));
+      assert.deepEqual(said, ["Not saved in the document yet: Illustrator is busy.", "Saved in the document"], write);
+    }
+  });
 });
