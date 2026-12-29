@@ -33,4 +33,10 @@ describe("convert and glyph names", () => {
     assert.equal(codepointForGlyphName("uni0259"), 0x0259);
     assert.equal(codepointForGlyphName("u1F600"), 0x1f600);
   });
+
+  it("takes the character itself as a name, as on artboards that were named by hand", () => {
+    const names = { "\u6c38": 0x6c38, "\u{20bb7}": 0x20bb7, "\u3002": 0x3002, "\uf900": 0xf900, "g\u0306": 0x11f, "7": 0x37, "!": 0x21, "U+6C38": 0x6c38 };
+    for (const [name, codepoint] of Object.entries(names)) assert.equal(codepointForGlyphName(name), codepoint, name);
+    for (const name of ["", " ", "\u6c38\u5b57", "\u6c38.alt", "12", "f_i", ".notdef", "\ud800", "\u0000"]) assert.equal(codepointForGlyphName(name), null, JSON.stringify(name));
+  });
 });

@@ -351,16 +351,27 @@ export function glyphNameForCodepoint(cp: number): string {
   return "u" + cp.toString(16).toUpperCase().padStart(5, "0");
 }
 
-/** Returns the Unicode codepoint for a glyph name, or null if not mapped. */
+/** The one character that a text is, whether its accent is a character of its own or not. */
+function onlyCharacter(text: string): number | null {
+  // A character for compatibility, as U+F900, would become another one
+  const [first, ...more] = [...text].length > 1 ? text.normalize("NFC") : text;
+  if (first === undefined || more.length > 0) return null;
+  const cp = first.codePointAt(0)!;
+  return cp > 0x20 && (cp < 0x7f || cp > 0xa0) && (cp < 0xd800 || cp > 0xdfff) ? cp : null;
+}
+
+/** Returns the Unicode codepoint for a glyph name, or null if not mapped. Artboards are also named by the character itself, or as U+6C38. */
 export function codepointForGlyphName(name: string): number | null {
   if (Object.prototype.hasOwnProperty.call(NAME_TO_CP, name)) {
     return NAME_TO_CP[name];
   }
+  const character = onlyCharacter(name);
+  if (character !== null) return character;
   const uniMatch = /^uni([0-9A-Fa-f]{4})$/.exec(name);
   if (uniMatch) {
     return parseInt(uniMatch[1], 16);
   }
-  const uMatch = /^u([0-9A-Fa-f]{4,6})$/.exec(name);
+  const uMatch = /^(?:u|U\+)([0-9A-Fa-f]{4,6})$/.exec(name);
   if (uMatch) {
     const cp = parseInt(uMatch[1], 16);
     if (cp <= 0x10ffff) return cp;
