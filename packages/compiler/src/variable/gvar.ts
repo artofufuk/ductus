@@ -26,10 +26,11 @@ const fitsInt16 = (v: number) => v >= -32768 && v <= 32767;
 const RUN = { zeros: { header: 0x80, size: 0 }, bytes: { header: 0x00, size: 1 }, words: { header: 0x40, size: 2 } } as const;
 const MAX_RUN = 64;
 
-/** The end of the run of `kind` that starts at `start`. */
+/** The end of the run of `kind` that starts at `start`, up to `MAX_RUN` deltas. */
 function runEnd(deltas: number[], start: number, kind: keyof typeof RUN): number {
+  const limit = Math.min(start + MAX_RUN, deltas.length);
   let at = start;
-  for (; at < deltas.length; at++) {
+  for (; at < limit; at++) {
     const value = deltas[at];
     const next = deltas[at + 1];
     if (kind === "zeros" && value !== 0) break;
@@ -43,6 +44,7 @@ function runEnd(deltas: number[], start: number, kind: keyof typeof RUN): number
  * Packed deltas, run for run as fontTools' TupleVariation.compileDeltaValues_
  * (optimizeSize) writes them: a single zero stays inside a byte run, two
  * zeros start a zero run, and a word run ends before two byte-sized values.
+ * Each run stops at MAX_RUN so the next chunk re-picks the smallest encoding.
  */
 function packDeltas(out: number[], deltas: number[]): void {
   for (let start = 0; start < deltas.length; ) {
@@ -51,17 +53,14 @@ function packDeltas(out: number[], deltas: number[]): void {
     const kind = value === 0 ? "zeros" : fitsInt8(value) ? "bytes" : "words";
     const end = runEnd(deltas, start, kind);
     const { header, size } = RUN[kind];
-    for (; start < end; start += MAX_RUN) {
-      const run = deltas.slice(start, Math.min(start + MAX_RUN, end));
-      out.push(header | (run.length - 1));
-      if (size === 1) for (const v of run) out.push(v & 0xff);
-      if (size === 2) for (const v of run) out.push((v >> 8) & 0xff, v & 0xff);
-    }
+    out.push(header | (end - start - 1));
+    if (size === 1) for (let i = start; i < end; i++) out.push(deltas[i] & 0xff);
+    if (size === 2) for (let i = start; i < end; i++) out.push((deltas[i] >> 8) & 0xff, deltas[i] & 0xff);
     start = end;
   }
 }
 
-/** Packed point numbers, as fontTools' TupleVariation.compilePoints writes them; null means all points. */
+/** Packed point numbers, as OpenType gvar stores them; null means all points. */
 function packPoints(points: number[] | null): number[] {
   if (!points || points.length === 0) return [0];
   const out = points.length < 0x80 ? [points.length] : [(points.length >> 8) | 0x80, points.length & 0xff];
@@ -69,11 +68,20 @@ function packPoints(points: number[] | null): number[] {
   for (let start = 0; start < gaps.length; ) {
     const words = gaps[start] > 0xff;
     let end = start + 1;
-    while (end < gaps.length && end - start < 0x80 && (words || gaps[end] <= 0xff)) end++;
+    while (end < gaps.length && end - start < 0x80) {
+      if (words) {
+        // One byte-sized gap stays in a word run (cheaper than two extra headers);
+        // two or more consecutive byte-sized gaps switch back to 1-byte runs.
+        if (gaps[end] <= 0xff && end + 1 < gaps.length && gaps[end + 1] <= 0xff) break;
+      } else if (gaps[end] > 0xff) {
+        break;
+      }
+      end++;
+    }
     out.push((end - start - 1) | (words ? 0x80 : 0));
-    for (const gap of gaps.slice(start, end)) {
-      if (words) out.push(gap >> 8);
-      out.push(gap & 0xff);
+    for (let i = start; i < end; i++) {
+      if (words) out.push(gaps[i] >> 8);
+      out.push(gaps[i] & 0xff);
     }
     start = end;
   }
@@ -82,12 +90,13 @@ function packPoints(points: number[] | null): number[] {
 
 /** Packed x and then y deltas of the points a tuple carries. */
 function packTuple({ deltas, points, isSingle }: TupleVariation): number[] {
+  const subset = points && points.length > 0 ? points : null;
   if (isSingle) {
     const values: number[] = [];
-    packDeltas(values, points ? points.map((p) => deltas[p]) : deltas);
+    packDeltas(values, subset ? subset.map((p) => deltas[p]) : deltas);
     return values;
   }
-  const carried = points ?? Array.from({ length: deltas.length / 2 }, (_, i) => i);
+  const carried = subset ?? Array.from({ length: deltas.length / 2 }, (_, i) => i);
   const out: number[] = [];
   packDeltas(out, carried.map((p) => deltas[p * 2]));
   packDeltas(out, carried.map((p) => deltas[p * 2 + 1]));
@@ -102,7 +111,7 @@ function packTuple({ deltas, points, isSingle }: TupleVariation): number[] {
 export function optimizeTuple(tuple: TupleVariation, coords: number[], endPts: number[]): TupleVariation {
   const keep = iupKeep(coords, tuple.deltas, endPts);
   const points = Array.from(keep.keys()).filter((i) => keep[i] === 1);
-  if (points.length === keep.length) return tuple;
+  if (points.length === 0 || points.length === keep.length) return tuple;
   const optimized: TupleVariation = { ...tuple, points };
   const size = (t: TupleVariation) => packPoints(t.points).length + packTuple(t).length;
   return size(optimized) < size(tuple) ? optimized : tuple;

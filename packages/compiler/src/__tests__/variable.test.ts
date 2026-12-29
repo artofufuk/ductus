@@ -7,7 +7,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FontProject } from "@ductus/shared";
-import { compileTTF, compileVariableTTF, IncompatibleMastersError, readSfntTables, VariationModel } from "../index.js";
+import { compileTTF, compileVariableTTF, IncompatibleMastersError, readSfntTables, validateFont, VariationModel } from "../index.js";
+import { encodeGvar, optimizeTuple } from "../variable/gvar.js";
 import { needsFontTools, needsHarfBuzz, variableProject } from "./helpers.js";
 
 /** One master of `p` on its own, as a static project. */
@@ -388,6 +389,177 @@ print("VF_OK")
 `;
       const out = execFileSync("python3", ["-c", script, dir], { encoding: "utf8", maxBuffer: 1 << 26 });
       assert.match(out, /VF_OK/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("gvar tuple optimization and packing", () => {
+  const support = { wght: [0, 1, 1] as [number, number, number] };
+
+  /** Returns the raw tuple body bytes (after header and the 1-byte shared `[0]` points) for glyph 0, tuple 0. */
+  function firstTupleBody(gvar: Uint8Array): { data: Uint8Array; bodyOffset: number; headerFlags: number; bodyLen: number } {
+    const v = new DataView(gvar.buffer, gvar.byteOffset, gvar.byteLength);
+    const glyphOffset = v.getUint32(16) + v.getUint32(20);
+    const dataOffset = v.getUint16(glyphOffset + 2);
+    const bodyLen = v.getUint16(glyphOffset + 4);
+    const headerFlags = v.getUint16(glyphOffset + 6);
+    const sharedPointsLen = 1; // packPoints(null) === [0]
+    const dataStart = glyphOffset + dataOffset + sharedPointsLen;
+    const data = gvar.subarray(dataStart, dataStart + bodyLen);
+    return { data, bodyOffset: dataStart, headerFlags, bodyLen };
+  }
+
+  it("keeps all-zero tuples intact instead of emitting an empty point list with no deltas", () => {
+    // 4 contour points + 4 phantom points = 8 points (16 coordinates)
+    const coords = [0, 0, 100, 0, 100, 100, 0, 100, 0, 0, 500, 0, 0, 0, 0, 0];
+    const deltas = new Array<number>(16).fill(0);
+    const tuple = { support, deltas, points: null };
+    const optimized = optimizeTuple(tuple, coords, [3]);
+    assert.equal(optimized.points, null);
+
+    const gvarOpt = encodeGvar([[optimized]], ["wght"]);
+    const gvarEmpty = encodeGvar([[{ support, deltas, points: [] }]], ["wght"]);
+    const gvarNull = encodeGvar([[tuple]], ["wght"]);
+    assert.deepEqual(gvarOpt, gvarNull);
+    assert.deepEqual(gvarEmpty, gvarNull);
+
+    // Body must contain the packed x/y zero runs (0x87, 0x87), not zero bytes.
+    const { data, bodyLen } = firstTupleBody(gvarNull);
+    assert.equal(bodyLen, 2);
+    assert.deepEqual(Array.from(data), [0x87, 0x87]);
+  });
+
+  it("switches packPoints back from 16-bit word runs to 8-bit byte runs after a large gap", () => {
+    const pointCount = 350;
+    const points = Array.from({ length: 80 }, (_, i) => 260 + i);
+    const deltas = new Array<number>(pointCount * 2).fill(0);
+    for (const p of points) deltas[p * 2] = 10;
+
+    // Give a second tuple with a different point set so `points` is encoded privately (or shared).
+    const other = { support: { wght: [-1, -1, 0] as [number, number, number] }, deltas: new Array<number>(pointCount * 2).fill(1), points: [0, 1] };
+    const gvar = encodeGvar([[{ support, deltas, points }, other]], ["wght"]);
+    const v = new DataView(gvar.buffer, gvar.byteOffset, gvar.byteLength);
+    const glyphOffset = v.getUint32(16) + v.getUint32(20);
+    const dataOffset = v.getUint16(glyphOffset + 2);
+    const sharedStart = glyphOffset + dataOffset;
+    const sharedPoints = gvar.subarray(sharedStart, sharedStart + 84);
+    // Point set for 80 points: count (1) + word header (1) + gap 260 (2) + byte header (1) + 79 gaps (79) = 84 bytes.
+    // The buggy encoder kept all 80 gaps as words: 1 + 1 + 160 = 162 bytes (78 bytes larger).
+    assert.equal(sharedPoints[0], 80);
+    assert.equal(sharedPoints[1], 0x80); // 1-entry word run
+    assert.equal((sharedPoints[2] << 8) | sharedPoints[3], 260);
+    assert.equal(sharedPoints[4], 78); // 79-entry byte run (count - 1)
+    assert.equal(sharedPoints[5], 1); // first byte-run gap
+    assert.equal(sharedPoints[83], 1); // last byte-run gap
+    // Immediately after the 84-byte shared point list come the packed deltas for tuple 0 (not more word gaps).
+    // 80 x-deltas of 10 => [0x3f, 10*64, 0x0f, 10*16]; 80 y-deltas of 0 => [0xbf, 0x8f].
+    assert.equal(gvar[sharedStart + 84], 0x3f);
+    assert.equal(gvar[sharedStart + 85], 10);
+
+    // A single isolated byte gap between two word gaps stays in one 3-word run (7 bytes vs 8 bytes).
+    const isolated = [300, 305, 605];
+    const isolatedDeltas = new Array<number>(620 * 2).fill(5);
+    const gvarIso = encodeGvar([[{ support, deltas: isolatedDeltas, points: isolated }]], ["wght"]);
+    const vi = new DataView(gvarIso.buffer, gvarIso.byteOffset, gvarIso.byteLength);
+    const isoGlyphOffset = vi.getUint32(16) + vi.getUint32(20);
+    const isoDataOffset = vi.getUint16(isoGlyphOffset + 2);
+    const isoStart = isoGlyphOffset + isoDataOffset;
+    assert.deepEqual(Array.from(gvarIso.subarray(isoStart, isoStart + 8)), [3, 0x82, 0x01, 0x2c, 0x00, 0x05, 0x01, 0x2c]);
+  });
+
+  it("re-evaluates delta run encoding after MAX_RUN (64)", () => {
+    // 64 ones followed by one zero in x-deltas; y-deltas all zero.
+    const x1 = [...new Array<number>(64).fill(1), 0];
+    const d1 = x1.flatMap((x) => [x, 0]);
+    const gvar1 = encodeGvar([[{ support, deltas: d1, points: null }]], ["wght"]);
+    const b1 = firstTupleBody(gvar1);
+    // Expected: [0x3f, 1*64, 0x80 (1-zero run), 0x80|63 (64 zeros), 0x80 (1 zero)] = 65 + 1 + 2 = 68 bytes.
+    assert.equal(b1.bodyLen, 68);
+    assert.equal(b1.data[0], 0x3f);
+    assert.equal(b1.data[65], 0x80);
+
+    // 64 word-sized deltas (300) followed by one byte-sized delta (5) in x-deltas; y-deltas all zero.
+    const x2 = [...new Array<number>(64).fill(300), 5];
+    const d2 = x2.flatMap((x) => [x, 0]);
+    const gvar2 = encodeGvar([[{ support, deltas: d2, points: null }]], ["wght"]);
+    const b2 = firstTupleBody(gvar2);
+    // Expected: [0x7f, 300*64 (128 bytes), 0x00, 0x05 (byte run), 0xbf, 0x80] = 129 + 2 + 2 = 133 bytes.
+    assert.equal(b2.bodyLen, 133);
+    assert.equal(b2.data[0], 0x7f);
+    assert.equal(b2.data[129], 0x00);
+    assert.equal(b2.data[130], 0x05);
+  });
+
+  it("round-trips a >255-point glyph through fontTools with IUP optimization", needsFontTools, () => {
+    const p = variableProject(7);
+    const n = 280;
+    const makeNodes = (scale: number, tailShift: number) => {
+      const nodes = [];
+      for (let i = 0; i < n; i++) {
+        // Long bottom edge (points 0..269) scales linearly so every point has a
+        // non-zero delta that IUP can drop, leaving a >255 gap followed by a
+        // cluster of kept points with small gaps.
+        let x: number;
+        let y: number;
+        if (i < 270) {
+          x = Math.round(i * 2 * (1 + scale));
+          y = 0;
+        } else {
+          const k = i - 270;
+          x = Math.round((540 - k * 54) * (1 + scale)) + (k % 2 === 0 ? tailShift : 0);
+          y = Math.round((k < 5 ? k * 80 : (10 - k) * 80) * (1 + scale));
+        }
+        nodes.push({ x, y, inX: x, inY: y, outX: x, outY: y, degree: 1 as const });
+      }
+      return nodes;
+    };
+    const baseContours = [{ closed: true, nodes: makeNodes(0, 0) }];
+    const layers = Object.fromEntries(
+      p.masters.slice(1).map((m) => {
+        const scale = (m.location.wght - 400) / 1000;
+        const tailShift = m.location.wght > 400 ? 25 : m.location.wght < 400 ? -15 : 0;
+        return [m.id, { advanceWidth: 500, anchors: [], contours: [{ closed: true, nodes: makeNodes(scale, tailShift) }] }];
+      })
+    );
+    p.glyphs.highpts = {
+      name: "highpts",
+      unicode: 0x007a,
+      status: "draft",
+      advanceWidth: 500,
+      contours: baseContours,
+      components: [],
+      anchors: [],
+      layers,
+    };
+
+    const { bytes } = compileVariableTTF(p, { optimizeDeltas: true });
+    assert.deepEqual(validateFont(bytes).errors, []);
+
+    const dir = mkdtempSync(join(tmpdir(), "ductus-gvar-pack-"));
+    try {
+      const vfPath = join(dir, "vf.ttf");
+      const staticPath = join(dir, "bold.ttf");
+      writeFileSync(vfPath, bytes);
+      writeFileSync(staticPath, compileTTF(staticMaster(p, "black")).bytes);
+      const script = `
+import sys
+from fontTools.ttLib import TTFont
+from fontTools.varLib.instancer import instantiateVariableFont
+vf = TTFont(sys.argv[1])
+vars = vf["gvar"].variations["highpts"]
+assert len(vars) > 0
+assert any(None in v.coordinates for v in vars)
+inst = instantiateVariableFont(vf, {"wght": 900, "wdth": 100})
+static = TTFont(sys.argv[2])
+gi = list(inst["glyf"]["highpts"].getCoordinates(inst["glyf"])[0])
+gs = list(static["glyf"]["highpts"].getCoordinates(static["glyf"])[0])
+assert max(max(abs(a[0] - b[0]), abs(a[1] - b[1])) for a, b in zip(gi, gs)) <= 1, (len(gi), len(gs))
+print("HIGHPTS_OK")
+`;
+      const out = execFileSync("python3", ["-c", script, vfPath, staticPath], { encoding: "utf8" });
+      assert.match(out, /HIGHPTS_OK/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
