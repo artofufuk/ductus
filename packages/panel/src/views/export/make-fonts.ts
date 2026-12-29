@@ -60,10 +60,12 @@ export function fontFilesOf(font: FontProject, name: string, format: ExportForma
     quadraticTolerance: 1,
     features,
     includeKerning: includeKerningAndMarks && hasFeature(font, "kern", features),
-    includeMarks: includeKerningAndMarks && hasFeature(font, "mark", features)
+    includeMarks: includeKerningAndMarks && hasFeature(font, "mark", features),
+    omitFeatureLineNumbers: !includeKerningAndMarks
   };
   const make = (compile: typeof compileOTF): Uint8Array => {
     const { bytes, report } = compile(font, settings);
+    for (const warning of report.exportNotes ?? []) notes.push(warning);
     for (const statement of report.unsupportedFeatures) notes.push(`Feature code that was left out: ${statement}`);
     const [damage] = report.validation?.errors ?? [];
     if (damage) throw new Error(`The font would be damaged (${damage.table}: ${damage.message})`);

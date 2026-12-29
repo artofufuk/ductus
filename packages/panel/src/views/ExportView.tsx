@@ -128,7 +128,7 @@ export function ExportView({ standalone = false }: { standalone?: boolean }) {
     setStatus(`Exported ${written}`);
     if (notes.length > 0) {
       const more = notes.length > MAX_NOTES ? `\n…and ${notes.length - MAX_NOTES} more` : "";
-      await showAlert(`"${written}" Was Exported Without Some Features`, `${notes.slice(0, MAX_NOTES).join("\n")}${more}`, false);
+      await showAlert(`"${written}" Was Exported with Notes`, `${notes.slice(0, MAX_NOTES).join("\n")}${more}`, false);
     }
     if (standalone) window.setTimeout(closeDialog, 400);
   };

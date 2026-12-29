@@ -87,7 +87,9 @@ export function createBlankProject(): FontProject {
       }
     },
     kerning: [],
-    kerningClasses: { left: {}, right: {} }
+    kerningClasses: { left: {}, right: {} },
+    // Do not inherit demo's manual `locl` rule (`sub i by i.trk;`) into a blank font.
+    features: DEMO_PROJECT.features.filter((feature) => feature.tag !== "locl")
   };
 }
 

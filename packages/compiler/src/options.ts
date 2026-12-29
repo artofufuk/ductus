@@ -31,6 +31,8 @@ export interface CompileOTFOptions {
   autohint?: boolean;
   /** Check the compiled font with validateFont(); see CompileReport.validation. Default true. */
   validate?: boolean;
+  /** Leave `line N:` prefixes out of feature diagnostics when compiled features differ from the editor. */
+  omitFeatureLineNumbers?: boolean;
 }
 
 export interface CompileOptions extends CompileOTFOptions {
@@ -41,11 +43,29 @@ export interface CompileOptions extends CompileOTFOptions {
 }
 
 const DEFAULT_TOLERANCE = 1;
+const technicalWarnings = new WeakMap<string[], Set<string>>();
+
+/** Records a technical compiler warning that stays in `report.warnings` but is omitted from `report.exportNotes`. */
+export function addTechnicalWarning(warnings: string[], message: string): void {
+  warnings.push(message);
+  let set = technicalWarnings.get(warnings);
+  if (!set) {
+    set = new Set<string>();
+    technicalWarnings.set(warnings, set);
+  }
+  set.add(message);
+}
+
+/** Actionable compiler warnings from `warnings`, excluding entries marked as technical. */
+export function exportNotesOf(warnings: readonly string[]): string[] {
+  const set = technicalWarnings.get(warnings as string[]);
+  return set ? warnings.filter((w) => !set.has(w)) : [...warnings];
+}
 
 /** `quadraticTolerance`, or the default with a warning when it is not a positive number. */
 export function curveTolerance({ quadraticTolerance = DEFAULT_TOLERANCE }: CompileOptions, warnings: string[]): number {
   if (Number.isFinite(quadraticTolerance) && quadraticTolerance > 0) return quadraticTolerance;
-  warnings.push(`Invalid quadraticTolerance ${String(quadraticTolerance)}; using ${DEFAULT_TOLERANCE} font unit instead`);
+  addTechnicalWarning(warnings, `Invalid quadraticTolerance ${String(quadraticTolerance)}; using ${DEFAULT_TOLERANCE} font unit instead`);
   return DEFAULT_TOLERANCE;
 }
 
@@ -53,6 +73,8 @@ export interface CompileReport {
   glyphCount: number;
   kerningPairs: number;
   warnings: string[];
+  /** Author-actionable warnings suitable for showing after export. */
+  exportNotes?: string[];
   /** Number of GSUB lookups compiled from `features`. */
   substitutionLookups: number;
   /** Number of GPOS lookups compiled from `features` (data lookups not counted). */

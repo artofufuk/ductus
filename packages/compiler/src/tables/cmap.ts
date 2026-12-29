@@ -2,6 +2,7 @@
 import type { GlyphData } from "@ductus/shared";
 import { BinaryWriter, calcSearchParams } from "../binary.js";
 import type { CompiledGlyph } from "../glyphs/extents.js";
+import { addTechnicalWarning } from "../options.js";
 
 type Mapping = [codepoint: number, gid: number];
 
@@ -143,7 +144,7 @@ export function buildCmapTable(codepoints: ReadonlyMap<number, number>, warnings
   const entries = [...codepoints].sort((a, b) => a[0] - b[0]);
   const { data: format4, complete } = encodeFormat4(entries);
   if (!complete) {
-    warnings.push("cmap: the BMP code points do not fit a format 4 subtable; it lists the lowest ones, and format 12 lists all");
+    addTechnicalWarning(warnings, "cmap: the BMP code points do not fit a format 4 subtable; it lists the lowest ones, and format 12 lists all");
   }
   const beyondBmp = entries.some(([cp]) => cp > 0xffff);
   const format12 = beyondBmp || !complete ? encodeFormat12(entries) : null;

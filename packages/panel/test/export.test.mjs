@@ -156,6 +156,44 @@ describe("the export dialog", () => {
       globalThis.cep_node = origCepNode;
     }
   });
+
+  it("shows actionable compiler notes on export and stays quiet when the font is clean", async () => {
+    dialogs.shown.length = 0;
+    const cleanView = await open(one);
+    save.answer = "Clean.otf";
+    await cleanView.press("Export…");
+    assert.equal(dialogs.shown.length, 0);
+    await cleanView.close();
+    shown = null;
+
+    const withIssues = {
+      ...one,
+      glyphs: { ...one.glyphs, Zed: { ...one.glyphs.A, name: "Zed", unicode: 0x0041, character: "A" } },
+      features: [
+        ...one.features,
+        { tag: "ss01", title: "Stylistic Set 1", enabled: true, autoGenerate: false, code: "sub A by A.missing;\nsub V by V.nope;" },
+      ],
+    };
+    const issueView = await open(withIssues);
+    save.answer = "Issues.otf";
+    await issueView.press("Export…");
+    assert.equal(dialogs.shown.length, 1);
+    assert.match(dialogs.shown[0], /^"Issues\.otf" Was Exported with Notes\n/);
+    assert.match(dialogs.shown[0], /A\.missing/);
+    assert.match(dialogs.shown[0], /V\.nope/);
+    assert.match(dialogs.shown[0], /U\+0041/);
+    assert.match(dialogs.shown[0], /line \d+:/);
+    await issueView.close();
+    shown = null;
+
+    dialogs.shown.length = 0;
+    const noKernView = await open(withIssues);
+    await noKernView.pressOn(noKernView.field("Include Kerning and Marks"));
+    save.answer = "NoKern.otf";
+    await noKernView.press("Export…");
+    assert.equal(dialogs.shown.length, 1);
+    assert.ok(!/line \d+:/.test(dialogs.shown[0]), `unexpected line number: ${dialogs.shown[0]}`);
+  });
 });
 
 
