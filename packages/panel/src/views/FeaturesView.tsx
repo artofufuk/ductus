@@ -1,7 +1,19 @@
 import { Icon } from "../components/Icons";
 import { MenuSelect } from "../components/MenuSelect";
 import { ToolbarFooter } from "../components/ToolbarFooter";
+import { ValueField } from "../components/ValueField";
 import { useStudio } from "../state/project-store";
+
+/** Parses decimal font versions (`1.5` -> `1.500`, `1,5` -> `1.500`). */
+export function parseFontVersion(text: string): { versionMajor: number; versionMinor: number } | null {
+  const normalized = text.trim().replace(",", ".");
+  const match = /^(\d+)(?:\.(\d{1,3}))?$/.exec(normalized);
+  if (!match) return null;
+  const versionMajor = Number(match[1]);
+  if (!Number.isInteger(versionMajor) || versionMajor < 0 || versionMajor > 65535) return null;
+  const versionMinor = match[2] ? Number(match[2].padEnd(3, "0")) : 0;
+  return { versionMajor, versionMinor };
+}
 
 /** What the font lets documents do with it, as OS/2 has it. */
 const EMBEDDING = [
@@ -68,15 +80,14 @@ export function FeaturesView() {
         </div>
         <div className="ai-form-row">
           <span className="ai-form-label">Version</span>
-          <input
+          <ValueField
             className="ai-form-input ai-mono"
+            aria-label="Version"
             value={`${project.versionMajor}.${String(project.versionMinor).padStart(3, "0")}`}
-            onChange={(e) => {
-              const [maj, min] = e.target.value.split(".");
-              const vmaj = Number(maj);
-              const vmin = Number(min ?? 0);
-              if (!Number.isNaN(vmaj) && !Number.isNaN(vmin)) {
-                updateFontInfo({ versionMajor: vmaj, versionMinor: vmin });
+            onCommit={(text) => {
+              const parsed = parseFontVersion(text);
+              if (parsed && (parsed.versionMajor !== project.versionMajor || parsed.versionMinor !== project.versionMinor)) {
+                updateFontInfo(parsed);
               }
             }}
           />

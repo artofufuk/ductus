@@ -452,6 +452,25 @@ describe("the main panel", () => {
       Intl.DisplayNames = original;
     }
   });
+
+  it("parses decimal font versions properly in the Metadata panel", async () => {
+    shown = await show(views.Features, one);
+    for (const [typed, major, minor] of [
+      ["1.5", 1, 500],
+      ["1.50", 1, 500],
+      ["1.500", 1, 500],
+      ["1.005", 1, 5],
+      ["2", 2, 0],
+      ["1,5", 1, 500],
+    ]) {
+      await shown.fill("Version", typed);
+      assert.deepEqual([shown.font().versionMajor, shown.font().versionMinor], [major, minor], typed);
+    }
+    for (const bad of ["-1", "1.1234", "", "abc"]) {
+      await shown.fill("Version", bad);
+      assert.deepEqual([shown.font().versionMajor, shown.font().versionMinor], [1, 500], bad);
+    }
+  });
 });
 
 describe("every view", () => {
