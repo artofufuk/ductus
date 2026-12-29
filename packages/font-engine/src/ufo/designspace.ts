@@ -156,7 +156,19 @@ export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<strin
       })
     );
 
-  const sources = listOf(root, "sources", "source").flatMap((node): ParsedSource[] => {
+  const sourceNodes = listOf(root, "sources", "source");
+  const usedLayers = new Map<string, Set<string>>();
+  for (const node of sourceNodes) {
+    const filename = node.attrs.filename ?? "";
+    const layer = node.attrs.layer;
+    if (layer && layer !== "public.default") {
+      const set = usedLayers.get(filename) ?? new Set<string>();
+      set.add(layer);
+      usedLayers.set(filename, set);
+    }
+  }
+  const ufoWarnings = new Set<string>();
+  const sources = sourceNodes.flatMap((node): ParsedSource[] => {
     const filename = node.attrs.filename ?? "";
     const files = ufos.get(filename);
     if (!files) return [];
@@ -179,7 +191,10 @@ export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<strin
         },
       ];
     }
-    const project = parseUfo(files);
+    const found: string[] = [];
+    const ignoreLayers = usedLayers.get(filename);
+    const project = parseUfo(files, { warnings: found, ...(ignoreLayers && { ignoreLayers }) });
+    for (const item of found) ufoWarnings.add(item);
     const styleName = node.attrs.stylename || project.styleName;
     return [
       {
@@ -193,6 +208,7 @@ export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<strin
       },
     ];
   });
+  for (const item of ufoWarnings) warnings.push(item);
   const atDefault = ({ location }: ParsedSource) => axes.every((axis) => (location[axis.tag] ?? axis.default) === axis.default);
   const fullSources = sources.filter((source) => !source.isLayerOnly && source.project);
   const base = fullSources.find(atDefault) ?? fullSources[0] ?? sources[0];

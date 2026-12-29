@@ -328,4 +328,43 @@ describe("vertical text in sources", () => {
     assert.ok(warnings.some((w) => w.includes("{missing}")));
     assert.ok(warnings.some((w) => w.includes("dollarBounded")));
   });
+
+  it("warns on unsupported UFO data and round-trips description, weightClass, markColor, and skipExportGlyphs", () => {
+    const plist = (body: string) => `${HEADER}<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0">${body}</plist>`;
+    const files: Files = new Map([
+      ["fontinfo.plist", plist("<dict><key>familyName</key><string>WarnTest</string><key>styleName</key><string>Regular</string><key>openTypeOS2WeightClass</key><integer>350</integer><key>openTypeNameDescription</key><string>Sample description</string><key>guidelines</key><array><dict><key>y</key><integer>500</integer></dict></array></dict>")],
+      ["layercontents.plist", plist("<array><array><string>public.default</string><string>glyphs</string></array><array><string>background</string><string>glyphs.background</string></array></array>")],
+      ["groups.plist", plist("<dict><key>uppercase</key><array><string>A</string></array></dict>")],
+      ["lib.plist", plist("<dict><key>public.glyphOrder</key><array><string>A</string><string>part</string></array><key>public.skipExportGlyphs</key><array><string>part</string></array><key>org.other.tool</key><string>x</string></dict>")],
+      ["features.fea", "include(common.fea);\n"],
+      ["glyphs/contents.plist", plist("<dict><key>A</key><string>A_.glif</string><key>part</key><string>part.glif</string></dict>")],
+      ["glyphs/A_.glif", glif("A", '<advance width="500"/><guideline y="700"/><lib><dict><key>public.markColor</key><string>0.839,0.537,0.227,1</string></dict></lib>')],
+      ["glyphs/part.glif", glif("part", '<advance width="200"/>')],
+    ]);
+    const warnings: string[] = [];
+    const project = parseUfo(files, { warnings });
+    assert.equal(project.weightClass, 350);
+    assert.equal(project.description, "Sample description");
+    assert.equal(project.glyphs.A.label, 1);
+    assert.equal(project.glyphs.part.export, false);
+    assert.deepEqual(
+      warnings.sort(),
+      [
+        "Data of other tools",
+        "Groups besides kerning classes: uppercase",
+        "Guidelines",
+        "Included feature files (include(...))",
+        "Layers besides the default one: background",
+      ]
+    );
+
+    const out = [...serializeUfoSources(project)]
+      .filter(([name]) => name.includes(".ufo/"))
+      .map(([name, text]) => [name.slice(name.indexOf(".ufo/") + 5), text] as const);
+    const back = parseUfo(new Map(out));
+    assert.equal(back.weightClass, 350);
+    assert.equal(back.description, "Sample description");
+    assert.equal(back.glyphs.A.label, 1);
+    assert.equal(back.glyphs.part.export, false);
+  });
 });
