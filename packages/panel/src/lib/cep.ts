@@ -217,8 +217,6 @@ function escapeExtendScript(text: string): string {
   return text.replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
 }
 
-const HOST_TIMEOUT_MS = 120_000;
-
 /** Loads the host script of this version; Illustrator keeps the one it started with when Ductus is updated. */
 export function reloadHost(): Promise<void> {
   const cep = window.__adobe_cep__ as { getSystemPath?: (type: string) => string } | undefined;
@@ -248,16 +246,8 @@ function evalHost<T>(expression: string, isAgain = false): Promise<T> {
       reject(new Error("This works in Illustrator only"));
       return;
     }
-    let settled = false;
-    const timer = window.setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      reject(new Error("Illustrator did not answer in time. Try again"));
-    }, HOST_TIMEOUT_MS);
+    // However long it takes: a question waits for its answer, and what was not answered yet is still done later
     window.__adobe_cep__!.evalScript(expression, (raw) => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timer);
       if (!raw || raw === "EvalScript error.") {
         reject(new Error("Illustrator is busy or did not answer. Finish what is open there and try again"));
         return;
