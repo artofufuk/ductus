@@ -201,21 +201,38 @@ export function serializeGlyphs(project: FontProject): string {
     ...(header && { featurePrefixes: [{ code: header, name: "Ductus" }] }),
     ...(features.length > 0 && { features: features.map(({ tag, code, enabled }) => ({ code: `${code}\n`, ...(!enabled && { disabled: 1 }), tag })) }),
     familyName: project.familyName,
-    fontMaster: masters.map((master) => ({
-      ...(axes.length > 0 && { axesValues: placeOf(master.location) }),
-      // Said for every master, so that no reader has to guess the scale of the axes
-      ...(axes.length > 0 && {
-        customParameters: [
-          { name: "Axis Location", value: axes.map((axis) => ({ Axis: axis.name, Location: round(master.location[axis.tag] ?? axis.default) })) },
-        ],
-      }),
-      id: uuids.get(master.id)!,
-      metricValues: METRICS.map(([, field]) => {
-        const value = round(field === "italicAngle" ? -master.metrics.italicAngle : (master.metrics[field] ?? 0));
-        return value === 0 ? {} : { pos: value };
-      }),
-      name: master.name,
-    })),
+    fontMaster: masters.map((master) => {
+      const lines = master.metrics.lines;
+      const params: Writable[] = [
+        ...(axes.length > 0 ? [{ name: "Axis Location", value: axes.map((axis) => ({ Axis: axis.name, Location: round(master.location[axis.tag] ?? axis.default) })) }] : []),
+        ...(lines?.hhea ? [
+          { name: "hheaAscender", value: round(lines.hhea.ascender) },
+          { name: "hheaDescender", value: round(lines.hhea.descender) },
+          { name: "hheaLineGap", value: round(lines.hhea.lineGap) },
+        ] : []),
+        ...(lines?.typo ? [
+          { name: "typoAscender", value: round(lines.typo.ascender) },
+          { name: "typoDescender", value: round(lines.typo.descender) },
+          { name: "typoLineGap", value: round(lines.typo.lineGap) },
+        ] : []),
+        ...(lines?.win ? [
+          { name: "winAscent", value: round(lines.win.ascent) },
+          { name: "winDescent", value: round(lines.win.descent) },
+        ] : []),
+        ...(lines?.useTypo === false ? [{ name: "Use Typo Metrics", value: 0 }] : []),
+      ];
+      return {
+        ...(axes.length > 0 && { axesValues: placeOf(master.location) }),
+        // Said for every master, so that no reader has to guess the scale of the axes
+        ...(params.length > 0 && { customParameters: params }),
+        id: uuids.get(master.id)!,
+        metricValues: METRICS.map(([, field]) => {
+          const value = round(field === "italicAngle" ? -master.metrics.italicAngle : (master.metrics[field] ?? 0));
+          return value === 0 ? {} : { pos: value };
+        }),
+        name: master.name,
+      };
+    }),
     glyphs,
     ...(axes.length > 0 &&
       (project.instances ?? []).length > 0 && {

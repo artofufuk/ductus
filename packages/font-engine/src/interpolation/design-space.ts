@@ -361,8 +361,14 @@ export function setMaster(project: FontProject, masterId: string, { name, locati
     const places = next.masters.map((master) => next.axes.map((axis) => master.location[axis.tag] ?? axis.default).join());
     if (new Set(places).size < places.length) throw new Error("Two masters cannot be at the same place.");
   }
-  const masters = next.masters.map((master) => (master.id === masterId ? { ...master, ...(name !== undefined && { name }), metrics: { ...master.metrics, ...metrics } } : master));
-  return { ...next, masters, ...(isDefault && metrics && { metrics: { ...next.metrics, ...metrics } }) };
+  const applyMetrics = (base: FontVerticalMetrics): FontVerticalMetrics => {
+    if (!metrics) return base;
+    const merged = { ...base, ...metrics };
+    if ("lines" in metrics && metrics.lines === undefined) delete merged.lines;
+    return merged;
+  };
+  const masters = next.masters.map((master) => (master.id === masterId ? { ...master, ...(name !== undefined && { name }), metrics: applyMetrics(master.metrics) } : master));
+  return { ...next, masters, ...(isDefault && metrics && { metrics: applyMetrics(next.metrics) }) };
 }
 
 const lettersAndDigits = (name: string) => name.replace(/[^A-Za-z0-9]/g, "");

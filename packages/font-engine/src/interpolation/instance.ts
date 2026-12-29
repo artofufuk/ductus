@@ -110,17 +110,45 @@ function interpolateMetrics(project: FontProject, location: Location): FontVerti
   const locations = masters.map((master) => normalizeLocation(master.location, axes));
   const defaultIndex = masters.findIndex(({ id }) => id === defaultId);
   const weights = masterWeights(locations, defaultIndex, normalizeLocation(location, axes));
-  const mix = (field: keyof FontVerticalMetrics) => masters.reduce((sum, master, i) => sum + weights[i] * master.metrics[field], 0);
-  const rounded = (field: keyof FontVerticalMetrics) => Math.round(mix(field));
+  const mixBy = (pick: (m: FontVerticalMetrics) => number) => masters.reduce((sum, master, i) => sum + weights[i] * pick(master.metrics), 0);
+  const roundBy = (pick: (m: FontVerticalMetrics) => number) => Math.round(mixBy(pick));
+  const hasLines = masters.some((master) => master.metrics.lines !== undefined);
+  const defaultLines = masters[defaultIndex]?.metrics.lines ?? metrics.lines;
+  const lines = hasLines
+    ? {
+        ...(masters.some((m) => m.metrics.lines?.hhea) && {
+          hhea: {
+            ascender: roundBy((m) => m.lines?.hhea?.ascender ?? m.ascender),
+            descender: roundBy((m) => m.lines?.hhea?.descender ?? m.descender),
+            lineGap: roundBy((m) => m.lines?.hhea?.lineGap ?? m.lineGap),
+          },
+        }),
+        ...(masters.some((m) => m.metrics.lines?.typo) && {
+          typo: {
+            ascender: roundBy((m) => m.lines?.typo?.ascender ?? m.ascender),
+            descender: roundBy((m) => m.lines?.typo?.descender ?? m.descender),
+            lineGap: roundBy((m) => m.lines?.typo?.lineGap ?? m.lineGap),
+          },
+        }),
+        ...(masters.some((m) => m.metrics.lines?.win) && {
+          win: {
+            ascent: roundBy((m) => m.lines?.win?.ascent ?? Math.max(0, Math.round(m.ascender))),
+            descent: roundBy((m) => m.lines?.win?.descent ?? Math.max(0, Math.abs(Math.round(m.descender)))),
+          },
+        }),
+        ...(defaultLines?.useTypo !== undefined && { useTypo: defaultLines.useTypo }),
+      }
+    : undefined;
   return {
     unitsPerEm: metrics.unitsPerEm,
-    ascender: rounded("ascender"),
-    descender: rounded("descender"),
-    capHeight: rounded("capHeight"),
-    xHeight: rounded("xHeight"),
-    baseline: rounded("baseline"),
-    italicAngle: mix("italicAngle"),
-    lineGap: rounded("lineGap"),
+    ascender: roundBy((m) => m.ascender),
+    descender: roundBy((m) => m.descender),
+    capHeight: roundBy((m) => m.capHeight),
+    xHeight: roundBy((m) => m.xHeight),
+    baseline: roundBy((m) => m.baseline),
+    italicAngle: mixBy((m) => m.italicAngle),
+    lineGap: roundBy((m) => m.lineGap),
+    ...(lines && Object.keys(lines).length > 0 && { lines }),
   };
 }
 

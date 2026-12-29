@@ -74,6 +74,24 @@ describe("UFO round trip", () => {
     assert.equal(roundTrip(makeBaseProject({})).metrics.lineGap, 0);
   });
 
+  it("keeps separate hhea, typographic, and Win vertical metrics", () => {
+    const project = makeBaseProject({ a: makeGlyph("a", 0x61, 500, []) });
+    project.metrics = {
+      ...project.metrics,
+      ascender: 750,
+      descender: -250,
+      lineGap: 0,
+      lines: {
+        hhea: { ascender: 984, descender: -273, lineGap: 0 },
+        win: { ascent: 1000, descent: 300 },
+        useTypo: false,
+      },
+    };
+    project.masters = [{ ...project.masters[0], metrics: project.metrics }];
+    const back = roundTrip(project);
+    assert.deepEqual(back.metrics.lines, project.metrics.lines);
+  });
+
   it("finds a UFO whose file name has to be escaped in the designspace", async () => {
     await inTemporaryDirectory(async (directory) => {
       const { designspacePath, ufoDirs } = await writeUfoSources(twoMasters(), directory);

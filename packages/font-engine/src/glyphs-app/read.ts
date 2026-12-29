@@ -223,6 +223,8 @@ function parseAxes(font: Dict, masters: Dict[], isVersion3: boolean): ParsedAxes
 
 function parseMetrics(font: Dict, master: Dict, isVersion3: boolean): FontVerticalMetrics {
   const custom = parameters(master);
+  const fontCustom = parameters(font);
+  const param = (key: string) => custom.get(key) ?? fontCustom.get(key);
   const values = new Map<string, number>();
   if (isVersion3) {
     const stored = listOf(master.metricValues);
@@ -235,16 +237,53 @@ function parseMetrics(font: Dict, master: Dict, isVersion3: boolean): FontVertic
       if (master[key] !== undefined) values.set(type, numberOf(master[key]));
     }
   }
+  const ascender = numberOf(param("typoAscender"), values.get("ascender") ?? 800);
+  const descender = numberOf(param("typoDescender"), values.get("descender") ?? -200);
+  const lineGap = numberOf(param("typoLineGap"), 0);
+  const hasHhea = param("hheaAscender") !== undefined || param("hheaDescender") !== undefined || param("hheaLineGap") !== undefined;
+  const hasTypo = param("typoAscender") !== undefined || param("typoDescender") !== undefined || param("typoLineGap") !== undefined;
+  const hasWin = param("winAscent") !== undefined || param("winDescent") !== undefined;
+  const hheaLine = hasHhea
+    ? {
+        ascender: numberOf(param("hheaAscender"), ascender),
+        descender: numberOf(param("hheaDescender"), descender),
+        lineGap: numberOf(param("hheaLineGap"), lineGap),
+      }
+    : undefined;
+  const typoLine = hasTypo
+    ? {
+        ascender: numberOf(param("typoAscender"), ascender),
+        descender: numberOf(param("typoDescender"), descender),
+        lineGap: numberOf(param("typoLineGap"), lineGap),
+      }
+    : undefined;
+  const winLine = hasWin
+    ? {
+        ascent: numberOf(param("winAscent"), Math.max(0, Math.round(ascender))),
+        descent: numberOf(param("winDescent"), Math.max(0, Math.abs(Math.round(descender)))),
+      }
+    : undefined;
+  const useTypoRaw = param("Use Typo Metrics");
+  const useTypo = useTypoRaw !== undefined ? Boolean(numberOf(useTypoRaw, 0)) : undefined;
+  const sameAsBase = (l: { ascender: number; descender: number; lineGap: number }) =>
+    l.ascender === ascender && l.descender === descender && l.lineGap === lineGap;
+  const lines = {
+    ...(hheaLine && !sameAsBase(hheaLine) && { hhea: hheaLine }),
+    ...(typoLine && !sameAsBase(typoLine) && { typo: typoLine }),
+    ...(winLine && (winLine.ascent !== Math.max(0, Math.round(ascender)) || winLine.descent !== Math.max(0, Math.abs(Math.round(descender)))) && { win: winLine }),
+    ...(useTypo === false && { useTypo: false }),
+  };
   return {
     unitsPerEm: numberOf(font.unitsPerEm, 1000),
-    ascender: numberOf(custom.get("typoAscender"), values.get("ascender") ?? 800),
-    descender: numberOf(custom.get("typoDescender"), values.get("descender") ?? -200),
+    ascender,
+    descender,
     capHeight: values.get("cap height") ?? 700,
     xHeight: values.get("x-height") ?? 500,
     baseline: 0,
     // Glyphs counts clockwise, OpenType the other way
     italicAngle: -(values.get("italic angle") ?? 0) + 0,
-    lineGap: numberOf(custom.get("typoLineGap"), 0),
+    lineGap,
+    ...(Object.keys(lines).length > 0 && { lines }),
   };
 }
 

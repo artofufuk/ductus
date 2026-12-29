@@ -262,7 +262,7 @@ export function buildOS2Table(
   const { yMin, yMax } = outlines.extents.bbox;
   const { first, last } = charRange(codepoints.keys());
 
-  let selection: number = FS_SELECTION.useTypoMetrics;
+  let selection: number = m.lines?.useTypo === false ? 0 : FS_SELECTION.useTypoMetrics;
   if (isItalic) selection |= FS_SELECTION.italic;
   if (isBold) selection |= FS_SELECTION.bold;
   if (!isBold && !isItalic) selection |= FS_SELECTION.regular;
@@ -283,9 +283,10 @@ export function buildOS2Table(
   w.tag(vendorTag(project));
   w.uint16(selection);
   w.uint16(first).uint16(last);
-  w.int16(m.ascender).int16(m.descender).int16(m.lineGap || 0); // typographic line metrics
-  w.uint16(Math.max(0, Math.round(m.ascender), yMax)); // usWinAscent
-  w.uint16(Math.max(0, Math.abs(Math.round(m.descender)), -yMin)); // usWinDescent
+  const typo = m.lines?.typo;
+  w.int16(typo?.ascender ?? m.ascender).int16(typo?.descender ?? m.descender).int16(typo?.lineGap ?? (m.lineGap || 0)); // typographic line metrics
+  w.uint16(Math.max(0, m.lines?.win?.ascent ?? Math.round(m.ascender), yMax)); // usWinAscent
+  w.uint16(Math.max(0, m.lines?.win?.descent ?? Math.abs(Math.round(m.descender)), -yMin)); // usWinDescent
   w.uint32(codePageRange1(codepoints)).uint32(0);
   w.int16(m.xHeight || 0).int16(m.capHeight || 0);
   w.uint16(0); // usDefaultChar

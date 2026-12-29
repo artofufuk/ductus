@@ -67,9 +67,11 @@ describe("changing many letters at once", () => {
 
   it("keeps the look of a font when it gets another em", () => {
     const { project } = addMaster(letters(), { location: { wght: 700 }, isCopy: true });
+    project.metrics = { ...project.metrics, lines: { hhea: { ascender: 900, descender: -250, lineGap: 50 }, win: { ascent: 950, descent: 300 }, useTypo: false } };
     const next = setUnitsPerEm(project, project.metrics.unitsPerEm * 2);
     for (const name of ALL) assert.deepEqual(boxOf(next, name), boxOf(project, name).map((value) => value * 2), name);
     assert.deepEqual([next.glyphs.a.advanceWidth, next.glyphs.a.layers!.wght700?.advanceWidth ?? Object.values(next.glyphs.a.layers!)[0].advanceWidth, next.kerning[0].value], [1000, 1000, -60]);
+    assert.deepEqual(next.metrics.lines, { hhea: { ascender: 1800, descender: -500, lineGap: 100 }, win: { ascent: 1900, descent: 600 }, useTypo: false });
     for (const { metrics } of [next, ...next.masters]) assert.deepEqual([metrics.unitsPerEm, metrics.xHeight, metrics.italicAngle], [project.metrics.unitsPerEm * 2, project.metrics.xHeight * 2, project.metrics.italicAngle]);
     assert.equal(setUnitsPerEm(project, project.metrics.unitsPerEm), project);
   });

@@ -88,6 +88,22 @@ function fontInfo(project: FontProject, master: FontMaster, isDefault: boolean):
     versionMinor: project.versionMinor,
     ...present(Object.keys(INFO_METRICS).map((field) => [field, master.metrics[field as keyof typeof INFO_METRICS]])),
     ...(master.metrics.lineGap && Object.fromEntries(LINE_GAP_KEYS.map((key) => [key, Math.round(master.metrics.lineGap)]))),
+    ...(master.metrics.lines?.hhea && {
+      openTypeHheaAscender: Math.round(master.metrics.lines.hhea.ascender),
+      openTypeHheaDescender: Math.round(master.metrics.lines.hhea.descender),
+      openTypeHheaLineGap: Math.round(master.metrics.lines.hhea.lineGap),
+    }),
+    ...(master.metrics.lines?.typo && {
+      openTypeOS2TypoAscender: Math.round(master.metrics.lines.typo.ascender),
+      openTypeOS2TypoDescender: Math.round(master.metrics.lines.typo.descender),
+      openTypeOS2TypoLineGap: Math.round(master.metrics.lines.typo.lineGap),
+    }),
+    ...(master.metrics.lines?.win && {
+      openTypeOS2WinAscent: Math.round(master.metrics.lines.win.ascent),
+      openTypeOS2WinDescent: Math.round(master.metrics.lines.win.descent),
+    }),
+    ...(master.metrics.lines?.useTypo === false && { openTypeOS2Selection: [] }),
+    ...(master.metrics.lines?.useTypo === true && { openTypeOS2Selection: [7] }),
     ...present(INFO_STRINGS.map(([field, key]) => [key, project[field]])),
     ...hintInfo(master),
     // Bits of fsType by their numbers
@@ -211,8 +227,42 @@ export function parseUfo(files: ReadonlyMap<string, string>): FontProject {
   const lineGap = numberOr(LINE_GAP_KEYS.map((key) => info[key]).find((value) => value !== undefined), 0);
   const metrics: FontVerticalMetrics = { ...INFO_METRICS, baseline: 0, lineGap };
   for (const [field, fallback] of Object.entries(INFO_METRICS)) {
-    metrics[field as keyof typeof INFO_METRICS] = numberOr(info[field], fallback);
+    metrics[field as Exclude<keyof typeof INFO_METRICS, never>] = numberOr(info[field], fallback);
   }
+  const hasHhea = info.openTypeHheaAscender !== undefined || info.openTypeHheaDescender !== undefined || info.openTypeHheaLineGap !== undefined;
+  const hasTypo = info.openTypeOS2TypoAscender !== undefined || info.openTypeOS2TypoDescender !== undefined || info.openTypeOS2TypoLineGap !== undefined;
+  const hasWin = info.openTypeOS2WinAscent !== undefined || info.openTypeOS2WinDescent !== undefined;
+  const hheaLine = hasHhea
+    ? {
+        ascender: numberOr(info.openTypeHheaAscender, metrics.ascender),
+        descender: numberOr(info.openTypeHheaDescender, metrics.descender),
+        lineGap: numberOr(info.openTypeHheaLineGap, metrics.lineGap),
+      }
+    : undefined;
+  const typoLine = hasTypo
+    ? {
+        ascender: numberOr(info.openTypeOS2TypoAscender, metrics.ascender),
+        descender: numberOr(info.openTypeOS2TypoDescender, metrics.descender),
+        lineGap: numberOr(info.openTypeOS2TypoLineGap, metrics.lineGap),
+      }
+    : undefined;
+  const winLine = hasWin
+    ? {
+        ascent: numberOr(info.openTypeOS2WinAscent, Math.max(0, Math.round(metrics.ascender))),
+        descent: numberOr(info.openTypeOS2WinDescent, Math.max(0, Math.abs(Math.round(metrics.descender)))),
+      }
+    : undefined;
+  const selection = Array.isArray(info.openTypeOS2Selection) ? info.openTypeOS2Selection : undefined;
+  const useTypo = selection ? selection.includes(7) : undefined;
+  const sameAsBase = (l: { ascender: number; descender: number; lineGap: number }) =>
+    l.ascender === metrics.ascender && l.descender === metrics.descender && l.lineGap === metrics.lineGap;
+  const preservedLines = {
+    ...(hheaLine && !sameAsBase(hheaLine) && { hhea: hheaLine }),
+    ...(typoLine && !sameAsBase(typoLine) && { typo: typoLine }),
+    ...(winLine && (winLine.ascent !== Math.max(0, Math.round(metrics.ascender)) || winLine.descent !== Math.max(0, Math.abs(Math.round(metrics.descender)))) && { win: winLine }),
+    ...(useTypo === false && { useTypo: false }),
+  };
+  if (Object.keys(preservedLines).length > 0) metrics.lines = preservedLines;
 
   const { "public.glyphOrder": order, [METRICS_KEYS]: metricsKeys, [FEATURES]: settings } = plist("lib.plist");
   const glyphs = parseGlyphs(files);
