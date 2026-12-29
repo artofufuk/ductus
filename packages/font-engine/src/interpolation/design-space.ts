@@ -369,7 +369,10 @@ export function setMaster(project: FontProject, masterId: string, { name, locati
 /** Another name for the default master is one for the font, in the menu and in PostScript. */
 export function renameStyle(project: FontProject, styleName: string): FontProject {
   const usual = (style: string) => postscriptNameOf(project.familyName, style);
-  const followed = project.postscriptName === usual(project.styleName) || project.postscriptName === "";
+  // Up to 0.3.1 letters such as ı and ş were left out, and documents have names from then
+  const plain = (name: string) => name.replace(/[^A-Za-z0-9]/g, "");
+  const earlier = `${plain(project.familyName)}-${plain(project.styleName) || "Regular"}`;
+  const followed = ["", earlier, usual(project.styleName)].includes(project.postscriptName);
   return { ...project, styleName, ...(followed && { postscriptName: usual(styleName) }) };
 }
 

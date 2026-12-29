@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { compileTTF, compileVariableTTF, readFont, styleFlags, compileOTF } from "@ductus/compiler";
 import type { FontProject, GlyphContour } from "@ductus/shared";
 import {
-  addAxis, addMaster, artboardMasterId, auditGlyph, auditProject, autoKerningClasses, buildAllComposites, drawOutComponents, getKerningValue, getSidebearings, kernedPair, kernPair, moveComponent, postscriptNameOf, removeKerningClass, setKerningException, setKerningPair, setSidebearings, hintingOf, illustratorDrawingToContours, isColorFont, parseDesignspace, serializeUfoSources, setHinting, checkCompatibility, contoursBounds, masterLayer, masterProject, masterStem, mergeArtboards, missingStyles, onArtboard, removeAxis, removeMaster, restyleMaster, setAxis, setMaster, setMasterPlace, undrawnGlyphs, uniqueStyleFonts, draftGlyphs, sortedStyles, styleNameAt, styleProject, withoutDrawings, addComponent, removeComponent, decomposeGlyph, interpolateGlyph, serializeGlyphs, parseGlyphs,
+  addAxis, addMaster, artboardMasterId, auditGlyph, auditProject, autoKerningClasses, buildAllComposites, drawOutComponents, getKerningValue, getSidebearings, kernedPair, kernPair, moveComponent, postscriptNameOf, removeKerningClass, setKerningException, setKerningPair, setSidebearings, hintingOf, illustratorDrawingToContours, isColorFont, parseDesignspace, serializeUfoSources, setHinting, checkCompatibility, contoursBounds, masterLayer, masterProject, masterStem, mergeArtboards, missingStyles, onArtboard, removeAxis, removeMaster, renameStyle, restyleMaster, setAxis, setMaster, setMasterPlace, undrawnGlyphs, uniqueStyleFonts, draftGlyphs, sortedStyles, styleNameAt, styleProject, withoutDrawings, addComponent, removeComponent, decomposeGlyph, interpolateGlyph, serializeGlyphs, parseGlyphs,
 } from "../index.js";
 import { makeBaseProject, makeGlyph, rectCCW, rectCW } from "./helpers.js";
 
@@ -397,6 +397,12 @@ describe("smart parts", () => {
     assert.equal(postscriptNameOf("Test", "粗体", 700), "Test-W700");
     assert.equal(postscriptNameOf("Test", "Kalın", 700), "Test-Kalin");
     assert.equal(postscriptNameOf("Søren", "Groß"), "Soren-Gross");
+
+    // Another name for the style is followed also where the PostScript name is from an earlier version
+    for (const postscriptName of ["Ik-Regular", "Isik-Regular", ""]) {
+      assert.equal(renameStyle({ ...family(), familyName: "Işık", styleName: "Regular", postscriptName }, "Kalın").postscriptName, "Isik-Kalin");
+    }
+    assert.equal(renameStyle({ ...family(), familyName: "Işık", styleName: "Regular", postscriptName: "Own-Name" }, "Kalın").postscriptName, "Own-Name");
 
     const base = family();
     const made = uniqueStyleFonts(
