@@ -32,30 +32,35 @@ function filesOf({ fonts, name, format, options }: Export, zlib: NodeSystem["zli
 }
 
 /** Writes a single file, and returns what was left out. */
-export function saveFile({ fs, zlib }: NodeSystem, target: string, wanted: Export): string[] {
+export function saveFile(system: NodeSystem, target: string, wanted: Export): string[] {
   if (wanted.format === "glyphs") {
-    writeFileAtomically(fs, target, serializeGlyphs(wanted.fonts[0]));
+    writeFileAtomically(system, target, serializeGlyphs(wanted.fonts[0]));
     return [];
   }
-  const { files, notes } = filesOf(wanted, zlib);
-  writeFileAtomically(fs, target, files[0].bytes);
+  const { files, notes } = filesOf(wanted, system.zlib);
+  writeFileAtomically(system, target, files[0].bytes);
   return notes;
 }
 
+/** Whether a UFO says that Ductus made it. One that says nothing may have been made by anybody. */
 const isDuctusUfo = (fs: NodeSystem["fs"], metainfoPath: string): boolean => {
   try {
-    return fs.readFileSync(metainfoPath, "utf8").includes("com.artofufuk.ductus");
-  } catch (error) {
-    return (error as { code?: string })?.code === "ENOENT";
+    return /<key>\s*creator\s*<\/key>\s*<string>\s*com\.artofufuk\.ductus\s*<\/string>/.test(fs.readFileSync(metainfoPath, "utf8"));
+  } catch {
+    return false;
   }
 };
 
+/** What the Finder and the Explorer leave in every folder that they show. */
+const isOfSystem = (name: string) => name.startsWith(".") || /^(thumbs\.db|desktop\.ini|icon\r)$/i.test(name);
+
 /** Writes a folder: sources, or a release with its fonts and what belongs to them. Returns what was left out. */
-export function saveFolder({ fs, path, zlib }: NodeSystem, target: string, wanted: Export): string[] {
+export function saveFolder(system: NodeSystem, target: string, wanted: Export): string[] {
+  const { fs, path, zlib } = system;
   const write = (name: string, content: string | Uint8Array) => {
     const file = path.join(target, name);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    writeFileAtomically(fs, file, content);
+    writeFileAtomically(system, file, content);
   };
   const [first] = wanted.fonts;
   if (isSource(wanted.format)) {
@@ -69,7 +74,8 @@ export function saveFolder({ fs, path, zlib }: NodeSystem, target: string, wante
       ufoDirs.add(dir);
       if (rel.startsWith(`${dir}/glyphs/`) && rel.endsWith(".glif")) {
         const set = writtenGlifs.get(dir) ?? new Set<string>();
-        set.add(rel.slice(`${dir}/glyphs/`.length));
+        // Many disks keep the capitals of a name that was there before
+        set.add(rel.slice(`${dir}/glyphs/`.length).toLowerCase());
         writtenGlifs.set(dir, set);
       }
     }
@@ -80,7 +86,7 @@ export function saveFolder({ fs, path, zlib }: NodeSystem, target: string, wante
       const keep = writtenGlifs.get(dir) ?? new Set<string>();
       try {
         for (const entry of fs.readdirSync(glyphsDir)) {
-          if (entry.endsWith(".glif") && !keep.has(entry)) {
+          if (entry.endsWith(".glif") && !keep.has(entry.toLowerCase())) {
             try {
               fs.unlinkSync(path.join(glyphsDir, entry));
             } catch {
@@ -99,7 +105,7 @@ export function saveFolder({ fs, path, zlib }: NodeSystem, target: string, wante
   for (const [name, content] of companionsOf(first, files.map(({ name }) => name), isVariable(wanted.format))) write(name, content);
   try {
     const writtenNames = new Set(files.map(({ name }) => name));
-    const leftover = fs.readdirSync(path.join(target, "fonts")).filter((name) => !writtenNames.has(name)).sort();
+    const leftover = fs.readdirSync(path.join(target, "fonts")).filter((name) => !writtenNames.has(name) && !isOfSystem(name)).sort();
     if (leftover.length > 0) notes.push(`Other files already in fonts/: ${leftover.join(", ")}`);
   } catch {
     // Nothing extra to report.
@@ -119,8 +125,8 @@ export function download(wanted: Export): void {
 
 /** Errors of the system and of the compiler in words that say what to do. */
 export function exportProblem(error: unknown): string {
-  const { code, ductusFileInUse } = error as AtomicWriteError;
-  if (code === "EBUSY" || ductusFileInUse) return "The file is open in another program and could not be replaced. Close it or save under another name.";
+  const { code, isOldFileKept } = error as AtomicWriteError;
+  if (code === "EBUSY" || isOldFileKept) return "The old file could not be replaced. It is locked or open in another program. Close it there, or save under another name.";
   if (code === "EACCES" || code === "EPERM" || code === "EROFS") return "You do not have permission to save there. Choose another folder.";
   if (code === "ENOSPC") return "The disk is full. Free some space or choose another disk.";
   if (code === "ENOENT") return "The folder is gone. Choose another one.";

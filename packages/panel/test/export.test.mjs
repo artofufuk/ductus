@@ -240,7 +240,7 @@ describe("the export dialog", () => {
       dialogs.shown.length = 0;
       await fullView.press("Export…");
       assert.equal(readFileSync(target, "utf8"), original);
-      assert.ok(!readdirSync(folder).some((name) => name.startsWith("Atomic.glyphs.") && name.endsWith(".new")));
+      assert.ok(!readdirSync(folder).some((name) => name.endsWith(".new")));
       assert.match(dialogs.shown[0], /The disk is full/);
       await fullView.close();
       shown = null;
@@ -265,7 +265,7 @@ describe("the export dialog", () => {
       dialogs.shown.length = 0;
       await busyView.press("Export…");
       assert.equal(readFileSync(target, "utf8"), original);
-      assert.ok(!readdirSync(folder).some((name) => name.startsWith("Atomic.glyphs.") && name.endsWith(".new")));
+      assert.ok(!readdirSync(folder).some((name) => name.endsWith(".new")));
       assert.match(dialogs.shown[0], /open in another program/);
     } finally {
       globalThis.cep_node = origCepNode;
@@ -343,6 +343,33 @@ describe("the export dialog", () => {
     } finally {
       globalThis.__adobe_cep__ = origCep;
     }
+  });
+
+  it("removes no glyphs from a UFO that does not say who made it, or that says it of something else", async () => {
+    for (const [name, metainfo] of [["Nameless", null], ["Mentioned", "<plist><dict><key>creator</key><string>org.robofont</string><key>note</key><string>com.artofufuk.ductus</string></dict></plist>"]]) {
+      const ufo = join(folder, name, "My_Font-Regular.ufo");
+      mkdirSync(join(ufo, "glyphs"), { recursive: true });
+      if (metainfo) writeFileSync(join(ufo, "metainfo.plist"), metainfo);
+      const drawn = join(ufo, "glyphs", "Drawn_.glif");
+      writeFileSync(drawn, "<glyph name='Drawn'/>");
+      const view = await open(one);
+      await view.choose("OpenType (.otf)", "RoboFont, FontForge (.ufo)");
+      save.answer = name;
+      await view.press("Export…");
+      assert.ok(existsSync(drawn), name);
+      await view.close();
+      shown = null;
+    }
+  });
+
+  it("does not mention what the Finder and the Explorer leave in a folder", async () => {
+    mkdirSync(join(folder, "Shown", "fonts"), { recursive: true });
+    for (const name of [".DS_Store", "Thumbs.db", "desktop.ini"]) writeFileSync(join(folder, "Shown", "fonts", name), "");
+    const view = await open(one);
+    await view.choose("OpenType (.otf)", "OpenType, TrueType and Web Font");
+    save.answer = "Shown";
+    await view.press("Export…");
+    assert.deepEqual(dialogs.shown, []);
   });
 
   it("tells about letters that were left out of a variable font", async () => {
