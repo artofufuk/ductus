@@ -11,7 +11,7 @@ import { blueValuesOf, zonesOfBlues } from "../hinting.js";
 import { isLeftClass, isRightClass } from "../kerning.js";
 import { parseGlifXml, renderGlifXml } from "./glif.js";
 import { fileSegment, ufoGlyphFileName, ufoGroupName, uniqueNames } from "./names.js";
-import { isDict, isNumber, parsePlistDict, serializePlist, stringEntries, type PlistDict, type PlistValue } from "./plist.js";
+import { isDict, isNumber, parsePlist, parsePlistDict, serializePlist, stringEntries, type PlistDict, type PlistValue } from "./plist.js";
 
 /** Project fields that fontinfo.plist holds as strings, by their name there. */
 const INFO_STRINGS = [
@@ -23,6 +23,9 @@ const INFO_STRINGS = [
   ["manufacturerURL", "openTypeNameManufacturerURL"],
   ["license", "openTypeNameLicense"],
   ["licenseURL", "openTypeNameLicenseURL"],
+  ["description", "openTypeNameDescription"],
+  ["sampleText", "openTypeNameSampleText"],
+  ["note", "note"],
   ["vendorID", "openTypeOS2VendorID"],
 ] as const satisfies readonly [keyof FontProject, string][];
 
@@ -88,19 +91,37 @@ function fontInfo(project: FontProject, master: FontMaster, isDefault: boolean):
     versionMinor: project.versionMinor,
     ...present(Object.keys(INFO_METRICS).map((field) => [field, master.metrics[field as keyof typeof INFO_METRICS]])),
     ...(master.metrics.lineGap && Object.fromEntries(LINE_GAP_KEYS.map((key) => [key, Math.round(master.metrics.lineGap)]))),
+    ...(master.metrics.lines?.hhea && {
+      openTypeHheaAscender: Math.round(master.metrics.lines.hhea.ascender),
+      openTypeHheaDescender: Math.round(master.metrics.lines.hhea.descender),
+      openTypeHheaLineGap: Math.round(master.metrics.lines.hhea.lineGap),
+    }),
+    ...(master.metrics.lines?.typo && {
+      openTypeOS2TypoAscender: Math.round(master.metrics.lines.typo.ascender),
+      openTypeOS2TypoDescender: Math.round(master.metrics.lines.typo.descender),
+      openTypeOS2TypoLineGap: Math.round(master.metrics.lines.typo.lineGap),
+    }),
+    ...(master.metrics.lines?.win && {
+      openTypeOS2WinAscent: Math.round(master.metrics.lines.win.ascent),
+      openTypeOS2WinDescent: Math.round(master.metrics.lines.win.descent),
+    }),
+    ...(master.metrics.lines?.useTypo === false && { openTypeOS2Selection: [] }),
+    ...(master.metrics.lines?.useTypo === true && { openTypeOS2Selection: [7] }),
     ...present(INFO_STRINGS.map(([field, key]) => [key, project[field]])),
     ...hintInfo(master),
     // Bits of fsType by their numbers
     ...(project.embedding !== undefined && { openTypeOS2Type: Array.from({ length: 16 }, (_, bit) => bit).filter((bit) => (project.embedding! >> bit) & 1) }),
     ...(project.verticalText && { openTypeVheaVertTypoAscender: Math.round(master.metrics.unitsPerEm / 2), openTypeVheaVertTypoDescender: -Math.round(master.metrics.unitsPerEm / 2), openTypeVheaVertTypoLineGap: master.metrics.lineGap || 0 }),
     ...(project.panose && { openTypeOS2Panose: project.panose }),
+    ...(project.weightClass !== undefined && { openTypeOS2WeightClass: Math.round(project.weightClass) }),
+    ...(project.widthClass !== undefined && { openTypeOS2WidthClass: Math.round(project.widthClass) }),
   };
 }
 
-/** Exported glyphs, in the project's glyph order and then as the project lists them. */
-function exportedGlyphNames({ glyphs, glyphOrder = [] }: FontProject): string[] {
+/** All glyphs in project order, including unexported ones marked via `public.skipExportGlyphs`. */
+function allGlyphNames({ glyphs, glyphOrder = [] }: FontProject): string[] {
   const names = [...new Set([...glyphOrder, ...Object.keys(glyphs)])];
-  return names.filter((name) => glyphs[name] && glyphs[name].export !== false);
+  return names.filter((name) => Boolean(glyphs[name]));
 }
 
 const featureSettings = ({ features, rawFeaHeader = "" }: Pick<FontProject, "features" | "rawFeaHeader">) => JSON.stringify({ features, rawFeaHeader });
@@ -110,7 +131,13 @@ function lib(project: FontProject, glyphOrder: string[]): PlistDict {
     const keys = present(METRICS_KEY_FIELDS.map(([side, field]) => [side, project.glyphs[name][field]]));
     return Object.keys(keys).length > 0 ? [[name, keys] as const] : [];
   });
-  return { "public.glyphOrder": glyphOrder, [FEATURES]: featureSettings(project), ...(metricsKeys.length > 0 && { [METRICS_KEYS]: Object.fromEntries(metricsKeys) }) };
+  const skipExport = glyphOrder.filter((name) => project.glyphs[name]?.export === false);
+  return {
+    "public.glyphOrder": glyphOrder,
+    ...(skipExport.length > 0 && { "public.skipExportGlyphs": skipExport }),
+    [FEATURES]: featureSettings(project),
+    ...(metricsKeys.length > 0 && { [METRICS_KEYS]: Object.fromEntries(metricsKeys) }),
+  };
 }
 
 function groups({ kerningClasses: { left, right } }: FontProject): PlistDict {
@@ -138,7 +165,7 @@ function glyphFileNames(names: string[]): Map<string, string> {
 
 /** The UFO of one master, with paths relative to its directory. */
 export function serializeMasterUfo(project: FontProject, master: FontMaster, isDefault: boolean): Map<string, string> {
-  const glyphOrder = exportedGlyphNames(project);
+  const glyphOrder = allGlyphNames(project);
   const fileNames = glyphFileNames(glyphOrder);
   const files = new Map([
     ["metainfo.plist", serializePlist({ creator: "com.artofufuk.ductus", formatVersion: 3 })],
@@ -176,16 +203,31 @@ function parseKerning(dict: PlistDict): KerningPair[] {
   );
 }
 
+/** The directory name for a named layer from `layercontents.plist`, or null if absent. */
+export function layerDirectory(files: ReadonlyMap<string, string>, layerName: string): string | null {
+  const entries = parsePlist(files.get("layercontents.plist"));
+  if (!Array.isArray(entries)) return null;
+  for (const entry of entries) {
+    if (Array.isArray(entry) && entry[0] === layerName && typeof entry[1] === "string") return entry[1].replace(/[\\/]+$/, "");
+  }
+  return null;
+}
+
 /** Glyphs by name, through contents.plist, or from every `.glif` file when there is none. */
-function parseGlyphs(files: ReadonlyMap<string, string>): Record<string, GlyphData> {
-  const contents = parsePlistDict(files.get("glyphs/contents.plist"));
+export function parseGlyphs(files: ReadonlyMap<string, string>, folder = "glyphs", skipped?: Set<string>): Record<string, GlyphData> {
+  const cleanFolder = folder.replace(/[\\/]+$/, "");
+  const contents = parsePlistDict(files.get(`${cleanFolder}/contents.plist`));
+  const prefix = `${cleanFolder}/`;
   const scanned = [...files.keys()].flatMap((path): [string, string][] => {
-    const name = /^glyphs\/(.*)\.glif$/.exec(path)?.[1];
-    return name === undefined ? [] : [[name, `${name}.glif`]];
+    if (!path.startsWith(prefix) || !path.endsWith(".glif")) return [];
+    const rel = path.slice(prefix.length);
+    if (rel.includes("/")) return [];
+    const name = rel.slice(0, -5);
+    return [[name, rel]];
   });
   const glyphs: Record<string, GlyphData> = {};
   for (const [name, file] of contents ? stringEntries(contents) : scanned) {
-    const glyph = parseGlifXml(files.get(`glyphs/${file}`) ?? "", name);
+    const glyph = parseGlifXml(files.get(`${prefix}${file}`) ?? "", name, skipped);
     if (glyph) glyphs[glyph.name] = glyph;
   }
   return glyphs;
@@ -199,23 +241,79 @@ function readLicense({ openTypeOS2Type: bits, openTypeOS2Panose: panose }: Plist
   return { ...(embedding !== 0 && { embedding }), ...(digits.length === 10 && { panose: digits }) };
 }
 
+export interface ParseUfoOptions {
+  warnings?: string[];
+  ignoreLayers?: ReadonlySet<string>;
+}
+
 /**
  * Parses a UFO v3 file map (keys relative to the .ufo root, e.g.
  * "fontinfo.plist", "glyphs/A_.glif") into a single-master FontProject.
  */
-export function parseUfo(files: ReadonlyMap<string, string>): FontProject {
+export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOptions = {}): FontProject {
+  const skipped = new Set<string>();
   const plist = (name: string) => parsePlistDict(files.get(name)) ?? {};
   const info = plist("fontinfo.plist");
+  if (Array.isArray(info.guidelines) && info.guidelines.length > 0) skipped.add("Guidelines");
+  const layerEntries = parsePlist(files.get("layercontents.plist"));
+  if (Array.isArray(layerEntries)) {
+    const extraLayers = layerEntries
+      .map((entry) => (Array.isArray(entry) && typeof entry[0] === "string" ? entry[0] : null))
+      .filter((name): name is string => Boolean(name && name !== "public.default" && !options.ignoreLayers?.has(name)));
+    if (extraLayers.length > 0) skipped.add(`Layers besides the default one: ${extraLayers.join(", ")}`);
+  }
   const familyName = String(info.familyName ?? "Untitled");
   const styleName = String(info.styleName ?? "Regular");
   const lineGap = numberOr(LINE_GAP_KEYS.map((key) => info[key]).find((value) => value !== undefined), 0);
   const metrics: FontVerticalMetrics = { ...INFO_METRICS, baseline: 0, lineGap };
   for (const [field, fallback] of Object.entries(INFO_METRICS)) {
-    metrics[field as keyof typeof INFO_METRICS] = numberOr(info[field], fallback);
+    metrics[field as Exclude<keyof typeof INFO_METRICS, never>] = numberOr(info[field], fallback);
   }
+  const hasHhea = info.openTypeHheaAscender !== undefined || info.openTypeHheaDescender !== undefined || info.openTypeHheaLineGap !== undefined;
+  const hasTypo = info.openTypeOS2TypoAscender !== undefined || info.openTypeOS2TypoDescender !== undefined || info.openTypeOS2TypoLineGap !== undefined;
+  const hasWin = info.openTypeOS2WinAscent !== undefined || info.openTypeOS2WinDescent !== undefined;
+  const hheaLine = hasHhea
+    ? {
+        ascender: numberOr(info.openTypeHheaAscender, metrics.ascender),
+        descender: numberOr(info.openTypeHheaDescender, metrics.descender),
+        lineGap: numberOr(info.openTypeHheaLineGap, metrics.lineGap),
+      }
+    : undefined;
+  const typoLine = hasTypo
+    ? {
+        ascender: numberOr(info.openTypeOS2TypoAscender, metrics.ascender),
+        descender: numberOr(info.openTypeOS2TypoDescender, metrics.descender),
+        lineGap: numberOr(info.openTypeOS2TypoLineGap, metrics.lineGap),
+      }
+    : undefined;
+  const winLine = hasWin
+    ? {
+        ascent: numberOr(info.openTypeOS2WinAscent, Math.max(0, Math.round(metrics.ascender))),
+        descent: numberOr(info.openTypeOS2WinDescent, Math.max(0, Math.abs(Math.round(metrics.descender)))),
+      }
+    : undefined;
+  const selection = Array.isArray(info.openTypeOS2Selection) ? info.openTypeOS2Selection : undefined;
+  const useTypo = selection ? selection.includes(7) : undefined;
+  const sameAsBase = (l: { ascender: number; descender: number; lineGap: number }) =>
+    l.ascender === metrics.ascender && l.descender === metrics.descender && l.lineGap === metrics.lineGap;
+  const preservedLines = {
+    ...(hheaLine && !sameAsBase(hheaLine) && { hhea: hheaLine }),
+    ...(typoLine && !sameAsBase(typoLine) && { typo: typoLine }),
+    ...(winLine && (winLine.ascent !== Math.max(0, Math.round(metrics.ascender)) || winLine.descent !== Math.max(0, Math.abs(Math.round(metrics.descender)))) && { win: winLine }),
+    ...(useTypo === false && { useTypo: false }),
+  };
+  if (Object.keys(preservedLines).length > 0) metrics.lines = preservedLines;
 
-  const { "public.glyphOrder": order, [METRICS_KEYS]: metricsKeys, [FEATURES]: settings } = plist("lib.plist");
-  const glyphs = parseGlyphs(files);
+  const libDict = plist("lib.plist");
+  const { "public.glyphOrder": order, "public.skipExportGlyphs": skipExport, [METRICS_KEYS]: metricsKeys, [FEATURES]: settings } = libDict;
+  const knownLibKeys = new Set(["public.glyphOrder", "public.skipExportGlyphs", METRICS_KEYS, FEATURES]);
+  if (Object.keys(libDict).some((key) => !knownLibKeys.has(key))) skipped.add("Data of other tools");
+  const glyphs = parseGlyphs(files, "glyphs", skipped);
+  if (Array.isArray(skipExport)) {
+    for (const name of strings(skipExport)) {
+      if (glyphs[name]) glyphs[name].export = false;
+    }
+  }
   for (const [name, keys] of Object.entries(isDict(metricsKeys) ? metricsKeys : {})) {
     const glyph = glyphs[name];
     if (!glyph || !isDict(keys)) continue;
@@ -228,8 +326,14 @@ export function parseUfo(files: ReadonlyMap<string, string>): FontProject {
   const groupEntries = Object.entries(plist("groups.plist")).flatMap(([name, members]) =>
     Array.isArray(members) ? [[name, strings(members)] as const] : []
   );
+  const extraGroups = groupEntries.filter(([name]) => !isLeftClass(name) && !isRightClass(name)).map(([name]) => name);
+  if (extraGroups.length > 0) skipped.add(`Groups besides kerning classes: ${extraGroups.join(", ")}`);
+  const feaCode = files.get("features.fea");
+  if (feaCode && /\binclude\s*\([^)]+\)/i.test(feaCode)) skipped.add("Included feature files (include(...))");
   const masterId = fileSegment(styleName);
   const hinting = readHinting(info);
+  const weightClass = isNumber(info.openTypeOS2WeightClass) && info.openTypeOS2WeightClass >= 1 && info.openTypeOS2WeightClass <= 1000 ? Math.round(info.openTypeOS2WeightClass) : undefined;
+  const widthClass = isNumber(info.openTypeOS2WidthClass) && info.openTypeOS2WidthClass >= 1 && info.openTypeOS2WidthClass <= 9 ? Math.round(info.openTypeOS2WidthClass) : undefined;
   const project: FontProject = {
     schemaVersion: "1.0",
     id: fileSegment(`${familyName}-${styleName}`).toLowerCase(),
@@ -240,6 +344,8 @@ export function parseUfo(files: ReadonlyMap<string, string>): FontProject {
     versionMinor: numberOr(info.versionMinor, 0),
     ...Object.fromEntries(INFO_STRINGS.flatMap(([field, key]) => (typeof info[key] === "string" ? [[field, info[key]]] : []))),
     ...readLicense(info),
+    ...(weightClass !== undefined && { weightClass }),
+    ...(widthClass !== undefined && { widthClass }),
     ...(info.openTypeVheaVertTypoAscender !== undefined && { verticalText: true }),
     ...(Array.isArray(order) && { glyphOrder: strings(order) }),
     metrics,
@@ -254,7 +360,10 @@ export function parseUfo(files: ReadonlyMap<string, string>): FontProject {
     },
     features: [],
   };
-  return withFeatures(project, files.get("features.fea"), settings);
+  if (options.warnings) {
+    for (const item of skipped) options.warnings.push(item);
+  }
+  return withFeatures(project, feaCode, settings);
 }
 
 /**

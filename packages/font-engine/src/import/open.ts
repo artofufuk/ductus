@@ -1,6 +1,5 @@
 /** Opens any font or font source by its path, whatever program it comes from. */
 import type { FontDecoders } from "@ductus/compiler";
-import type { FontProject } from "@ductus/shared";
 import { parseGlyphs, parseGlyphsPackage } from "../glyphs-app/read.js";
 import { designspaceSources, mayReadSource, parseDesignspace } from "../ufo/designspace.js";
 import { parseUfo } from "../ufo/font.js";
@@ -51,7 +50,6 @@ export function* openFontInSteps(path: string, files: FontFiles): Generator<numb
 function* readFontFile(path: string, files: FontFiles): Generator<number, OpenedFont> {
   const clean = path.replace(/[\\/]+$/, "");
   const extension = /\.([^./\\]+)$/.exec(clean)?.[1].toLowerCase() ?? "";
-  const plain = (project: FontProject): OpenedFont => ({ project, warnings: [] });
   switch (extension) {
     case "otf":
     case "ttf":
@@ -64,8 +62,10 @@ function* readFontFile(path: string, files: FontFiles): Generator<number, Opened
       return parseGlyphs(files.readText(clean));
     case "glyphspackage":
       return parseGlyphsPackage(directoryFiles(files, clean));
-    case "ufo":
-      return plain(parseUfo(directoryFiles(files, clean)));
+    case "ufo": {
+      const warnings: string[] = [];
+      return { project: parseUfo(directoryFiles(files, clean), { warnings }), warnings };
+    }
     case "designspace": {
       const xml = files.readText(clean);
       const folder = clean.replace(/[^\\/]*$/, "");
@@ -86,7 +86,8 @@ function* readFontFile(path: string, files: FontFiles): Generator<number, Opened
         })
       );
       if (ufos.size === 0) throw new Error("The UFO files that the designspace names are not beside it");
-      return { project: parseDesignspace(xml, ufos), warnings: missing.map((name) => `Missing beside the designspace: ${name}`) };
+      const opened = parseDesignspace(xml, ufos);
+      return { project: opened.project, warnings: [...missing.map((name) => `Missing beside the designspace: ${name}`), ...opened.warnings] };
     }
     default: {
       const program = CLOSED_FORMATS[extension];

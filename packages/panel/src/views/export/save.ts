@@ -2,6 +2,7 @@
 import { serializeGlyphs, serializeUfoSources, uniqueStyleFonts } from "@ductus/font-engine";
 import type { FontProject } from "@ductus/shared";
 import { reasonOf } from "../../lib/alert";
+import { writeFileAtomically, type AtomicWriteError } from "../../lib/atomic-write";
 import type { NodeSystem } from "../../lib/system";
 import { isSource, isVariable, type ExportFormat } from "./formats";
 import { fontFilesOf, type FontFile, type FontOptions } from "./make-fonts";
@@ -33,29 +34,76 @@ function filesOf({ fonts, name, format, options }: Export, zlib: NodeSystem["zli
 /** Writes a single file, and returns what was left out. */
 export function saveFile({ fs, zlib }: NodeSystem, target: string, wanted: Export): string[] {
   if (wanted.format === "glyphs") {
-    fs.writeFileSync(target, serializeGlyphs(wanted.fonts[0]));
+    writeFileAtomically(fs, target, serializeGlyphs(wanted.fonts[0]));
     return [];
   }
   const { files, notes } = filesOf(wanted, zlib);
-  fs.writeFileSync(target, files[0].bytes);
+  writeFileAtomically(fs, target, files[0].bytes);
   return notes;
 }
+
+const isDuctusUfo = (fs: NodeSystem["fs"], metainfoPath: string): boolean => {
+  try {
+    return fs.readFileSync(metainfoPath, "utf8").includes("com.artofufuk.ductus");
+  } catch (error) {
+    return (error as { code?: string })?.code === "ENOENT";
+  }
+};
 
 /** Writes a folder: sources, or a release with its fonts and what belongs to them. Returns what was left out. */
 export function saveFolder({ fs, path, zlib }: NodeSystem, target: string, wanted: Export): string[] {
   const write = (name: string, content: string | Uint8Array) => {
     const file = path.join(target, name);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, content);
+    writeFileAtomically(fs, file, content);
   };
   const [first] = wanted.fonts;
   if (isSource(wanted.format)) {
-    for (const [name, content] of serializeUfoSources(first)) write(name, content);
+    const ufoFiles = serializeUfoSources(first);
+    const ufoDirs = new Set<string>();
+    const writtenGlifs = new Map<string, Set<string>>();
+    for (const rel of ufoFiles.keys()) {
+      const slash = rel.indexOf("/");
+      if (slash <= 0) continue;
+      const dir = rel.slice(0, slash);
+      ufoDirs.add(dir);
+      if (rel.startsWith(`${dir}/glyphs/`) && rel.endsWith(".glif")) {
+        const set = writtenGlifs.get(dir) ?? new Set<string>();
+        set.add(rel.slice(`${dir}/glyphs/`.length));
+        writtenGlifs.set(dir, set);
+      }
+    }
+    const ownDirs = [...ufoDirs].filter((dir) => isDuctusUfo(fs, path.join(target, dir, "metainfo.plist")));
+    for (const [name, content] of ufoFiles) write(name, content);
+    for (const dir of ownDirs) {
+      const glyphsDir = path.join(target, dir, "glyphs");
+      const keep = writtenGlifs.get(dir) ?? new Set<string>();
+      try {
+        for (const entry of fs.readdirSync(glyphsDir)) {
+          if (entry.endsWith(".glif") && !keep.has(entry)) {
+            try {
+              fs.unlinkSync(path.join(glyphsDir, entry));
+            } catch {
+              // Ignore stale file removal failure.
+            }
+          }
+        }
+      } catch {
+        // No existing glyphs directory.
+      }
+    }
     return [];
   }
   const { files, notes } = filesOf(wanted, zlib);
   for (const { name, bytes } of files) write(path.join("fonts", name), bytes);
   for (const [name, content] of companionsOf(first, files.map(({ name }) => name), isVariable(wanted.format))) write(name, content);
+  try {
+    const writtenNames = new Set(files.map(({ name }) => name));
+    const leftover = fs.readdirSync(path.join(target, "fonts")).filter((name) => !writtenNames.has(name)).sort();
+    if (leftover.length > 0) notes.push(`Other files already in fonts/: ${leftover.join(", ")}`);
+  } catch {
+    // Nothing extra to report.
+  }
   return notes;
 }
 
@@ -71,7 +119,8 @@ export function download(wanted: Export): void {
 
 /** Errors of the system and of the compiler in words that say what to do. */
 export function exportProblem(error: unknown): string {
-  const { code } = error as { code?: string };
+  const { code, ductusFileInUse } = error as AtomicWriteError;
+  if (code === "EBUSY" || ductusFileInUse) return "The file is open in another program and could not be replaced. Close it or save under another name.";
   if (code === "EACCES" || code === "EPERM" || code === "EROFS") return "You do not have permission to save there. Choose another folder.";
   if (code === "ENOSPC") return "The disk is full. Free some space or choose another disk.";
   if (code === "ENOENT") return "The folder is gone. Choose another one.";

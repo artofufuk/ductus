@@ -1,7 +1,8 @@
 import { highlightText } from "../lib/highlight";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
+import { stepNumber, ValueField } from "../components/ValueField";
 import { contoursBounds } from "@ductus/font-engine";
 import { getActiveGlyphLayer, updateActiveGlyphLayer, useStudio } from "../state/project-store";
 
@@ -19,6 +20,15 @@ export function AnchorsView() {
   const activeLayer = activeGlyph ? getActiveGlyphLayer(project, activeGlyph) : null;
   const anchors = activeLayer?.anchors ?? [];
 
+  const lastProjectRef = useRef(project);
+  const projectRef = useRef(project);
+  const anchorsRef = useRef(anchors);
+  if (lastProjectRef.current !== project) {
+    lastProjectRef.current = project;
+    projectRef.current = project;
+    anchorsRef.current = anchors;
+  }
+
   const activeQuery = showFilter ? filter.trim() : "";
 
   const visibleAnchors = useMemo(() => {
@@ -29,28 +39,35 @@ export function AnchorsView() {
       .filter(({ anchor }) => anchor.name.toLowerCase().includes(q));
   }, [anchors, activeQuery]);
 
+  const safeSelectedIdx = Math.min(selectedIdx, Math.max(0, visibleAnchors.length - 1));
+
   const commitAnchors = (nextAnchors: typeof anchors, msg?: string) => {
     if (!activeGlyph) return;
+    const nextProject = updateActiveGlyphLayer(projectRef.current, activeGlyph.name, (layer) => ({
+      ...layer,
+      anchors: nextAnchors
+    }));
+    projectRef.current = nextProject;
+    anchorsRef.current = nextAnchors;
     dispatch({
       type: "COMMIT_PROJECT",
-      project: updateActiveGlyphLayer(project, activeGlyph.name, (layer) => ({
-        ...layer,
-        anchors: nextAnchors
-      })),
+      project: nextProject,
       message: msg
     });
   };
 
   const handleUpdateAnchor = (index: number, patch: Partial<{ name: string; x: number; y: number }>) => {
-    const next = anchors.map((a, i) => (i === index ? { ...a, ...patch } : a));
+    const next = anchorsRef.current.map((a, i) => (i === index ? { ...a, ...patch } : a));
     commitAnchors(next);
   };
 
   const handleDeleteSelected = () => {
-    const target = visibleAnchors[selectedIdx];
+    const target = visibleAnchors[safeSelectedIdx];
     if (!target) return;
-    commitAnchors(anchors.filter((_, i) => i !== target.origIdx), `Deleted anchor '${target.anchor.name}'`);
-    setSelectedIdx((i) => Math.max(0, i - 1));
+    const currentAnchors = anchorsRef.current;
+    const removed = currentAnchors[target.origIdx] ?? target.anchor;
+    commitAnchors(currentAnchors.filter((_, i) => i !== target.origIdx), `Deleted anchor '${removed.name}'`);
+    setSelectedIdx((i) => Math.max(0, Math.min(i, visibleAnchors.length - 2)));
   };
 
   const handleAddAnchor = () => {
@@ -180,10 +197,10 @@ export function AnchorsView() {
             </div>
           ) : (
             visibleAnchors.map(({ anchor, origIdx }, idx) => {
-              const isSelected = selectedIdx === idx;
+              const isSelected = safeSelectedIdx === idx;
               return (
                 <div
-                  key={`${anchor.name}-${origIdx}`}
+                  key={origIdx}
                   className={`ai-term-row ${isSelected ? "is-selected" : ""}`}
                   style={{ gridTemplateColumns: "25px minmax(0, 1fr) 83px", paddingRight: 0 }}
                   onClick={() => setSelectedIdx(idx)}
@@ -193,16 +210,24 @@ export function AnchorsView() {
                     {activeQuery ? (
                       highlightText(anchor.name, activeQuery)
                     ) : (
-                      <input
+                      <ValueField
                         className="ai-inline-plain ai-mono"
+                        aria-label="Anchor Name"
                         style={{
                           width: "100%",
                           fontSize: 11,
                           color: isSelected ? "var(--ink-ff)" : "var(--ink-dc)"
                         }}
                         value={anchor.name}
-                        onFocus={() => setSelectedIdx(idx)}
-                        onChange={(e) => handleUpdateAnchor(origIdx, { name: e.target.value })}
+                        onCommit={(text) => {
+                          const trimmed = text.trim();
+                          if (!trimmed || trimmed === anchor.name) return;
+                          if (anchorsRef.current.some((other, i) => i !== origIdx && other.name === trimmed)) {
+                            dispatch({ type: "SET_STATUS", message: `Anchor '${trimmed}' already exists` });
+                            return;
+                          }
+                          handleUpdateAnchor(origIdx, { name: trimmed });
+                        }}
                       />
                     )}
                   </span>
@@ -215,8 +240,7 @@ export function AnchorsView() {
                       alignItems: "baseline"
                     }}
                   >
-                    <input
-                      type="number"
+                    <ValueField
                       className="ai-inline-plain ai-mono"
                       style={{
                         width: "100%",
@@ -225,13 +249,17 @@ export function AnchorsView() {
                         color: isSelected ? "var(--ink-ff)" : "var(--ink-c8)"
                       }}
                       title="X (UPM)"
-                      value={Math.round(anchor.x)}
-                      onFocus={() => setSelectedIdx(idx)}
-                      onChange={(e) => handleUpdateAnchor(origIdx, { x: Number(e.target.value) || 0 })}
+                      value={String(Math.round(anchor.x))}
+                      step={stepNumber}
+                      onCommit={(text) => {
+                        const next = Math.round(Number(text));
+                        if (text.trim() !== "" && Number.isFinite(next) && next !== Math.round(anchor.x)) {
+                          handleUpdateAnchor(origIdx, { x: next });
+                        }
+                      }}
                     />
                     <span style={{ fontSize: 10.5, color: "var(--ink-68)", textAlign: "center" }}>,</span>
-                    <input
-                      type="number"
+                    <ValueField
                       className="ai-inline-plain ai-mono"
                       style={{
                         width: "100%",
@@ -240,9 +268,14 @@ export function AnchorsView() {
                         color: isSelected ? "var(--ink-ff)" : "var(--ink-c8)"
                       }}
                       title="Y (UPM)"
-                      value={Math.round(anchor.y)}
-                      onFocus={() => setSelectedIdx(idx)}
-                      onChange={(e) => handleUpdateAnchor(origIdx, { y: Number(e.target.value) || 0 })}
+                      value={String(Math.round(anchor.y))}
+                      step={stepNumber}
+                      onCommit={(text) => {
+                        const next = Math.round(Number(text));
+                        if (text.trim() !== "" && Number.isFinite(next) && next !== Math.round(anchor.y)) {
+                          handleUpdateAnchor(origIdx, { y: next });
+                        }
+                      }}
                     />
                   </span>
                 </div>

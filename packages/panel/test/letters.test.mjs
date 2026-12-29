@@ -23,6 +23,8 @@ describe("a character that is typed in", () => {
     assert.deepEqual(slotOf("germandbls"), { name: "germandbls", unicode: 0xdf, char: "ß" });
     assert.deepEqual(slotOf("😀").char, "😀");
     assert.deepEqual(slotOf("a.alt"), { name: "a.alt", unicode: null, char: "a.alt" });
+    const withZhe = font([{ ...glyph("Zhe-cy", 600), unicode: 0x0416, character: "Ж" }]);
+    assert.deepEqual(slotOf("Ж", withZhe), { name: "Zhe-cy", unicode: 0x0416, char: "Ж" });
   });
 
   it("comes into the font without an outline", () => {

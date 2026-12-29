@@ -59,7 +59,7 @@ export async function readDesignspace(designspacePath: string): Promise<FontProj
     }
     ufos.set(filename, await readSourceFiles(resolved));
   }
-  return parseDesignspace(xml, ufos);
+  return parseDesignspace(xml, ufos).project;
 }
 
 /** @deprecated Use `writeUfoSources(project, outputDir)` instead. */

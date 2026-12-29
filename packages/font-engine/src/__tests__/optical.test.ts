@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { FontProject, GlyphContour, GlyphData } from "@ductus/shared";
-import { autoKernProject, autoSpaceProject, getKerningValue, getSidebearings } from "../index.js";
+import { autoKernPair, autoKernProject, autoSpaceProject, getKerningValue, getSidebearings, setGlyphClass, setKerningPair } from "../index.js";
 
 function poly(pts: [number, number][]): GlyphContour {
   return {
@@ -78,5 +78,43 @@ describe("optical spacing and auto-kerning", () => {
     const k = autoKernProject(s.project);
     assert.equal(s.spaced.length, 0);
     assert.equal(k.pairsAdded, 0);
+  });
+
+  it("leaves hand-kerned classes and explicit zero exceptions untouched", () => {
+    const A = makeGlyph("A", 0x41, 620, [poly([[60, 0], [560, 0], [310, 700]])]);
+    const Aacute = makeGlyph("Aacute", 0xc1, 620, [poly([[60, 0], [560, 0], [310, 700]])]);
+    const V = makeGlyph("V", 0x56, 620, [poly([[310, 0], [560, 700], [60, 700]])]);
+    let p = baseProject({ A, Aacute, V });
+    p = setGlyphClass(p, "left", "@MMK_L_A", ["A", "Aacute"]);
+    p = setGlyphClass(p, "right", "@MMK_R_V", ["V"]);
+    p = setKerningPair(p, "@MMK_L_A", "@MMK_R_V", -20);
+    p = setKerningPair(p, "Aacute", "V", 0, undefined, true);
+
+    const { project: kerned } = autoKernProject(p);
+    assert.deepEqual(getKerningValue(kerned, "A", "V"), { value: -20, source: "class-class" });
+    assert.deepEqual(getKerningValue(kerned, "Aacute", "V"), { value: 0, source: "glyph-glyph" });
+
+    // autoKernPair still computes a single pair even when it already has kerning.
+    const suggested = autoKernPair(p, "A", "V");
+    assert.ok(suggested !== null && suggested < -20);
+  });
+
+  it("prioritizes letter pairs over punctuation and emits class pairs", () => {
+    const glyphs: Record<string, GlyphData> = {
+      A: makeGlyph("A", 0x41, 620, [poly([[60, 0], [560, 0], [310, 700]])]),
+      Aacute: makeGlyph("Aacute", 0xc1, 620, [poly([[60, 0], [560, 0], [310, 700]])]),
+      V: makeGlyph("V", 0x56, 620, [poly([[310, 0], [560, 700], [60, 700]])]),
+      exclam: makeGlyph("exclam", 0x21, 200, [poly([[80, 0], [120, 0], [120, 700], [80, 700]])]),
+      period: makeGlyph("period", 0x2e, 200, [poly([[80, 0], [120, 0], [120, 100], [80, 100]])]),
+      box: makeGlyph("box", 0x2500, 600, [poly([[0, 300], [600, 300], [600, 350], [0, 350]])]),
+    };
+    let p = baseProject(glyphs);
+    p = setGlyphClass(p, "left", "@MMK_L_A", ["A", "Aacute"]);
+    p = setGlyphClass(p, "right", "@MMK_R_V", ["V"]);
+
+    const { project: kerned } = autoKernProject(p, { maxPairs: 2 });
+    assert.ok(getKerningValue(kerned, "V", "A").value < -20);
+    assert.equal(getKerningValue(kerned, "A", "V").source, "class-class");
+    assert.ok(kerned.kerning.every((pair) => pair.left !== "box" && pair.right !== "box"));
   });
 });

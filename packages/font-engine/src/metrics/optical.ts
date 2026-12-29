@@ -3,10 +3,10 @@
  * Pure TypeScript (no Node built-ins) so it runs identically in the Illustrator panel,
  * CLI, and MCP server.
  */
-import type { FontProject } from "@ductus/shared";
+import type { FontProject, GlyphData, GlyphLayer } from "@ductus/shared";
 import { decomposeGlyph } from "../components.js";
 import { defaultMasterId, masterLayer } from "../interpolation/index.js";
-import { setGlyphClass, setKerningPair } from "../kerning.js";
+import { classOfGlyph, setGlyphClass, setKerningPair } from "../kerning.js";
 import { contoursBounds, flattenContour } from "../outline/index.js";
 import { applyMetricsKeys } from "./keys.js";
 import { masterMetrics, partsFirst, partUsers, setSidebearings, upright } from "./sidebearings.js";
@@ -105,12 +105,33 @@ export interface AutoSpaceOptions {
 export interface AutoSpaceResult {
   project: FontProject;
   spaced: string[];
+  keptMarks: number;
+  keptTabular: boolean;
+}
+
+const MARK_CHAR = /^\p{M}$/u;
+const DIGIT_NAMES = new Set(["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]);
+
+function isMarkGlyph(glyph: GlyphData, layer: GlyphLayer): boolean {
+  if (glyph.character && MARK_CHAR.test(glyph.character)) return true;
+  if (typeof glyph.unicode === "number" && glyph.unicode >= 0 && glyph.unicode <= 0x10ffff && MARK_CHAR.test(String.fromCodePoint(glyph.unicode))) return true;
+  if ((layer.anchors ?? []).some((anchor) => anchor.name.startsWith("_"))) return true;
+  return layer.advanceWidth === 0;
+}
+
+function figureGroupOf(glyph: GlyphData): string | null {
+  const dot = glyph.name.indexOf(".");
+  const base = dot < 0 ? glyph.name : glyph.name.slice(0, dot);
+  if (DIGIT_NAMES.has(base)) return dot < 0 ? "" : glyph.name.slice(dot);
+  if (dot < 0 && glyph.unicode !== null && glyph.unicode >= 0x30 && glyph.unicode <= 0x39) return "";
+  return null;
 }
 
 /**
  * Assigns optically balanced LSB and RSB to all drawn glyphs based on their
  * horizontal edge profiles: flat stems get full base sidebearings, round edges
  * get medium sidebearings, and diagonal/open edges get tighter sidebearings.
+ * Combining marks keep their width and position, and tabular figure groups keep a shared width.
  */
 export function autoSpaceProject(
   project: FontProject,
@@ -123,13 +144,41 @@ export function autoSpaceProject(
   const ys = buildScanlineYs(project);
   const users = partUsers(project, masterId);
 
+  // Detect tabular figure groups before spacing changes any widths.
+  const figureGroups = new Map<string, { name: string; width: number }[]>();
+  for (const glyph of Object.values(project.glyphs)) {
+    const group = figureGroupOf(glyph);
+    if (group === null) continue;
+    const layer = masterLayer(project, glyph.name, masterId);
+    if (!layer || !computeProfile(project, glyph.name, ys, masterId)) continue;
+    const list = figureGroups.get(group) ?? [];
+    list.push({ name: glyph.name, width: layer.advanceWidth });
+    figureGroups.set(group, list);
+  }
+  const tabularGroups = new Map<string, { names: string[]; oldWidth: number }>();
+  for (const [group, entries] of figureGroups) {
+    if (entries.length < 2) continue;
+    const firstWidth = entries[0].width;
+    if (firstWidth > 0 && entries.every((e) => e.width === firstWidth)) {
+      tabularGroups.set(group, { names: entries.map((e) => e.name), oldWidth: firstWidth });
+    }
+  }
+
   let current = project;
   const spaced: string[] = [];
+  let keptMarks = 0;
 
   for (const name of partsFirst(project, Object.keys(project.glyphs), masterId)) {
     if (name === ".notdef" || name === "space") continue;
+    const glyph = current.glyphs[name];
+    const layer = masterLayer(current, name, masterId);
+    if (!glyph || !layer) continue;
     const profile = computeProfile(current, name, ys, masterId);
     if (!profile) continue;
+    if (isMarkGlyph(glyph, layer)) {
+      keptMarks++;
+      continue;
+    }
 
     const leftOpen = edgeOpenness(profile, "left", upm);
     const rightOpen = edgeOpenness(profile, "right", upm);
@@ -141,8 +190,24 @@ export function autoSpaceProject(
     spaced.push(name);
   }
 
+  let keptTabular = false;
+  const mm = masterMetrics(current, masterId);
+  for (const { names, oldWidth } of tabularGroups.values()) {
+    const newWidths = names.map((name) => masterLayer(current, name, masterId)?.advanceWidth ?? 0);
+    const tabularWidth = Math.max(oldWidth, ...newWidths);
+    for (const name of names) {
+      const bounds = contoursBounds(upright(decomposeGlyph(current, name, masterId), mm));
+      if (!bounds || !Number.isFinite(bounds.xMin) || !Number.isFinite(bounds.xMax)) continue;
+      const ink = bounds.xMax - bounds.xMin;
+      const lsb = Math.round((tabularWidth - ink) / 2);
+      const rsb = tabularWidth - ink - lsb;
+      current = setSidebearings(current, name, { lsb, rsb }, masterId, users);
+    }
+    keptTabular = true;
+  }
+
   const cascaded = applyMetricsKeys(current, undefined, masterId);
-  return { project: cascaded.project, spaced };
+  return { project: cascaded.project, spaced, keptMarks, keptTabular };
 }
 
 export interface AutoKernOptions {
@@ -165,9 +230,95 @@ export interface AutoKernResult {
   pairsAdded: number;
 }
 
+function measurePairKern(
+  leftEntry: { profile: HorizontalProfile; advance: number },
+  rightEntry: { profile: HorizontalProfile; advance: number },
+  ysLength: number,
+  targetGap: number,
+  minClearance: number,
+  minKern: number,
+  maxKern: number
+): { value: number; safeMinKern: number } | null {
+  const gaps: number[] = [];
+  let minGap = Infinity;
+  for (let i = 0; i < ysLength; i++) {
+    const lx = leftEntry.profile.right[i];
+    const rx = rightEntry.profile.left[i];
+    if (lx === null || rx === null) continue;
+    const gap = leftEntry.advance - lx + rx;
+    gaps.push(gap);
+    if (gap < minGap) minGap = gap;
+  }
+  if (gaps.length < 2 || !Number.isFinite(minGap)) return null;
+
+  gaps.sort((a, b) => a - b);
+  const sampleCount = Math.max(1, Math.ceil(gaps.length * 0.3));
+  let opticalGap = 0;
+  for (let k = 0; k < sampleCount; k++) opticalGap += gaps[k];
+  opticalGap /= sampleCount;
+
+  let rawKern = targetGap - opticalGap;
+  // Never allow any scanline to collide past minClearance
+  const safeMinKern = minClearance - minGap;
+  if (rawKern < safeMinKern) rawKern = safeMinKern;
+
+  const value = Math.max(minKern, Math.min(maxKern, Math.round(rawKern / 5) * 5));
+  return { value, safeMinKern };
+}
+
+function kernCategory(glyph: GlyphData): "primary" | "secondary" | null {
+  const cp = glyph.unicode;
+  if (typeof cp === "number" && ((cp >= 0x2500 && cp <= 0x257f) || (cp >= 0x2580 && cp <= 0x259f))) return null;
+  const ch = glyph.character ?? (typeof cp === "number" && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "");
+  if (ch) {
+    if (/[\p{L}\p{Nd}]/u.test(ch)) return "primary";
+    if (/\p{P}/u.test(ch)) return "secondary";
+    return null;
+  }
+  const base = glyph.name.split(".")[0];
+  if (DIGIT_NAMES.has(base) || /^[A-Za-z]/.test(base)) return "primary";
+  return null;
+}
+
+/**
+ * Computes the optical kerning value for a single pair without scanning the whole font.
+ */
+export function autoKernPair(
+  project: FontProject,
+  left: string,
+  right: string,
+  options: Pick<AutoKernOptions, "targetGap" | "minClearance" | "masterId"> = {}
+): number | null {
+  const masterId = options.masterId ?? defaultMasterId(project);
+  const upm = project.metrics.unitsPerEm || 1000;
+  const targetGap = options.targetGap ?? Math.round(upm * 0.1);
+  const minClearance = options.minClearance ?? Math.round(upm * 0.03);
+  const minKern = -Math.round(upm * 0.18);
+  const maxKern = Math.round(upm * 0.06);
+  const ys = buildScanlineYs(project);
+  const leftLayer = masterLayer(project, left, masterId);
+  const rightLayer = masterLayer(project, right, masterId);
+  if (!leftLayer || !rightLayer) return null;
+  const leftProfile = computeProfile(project, left, ys, masterId);
+  const rightProfile = computeProfile(project, right, ys, masterId);
+  if (!leftProfile || !rightProfile) return null;
+  const measured = measurePairKern(
+    { profile: leftProfile, advance: leftLayer.advanceWidth },
+    { profile: rightProfile, advance: rightLayer.advanceWidth },
+    ys.length,
+    targetGap,
+    minClearance,
+    minKern,
+    maxKern
+  );
+  return measured ? measured.value : null;
+}
+
 /**
  * Computes optical kerning adjustments across drawn glyph pairs using
  * horizontal scanline clearances, guaranteeing zero outline collisions.
+ * Respects existing hand-set kerning (including class pairs and explicit 0s),
+ * prioritizes letters and digits over punctuation, and emits class pairs when available.
  */
 export function autoKernProject(
   project: FontProject,
@@ -175,7 +326,7 @@ export function autoKernProject(
 ): AutoKernResult {
   const masterId = options.masterId ?? defaultMasterId(project);
   const upm = project.metrics.unitsPerEm || 1000;
-  const targetGap = options.targetGap ?? Math.round(upm * 0.12);
+  const targetGap = options.targetGap ?? Math.round(upm * 0.1);
   const minClearance = options.minClearance ?? Math.round(upm * 0.03);
   const threshold = options.threshold ?? 10;
   const overwrite = options.overwrite ?? false;
@@ -185,66 +336,81 @@ export function autoKernProject(
 
   const ys = buildScanlineYs(project);
   const profiles = new Map<string, { profile: HorizontalProfile; advance: number }>();
+  const primary: string[] = [];
+  const secondary: string[] = [];
 
   for (const glyph of Object.values(project.glyphs)) {
-    if (glyph.name === ".notdef" || glyph.name === "space") continue;
+    if (glyph.name === ".notdef" || glyph.name === "space" || glyph.export === false) continue;
+    const category = kernCategory(glyph);
+    if (!category) continue;
     const layer = masterLayer(project, glyph.name, masterId);
-    if (!layer) continue;
+    if (!layer || isMarkGlyph(glyph, layer)) continue;
     const profile = computeProfile(project, glyph.name, ys, masterId);
     if (profile) {
       profiles.set(glyph.name, { profile, advance: layer.advanceWidth });
+      if (category === "primary") primary.push(glyph.name);
+      else secondary.push(glyph.name);
     }
   }
 
   // What another master only takes over was made for other shapes
   const own = masterId === defaultMasterId(project) ? project.kerning : (project.masters.find(({ id }) => id === masterId)?.kerning ?? []);
   const existingKeys = new Set(own.map((p) => `${p.left}|${p.right}`));
-  const candidates: { left: string; right: string; value: number }[] = [];
-  const names = Array.from(profiles.keys());
+  const leftClassOf = new Map<string, string | null>();
+  const rightClassOf = new Map<string, string | null>();
+  for (const name of profiles.keys()) {
+    leftClassOf.set(name, classOfGlyph(project, "left", name));
+    rightClassOf.set(name, classOfGlyph(project, "right", name));
+  }
+  const hasExisting = (left: string, right: string): boolean => {
+    const lc = leftClassOf.get(left) ?? null;
+    const rc = rightClassOf.get(right) ?? null;
+    if (existingKeys.has(`${left}|${right}`)) return true;
+    if (rc && existingKeys.has(`${left}|${rc}`)) return true;
+    if (lc && existingKeys.has(`${lc}|${right}`)) return true;
+    if (lc && rc && existingKeys.has(`${lc}|${rc}`)) return true;
+    return false;
+  };
 
-  for (const leftName of names) {
-    const leftEntry = profiles.get(leftName)!;
-    for (const rightName of names) {
-      if (!overwrite && existingKeys.has(`${leftName}|${rightName}`)) continue;
-      const rightEntry = profiles.get(rightName)!;
-
-      const gaps: number[] = [];
-      let minGap = Infinity;
-      for (let i = 0; i < ys.length; i++) {
-        const lx = leftEntry.profile.right[i];
-        const rx = rightEntry.profile.left[i];
-        if (lx === null || rx === null) continue;
-        const gap = leftEntry.advance - lx + rx;
-        gaps.push(gap);
-        if (gap < minGap) minGap = gap;
-      }
-
-      if (gaps.length < 2 || !Number.isFinite(minGap)) continue;
-
-      gaps.sort((a, b) => a - b);
-      const sampleCount = Math.max(1, Math.ceil(gaps.length * 0.4));
-      let opticalGap = 0;
-      for (let k = 0; k < sampleCount; k++) opticalGap += gaps[k];
-      opticalGap /= sampleCount;
-
-      let rawKern = targetGap - opticalGap;
-      // Never allow any scanline to collide past minClearance
-      const safeMinKern = minClearance - minGap;
-      if (rawKern < safeMinKern) rawKern = safeMinKern;
-
-      // Round to nearest 5 UPM and clamp
-      const kern = Math.max(minKern, Math.min(maxKern, Math.round(rawKern / 5) * 5));
-      if (Math.abs(kern) >= threshold) {
-        candidates.push({ left: leftName, right: rightName, value: kern });
-      }
+  const collectPhase = (pairs: [string, string][]): { left: string; right: string; value: number }[] => {
+    const groups = new Map<string, { leftKey: string; rightKey: string; values: number[]; safeFloor: number }>();
+    for (const [leftName, rightName] of pairs) {
+      const leftKey = leftClassOf.get(leftName) ?? leftName;
+      const rightKey = rightClassOf.get(rightName) ?? rightName;
+      const groupKey = `${leftKey}|${rightKey}`;
+      if (!overwrite && (existingKeys.has(groupKey) || hasExisting(leftName, rightName))) continue;
+      const measured = measurePairKern(profiles.get(leftName)!, profiles.get(rightName)!, ys.length, targetGap, minClearance, minKern, maxKern);
+      if (!measured) continue;
+      const group = groups.get(groupKey) ?? { leftKey, rightKey, values: [], safeFloor: -Infinity };
+      group.values.push(measured.value);
+      if (measured.safeMinKern > group.safeFloor) group.safeFloor = measured.safeMinKern;
+      groups.set(groupKey, group);
     }
+    const result: { left: string; right: string; value: number }[] = [];
+    for (const group of groups.values()) {
+      const mean = group.values.reduce((sum, v) => sum + v, 0) / group.values.length;
+      const safe = Math.max(mean, group.safeFloor);
+      const value = Math.max(minKern, Math.min(maxKern, Math.round(safe / 5) * 5));
+      if (Math.abs(value) >= threshold) result.push({ left: group.leftKey, right: group.rightKey, value });
+    }
+    result.sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
+    return result;
+  };
+
+  const primaryPairs: [string, string][] = [];
+  for (const l of primary) for (const r of primary) primaryPairs.push([l, r]);
+  const chosen = collectPhase(primaryPairs).slice(0, maxPairs);
+
+  if (chosen.length < maxPairs && secondary.length > 0) {
+    const secondaryPairs: [string, string][] = [];
+    for (const l of primary) for (const r of secondary) secondaryPairs.push([l, r]);
+    for (const l of secondary) for (const r of primary) secondaryPairs.push([l, r]);
+    chosen.push(...collectPhase(secondaryPairs).slice(0, maxPairs - chosen.length));
   }
 
-  // Keep the most optically significant pairs first
-  candidates.sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
   let current = project;
   let pairsAdded = 0;
-  for (const c of candidates.slice(0, maxPairs)) {
+  for (const c of chosen) {
     current = setKerningPair(current, c.left, c.right, c.value, masterId);
     pairsAdded++;
   }

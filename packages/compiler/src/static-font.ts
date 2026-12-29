@@ -6,7 +6,7 @@ import type { CompiledOutlines } from "./glyphs/extents.js";
 import { withSmartParts } from "./glyphs/smart.js";
 import { resolveHinting, type Hinting } from "./hinting/zones.js";
 import { withinLimits } from "./limits.js";
-import type { CompileOTFOptions, CompileReport } from "./options.js";
+import { exportNotesOf, type CompileOTFOptions, type CompileReport } from "./options.js";
 import { buildPositioning, type LayoutVariations, type PositioningSources } from "./positioning/index.js";
 import type { TableEntry } from "./sfnt.js";
 import { subsetProject, type SubsetResult } from "./subset.js";
@@ -58,7 +58,7 @@ export function buildStaticFont<O extends CompiledOutlines>(
   const unhinted = new Set([...(colors?.layers ?? [])].flatMap(([name, layers]) => [name, ...layers.map(({ glyph }) => glyph)]));
   const outlines = compileOutlines(project, warnings, options.autohint ? resolveHinting(plain) : null, unhinted);
   const sources = positioningSources(options);
-  const layout = compileFeatures(features, outlines, sources, subset?.omitted ?? [], warnings, options.axes);
+  const layout = compileFeatures(features, outlines, sources, subset?.omitted ?? [], warnings, options.axes, options.omitFeatureLineNumbers);
   const { gdef, gpos, kerningPairs } = buildPositioning(project, outlines, sources, layout, options.layoutVariations);
 
   const isCff = outlines.tables.some(({ tag }) => tag === "CFF ");
@@ -86,6 +86,7 @@ export function buildStaticFont<O extends CompiledOutlines>(
       glyphCount: outlines.glyphs.length,
       kerningPairs,
       warnings,
+      exportNotes: exportNotesOf(warnings),
       substitutionLookups: layout?.gsubLookups ?? 0,
       positioningLookups: layout?.gposLookups ?? 0,
       unsupportedFeatures: layout?.unsupported ?? [],
@@ -106,11 +107,12 @@ function compileFeatures(
   sources: PositioningSources,
   omitGlyphs: string[],
   warnings: string[],
-  axes: readonly LayoutAxis[] | undefined
+  axes: readonly LayoutAxis[] | undefined,
+  omitLineNumbers?: boolean
 ): FeaLayout | null {
   if (features === undefined) return null;
   const positioningFromData = Object.entries(sources).flatMap(([tag, fromData]) => (fromData ? tag : []));
-  const layout = compileFeaLayout(features, glyphIds, { positioningFromData, omitGlyphs, axes });
+  const layout = compileFeaLayout(features, glyphIds, { positioningFromData, omitGlyphs, axes, omitLineNumbers });
   warnings.push(...layout.warnings);
   return layout;
 }

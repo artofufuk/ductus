@@ -11,7 +11,7 @@ export const WEIGHT_PRESETS: StepperPreset[] = WEIGHTS.map(({ value, name }) => 
 export const WIDTH_PRESETS: StepperPreset[] = WIDTHS.map(({ value, name }) => ({ label: `${value}% ${name}`, value }));
 export const ANGLE_PRESETS: StepperPreset[] = [0, 6, 8, 10, 12, 14, 16].map((value) => ({ label: `${value}°`, value }));
 
-export const METRIC_FIELDS: readonly [keyof FontVerticalMetrics, FieldIconName, title: string, min: number, max: number, step: number, presets: number[]][] = [
+export const METRIC_FIELDS: readonly [Exclude<keyof FontVerticalMetrics, "lines">, FieldIconName, title: string, min: number, max: number, step: number, presets: number[]][] = [
   ["capHeight", "capHeight", "Cap Height", 0, 2000, 10, [680, 700, 720, 750]],
   ["xHeight", "xHeight", "x-Height", 0, 2000, 10, [480, 500, 520, 540]],
   ["ascender", "ascender", "Ascender", 0, 2000, 10, [750, 800, 850]],

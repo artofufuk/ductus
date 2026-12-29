@@ -108,7 +108,7 @@ export function StudioShell() {
   const addCharacter = () => {
     const text = addedText.trim();
     if (!text) return;
-    const slot = slotOf(text);
+    const slot = slotOf(text, project);
     const existing = project.glyphs[slot.name];
     setAddedText("");
     setAdding(false);

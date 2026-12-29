@@ -52,11 +52,12 @@ function caretSlope(italicAngle: number): { rise: number; run: number } {
 }
 
 export function buildHheaTable(project: FontProject, { glyphs, extents }: CompiledOutlines): Uint8Array {
-  const { ascender, descender, lineGap, italicAngle } = project.metrics;
+  const { ascender, descender, lineGap, italicAngle, lines } = project.metrics;
+  const hhea = lines?.hhea;
   const { rise, run } = caretSlope(italicAngle || 0);
   const w = new BinaryWriter(36);
   w.uint16(1).uint16(0); // version 1.0
-  w.int16(ascender).int16(descender).int16(lineGap || 0);
+  w.int16(hhea?.ascender ?? ascender).int16(hhea?.descender ?? descender).int16(hhea?.lineGap ?? (lineGap || 0));
   w.uint16(extents.advanceWidthMax);
   w.int16(extents.minLeftSideBearing).int16(extents.minRightSideBearing).int16(extents.xMaxExtent);
   w.int16(rise).int16(run);

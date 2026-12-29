@@ -44,7 +44,7 @@ function roundTrip(project: FontProject): FontProject {
     const directory = name.slice(0, slash);
     ufos.set(directory, (ufos.get(directory) ?? new Map<string, string>()).set(name.slice(slash + 1), text));
   }
-  return parseDesignspace(files.find(([file]) => file.endsWith(".designspace"))![1], ufos);
+  return parseDesignspace(files.find(([file]) => file.endsWith(".designspace"))![1], ufos).project;
 }
 
 async function inTemporaryDirectory(run: (directory: string) => Promise<void>): Promise<void> {
@@ -72,6 +72,24 @@ describe("UFO round trip", () => {
     project.masters = [{ ...project.masters[0], metrics: project.metrics }];
     assert.equal(roundTrip(project).metrics.lineGap, 90);
     assert.equal(roundTrip(makeBaseProject({})).metrics.lineGap, 0);
+  });
+
+  it("keeps separate hhea, typographic, and Win vertical metrics", () => {
+    const project = makeBaseProject({ a: makeGlyph("a", 0x61, 500, []) });
+    project.metrics = {
+      ...project.metrics,
+      ascender: 750,
+      descender: -250,
+      lineGap: 0,
+      lines: {
+        hhea: { ascender: 984, descender: -273, lineGap: 0 },
+        win: { ascent: 1000, descent: 300 },
+        useTypo: false,
+      },
+    };
+    project.masters = [{ ...project.masters[0], metrics: project.metrics }];
+    const back = roundTrip(project);
+    assert.deepEqual(back.metrics.lines, project.metrics.lines);
   });
 
   it("finds a UFO whose file name has to be escaped in the designspace", async () => {
@@ -176,7 +194,7 @@ describe("damaged UFO sources", () => {
       }
       let project: FontProject;
       try {
-        project = parseDesignspace(broken.endsWith(".designspace") ? damage(designspace) : designspace, ufos);
+        project = parseDesignspace(broken.endsWith(".designspace") ? damage(designspace) : designspace, ufos).project;
       } catch (error) {
         assert.match(String(error), /^Error: (Invalid designspace|Designspace contains)/, `case ${i}`);
         continue;
@@ -265,5 +283,88 @@ describe("vertical text in sources", () => {
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
+  });
+
+  it("reads intermediate layers and rules from a designspace, warning on missing layers and complex rules", () => {
+    const plist = (body: string) => `${HEADER}<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0">${body}</plist>`;
+    const reg: Files = new Map([
+      ["fontinfo.plist", plist("<dict><key>familyName</key><string>T</string><key>styleName</key><string>Regular</string></dict>")],
+      ["layercontents.plist", plist("<array><array><string>public.default</string><string>glyphs</string></array><array><string>{500}</string><string>glyphs.mid</string></array></array>")],
+      ["glyphs/contents.plist", plist("<dict><key>I</key><string>I_.glif</string><key>dollar</key><string>dollar.glif</string><key>dollar.alt</key><string>dollar.alt.glif</string></dict>")],
+      ["glyphs/I_.glif", glif("I", '<advance width="200"/>')],
+      ["glyphs/dollar.glif", glif("dollar", '<advance width="500"/>')],
+      ["glyphs/dollar.alt.glif", glif("dollar.alt", '<advance width="480"/>')],
+      ["glyphs.mid/contents.plist", plist("<dict><key>I</key><string>I_.glif</string></dict>")],
+      ["glyphs.mid/I_.glif", glif("I", '<advance width="350"/>')],
+    ]);
+    const bold: Files = new Map([
+      ["fontinfo.plist", plist("<dict><key>familyName</key><string>T</string><key>styleName</key><string>Bold</string></dict>")],
+      ["glyphs/contents.plist", plist("<dict><key>I</key><string>I_.glif</string><key>dollar</key><string>dollar.glif</string><key>dollar.alt</key><string>dollar.alt.glif</string></dict>")],
+      ["glyphs/I_.glif", glif("I", '<advance width="400"/>')],
+      ["glyphs/dollar.glif", glif("dollar", '<advance width="520"/>')],
+      ["glyphs/dollar.alt.glif", glif("dollar.alt", '<advance width="500"/>')],
+    ]);
+    const ds = `${HEADER}<designspace format="5.0">
+      <axes><axis tag="wght" name="Weight" minimum="400" default="400" maximum="900"/></axes>
+      <sources>
+        <source filename="T-Regular.ufo" name="regular"><location><dimension name="Weight" xvalue="400"/></location></source>
+        <source filename="T-Regular.ufo" name="mid" layer="{500}"><location><dimension name="Weight" xvalue="650"/></location></source>
+        <source filename="T-Regular.ufo" name="gone" layer="{missing}"><location><dimension name="Weight" xvalue="700"/></location></source>
+        <source filename="T-Bold.ufo" name="bold"><location><dimension name="Weight" xvalue="900"/></location></source>
+      </sources>
+      <rules>
+        <rule name="dollarSimple"><conditionset><condition name="Weight" minimum="700"/></conditionset><sub name="dollar" with="dollar.alt"/></rule>
+        <rule name="dollarBounded"><conditionset><condition name="Weight" minimum="500" maximum="700"/></conditionset><sub name="dollar" with="dollar.alt"/></rule>
+      </rules>
+    </designspace>`;
+    const { project, warnings } = parseDesignspace(ds, new Map([["T-Regular.ufo", reg], ["T-Bold.ufo", bold]]));
+    assert.deepEqual(project.masters.map((m) => [m.id, m.location.wght]), [["regular", 400], ["mid", 650], ["bold", 900]]);
+    assert.equal(project.glyphs.I.advanceWidth, 200);
+    assert.equal(project.glyphs.I.layers?.mid?.advanceWidth, 350);
+    assert.equal(project.glyphs.I.layers?.bold?.advanceWidth, 400);
+    assert.equal(project.masters[1].kerning, undefined);
+    assert.equal(project.glyphs.dollar.layers?.mid, undefined);
+    assert.ok(project.glyphs["dollar.wght700"], "expected simple rule to create dollar.wght700");
+    assert.ok(warnings.some((w) => w.includes("{missing}")));
+    assert.ok(warnings.some((w) => w.includes("dollarBounded")));
+  });
+
+  it("warns on unsupported UFO data and round-trips description, weightClass, markColor, and skipExportGlyphs", () => {
+    const plist = (body: string) => `${HEADER}<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0">${body}</plist>`;
+    const files: Files = new Map([
+      ["fontinfo.plist", plist("<dict><key>familyName</key><string>WarnTest</string><key>styleName</key><string>Regular</string><key>openTypeOS2WeightClass</key><integer>350</integer><key>openTypeNameDescription</key><string>Sample description</string><key>guidelines</key><array><dict><key>y</key><integer>500</integer></dict></array></dict>")],
+      ["layercontents.plist", plist("<array><array><string>public.default</string><string>glyphs</string></array><array><string>background</string><string>glyphs.background</string></array></array>")],
+      ["groups.plist", plist("<dict><key>uppercase</key><array><string>A</string></array></dict>")],
+      ["lib.plist", plist("<dict><key>public.glyphOrder</key><array><string>A</string><string>part</string></array><key>public.skipExportGlyphs</key><array><string>part</string></array><key>org.other.tool</key><string>x</string></dict>")],
+      ["features.fea", "include(common.fea);\n"],
+      ["glyphs/contents.plist", plist("<dict><key>A</key><string>A_.glif</string><key>part</key><string>part.glif</string></dict>")],
+      ["glyphs/A_.glif", glif("A", '<advance width="500"/><guideline y="700"/><lib><dict><key>public.markColor</key><string>0.839,0.537,0.227,1</string></dict></lib>')],
+      ["glyphs/part.glif", glif("part", '<advance width="200"/>')],
+    ]);
+    const warnings: string[] = [];
+    const project = parseUfo(files, { warnings });
+    assert.equal(project.weightClass, 350);
+    assert.equal(project.description, "Sample description");
+    assert.equal(project.glyphs.A.label, 1);
+    assert.equal(project.glyphs.part.export, false);
+    assert.deepEqual(
+      warnings.sort(),
+      [
+        "Data of other tools",
+        "Groups besides kerning classes: uppercase",
+        "Guidelines",
+        "Included feature files (include(...))",
+        "Layers besides the default one: background",
+      ]
+    );
+
+    const out = [...serializeUfoSources(project)]
+      .filter(([name]) => name.includes(".ufo/"))
+      .map(([name, text]) => [name.slice(name.indexOf(".ufo/") + 5), text] as const);
+    const back = parseUfo(new Map(out));
+    assert.equal(back.weightClass, 350);
+    assert.equal(back.description, "Sample description");
+    assert.equal(back.glyphs.A.label, 1);
+    assert.equal(back.glyphs.part.export, false);
   });
 });

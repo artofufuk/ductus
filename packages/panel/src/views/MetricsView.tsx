@@ -59,8 +59,10 @@ export function MetricsView() {
     if (changed.length > 0) commit(next);
   };
   const spaceAll = () => {
-    const { project: next, spaced } = autoSpaceProject(project, { masterId: project.activeMasterId });
-    if (spaced.length > 0) commit(next);
+    const { project: next, spaced, keptMarks, keptTabular } = autoSpaceProject(project, { masterId: project.activeMasterId });
+    if (spaced.length === 0) return;
+    const kept = [keptMarks > 0 ? `${keptMarks} marks` : "", keptTabular ? "the width of the figures" : ""].filter(Boolean);
+    commit(next, `Spaced ${spaced.length} letters${kept.length > 0 ? `, kept ${kept.join(" and ")}` : ""}`);
   };
 
   return (

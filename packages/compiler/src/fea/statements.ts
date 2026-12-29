@@ -48,8 +48,9 @@ export function parseFea(source: string): Statement[] {
   return parse(tokenize(source), 0, false).list;
 }
 
-/** The statement as written, with each run of whitespace or comments as one space, and its line. */
-export function describe(statement: Statement): string {
+/** The statement as written, with each run of whitespace or comments as one space, and optionally its line. */
+export function describe(statement: Statement, withLine = true): string {
   const text = statement.tokens.map((t, i) => (i > 0 && t.gap ? " " : "") + t.text).join("");
-  return `line ${statement.line}: ${statement.block ? `${text} { ... }` : `${text};`}`;
+  const body = statement.block ? `${text} { ... }` : `${text};`;
+  return withLine ? `line ${statement.line}: ${body}` : body;
 }

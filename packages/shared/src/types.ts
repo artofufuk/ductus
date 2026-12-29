@@ -166,6 +166,13 @@ export interface GlyphData extends VerticalMetrics {
   layers?: Record<string, GlyphLayer> | undefined;
 }
 
+export interface FontLineMetrics {
+  hhea?: { ascender: number; descender: number; lineGap: number } | undefined;
+  typo?: { ascender: number; descender: number; lineGap: number } | undefined;
+  win?: { ascent: number; descent: number } | undefined;
+  useTypo?: boolean | undefined;
+}
+
 export interface FontVerticalMetrics {
   unitsPerEm: number;
   ascender: number;
@@ -175,6 +182,8 @@ export interface FontVerticalMetrics {
   baseline: number;
   italicAngle: number;
   lineGap: number;
+  /** Separate table line metrics preserved from imported fonts or sources. */
+  lines?: FontLineMetrics | undefined;
 }
 
 export interface DesignAxis {
@@ -340,7 +349,8 @@ export interface QADiagnostic {
     | "KINK"
     | "LONG_HANDLE"
     | "MASTER_KINK"
-    | "SMART_MISMATCH";
+    | "SMART_MISMATCH"
+    | "DUPLICATE_UNICODE";
   severity: QASeverity;
   glyphName: string;
   contourIndex?: number;

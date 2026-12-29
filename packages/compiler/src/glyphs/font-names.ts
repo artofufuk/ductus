@@ -1,5 +1,6 @@
 /** Glyph names as a font can store them, in post and CFF. */
 import type { GlyphData } from "@ductus/shared";
+import { addTechnicalWarning } from "../options.js";
 
 /** Printable ASCII without what PostScript gives a meaning, up to 63 characters. */
 const STORABLE = /^[!#$&'*-.0-;=?-Z\\^-z|~]{1,63}$/;
@@ -22,7 +23,7 @@ export function fontGlyphNames(glyphs: readonly GlyphData[], warnings: string[])
     let stored = base;
     for (let n = 1; used.has(stored); n++) stored = `${base}.${n}`;
     used.add(stored);
-    warnings.push(`Glyph name '${name}' cannot be stored in a font; it is written as '${stored}'`);
+    addTechnicalWarning(warnings, `Glyph name '${name}' cannot be stored in a font; it is written as '${stored}'`);
     return stored;
   });
 }

@@ -362,6 +362,31 @@ function masterAt(
           lineGap: Math.round(metrics.lineGap + metricDelta("hlgp", place)),
           capHeight: Math.round(metrics.capHeight + metricDelta("cpht", place)),
           xHeight: Math.round(metrics.xHeight + metricDelta("xhgt", place)),
+          ...(metrics.lines && {
+            lines: {
+              ...metrics.lines,
+              ...(metrics.lines.hhea && {
+                hhea: {
+                  ascender: Math.round(metrics.lines.hhea.ascender + metricDelta("hasc", place)),
+                  descender: Math.round(metrics.lines.hhea.descender + metricDelta("hdsc", place)),
+                  lineGap: Math.round(metrics.lines.hhea.lineGap + metricDelta("hlgp", place)),
+                },
+              }),
+              ...(metrics.lines.typo && {
+                typo: {
+                  ascender: Math.round(metrics.lines.typo.ascender + metricDelta("hasc", place)),
+                  descender: Math.round(metrics.lines.typo.descender + metricDelta("hdsc", place)),
+                  lineGap: Math.round(metrics.lines.typo.lineGap + metricDelta("hlgp", place)),
+                },
+              }),
+              ...(metrics.lines.win && {
+                win: {
+                  ascent: Math.round(metrics.lines.win.ascent + metricDelta("hcla", place)),
+                  descent: Math.round(metrics.lines.win.descent + metricDelta("hcld", place)),
+                },
+              }),
+            },
+          }),
         }
       : { ...metrics };
   return { id: `master-${index + 1}`, name: instance?.name ?? (moved.join(" ") || styleName), location, metrics: shifted };
@@ -371,8 +396,22 @@ function readMetrics(table: (tag: string) => View | undefined, head: View): Font
   const [os2, hhea, post] = [table("OS/2"), table("hhea"), table("post")];
   const hasTypo = os2?.has(68, 6) && (os2.i16(68) !== 0 || os2.i16(70) !== 0);
   const linesAt = (t: View, at: number) => [t.i16(at), t.i16(at + 2), t.i16(at + 4)] as const;
-  const [ascender, descender, lineGap] = hasTypo ? linesAt(os2!, 68) : hhea ? linesAt(hhea, 4) : ([800, -200, 0] as const);
+  const hheaLine = hhea?.has(4, 6) ? linesAt(hhea, 4) : null;
+  const typoLine = os2?.has(68, 6) ? linesAt(os2, 68) : null;
+  const [ascender, descender, lineGap] = hasTypo ? typoLine! : hheaLine ?? ([800, -200, 0] as const);
   const hasHeights = os2 && os2.u16(0) >= 2 && os2.has(86, 4);
+  const useTypo = os2?.has(62, 2) ? (os2.u16(62) & 0x80) !== 0 : undefined;
+  const winLine = os2?.has(74, 4) ? ([os2.u16(74), os2.u16(76)] as const) : null;
+  const sameLine = (a: readonly [number, number, number]) => a[0] === ascender && a[1] === descender && a[2] === lineGap;
+  const lines = {
+    ...(hheaLine && !sameLine(hheaLine) && { hhea: { ascender: hheaLine[0], descender: hheaLine[1], lineGap: hheaLine[2] } }),
+    ...(typoLine && !sameLine(typoLine) && { typo: { ascender: typoLine[0], descender: typoLine[1], lineGap: typoLine[2] } }),
+    ...(winLine &&
+      (winLine[0] !== Math.max(0, Math.round(ascender)) || winLine[1] !== Math.max(0, Math.abs(Math.round(descender)))) && {
+        win: { ascent: winLine[0], descent: winLine[1] },
+      }),
+    ...(useTypo === false && { useTypo: false }),
+  };
   return {
     unitsPerEm: head.u16(18),
     ascender,
@@ -382,6 +421,7 @@ function readMetrics(table: (tag: string) => View | undefined, head: View): Font
     xHeight: hasHeights ? os2.i16(86) : 0,
     baseline: 0,
     italicAngle: post ? Math.round((post.i32(4) / 65536) * 100) / 100 : 0,
+    ...(Object.keys(lines).length > 0 && { lines }),
   };
 }
 

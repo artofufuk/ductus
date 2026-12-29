@@ -3,10 +3,48 @@ import type { GlyphAnchor, GlyphComponent, GlyphContour, GlyphData, GlyphNode } 
 import { codepointForGlyphName } from "../glyph-names.js";
 import { formatNumber, parseNumber, parseXml, xmlAttributes, xmlEscape, type XmlNode } from "./xml.js";
 
-type GlifSource = Pick<GlyphData, "name" | "unicode" | "unicodes" | "advanceWidth" | "contours" | "anchors" | "components" | "note" | "advanceHeight" | "verticalOrigin">;
+type GlifSource = Pick<GlyphData, "name" | "unicode" | "unicodes" | "advanceWidth" | "contours" | "anchors" | "components" | "note" | "advanceHeight" | "verticalOrigin" | "label">;
+
+const LABEL_RGB: readonly [id: number, r: number, g: number, b: number][] = [
+  [1, 214 / 255, 137 / 255, 58 / 255],
+  [2, 201 / 255, 177 / 255, 60 / 255],
+  [3, 92 / 255, 158 / 255, 99 / 255],
+  [4, 75 / 255, 134 / 255, 192 / 255],
+  [5, 139 / 255, 111 / 255, 190 / 255],
+  [6, 140 / 255, 140 / 255, 140 / 255],
+];
+
+const formatChannel = (v: number) => String(Math.round(v * 1000) / 1000);
+
+function labelToMarkColor(label: number | undefined): string | undefined {
+  const entry = LABEL_RGB.find(([id]) => id === label);
+  return entry ? `${formatChannel(entry[1])},${formatChannel(entry[2])},${formatChannel(entry[3])},1` : undefined;
+}
+
+function markColorToLabel(value: string | undefined): number | undefined {
+  if (!value) return undefined;
+  const parts = value.split(",").map((part) => parseFloat(part.trim()));
+  if (parts.length < 3 || !parts.slice(0, 3).every(Number.isFinite)) return undefined;
+  const [r, g, b] = parts;
+  let bestId: number | undefined;
+  let bestDist = Infinity;
+  for (const [id, lr, lg, lb] of LABEL_RGB) {
+    const dist = Math.hypot(r - lr, g - lg, b - lb);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestId = id;
+    }
+  }
+  return bestDist <= 0.35 ? bestId : undefined;
+}
 
 export function renderGlifXml(glyph: GlifSource): string {
   const codepoints = [glyph.unicode, ...(glyph.unicodes ?? [])].filter((cp) => cp !== null && cp !== undefined);
+  const markColor = labelToMarkColor(glyph.label);
+  const libEntries = [
+    ...(glyph.verticalOrigin === undefined ? [] : [`<key>public.verticalOrigin</key><integer>${Math.round(glyph.verticalOrigin)}</integer>`]),
+    ...(markColor ? [`<key>public.markColor</key><string>${markColor}</string>`] : []),
+  ];
   const lines = [
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<glyph${xmlAttributes({ name: glyph.name, format: "2" })}>`,
@@ -18,7 +56,7 @@ export function renderGlifXml(glyph: GlifSource): string {
     ...glyph.contours.filter(({ nodes }) => nodes.length > 0).flatMap(contourLines),
     `  </outline>`,
     ...(glyph.note ? [`  <note>${xmlEscape(glyph.note)}</note>`] : []),
-    ...(glyph.verticalOrigin === undefined ? [] : [`  <lib><dict><key>public.verticalOrigin</key><integer>${Math.round(glyph.verticalOrigin)}</integer></dict></lib>`]),
+    ...(libEntries.length === 0 ? [] : [`  <lib><dict>${libEntries.join("")}</dict></lib>`]),
     `</glyph>`,
   ];
   return `${lines.join("\n")}\n`;
@@ -59,12 +97,13 @@ function pointLine(x: number, y: number, type?: string, smooth = false): string 
 }
 
 /** Null when `xml` is not a glyph. `fallbackName` is for files that do not name theirs. */
-export function parseGlifXml(xml: string, fallbackName: string): GlyphData | null {
+export function parseGlifXml(xml: string, fallbackName: string, skipped?: Set<string>): GlyphData | null {
   const root = parseXml(xml);
   if (root?.tag !== "glyph") return null;
   const elements = (tag: string) => root.children.filter((child) => child.tag === tag);
   const drawn = (tag: string) => elements("outline").flatMap(({ children }) => children.filter((child) => child.tag === tag));
 
+  if (skipped && elements("guideline").length > 0) skipped.add("Guidelines");
   const name = root.attrs.name || fallbackName;
   const codepoints = elements("unicode")
     .map(({ attrs }) => parseInt(attrs.hex ?? "", 16))
@@ -72,7 +111,19 @@ export function parseGlifXml(xml: string, fallbackName: string): GlyphData | nul
   const [unicode = codepointForGlyphName(name), ...unicodes] = codepoints;
   const height = elements("advance").pop()?.attrs.height;
   const [library] = elements("lib").flatMap(({ children }) => children.filter(({ tag }) => tag === "dict"));
-  const at = library?.children.findIndex(({ tag, text }) => tag === "key" && text.trim() === "public.verticalOrigin") ?? -1;
+  let verticalOrigin: number | undefined;
+  let label: number | undefined;
+  if (library) {
+    for (let i = 0; i + 1 < library.children.length; i++) {
+      if (library.children[i].tag !== "key") continue;
+      const key = library.children[i].text.trim();
+      const val = library.children[i + 1];
+      i++;
+      if (key === "public.verticalOrigin") verticalOrigin = parseNumber(val?.text);
+      else if (key === "public.markColor") label = markColorToLabel(val?.text);
+      else skipped?.add("Data of other tools");
+    }
+  }
   const note = elements("note").pop()?.text.trim();
   return {
     name,
@@ -82,7 +133,8 @@ export function parseGlifXml(xml: string, fallbackName: string): GlyphData | nul
     status: "draft",
     advanceWidth: parseNumber(elements("advance").pop()?.attrs.width),
     ...(height !== undefined && { advanceHeight: parseNumber(height) }),
-    ...(library && at >= 0 && { verticalOrigin: parseNumber(library.children[at + 1]?.text) }),
+    ...(verticalOrigin !== undefined && { verticalOrigin }),
+    ...(label !== undefined && { label }),
     contours: drawn("contour").flatMap((contour) => parseContour(contour) ?? []),
     anchors: elements("anchor").flatMap(({ attrs }): GlyphAnchor[] =>
       attrs.name ? [{ name: attrs.name, x: parseNumber(attrs.x), y: parseNumber(attrs.y) }] : []

@@ -1,6 +1,6 @@
 /** The export dialog: which files it writes, under which names, and what it says. */
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -144,6 +144,205 @@ describe("the export dialog", () => {
     await view.press("Export…");
     assert.match(dialogs.shown.at(-1), /^The Font Could Not Be Exported\n\nThe folder is gone/);
     assert.match(view.text(), /Not exported/);
+  });
+
+  it("uses Explorer wording and verbatim /select quoting on Windows, and hides the option in browsers", async () => {
+    const origCepNode = globalThis.cep_node;
+    try {
+      globalThis.cep_node = {
+        require: (id) => {
+          if (id === "child_process") return { execFile: (...command) => revealed.push(command) };
+          if (id === "os") return { ...require("os"), platform: () => "win32" };
+          return require(id);
+        },
+      };
+      const winView = await open(one);
+      assert.ok(winView.field("Show in Explorer When Done"));
+      await winView.press("Export…");
+      assert.equal(revealed.length, 1);
+      assert.equal(revealed[0][0], "explorer.exe");
+      assert.match(revealed[0][1][0], /^\/select,".*MyFont-Regular\.otf"$/);
+      assert.deepEqual(revealed[0][2], { windowsVerbatimArguments: true });
+      await winView.close();
+      shown = null;
+
+      delete globalThis.cep_node;
+      const webView = await open(one);
+      assert.throws(() => webView.field(/Show in .* When Done/));
+    } finally {
+      globalThis.cep_node = origCepNode;
+    }
+  });
+
+  it("shows actionable compiler notes on export and stays quiet when the font is clean", async () => {
+    dialogs.shown.length = 0;
+    const cleanView = await open(one);
+    save.answer = "Clean.otf";
+    await cleanView.press("Export…");
+    assert.equal(dialogs.shown.length, 0);
+    await cleanView.close();
+    shown = null;
+
+    const withIssues = {
+      ...one,
+      glyphs: { ...one.glyphs, Zed: { ...one.glyphs.A, name: "Zed", unicode: 0x0041, character: "A" } },
+      features: [
+        ...one.features,
+        { tag: "ss01", title: "Stylistic Set 1", enabled: true, autoGenerate: false, code: "sub A by A.missing;\nsub V by V.nope;" },
+      ],
+    };
+    const issueView = await open(withIssues);
+    save.answer = "Issues.otf";
+    await issueView.press("Export…");
+    assert.equal(dialogs.shown.length, 1);
+    assert.match(dialogs.shown[0], /^"Issues\.otf" Was Exported with Notes\n/);
+    assert.match(dialogs.shown[0], /A\.missing/);
+    assert.match(dialogs.shown[0], /V\.nope/);
+    assert.match(dialogs.shown[0], /U\+0041/);
+    assert.match(dialogs.shown[0], /line \d+:/);
+    await issueView.close();
+    shown = null;
+
+    dialogs.shown.length = 0;
+    const noKernView = await open(withIssues);
+    await noKernView.pressOn(noKernView.field("Include Kerning and Marks"));
+    save.answer = "NoKern.otf";
+    await noKernView.press("Export…");
+    assert.equal(dialogs.shown.length, 1);
+    assert.ok(!/line \d+:/.test(dialogs.shown[0]), `unexpected line number: ${dialogs.shown[0]}`);
+  });
+
+  it("keeps the previous file intact on disk-full or in-use errors during export", async () => {
+    const origCepNode = globalThis.cep_node;
+    const realFs = require("node:fs");
+    const target = join(folder, "Atomic.glyphs");
+    const original = "x".repeat(2549);
+    writeFileSync(target, original);
+    try {
+      globalThis.cep_node = {
+        require: (id) => {
+          if (id === "fs") {
+            return {
+              ...realFs,
+              writeFileSync: (file, data, opts) => {
+                realFs.writeFileSync(file, typeof data === "string" ? data.slice(0, 100) : data.subarray(0, 100), opts);
+                throw Object.assign(new Error("no space"), { code: "ENOSPC" });
+              },
+            };
+          }
+          if (id === "child_process") return { execFile: (...command) => revealed.push(command) };
+          return require(id);
+        },
+      };
+      const fullView = await open(one);
+      await fullView.choose("OpenType (.otf)", "Glyphs, FontLab (.glyphs)");
+      save.answer = "Atomic.glyphs";
+      dialogs.shown.length = 0;
+      await fullView.press("Export…");
+      assert.equal(readFileSync(target, "utf8"), original);
+      assert.ok(!readdirSync(folder).some((name) => name.startsWith("Atomic.glyphs.") && name.endsWith(".new")));
+      assert.match(dialogs.shown[0], /The disk is full/);
+      await fullView.close();
+      shown = null;
+
+      globalThis.cep_node = {
+        require: (id) => {
+          if (id === "fs") {
+            return {
+              ...realFs,
+              renameSync: () => {
+                throw Object.assign(new Error("locked"), { code: "EPERM" });
+              },
+            };
+          }
+          if (id === "child_process") return { execFile: (...command) => revealed.push(command) };
+          return require(id);
+        },
+      };
+      const busyView = await open(one);
+      await busyView.choose("OpenType (.otf)", "Glyphs, FontLab (.glyphs)");
+      save.answer = "Atomic.glyphs";
+      dialogs.shown.length = 0;
+      await busyView.press("Export…");
+      assert.equal(readFileSync(target, "utf8"), original);
+      assert.ok(!readdirSync(folder).some((name) => name.startsWith("Atomic.glyphs.") && name.endsWith(".new")));
+      assert.match(dialogs.shown[0], /open in another program/);
+    } finally {
+      globalThis.cep_node = origCepNode;
+    }
+  });
+
+  it("removes stale glyphs from Ductus UFO exports and reports leftover release files", async () => {
+    const ufoTarget = join(folder, "CleanUfo");
+    const ufoGlyphsDir = join(ufoTarget, "My_Font-Regular.ufo", "glyphs");
+    mkdirSync(ufoGlyphsDir, { recursive: true });
+    writeFileSync(join(ufoTarget, "My_Font-Regular.ufo", "metainfo.plist"), "<plist><dict><key>creator</key><string>com.artofufuk.ductus</string></dict></plist>");
+    const staleGlif = join(ufoGlyphsDir, "OldGlyph.glif");
+    writeFileSync(staleGlif, "<glyph name='OldGlyph'/>");
+    const ufoView = await open(one);
+    await ufoView.choose("OpenType (.otf)", "RoboFont, FontForge (.ufo)");
+    save.answer = "CleanUfo";
+    await ufoView.press("Export…");
+    assert.ok(!existsSync(staleGlif), "expected stale Ductus UFO glif to be removed");
+    await ufoView.close();
+    shown = null;
+
+    const foreignTarget = join(folder, "ForeignUfo");
+    const foreignGlyphsDir = join(foreignTarget, "My_Font-Regular.ufo", "glyphs");
+    mkdirSync(foreignGlyphsDir, { recursive: true });
+    writeFileSync(join(foreignTarget, "My_Font-Regular.ufo", "metainfo.plist"), "<plist><dict><key>creator</key><string>org.robofont</string></dict></plist>");
+    const foreignStale = join(foreignGlyphsDir, "OldGlyph.glif");
+    writeFileSync(foreignStale, "<glyph name='OldGlyph'/>");
+    const foreignView = await open(one);
+    await foreignView.choose("OpenType (.otf)", "RoboFont, FontForge (.ufo)");
+    save.answer = "ForeignUfo";
+    await foreignView.press("Export…");
+    assert.ok(existsSync(foreignStale), "expected foreign UFO glif to be kept");
+    await foreignView.close();
+    shown = null;
+
+    const bundleTarget = join(folder, "LeftoverBundle");
+    mkdirSync(join(bundleTarget, "fonts"), { recursive: true });
+    writeFileSync(join(bundleTarget, "fonts", "Old-Regular.ttf"), "old");
+    dialogs.shown.length = 0;
+    const bundleView = await open(one);
+    await bundleView.choose("OpenType (.otf)", "OpenType, TrueType and Web Font");
+    save.answer = "LeftoverBundle";
+    await bundleView.press("Export…");
+    assert.ok(dialogs.shown.some((msg) => msg.includes("Old-Regular.ttf")));
+  });
+
+  it("keeps Escape and Enter inside an open format menu in the standalone export dialog", async () => {
+    let closed = 0;
+    const origCep = globalThis.__adobe_cep__;
+    globalThis.__adobe_cep__ = {
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent() {},
+      getHostEnvironment: () => "{}",
+      evalScript() {},
+      ...origCep,
+      closeExtension: () => closed++,
+    };
+    try {
+      const view = await open(one, { standalone: true });
+      const trigger = view.button("OpenType (.otf)");
+      trigger.focus();
+      await view.key("ArrowDown");
+      assert.equal(trigger.getAttribute("aria-expanded"), "true");
+      await view.key("Escape");
+      assert.equal(trigger.getAttribute("aria-expanded"), "false");
+      assert.equal(closed, 0);
+
+      await view.key("ArrowDown");
+      await view.key("ArrowDown");
+      await view.key("Enter");
+      assert.equal(trigger.getAttribute("aria-expanded"), "false");
+      assert.equal(save.asked.length, 0);
+      assert.equal(trigger.textContent, "TrueType (.ttf)");
+    } finally {
+      globalThis.__adobe_cep__ = origCep;
+    }
   });
 });
 

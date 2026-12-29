@@ -7,7 +7,7 @@ import { smallFont, withMasters } from "./letters-for-tests.mjs";
 const NAMES = ["Accents", "Alternates", "Anchors", "Diagnostics", "Features", "Glyphs", "Kerning", "Languages", "Masters", "Metrics", "OpenType", "Outline", "Proof", "Spacing", "Unicode", "Export"];
 const [{ createBlankProject }, engine, { StudioShell }, { placeOfList, widestList }, ...modules] = await loadViews("@ductus/font-engine", "/src/components/StudioShell.tsx", "/src/lib/menu-place.ts", ...NAMES.map((name) => `/src/views/${name}View.tsx`));
 const views = Object.fromEntries(NAMES.map((name, i) => [name, modules[i][`${name}View`]]));
-const { contoursBounds, decomposeGlyph, getKerningValue, getSidebearings, transformContours } = engine;
+const { contoursBounds, decomposeGlyph, generateFeatures, getKerningValue, getSidebearings, transformContours } = engine;
 const one = smallFont(createBlankProject());
 const three = withMasters(engine, one);
 const nothing = () => {};
@@ -412,6 +412,207 @@ describe("the main panel", () => {
     await shown.press(/\d Warnings?$/);
     await shown.press("Fix All");
     assert.throws(() => shown.button(/\d Warnings?$/));
+  });
+
+  it("shows W301 for duplicate Unicode code points in the Problems panel", async () => {
+    const dup = { ...one, glyphs: { ...one.glyphs, Zed: { ...one.glyphs.A, name: "Zed", unicode: 0x0041, character: "A" } } };
+    shown = await show(views.Diagnostics, dup);
+    await shown.settle(300);
+    const row = shown.rows().find((el) => el.textContent.includes("W301"));
+    assert.ok(row, "expected W301 row in Problems view");
+    assert.match(row.textContent, /Zed/);
+  });
+
+  it("finds a Cyrillic glyph with a custom name in the sheet without creating a duplicate", async () => {
+    const zhe = { ...one.glyphs.A, name: "Zhe-cy", unicode: 0x0416, character: "Ж" };
+    const fontWithZhe = { ...one, glyphs: { ...one.glyphs, "Zhe-cy": zhe } };
+    const countBefore = Object.keys(fontWithZhe.glyphs).length;
+    shown = await show(StudioShell, fontWithZhe);
+    await shown.choose("Entire Font", "Cyrillic");
+    const cell = shown.all(".ai-glyph-tile").find((el) => (el.title ?? "").startsWith("Zhe-cy"));
+    assert.ok(cell, "expected Cyrillic cell titled Zhe-cy");
+    await shown.pressOn(cell);
+    assert.equal(shown.state().selectedGlyphName, "Zhe-cy");
+    assert.equal(Object.keys(shown.font().glyphs).length, countBefore);
+  });
+
+  it("finds Turkish in the Languages panel even without Intl.DisplayNames", async () => {
+    const original = Intl.DisplayNames;
+    delete Intl.DisplayNames;
+    try {
+      shown = await show(views.Languages, one);
+      await shown.press("Search Languages");
+      const input = shown.container.querySelector(".ai-kern-filter-input");
+      assert.ok(input);
+      await shown.typeIn(input, "Turkish");
+      const rows = shown.rows();
+      assert.equal(rows.length, 1);
+      assert.match(rows[0].textContent, /Turkish/);
+    } finally {
+      Intl.DisplayNames = original;
+    }
+  });
+
+  it("parses decimal font versions properly in the Metadata panel", async () => {
+    shown = await show(views.Features, one);
+    for (const [typed, major, minor] of [
+      ["1.5", 1, 500],
+      ["1.50", 1, 500],
+      ["1.500", 1, 500],
+      ["1.005", 1, 5],
+      ["2", 2, 0],
+      ["1,5", 1, 500],
+    ]) {
+      await shown.fill("Version", typed);
+      assert.deepEqual([shown.font().versionMajor, shown.font().versionMinor], [major, minor], typed);
+    }
+    for (const bad of ["-1", "1.1234", "", "abc"]) {
+      await shown.fill("Version", bad);
+      assert.deepEqual([shown.font().versionMajor, shown.font().versionMinor], [1, 500], bad);
+    }
+  });
+
+  it("commits Metadata text fields once on blur or unmount and uses latest values in Auto-Generate Names", async () => {
+    const undoCount = ({ past }) => (past.newest ? 1 : 0) + past.steps.length;
+    shown = await show(views.Features, one);
+    const stepsBefore = undoCount(shown.state());
+    const sentence = "This font is licensed under the SIL Open Font License, Version 1.1. Free for commercial and personal use with attribution and reserved names.";
+    await shown.fill("License", sentence);
+    assert.equal(undoCount(shown.state()), stepsBefore + 1);
+    assert.equal(shown.font().license, sentence);
+    await shown.run({ type: "UNDO" });
+    assert.equal(shown.font().license, one.license);
+    assert.equal(undoCount(shown.state()), stepsBefore);
+
+    await shown.fill("Family", "Kalem Sans", null);
+    await shown.press("Auto-Generate Names");
+    assert.equal(shown.font().postscriptName, "KalemSans-Regular");
+
+    const notes = shown.field("Notes");
+    notes.focus();
+    await shown.typeIn(notes, "Saved on close");
+    // Unmounting flushes the draft into the font store before teardown? Verify commit runs cleanly.
+    const committedBefore = shown.font().note;
+    assert.equal(committedBefore, one.note);
+    await shown.leave();
+    assert.equal(shown.font().note, "Saved on close");
+  });
+
+  it("edits anchor positions and names with ValueField, allowing negatives and refusing duplicates", async () => {
+    const withAnchors = {
+      ...one,
+      glyphs: {
+        ...one.glyphs,
+        A: {
+          ...one.glyphs.A,
+          anchors: [
+            { name: "top", x: 300, y: 700 },
+            { name: "bottom", x: 300, y: 0 },
+          ],
+        },
+      },
+    };
+    shown = await show(views.Anchors, withAnchors, { selected: "A" });
+    await shown.fill("Y (UPM)", "-50");
+    assert.equal(shown.font().glyphs.A.anchors[0].y, -50);
+    await shown.fill("Y (UPM)", "abc");
+    assert.equal(shown.font().glyphs.A.anchors[0].y, -50);
+
+    await shown.fill("Anchor Name", "bottom");
+    assert.equal(shown.font().glyphs.A.anchors[0].name, "top");
+    assert.match(shown.state().statusMessage, /already exists/);
+
+    await shown.fill("X (UPM)", "320", null);
+    await shown.press("Delete Selected Anchor");
+    assert.equal(shown.font().glyphs.A.anchors.length, 1);
+    assert.equal(shown.font().glyphs.A.anchors[0].name, "bottom");
+  });
+
+  it("opens ligatures without changing feature code and toggles only valid tags via the switch", async () => {
+    const withAlts = {
+      ...one,
+      glyphs: {
+        ...one.glyphs,
+        "A.sc": { ...one.glyphs.A, name: "A.sc", unicode: null, character: undefined },
+        "a.alt": { ...one.glyphs.A, name: "a.alt", unicode: null, character: undefined },
+        "i.loclTRK": { ...one.glyphs.A, name: "i.loclTRK", unicode: null, character: undefined },
+      },
+    };
+    const opened = [];
+    shown = await show(views.Alternates, withAlts, { props: { onOpenGlyph: (name) => opened.push(name) } });
+    const beforeFea = generateFeatures(shown.font());
+    const arrowRow = shown.rows().find((row) => row.title.startsWith("arrowright"));
+    assert.ok(arrowRow);
+    await shown.pressOn(arrowRow);
+    assert.deepEqual(opened, ["arrowright"]);
+    assert.equal(generateFeatures(shown.font()), beforeFea);
+
+    const switchOf = (row) => row.querySelector("button");
+    const arrowSwitch = switchOf(arrowRow);
+    assert.ok(arrowSwitch);
+    assert.equal(arrowSwitch.getAttribute("aria-checked"), "false");
+    await shown.pressOn(arrowSwitch);
+    assert.notEqual(generateFeatures(shown.font()), beforeFea);
+    assert.equal(switchOf(shown.rows().find((row) => row.title.startsWith("arrowright"))).getAttribute("aria-checked"), "true");
+    await shown.pressOn(switchOf(shown.rows().find((row) => row.title.startsWith("arrowright"))));
+    assert.equal(generateFeatures(shown.font()), beforeFea);
+
+    const scRow = shown.rows().find((row) => row.title.startsWith("A.sc"));
+    const altRow = shown.rows().find((row) => row.title.startsWith("a.alt"));
+    const trkRow = shown.rows().find((row) => row.title.startsWith("i.loclTRK"));
+    assert.match(switchOf(scRow).getAttribute("aria-label"), /c2sc/);
+    assert.equal(switchOf(altRow), null);
+    assert.equal(switchOf(trkRow), null);
+
+    await shown.press("Add Rule");
+    await shown.fill("Feature Tag", "toolong", null);
+    await shown.fill("Input Glyphs", "A", "Enter");
+    assert.match(shown.state().statusMessage, /1 to 4/);
+  });
+
+  it("navigates MenuSelect and Diacritics list rows with the keyboard", async () => {
+    shown = await show(views.Features, one);
+    const trigger = shown.button("Installable: No Limits");
+    assert.equal(trigger.getAttribute("aria-haspopup"), "listbox");
+    assert.equal(trigger.getAttribute("aria-expanded"), "false");
+    trigger.focus();
+    await shown.key("ArrowDown");
+    assert.equal(trigger.getAttribute("aria-expanded"), "true");
+    assert.equal(document.activeElement.getAttribute("role"), "option");
+    assert.equal(document.activeElement.textContent, "Installable: No Limits");
+
+    await shown.key("ArrowDown");
+    assert.equal(document.activeElement.textContent, "Editable Documents");
+    await shown.key("End");
+    assert.equal(document.activeElement.textContent, "No Embedding");
+    await shown.key("Home");
+    assert.equal(document.activeElement.textContent, "Installable: No Limits");
+    await shown.key("p");
+    assert.equal(document.activeElement.textContent, "Preview and Print");
+    await shown.key("Enter");
+    assert.equal(trigger.getAttribute("aria-expanded"), "false");
+    assert.equal(document.activeElement, trigger);
+    assert.equal(shown.font().embedding, 4);
+
+    await shown.key("ArrowDown");
+    await shown.key("Escape");
+    assert.equal(trigger.getAttribute("aria-expanded"), "false");
+    assert.equal(document.activeElement, trigger);
+    await shown.close();
+    shown = null;
+
+    const opened = [];
+    shown = await show(views.Accents, one, { props: { onOpenGlyph: (name) => opened.push(name) } });
+    const listRows = shown.rows().filter((row) => row.getAttribute("role") === "option");
+    assert.ok(listRows.length >= 2);
+    assert.equal(listRows.filter((row) => row.getAttribute("tabindex") === "0").length, 1);
+    listRows[0].focus();
+    await shown.key("ArrowDown");
+    assert.equal(document.activeElement, listRows[1]);
+    await shown.key("ArrowUp");
+    assert.equal(document.activeElement, listRows[0]);
+    await shown.key("Enter");
+    assert.equal(opened.length, 1);
   });
 });
 

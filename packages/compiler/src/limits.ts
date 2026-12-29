@@ -6,7 +6,7 @@ type Range = readonly [min: number, max: number];
 const INT16: Range = [-0x8000, 0x7fff];
 const UINT16: Range = [0, 0xffff];
 
-const METRIC_RANGES: Record<keyof FontVerticalMetrics, Range> = {
+const METRIC_RANGES: Record<Exclude<keyof FontVerticalMetrics, "lines">, Range> = {
   unitsPerEm: [16, 16384],
   ascender: INT16,
   descender: INT16,
@@ -42,10 +42,34 @@ class LimitCheck {
 
   metrics(metrics: FontVerticalMetrics, where: string): FontVerticalMetrics {
     return this.unlessFine(metrics, () => {
-      const fitted = { ...metrics };
-      for (const [name, range] of Object.entries(METRIC_RANGES) as [keyof FontVerticalMetrics, Range][]) {
+      const fitted: FontVerticalMetrics = { ...metrics };
+      for (const [name, range] of Object.entries(METRIC_RANGES) as [Exclude<keyof FontVerticalMetrics, "lines">, Range][]) {
         const missing = name === "unitsPerEm" && !metrics[name];
         if (!missing) fitted[name] = this.fit(metrics[name], range, `${where}${name}`);
+      }
+      if (metrics.lines) {
+        const lines = { ...metrics.lines };
+        if (lines.hhea) {
+          lines.hhea = {
+            ascender: this.fit(lines.hhea.ascender, INT16, `${where}hhea.ascender`),
+            descender: this.fit(lines.hhea.descender, INT16, `${where}hhea.descender`),
+            lineGap: this.fit(lines.hhea.lineGap, INT16, `${where}hhea.lineGap`),
+          };
+        }
+        if (lines.typo) {
+          lines.typo = {
+            ascender: this.fit(lines.typo.ascender, INT16, `${where}typo.ascender`),
+            descender: this.fit(lines.typo.descender, INT16, `${where}typo.descender`),
+            lineGap: this.fit(lines.typo.lineGap, INT16, `${where}typo.lineGap`),
+          };
+        }
+        if (lines.win) {
+          lines.win = {
+            ascent: this.fit(lines.win.ascent, UINT16, `${where}win.ascent`),
+            descent: this.fit(lines.win.descent, UINT16, `${where}win.descent`),
+          };
+        }
+        fitted.lines = lines;
       }
       return fitted;
     });

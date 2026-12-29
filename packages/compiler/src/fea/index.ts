@@ -85,6 +85,8 @@ export interface FeaLayoutOptions {
    * font without axes those say nothing and are left out.
    */
   axes?: readonly LayoutAxis[] | undefined;
+  /** Leave `line N:` prefixes out of diagnostics. */
+  omitLineNumbers?: boolean | undefined;
 }
 
 export interface LayoutAxis {
@@ -151,7 +153,7 @@ export interface FeaLayout {
  */
 export function compileFeaLayout(fea: string, glyphIds: ReadonlyMap<string, number>, options: FeaLayoutOptions = {}): FeaLayout {
   const statements = parseFea(fea);
-  const diagnostics = new Diagnostics();
+  const diagnostics = new Diagnostics(options.omitLineNumbers);
   const glyphs = new GlyphScope(glyphIds, options.omitGlyphs ?? [], diagnostics);
   const builder = new LookupBuilder();
   const positioningFromData = new Set([...(options.positioningFromData ?? POSITIONING_FROM_DATA)].map(tag4));

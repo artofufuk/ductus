@@ -1,6 +1,9 @@
+import { useEffect, useRef, useState } from "react";
+import type { FontProject } from "@ductus/shared";
 import { Icon } from "../components/Icons";
 import { MenuSelect } from "../components/MenuSelect";
 import { ToolbarFooter } from "../components/ToolbarFooter";
+import { ValueField } from "../components/ValueField";
 import { useStudio } from "../state/project-store";
 
 /** What the font lets documents do with it, as OS/2 has it. */
@@ -17,133 +20,207 @@ const DIRECTIONS = [
   { value: "vertical", label: "Lines and Vertical Text" }
 ];
 
+/** Parses decimal font versions (`1.5` -> `1.500`, `1,5` -> `1.500`). */
+function parseFontVersion(text: string): { versionMajor: number; versionMinor: number } | null {
+  const normalized = text.trim().replace(",", ".");
+  const match = /^(\d+)(?:\.(\d{1,3}))?$/.exec(normalized);
+  if (!match) return null;
+  const versionMajor = Number(match[1]);
+  if (!Number.isInteger(versionMajor) || versionMajor < 0 || versionMajor > 65535) return null;
+  const versionMinor = match[2] ? Number(match[2].padEnd(3, "0")) : 0;
+  return { versionMajor, versionMinor };
+}
+
+type StringFieldKey =
+  | "familyName"
+  | "styleName"
+  | "postscriptName"
+  | "vendorID"
+  | "designer"
+  | "designerURL"
+  | "manufacturer"
+  | "manufacturerURL"
+  | "license"
+  | "licenseURL"
+  | "trademark"
+  | "copyright"
+  | "description"
+  | "sampleText"
+  | "note";
+
+interface FieldSpec {
+  label: string;
+  key: StringFieldKey;
+  placeholder?: string;
+  mono?: boolean;
+  maxLength?: number;
+  transform?: (text: string) => string;
+  multiline?: boolean;
+}
+
+const TOP_FIELDS: readonly FieldSpec[] = [
+  { label: "Family", key: "familyName" },
+  { label: "Style", key: "styleName" },
+  { label: "PostScript", key: "postscriptName", mono: true }
+];
+
+const MIDDLE_FIELDS: readonly FieldSpec[] = [
+  { label: "Vendor ID", key: "vendorID", mono: true, maxLength: 4, placeholder: "DCTS", transform: (text) => text.toUpperCase().slice(0, 4) },
+  { label: "Designer", key: "designer" },
+  { label: "Designer URL", key: "designerURL", placeholder: "https://..." },
+  { label: "Foundry", key: "manufacturer", placeholder: "Studio / Foundry" },
+  { label: "Foundry URL", key: "manufacturerURL", placeholder: "https://..." },
+  { label: "License", key: "license", placeholder: "OFL-1.1 / Commercial" },
+  { label: "License URL", key: "licenseURL", placeholder: "https://..." }
+];
+
+const BOTTOM_FIELDS: readonly FieldSpec[] = [
+  { label: "Trademark", key: "trademark", placeholder: "Trademark notice" },
+  { label: "Copyright", key: "copyright", placeholder: "© 2026" },
+  { label: "Description", key: "description", placeholder: "Typeface summary" },
+  { label: "Sample Text", key: "sampleText", placeholder: "Hamburgefonstiv" },
+  { label: "Notes", key: "note", placeholder: "Font production notes, design brief, release changelog...", multiline: true }
+];
+
+interface MetaTextFieldProps {
+  spec: FieldSpec;
+  value: string;
+  onCommit: (value: string) => void;
+}
+
+function MetaTextField({ spec, value, onCommit }: MetaTextFieldProps) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const draftRef = useRef<string | null>(null);
+  draftRef.current = draft;
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const onCommitRef = useRef(onCommit);
+  onCommitRef.current = onCommit;
+
+  const commitNow = () => {
+    const current = draftRef.current;
+    if (current === null) return;
+    draftRef.current = null;
+    setDraft(null);
+    if (current !== valueRef.current) onCommitRef.current(current);
+  };
+
+  useEffect(() => () => commitNow(), []);
+
+  const displayed = draft ?? value;
+  const handleChange = (raw: string) => {
+    const next = spec.transform ? spec.transform(raw) : raw;
+    draftRef.current = next;
+    setDraft(next);
+  };
+
+  if (spec.multiline) {
+    return (
+      <textarea
+        className="ai-form-textarea"
+        aria-label={spec.label}
+        rows={5}
+        placeholder={spec.placeholder}
+        value={displayed}
+        onChange={(e) => handleChange(e.target.value)}
+        onBlur={commitNow}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            draftRef.current = null;
+            setDraft(null);
+            e.currentTarget.blur();
+          }
+        }}
+      />
+    );
+  }
+
+  return (
+    <input
+      className={`ai-form-input${spec.mono ? " ai-mono" : ""}`}
+      aria-label={spec.label}
+      maxLength={spec.maxLength}
+      placeholder={spec.placeholder}
+      value={displayed}
+      onChange={(e) => handleChange(e.target.value)}
+      onBlur={commitNow}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          e.currentTarget.blur();
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          draftRef.current = null;
+          setDraft(null);
+          e.currentTarget.blur();
+        }
+      }}
+    />
+  );
+}
+
 export function FeaturesView() {
   const { state, dispatch } = useStudio();
   const { project } = state;
+  const lastPropProjectRef = useRef<FontProject>(project);
+  const latestProjectRef = useRef<FontProject>(project);
+  if (lastPropProjectRef.current !== project) {
+    lastPropProjectRef.current = project;
+    latestProjectRef.current = project;
+  }
 
-  const updateFontInfo = (patch: Partial<typeof project>) => {
+  const updateFontInfo = (patch: Partial<FontProject>) => {
+    const next = { ...latestProjectRef.current, ...patch };
+    latestProjectRef.current = next;
     dispatch({
       type: "COMMIT_PROJECT",
-      project: { ...project, ...patch }
+      project: next
     });
   };
 
   const handleAutoSyncNames = () => {
-    const cleanFamily = (project.familyName || "Untitled").replace(/\s+/g, "");
-    const cleanStyle = (project.styleName || "Regular").replace(/\s+/g, "");
+    const current = latestProjectRef.current;
+    const cleanFamily = (current.familyName || "Untitled").replace(/\s+/g, "");
+    const cleanStyle = (current.styleName || "Regular").replace(/\s+/g, "");
     const year = new Date().getFullYear();
     updateFontInfo({
       postscriptName: `${cleanFamily}-${cleanStyle}`,
-      copyright: project.copyright || `Copyright (c) ${year} ${project.designer || project.familyName}`,
-      vendorID: project.vendorID || "DCTS"
+      copyright: current.copyright || `Copyright (c) ${year} ${current.designer || current.familyName}`,
+      vendorID: current.vendorID || "DCTS"
     });
   };
+
+  const renderField = (spec: FieldSpec) => (
+    <div key={spec.key} className={`ai-form-row${spec.multiline ? " ai-form-row--top" : ""}`}>
+      <span className="ai-form-label" style={spec.multiline ? { paddingTop: 5 } : undefined}>{spec.label}</span>
+      <MetaTextField
+        spec={spec}
+        value={project[spec.key] ?? ""}
+        onCommit={(next) => updateFontInfo({ [spec.key]: next })}
+      />
+    </div>
+  );
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", minWidth: 0 }}>
       <div className="ai-char-panel" style={{ flex: 1, overflowY: "auto" }}>
-        <div className="ai-form-row">
-          <span className="ai-form-label">Family</span>
-          <input
-            className="ai-form-input"
-            value={project.familyName}
-            onChange={(e) => updateFontInfo({ familyName: e.target.value })}
-          />
-        </div>
-        <div className="ai-form-row">
-          <span className="ai-form-label">Style</span>
-          <input
-            className="ai-form-input"
-            value={project.styleName}
-            onChange={(e) => updateFontInfo({ styleName: e.target.value })}
-          />
-        </div>
-        <div className="ai-form-row">
-          <span className="ai-form-label">PostScript</span>
-          <input
-            className="ai-form-input ai-mono"
-            value={project.postscriptName}
-            onChange={(e) => updateFontInfo({ postscriptName: e.target.value })}
-          />
-        </div>
+        {TOP_FIELDS.map(renderField)}
         <div className="ai-form-row">
           <span className="ai-form-label">Version</span>
-          <input
+          <ValueField
             className="ai-form-input ai-mono"
+            aria-label="Version"
             value={`${project.versionMajor}.${String(project.versionMinor).padStart(3, "0")}`}
-            onChange={(e) => {
-              const [maj, min] = e.target.value.split(".");
-              const vmaj = Number(maj);
-              const vmin = Number(min ?? 0);
-              if (!Number.isNaN(vmaj) && !Number.isNaN(vmin)) {
-                updateFontInfo({ versionMajor: vmaj, versionMinor: vmin });
+            onCommit={(text) => {
+              const parsed = parseFontVersion(text);
+              if (parsed && (parsed.versionMajor !== project.versionMajor || parsed.versionMinor !== project.versionMinor)) {
+                updateFontInfo(parsed);
               }
             }}
           />
         </div>
-        <div className="ai-form-row">
-          <span className="ai-form-label">Vendor ID</span>
-          <input
-            className="ai-form-input ai-mono"
-            maxLength={4}
-            placeholder="DCTS"
-            value={project.vendorID ?? ""}
-            onChange={(e) => updateFontInfo({ vendorID: e.target.value.toUpperCase().slice(0, 4) })}
-          />
-        </div>
-        <div className="ai-form-row">
-          <span className="ai-form-label">Designer</span>
-          <input
-            className="ai-form-input"
-            value={project.designer ?? ""}
-            onChange={(e) => updateFontInfo({ designer: e.target.value })}
-          />
-        </div>
-        <div className="ai-form-row">
-          <span className="ai-form-label">Designer URL</span>
-          <input
-            className="ai-form-input"
-            placeholder="https://..."
-            value={project.designerURL ?? ""}
-            onChange={(e) => updateFontInfo({ designerURL: e.target.value })}
-          />
-        </div>
-        <div className="ai-form-row">
-          <span className="ai-form-label">Foundry</span>
-          <input
-            className="ai-form-input"
-            placeholder="Studio / Foundry"
-            value={project.manufacturer ?? ""}
-            onChange={(e) => updateFontInfo({ manufacturer: e.target.value })}
-          />
-        </div>
-        <div className="ai-form-row">
-          <span className="ai-form-label">Foundry URL</span>
-          <input
-            className="ai-form-input"
-            placeholder="https://..."
-            value={project.manufacturerURL ?? ""}
-            onChange={(e) => updateFontInfo({ manufacturerURL: e.target.value })}
-          />
-        </div>
-        <div className="ai-form-row">
-          <span className="ai-form-label">License</span>
-          <input
-            className="ai-form-input"
-            placeholder="OFL-1.1 / Commercial"
-            value={project.license ?? ""}
-            onChange={(e) => updateFontInfo({ license: e.target.value })}
-          />
-        </div>
-        <div className="ai-form-row">
-          <span className="ai-form-label">License URL</span>
-          <input
-            className="ai-form-input"
-            placeholder="https://..."
-            value={project.licenseURL ?? ""}
-            onChange={(e) => updateFontInfo({ licenseURL: e.target.value })}
-          />
-        </div>
+        {MIDDLE_FIELDS.map(renderField)}
         <div className="ai-form-row">
           <span className="ai-form-label">Embedding</span>
           <MenuSelect className="ai-menu-select--char" width="100%" value={String(project.embedding ?? 0)} options={EMBEDDING} onChange={(value) => updateFontInfo({ embedding: Number(value) || undefined })} />
@@ -156,6 +233,7 @@ export function FeaturesView() {
           <span className="ai-form-label">PANOSE</span>
           <input
             className="ai-form-input ai-mono"
+            aria-label="PANOSE"
             placeholder="0 0 0 0 0 0 0 0 0 0"
             title="Ten numbers that say what kind of typeface it is"
             defaultValue={(project.panose ?? []).join(" ")}
@@ -169,52 +247,7 @@ export function FeaturesView() {
             }}
           />
         </div>
-        <div className="ai-form-row">
-          <span className="ai-form-label">Trademark</span>
-          <input
-            className="ai-form-input"
-            placeholder="Trademark notice"
-            value={project.trademark ?? ""}
-            onChange={(e) => updateFontInfo({ trademark: e.target.value })}
-          />
-        </div>
-        <div className="ai-form-row">
-          <span className="ai-form-label">Copyright</span>
-          <input
-            className="ai-form-input"
-            placeholder="© 2026"
-            value={project.copyright ?? ""}
-            onChange={(e) => updateFontInfo({ copyright: e.target.value })}
-          />
-        </div>
-        <div className="ai-form-row">
-          <span className="ai-form-label">Description</span>
-          <input
-            className="ai-form-input"
-            placeholder="Typeface summary"
-            value={project.description ?? ""}
-            onChange={(e) => updateFontInfo({ description: e.target.value })}
-          />
-        </div>
-        <div className="ai-form-row">
-          <span className="ai-form-label">Sample Text</span>
-          <input
-            className="ai-form-input"
-            placeholder="Hamburgefonstiv"
-            value={project.sampleText ?? ""}
-            onChange={(e) => updateFontInfo({ sampleText: e.target.value })}
-          />
-        </div>
-        <div className="ai-form-row ai-form-row--top">
-          <span className="ai-form-label" style={{ paddingTop: 5 }}>Notes</span>
-          <textarea
-            className="ai-form-textarea"
-            rows={5}
-            placeholder="Font production notes, design brief, release changelog..."
-            value={project.note ?? ""}
-            onChange={(e) => updateFontInfo({ note: e.target.value })}
-          />
-        </div>
+        {BOTTOM_FIELDS.map(renderField)}
       </div>
 
       {/* Uniform 26px Native Footer with pure-vector 14px icons */}

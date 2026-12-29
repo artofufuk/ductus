@@ -167,6 +167,11 @@
   background: rgba(var(--shine), 0.06);
 }
 
+.ai-term-row:focus-visible {
+  outline: 1px solid var(--line-ff);
+  outline-offset: -1px;
+}
+
 .ai-term-row.is-selected {
   background: rgba(var(--shine), 0.13);
   color: var(--ink-ff);

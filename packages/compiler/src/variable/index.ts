@@ -193,9 +193,11 @@ function compileVariable(source: FontProject, options: VariableCompileOptions, i
       { tag: "STAT", data: axes.stat },
       ...(axes.avar ? [{ tag: "avar", data: axes.avar }] : []),
     ];
-    warnings.push(...nameWarnings.filter((warning) => !warnings.includes(warning)));
+    const addedNames = nameWarnings.filter((warning) => !warnings.includes(warning));
+    warnings.push(...addedNames);
     const report: VariableCompileReport = {
       ...base.report,
+      exportNotes: [...(base.report.exportNotes ?? []), ...addedNames],
       axes: space.axes.length,
       masters: masters.length,
       instances: axes.instanceCount,

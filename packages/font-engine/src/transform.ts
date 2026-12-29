@@ -116,8 +116,19 @@ export function setUnitsPerEm(project: FontProject, unitsPerEm: number): FontPro
   const factor = unitsPerEm / project.metrics.unitsPerEm;
   if (factor === 1 || !(factor > 0)) return project;
   const scale = (value: number) => rounded(value * factor);
-  const metricsOf = ({ italicAngle, unitsPerEm: _em, ...heights }: FontVerticalMetrics): FontVerticalMetrics =>
-    ({ ...Object.fromEntries(Object.entries(heights).map(([name, value]) => [name, scale(value)])), italicAngle, unitsPerEm }) as FontVerticalMetrics;
+  const metricsOf = ({ italicAngle, unitsPerEm: _em, lines, ...heights }: FontVerticalMetrics): FontVerticalMetrics => ({
+    ...(Object.fromEntries(Object.entries(heights).map(([name, value]) => [name, scale(value)])) as Omit<FontVerticalMetrics, "italicAngle" | "unitsPerEm" | "lines">),
+    italicAngle,
+    unitsPerEm,
+    ...(lines && {
+      lines: {
+        ...(lines.hhea && { hhea: { ascender: scale(lines.hhea.ascender), descender: scale(lines.hhea.descender), lineGap: scale(lines.hhea.lineGap) } }),
+        ...(lines.typo && { typo: { ascender: scale(lines.typo.ascender), descender: scale(lines.typo.descender), lineGap: scale(lines.typo.lineGap) } }),
+        ...(lines.win && { win: { ascent: scale(lines.win.ascent), descent: scale(lines.win.descent) } }),
+        ...(lines.useTypo !== undefined && { useTypo: lines.useTypo }),
+      },
+    }),
+  });
   const hintingOf = ({ zones, horizontalStems, verticalStems, blueShift, blueFuzz, blueScale, ...rest }: MasterHinting): MasterHinting => ({
     ...rest,
     ...(blueShift !== undefined && { blueShift: scale(blueShift) }),

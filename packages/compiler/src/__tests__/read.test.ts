@@ -385,4 +385,43 @@ describe("license fields", () => {
       );
     }
   });
+
+  it("preserves separate hhea, OS/2 typographic, Win metrics, and USE_TYPO_METRICS", () => {
+    const font = sample();
+    font.metrics = {
+      ...font.metrics,
+      ascender: 750,
+      descender: -250,
+      lineGap: 0,
+      lines: {
+        hhea: { ascender: 984, descender: -273, lineGap: 0 },
+        win: { ascent: 1000, descent: 300 },
+        useTypo: false,
+      },
+    };
+    for (const bytes of [compileTTF(font).bytes, compileOTF(font).bytes]) {
+      const { project: back } = readFont(bytes);
+      assert.deepEqual(back.metrics.ascender, 750);
+      assert.deepEqual(back.metrics.descender, -250);
+      assert.deepEqual(back.metrics.lineGap, 0);
+      assert.deepEqual(back.metrics.lines, {
+        hhea: { ascender: 984, descender: -273, lineGap: 0 },
+        win: { ascent: 1000, descent: 300 },
+        useTypo: false,
+      });
+    }
+  });
+
+  it("expands preserved win ascent when outlines exceed it", () => {
+    const font = sample();
+    font.metrics = {
+      ...font.metrics,
+      ascender: 750,
+      descender: -250,
+      lineGap: 0,
+      lines: { win: { ascent: 400, descent: 100 } },
+    };
+    const { project: back } = readFont(compileTTF(font).bytes);
+    assert.ok((back.metrics.lines?.win?.ascent ?? 0) >= 700);
+  });
 });

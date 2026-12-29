@@ -74,9 +74,9 @@ export function SpacingView() {
   const { lsb: currentLsb, rsb: currentRsb, width: currentWidth } = now;
   const usual = defaultSidebearingsForGlyph(character, unicode, unitsPerEm);
 
-  const commit = (next: FontProject) => {
+  const commit = (next: FontProject, message?: string) => {
     writeChangesBack(project, next);
-    dispatch({ type: "COMMIT_PROJECT", project: next });
+    dispatch({ type: "COMMIT_PROJECT", project: next, ...(message !== undefined && { message }) });
   };
   const setWidth = (width: number, deltaLsb = 0, from = project) => {
     if (!activeGlyph) return;
@@ -118,8 +118,10 @@ export function SpacingView() {
   };
 
   const spaceAll = () => {
-    const { project: next, spaced } = autoSpaceProject(project, { masterId: project.activeMasterId });
-    if (spaced.length > 0) commit(next);
+    const { project: next, spaced, keptMarks, keptTabular } = autoSpaceProject(project, { masterId: project.activeMasterId });
+    if (spaced.length === 0) return;
+    const kept = [keptMarks > 0 ? `${keptMarks} marks` : "", keptTabular ? "the width of the figures" : ""].filter(Boolean);
+    commit(next, `Spaced ${spaced.length} letters${kept.length > 0 ? `, kept ${kept.join(" and ")}` : ""}`);
   };
   const kernAll = () => dispatch({ type: "COMMIT_PROJECT", project: autoKernProject(project, { masterId }).project });
 

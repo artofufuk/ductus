@@ -1,5 +1,5 @@
 /** The pairs that the kerning list shows. */
-import { getKerningValue } from "@ductus/font-engine";
+import { glyphNameForChar, getKerningValue } from "@ductus/font-engine";
 import type { FontProject, GlyphData } from "@ductus/shared";
 
 export interface DisplayPair {
@@ -72,8 +72,8 @@ export function matchingPairs(pairs: readonly DisplayPair[], query: string): Dis
 export function sideOf(project: FontProject, side: "left" | "right", typed: string): string | null {
   const text = typed.trim();
   if (text === "") return null;
-  const letter = Object.values(project.glyphs).find(({ character }) => character === text);
-  if (letter) return letter.name;
+  const byChar = glyphNameForChar(project, text);
+  if (byChar) return byChar;
   if (project.glyphs[text]) return text;
   const classes = project.kerningClasses[side];
   return [text, `@MMK_${side === "left" ? "L" : "R"}_${text.replace(/^@/, "")}`].find((name) => text.startsWith("@") && classes[name]) ?? null;
