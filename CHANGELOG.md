@@ -4,9 +4,24 @@
 
 - The release workflow builds nothing for a release that is published with both installers already. It built them again, and failed when GitHub had no Mac for it.
 
+### documents and letters
+
+- A letter that was deleted and brought back with `Undo` has its artboard, outline and kerning again, and `Redo` deletes it again.
+- A deletion waits until Illustrator has time. If the artboard cannot be deleted at all, the letter stays in the font with its drawing and kerning.
+- Something locked in one letter no longer keeps the others from being changed. The status line names the letter, which stays as it was.
+- Artboards with the name that Illustrator gives them, such as `Zeichenfläche 2`, are no letters in any language.
+- Live fonts of earlier names are taken away, and those that were not written for 30 days. `Remove Live Fonts…` in the menu of the panel deletes all of them.
+
 ### fonts
 
+- The limit for WOFF and WOFF2 files is 512 MB when unpacked, and a file that holds more than it says is refused before it fills the memory.
 - PostScript names for exported styles transliterate letters such as `ı`, `ø`, `ł`, `ß`, `æ` and accented characters instead of dropping them, fall back to weight (such as `W500`, `W700`) for non-Latin style names, and add numeric suffixes when two generated names collide. Duplicate explicit instance PostScript names stop the export instead of overwriting a file.
+
+### MCP
+
+- The panel finds the server by itself, on any free port and with a token of its own, so that several clients can run at once. The server needs a panel from the same version on: that of 0.3.1 has no token and cannot connect, while a new panel still finds an older server.
+- Fonts with many thousands of glyphs go through the bridge in parts.
+- `illustrator_pull_selection` keeps the width of a letter that is there, and takes a `masterId`. `studio_delete_glyphs` gives accented letters the outline of a part that is deleted.
 
 ## 0.3.1
 
