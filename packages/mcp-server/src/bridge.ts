@@ -25,6 +25,29 @@ export function defaultBridgeDir(): string {
   return path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "Ductus", "Bridge");
 }
 
+/** Whether a process is there. One of somebody else answers with EPERM. */
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** Takes away the files of servers that were killed or have crashed. The panel would try each of them before it comes to one that answers. */
+function removeStaleFiles(directory: string): void {
+  for (const name of fs.readdirSync(directory)) {
+    const pid = Number(/^bridge-(\d+)-[0-9a-f]+\.json$/.exec(name)?.[1] ?? NaN);
+    if (!(pid > 0) || isRunning(pid)) continue;
+    try {
+      fs.unlinkSync(path.join(directory, name));
+    } catch {
+      // Another server that has just started was faster
+    }
+  }
+}
+
 export class IllustratorBridge {
   private server: WebSocketServer | null = null;
   private socket: WebSocket | null = null;
@@ -64,6 +87,7 @@ export class IllustratorBridge {
     if (!this.discoveryDir) return;
     try {
       fs.mkdirSync(this.discoveryDir, { recursive: true });
+      removeStaleFiles(this.discoveryDir);
       const file = path.join(this.discoveryDir, `bridge-${process.pid}-${crypto.randomBytes(4).toString("hex")}.json`);
       const payload = JSON.stringify({ port: this.actualPort, token: this.token, pid: process.pid, startedAt: Date.now() });
       fs.writeFileSync(file, payload, { mode: 0o600 });

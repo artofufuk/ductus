@@ -211,6 +211,37 @@ describe("MCP server", () => {
     }
   });
 
+  it("leaves no discovery file behind, and takes away those of servers that are gone", { skip: process.platform === "win32" }, async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), "ductus-ended-"));
+    const bridgeDir = process.platform === "darwin" ? path.join(home, "Library", "Application Support", "Ductus", "Bridge") : path.join(home, "Ductus", "Bridge");
+    const files = async () => (await fs.readdir(bridgeDir).catch(() => [])).sort();
+    const start = async () => {
+      const before = await files();
+      const server = spawn(process.execPath, [fileURLToPath(new URL("../index.js", import.meta.url))], { env: { ...process.env, HOME: home, XDG_CONFIG_HOME: home, DUCTUS_WS_PORT: "" }, stdio: ["pipe", "ignore", "ignore"] });
+      while ((await files()).every((name) => before.includes(name))) await new Promise((resolve) => setTimeout(resolve, 20));
+      return server;
+    };
+    try {
+      for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
+        const server = await start();
+        server.kill(signal);
+        await once(server, "exit");
+        assert.deepEqual(await files(), [], signal);
+      }
+      const crashed = await start();
+      crashed.kill("SIGKILL");
+      await once(crashed, "exit");
+      const [left] = await files();
+      const next = await start();
+      assert.ok(left && !(await files()).includes(left));
+      next.stdin?.end();
+      await once(next, "exit");
+      assert.deepEqual(await files(), []);
+    } finally {
+      await fs.rm(home, { recursive: true, force: true });
+    }
+  });
+
   it("goes on after something that is no message, and says so", async () => {
     const own = new IllustratorBridge(PORT + 2, 2000, undefined, null);
     await own.listen();

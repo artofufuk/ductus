@@ -10,10 +10,13 @@ async function main(): Promise<void> {
   const rawPort = process.env.DUCTUS_WS_PORT;
   const port = rawPort ? Number(rawPort) : 0;
   const bridge = new IllustratorBridge(Number.isFinite(port) && port >= 0 ? port : 0);
+  const end = () => void bridge.close().finally(() => process.exit(0));
+  // Many clients end their servers with a signal, and without a listener the discovery file would stay behind
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, end);
   await bridge.listen();
   await createServer(bridge, version).connect(new StdioServerTransport());
   // The bridge would keep the process alive, and its port from the next client's server
-  process.stdin.once("end", () => void bridge.close().finally(() => process.exit(0)));
+  process.stdin.once("end", end);
 }
 
 main().catch((error) => {
