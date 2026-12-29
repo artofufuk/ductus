@@ -238,7 +238,11 @@ function moveArtboards(doc, art, dx, dy) {
     for (var t = 0; t < things.length; t++) {
       var layer = things[t].layer;
       var wasLocked = layer ? layer.locked : false;
-      if (layer) layer.locked = false;
+      var wasVisible = layer ? layer.visible : true;
+      if (layer) {
+        layer.visible = true;
+        layer.locked = false;
+      }
       try {
         for (var n = 0; n < things[t].items.length; n++) {
           var way = ways[things[t].owners[n]];
@@ -249,7 +253,10 @@ function moveArtboards(doc, art, dx, dy) {
           }
         }
       } finally {
-        if (layer) layer.locked = wasLocked;
+        if (layer) {
+          layer.locked = wasLocked;
+          layer.visible = wasVisible;
+        }
       }
     }
   } finally {

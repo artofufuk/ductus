@@ -887,4 +887,106 @@ describe("host script", () => {
       assert.equal(JSON.stringify(first.pathPoints), before);
     }
   });
+
+  it("moves guides and ghost items when Ductus_Metrics and Ductus_Ghost are hidden", () => {
+    const at = (x, y) => ({ x, y, inX: x, inY: y, outX: x, outY: y, degree: 1 });
+    const guideItem = (layer, name, rect, note = "") => {
+      const item = pathItem([[rect[0], rect[1]], [rect[2], rect[1]]], { name, note, guides: true, closed: false, layer });
+      item.setEntirePath = (pts) => {
+        if (!layer.visible || layer.locked) throw new Error("Cannot edit guide on hidden or locked layer");
+        item.pathPoints = pts.map((anchor) => ({ anchor, leftDirection: anchor, rightDirection: anchor, pointType: "corner" }));
+        item.geometricBounds = [Math.min(pts[0][0], pts[1][0]), Math.max(pts[0][1], pts[1][1]), Math.max(pts[0][0], pts[1][0]), Math.min(pts[0][1], pts[1][1])];
+      };
+      item.translate = (dx, dy) => {
+        if (!layer.visible || layer.locked) throw new Error("Cannot move item on hidden or locked layer");
+        item.pathPoints.forEach((pt) => {
+          ["anchor", "leftDirection", "rightDirection"].forEach((k) => (pt[k] = [pt[k][0] + dx, pt[k][1] + dy]));
+        });
+        const b = item.geometricBounds;
+        item.geometricBounds = [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy];
+      };
+      return item;
+    };
+    const artboards = Object.assign(
+      [
+        { name: "A", artboardRect: [0, 0, 100, -100] },
+        { name: "B", artboardRect: [120, 0, 220, -100] },
+      ],
+      {
+        getActiveArtboardIndex: () => 0,
+        setActiveArtboardIndex: () => {},
+        add(rect) {
+          const ab = { name: "probe", artboardRect: rect, remove: () => this.pop() };
+          this.push(ab);
+          return ab;
+        },
+      }
+    );
+    const drawLayer = { name: "Master_Regular", visible: true, locked: false, pageItems: [] };
+    const shapeA = pathItem([[10, -20], [50, -20], [50, -80]], { layer: drawLayer });
+    shapeA.translate = (dx, dy) => {
+      shapeA.pathPoints.forEach((pt) => ["anchor", "leftDirection", "rightDirection"].forEach((k) => (pt[k] = [pt[k][0] + dx, pt[k][1] + dy])));
+      const b = shapeA.geometricBounds;
+      shapeA.geometricBounds = [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy];
+    };
+    const shapeB = pathItem([[130, -20], [170, -20], [170, -80]], { layer: drawLayer });
+    shapeB.translate = (dx, dy) => {
+      shapeB.pathPoints.forEach((pt) => ["anchor", "leftDirection", "rightDirection"].forEach((k) => (pt[k] = [pt[k][0] + dx, pt[k][1] + dy])));
+      const b = shapeB.geometricBounds;
+      shapeB.geometricBounds = [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy];
+    };
+    shapeA.remove = () => drawLayer.pageItems.splice(drawLayer.pageItems.indexOf(shapeA), 1);
+    drawLayer.pageItems.push(shapeA, shapeB);
+    drawLayer.compoundPathItems = {
+      add: () => {
+        const paths = [];
+        return {
+          pathItems: Object.assign(paths, {
+            add: () => {
+              const p = pathItem([[0, 0]], { layer: drawLayer, closed: false });
+              p.pathPoints = Object.assign([], { add() { this.push({}); return this[this.length - 1]; } });
+              paths.push(p);
+              return p;
+            },
+          }),
+          remove: () => {},
+        };
+      },
+    };
+    const metricsLayer = { name: "Ductus_Metrics", visible: false, locked: true, pathItems: [], pageItems: [] };
+    const guideA = guideItem(metricsLayer, "baseline", [0, -80, 100, -80], "em=100");
+    const guideB = guideItem(metricsLayer, "baseline", [120, -80, 220, -80], "em=100");
+    metricsLayer.pathItems.push(guideA, guideB);
+    metricsLayer.pageItems = metricsLayer.pathItems;
+    const ghostLayer = { name: "Ductus_Ghost", visible: false, locked: true, pageItems: [] };
+    const ghostB = guideItem(ghostLayer, "ghostB", [140, -30, 180, -30]);
+    ghostLayer.pageItems.push(ghostB);
+    const document = { name: "Font.ai", artboards, layers: [drawLayer, metricsLayer, ghostLayer], pathItems: [] };
+    const host = hostWith(document);
+    const res = JSON.parse(
+      host.replaceOutlines({
+        unitsPerEm: 1000,
+        descender: -200,
+        glyphs: [
+          {
+            glyphName: "A",
+            advanceWidth: 1800,
+            contours: [{ closed: true, nodes: [at(100, 0), at(500, 0), at(500, 600)] }],
+          },
+        ],
+      })
+    );
+    assert.equal(res.ok, true);
+    assert.equal(res.result.replaced, 1);
+    const shiftB = artboards[1].artboardRect[0] - 120;
+    assert.ok(shiftB > 0, `expected artboard B to shift right, got ${shiftB}`);
+    assert.equal(guideA.geometricBounds[2], artboards[0].artboardRect[2]);
+    assert.equal(guideB.geometricBounds[0], 120 + shiftB);
+    assert.equal(guideB.geometricBounds[2], 220 + shiftB);
+    assert.equal(ghostB.geometricBounds[0], 140 + shiftB);
+    assert.equal(metricsLayer.visible, false);
+    assert.equal(metricsLayer.locked, true);
+    assert.equal(ghostLayer.visible, false);
+    assert.equal(ghostLayer.locked, true);
+  });
 });

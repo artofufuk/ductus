@@ -252,11 +252,14 @@ function guidesByBoard(doc, rects) {
 function withGuideLayer(doc, action) {
   var layer = getOrCreateLayer(doc, "Ductus_Metrics");
   var wasLocked = layer.locked;
+  var wasVisible = layer.visible;
+  layer.visible = true;
   layer.locked = false;
   try {
     return action(layer);
   } finally {
     layer.locked = wasLocked;
+    layer.visible = wasVisible;
   }
 }
 
