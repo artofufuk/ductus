@@ -375,8 +375,13 @@ export interface BridgeRequest {
     | "illustrator.pullArtboards"
     | "illustrator.createGlyphArtboards"
     | "panel.getProject"
+    | "panel.getProjectStart"
+    | "panel.getProjectPart"
     | "panel.setProject"
     | "panel.drawFont"
+    | "panel.drawFontStart"
+    | "panel.drawFontPart"
+    | "panel.drawFontFinish"
     | "panel.notifyProjectUpdated";
   params?: Record<string, unknown> | undefined;
 }

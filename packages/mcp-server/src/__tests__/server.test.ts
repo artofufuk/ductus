@@ -8,7 +8,8 @@ import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { IllustratorDrawing, IllustratorPathPoint } from "@ductus/shared";
+import { packProject, unpackProject } from "@ductus/font-engine";
+import type { FontProject, IllustratorDrawing, IllustratorPathPoint } from "@ductus/shared";
 import { WebSocket } from "ws";
 import { IllustratorBridge } from "../bridge.js";
 import { createServer } from "../server.js";
@@ -299,5 +300,86 @@ describe("MCP server", () => {
     ]);
     const { ufoDirs } = await callJson("studio_export_ufo", { outputDir: directory });
     assert.equal((await callJson("studio_open_ufo", { ufoDir: ufoDirs[0] })).glyphCount, 2);
+  });
+
+  it("streams a 22,000-glyph font in packed parts and falls back for older panels", async () => {
+    const bigBridge = new IllustratorBridge(0, 2000, undefined, null);
+    await bigBridge.listen();
+    const bigClient = new Client({ name: "big-test", version: "1" });
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await createServer(bigBridge, "1.2.3").connect(serverSide);
+    await bigClient.connect(clientSide);
+
+    const pt = (x: number, y: number) => ({ x, y, inX: x, inY: y, outX: x, outY: y, degree: 1 as const });
+    const contour = (dx: number) => ({ closed: true, nodes: [pt(dx, 0), pt(dx + 100, 0), pt(dx + 100, 600), pt(dx, 600)] });
+    const glyphs: FontProject["glyphs"] = {};
+    for (let i = 0; i < 22_000; i++) {
+      glyphs[`g${i}`] = { name: `g${i}`, unicode: null, status: "draft", advanceWidth: 500 + (i % 7), contours: [contour(i % 20)], anchors: [], components: [] };
+    }
+    const huge: FontProject = {
+      schemaVersion: "1.0",
+      id: "huge",
+      familyName: "Huge",
+      styleName: "Regular",
+      postscriptName: "Huge-Regular",
+      versionMajor: 1,
+      versionMinor: 0,
+      metrics: { unitsPerEm: 1000, ascender: 800, descender: -200, capHeight: 700, xHeight: 500, baseline: 0, italicAngle: 0, lineGap: 0 },
+      axes: [],
+      masters: [{ id: "m1", name: "Regular", location: {}, metrics: { unitsPerEm: 1000, ascender: 800, descender: -200, capHeight: 700, xHeight: 500, baseline: 0, italicAngle: 0, lineGap: 0 } }],
+      activeMasterId: "m1",
+      glyphs,
+      kerning: [],
+      kerningClasses: { left: {}, right: {} },
+      features: [],
+    };
+    const readParts = [...packProject(huge)];
+    let sentParts: string[] = [];
+    let legacyFallback = false;
+    const socket = new WebSocket(`ws://127.0.0.1:${bigBridge.port}`);
+    socket.on("message", (raw) => {
+      const { id, method, params = {} } = JSON.parse(raw.toString()) as { id: string; method: string; params?: Record<string, unknown> };
+      let answer: Record<string, unknown>;
+      if (legacyFallback) {
+        answer = method === "panel.getProject"
+          ? { ok: true, result: { ...huge, glyphs: { g0: huge.glyphs.g0 } } }
+          : { ok: false, error: `Unsupported bridge method: ${method}` };
+      } else if (method === "panel.getProjectStart") {
+        answer = { ok: true, result: { id: "r1", partCount: readParts.length } };
+      } else if (method === "panel.getProjectPart") {
+        answer = { ok: true, result: { part: readParts[Number(params.index)] } };
+      } else if (method === "panel.drawFontStart") {
+        sentParts = [];
+        answer = { ok: true, result: { id: "w1" } };
+      } else if (method === "panel.drawFontPart") {
+        sentParts.push(String(params.part));
+        answer = { ok: true, result: { ok: true } };
+      } else if (method === "panel.drawFontFinish") {
+        answer = { ok: true, result: { drawn: 1 } };
+      } else {
+        answer = { ok: false, error: `Unsupported bridge method: ${method}` };
+      }
+      socket.send(JSON.stringify({ id, ...answer }));
+    });
+    await once(socket, "open");
+    try {
+      const readRes = JSON.parse(((await bigClient.callTool({ name: "illustrator_read_font", arguments: {} })).content as { text: string }[])[0].text);
+      assert.equal(readRes.glyphCount, 22_000);
+      await bigClient.callTool({ name: "illustrator_send_font", arguments: { glyphNames: ["g0", "g11000", "g21999"] } });
+      const received = unpackProject(sentParts);
+      assert.ok(received);
+      for (const name of ["g0", "g11000", "g21999"]) {
+        assert.equal(received.glyphs[name].advanceWidth, huge.glyphs[name].advanceWidth);
+        assert.equal(received.glyphs[name].contours.length, 1);
+      }
+
+      legacyFallback = true;
+      const oldRes = JSON.parse(((await bigClient.callTool({ name: "illustrator_read_font", arguments: {} })).content as { text: string }[])[0].text);
+      assert.equal(oldRes.glyphCount, 1);
+    } finally {
+      socket.close();
+      await bigBridge.close();
+      await bigClient.close();
+    }
   });
 });

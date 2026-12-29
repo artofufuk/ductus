@@ -1,7 +1,7 @@
 /** Tools that work with the open Illustrator document. */
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { auditGlyph, defaultMasterId, illustratorDrawingToContours } from "@ductus/font-engine";
+import { auditGlyph, defaultMasterId, illustratorDrawingToContours, packProject, unpackProject } from "@ductus/font-engine";
 import type { FontProject, GlyphData, GlyphLayer, IllustratorDrawing } from "@ductus/shared";
 import type { IllustratorBridge } from "../bridge.js";
 import type { Workspace } from "../project.js";
@@ -119,8 +119,18 @@ export function registerIllustratorTools(server: McpServer, workspace: Workspace
     async ({ glyphNames }) => {
       for (const name of glyphNames ?? []) workspace.glyph(name);
       const { project } = workspace;
-      const count = glyphNames?.length ?? Object.keys(project.glyphs).length;
-      return json(await bridge.call("panel.drawFont", { project, glyphNames }, 20_000 + count * 1_500));
+      const drawCount = Math.min(glyphNames?.length ?? Object.keys(project.glyphs).length, 1000);
+      const drawTimeout = 20_000 + drawCount * 1_500;
+      try {
+        const { id } = (await bridge.call("panel.drawFontStart", undefined, 20_000)) as { id: string };
+        for (const part of packProject(project)) {
+          await bridge.call("panel.drawFontPart", { id, part }, 30_000);
+        }
+        return json(await bridge.call("panel.drawFontFinish", { id, glyphNames }, drawTimeout));
+      } catch (error) {
+        if (!/Unsupported bridge method/i.test(error instanceof Error ? error.message : String(error))) throw error;
+        return json(await bridge.call("panel.drawFont", { project, glyphNames }, drawTimeout));
+      }
     }
   );
 
@@ -128,7 +138,22 @@ export function registerIllustratorTools(server: McpServer, workspace: Workspace
     "illustrator_read_font",
     { description: "Take over the panel's project, with everything drawn on the artboards, as the active project." },
     async () => {
-      workspace.project = (await bridge.call("panel.getProject", undefined, 60_000)) as FontProject;
+      let project: FontProject;
+      try {
+        const { id, partCount } = (await bridge.call("panel.getProjectStart", undefined, 60_000)) as { id: string; partCount: number };
+        const parts: string[] = [];
+        for (let index = 0; index < partCount; index++) {
+          const { part } = (await bridge.call("panel.getProjectPart", { id, index }, 30_000)) as { part: string };
+          parts.push(part);
+        }
+        const unpacked = unpackProject(parts);
+        if (!unpacked) throw new Error("The project sent by the panel could not be read.");
+        project = unpacked;
+      } catch (error) {
+        if (!/Unsupported bridge method/i.test(error instanceof Error ? error.message : String(error))) throw error;
+        project = (await bridge.call("panel.getProject", undefined, 60_000)) as FontProject;
+      }
+      workspace.project = project;
       const { familyName, styleName, glyphs, kerning } = workspace.project;
       return json({ familyName, styleName, glyphCount: Object.keys(glyphs).length, kerningCount: kerning.length });
     }

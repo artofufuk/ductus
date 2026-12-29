@@ -1,3 +1,4 @@
+import { packProject, unpackProject } from "@ductus/font-engine";
 import type { BridgeRequest, BridgeResponse, FontProject } from "@ductus/shared";
 import { appDataBase } from "./backup";
 import {
@@ -95,6 +96,20 @@ function currentTargets(fallbackPort: number): BridgeTarget[] {
   return bridgeTargets(system.fs, system.path, defaultBridgeDir(system), fallbackPort, env);
 }
 
+async function packInSlices(project: FontProject): Promise<string[]> {
+  const parts: string[] = [];
+  const generator = packProject(project);
+  let sliceStart = Date.now();
+  for (const part of generator) {
+    parts.push(part);
+    if (Date.now() - sliceStart >= 12) {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+      sliceStart = Date.now();
+    }
+  }
+  return parts;
+}
+
 export function connectMcpBridge(
   handlers: BridgeHandlers,
   port = 47831
@@ -104,6 +119,9 @@ export function connectMcpBridge(
   let retryDelay = 1500;
   let timer: number | null = null;
   let queue: BridgeTarget[] = [];
+  let sessionSeq = 0;
+  let readSession: { id: string; parts: string[] } | null = null;
+  let drawSession: { id: string; parts: string[] } | null = null;
 
   async function dispatch(req: BridgeRequest): Promise<unknown> {
     const p = req.params ?? {};
@@ -139,6 +157,22 @@ export function connectMcpBridge(
         );
       case "panel.getProject":
         return handlers.getProject();
+      case "panel.getProjectStart": {
+        const id = `r${++sessionSeq}`;
+        const parts = await packInSlices(handlers.getProject());
+        readSession = { id, parts };
+        return { id, partCount: parts.length };
+      }
+      case "panel.getProjectPart": {
+        const id = typeof p.id === "string" ? p.id : "";
+        const index = typeof p.index === "number" ? p.index : -1;
+        if (!readSession || readSession.id !== id || !Number.isInteger(index) || index < 0 || index >= readSession.parts.length) {
+          throw new Error("Invalid project part request.");
+        }
+        const part = readSession.parts[index];
+        if (index === readSession.parts.length - 1) readSession = null;
+        return { part };
+      }
       case "panel.setProject":
         if (isProject(p.project)) {
           handlers.setProject(p.project);
@@ -153,6 +187,31 @@ export function connectMcpBridge(
           );
         }
         throw new Error("Invalid project payload.");
+      case "panel.drawFontStart": {
+        const id = `w${++sessionSeq}`;
+        drawSession = { id, parts: [] };
+        return { id };
+      }
+      case "panel.drawFontPart": {
+        const id = typeof p.id === "string" ? p.id : "";
+        if (!drawSession || drawSession.id !== id || typeof p.part !== "string") {
+          throw new Error("Invalid font part payload.");
+        }
+        drawSession.parts.push(p.part);
+        return { ok: true };
+      }
+      case "panel.drawFontFinish": {
+        const id = typeof p.id === "string" ? p.id : "";
+        if (!drawSession || drawSession.id !== id) throw new Error("Invalid font finish request.");
+        const { parts } = drawSession;
+        drawSession = null;
+        const project = unpackProject(parts);
+        if (!isProject(project)) throw new Error("Invalid project payload.");
+        return handlers.drawFont(
+          project,
+          Array.isArray(p.glyphNames) ? (p.glyphNames as string[]) : undefined
+        );
+      }
       case "panel.notifyProjectUpdated":
         return { ok: true };
       default:
@@ -206,6 +265,8 @@ export function connectMcpBridge(
 
     socket.onclose = () => {
       if (ws !== socket || closed) return;
+      readSession = null;
+      drawSession = null;
       if (opened) {
         handlers.onStatusChange(false);
         scheduleReconnect();
@@ -238,6 +299,8 @@ export function connectMcpBridge(
 
   return () => {
     closed = true;
+    readSession = null;
+    drawSession = null;
     if (timer !== null) window.clearTimeout(timer);
     ws?.close();
   };
