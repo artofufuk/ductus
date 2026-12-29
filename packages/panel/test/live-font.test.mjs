@@ -12,8 +12,14 @@ const require = createRequire(import.meta.url);
 const home = mkdtempSync(join(tmpdir(), "ductus-live-font-"));
 const realFs = require("node:fs");
 let lockedPath = "";
+let platform = "darwin";
+let renameBehavior = null;
 const fs = {
   ...realFs,
+  renameSync: (from, to) => {
+    if (renameBehavior) return renameBehavior(from, to, realFs.renameSync);
+    return realFs.renameSync(from, to);
+  },
   unlinkSync: (file) => {
     if (file === lockedPath) {
       const error = new Error("busy");
@@ -23,7 +29,7 @@ const fs = {
     return realFs.unlinkSync(file);
   },
 };
-const os = { ...require("node:os"), homedir: () => home, platform: () => "darwin" };
+const os = { ...require("node:os"), homedir: () => home, platform: () => platform };
 globalThis.window = Object.assign(globalThis, {
   cep_node: { require: (id) => ({ fs, os })[id] ?? require(`node:${id}`) },
   addEventListener() {},
@@ -128,5 +134,57 @@ describe("live font cleanup", () => {
 
     removeAllDuctusLiveFonts();
     assert.deepEqual(list(), ["ForeignBrandLive.ttf"]);
+  });
+
+  it("rotates on Windows EACCES locks, cleans stale main file, and unlinks tmp on rotation failure", () => {
+    const prevEnv = process.env.CommonProgramFiles;
+    const prevAppData = process.env.APPDATA;
+    const winDir = join(home, "win-common", "Adobe", "Fonts");
+    mkdirSync(winDir, { recursive: true });
+    process.env.CommonProgramFiles = join(home, "win-common");
+    process.env.APPDATA = join(home, "win-appdata");
+    platform = "win32";
+    try {
+      const staleMain = join(winDir, "WinLock-RegularLive.ttf");
+      const staleOld = join(winDir, "WinLock-RegularLive-1.ttf");
+      realFs.writeFileSync(staleMain, compileTTF(fontNamed("WinLock", "WinLock-Regular")).bytes);
+      realFs.writeFileSync(staleOld, compileTTF(fontNamed("WinLock", "WinLock-Regular")).bytes);
+
+      // EACCES on main rename triggers rotation and cleans unlocked stale files.
+      renameBehavior = (from, to, realRename) => {
+        if (to === staleMain) {
+          const error = new Error("access denied");
+          error.code = "EACCES";
+          throw error;
+        }
+        return realRename(from, to);
+      };
+      const rotated = liveMod.hotInstallLiveFont(fontNamed("WinLock", "WinLock-Regular"));
+      assert.equal(rotated.ok, true);
+      assert.match(rotated.path, /WinLock-RegularLive-\d+\.ttf$/);
+      assert.equal(existsSync(staleMain), false);
+      assert.equal(existsSync(staleOld), false);
+      assert.equal(existsSync(rotated.path), true);
+
+      // If rotated rename also fails, the temporary file must be removed.
+      renameBehavior = () => {
+        const error = new Error("access denied");
+        error.code = "EACCES";
+        throw error;
+      };
+      const failed = liveMod.hotInstallLiveFont(fontNamed("WinLock", "WinLock-Regular"));
+      assert.equal(failed.ok, false);
+      assert.deepEqual(
+        readdirSync(winDir).filter((entry) => entry.endsWith(".tmp")),
+        []
+      );
+    } finally {
+      renameBehavior = null;
+      platform = "darwin";
+      if (prevEnv === undefined) delete process.env.CommonProgramFiles;
+      else process.env.CommonProgramFiles = prevEnv;
+      if (prevAppData === undefined) delete process.env.APPDATA;
+      else process.env.APPDATA = prevAppData;
+    }
   });
 });

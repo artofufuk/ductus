@@ -240,15 +240,22 @@ export function hotInstallLiveFont(font: FontProject): {
           targetPath = mainPath;
         } catch (err) {
           const code = (err as { code?: string })?.code;
-          if (!isMac && (code === "EBUSY" || code === "EPERM")) {
+          if (!isMac && (code === "EBUSY" || code === "EPERM" || code === "EACCES")) {
             const rotated = path.join(fontsDir, `${livePs}-${Date.now()}.ttf`);
-            if (fs.renameSync) fs.renameSync(tmpPath, rotated);
-            else fs.writeFileSync(rotated, bytes);
+            try {
+              if (fs.renameSync) fs.renameSync(tmpPath, rotated);
+              else fs.writeFileSync(rotated, bytes);
+            } catch (rotateErr) {
+              removeLiveFontFile(tmpPath);
+              throw rotateErr;
+            }
             targetPath = rotated;
             try {
               for (const entry of fs.readdirSync?.(fontsDir) ?? []) {
                 const candidate = path.join(fontsDir, entry);
-                if (entry.startsWith(`${livePs}-`) && entry.endsWith(".ttf") && candidate !== rotated) {
+                const isOldRotated = entry.startsWith(`${livePs}-`) && entry.endsWith(".ttf");
+                const isStaleMain = entry === `${livePs}.ttf`;
+                if ((isOldRotated || isStaleMain) && candidate !== rotated) {
                   removeLiveFontFile(candidate);
                 }
               }
