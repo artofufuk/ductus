@@ -198,7 +198,7 @@ describe("fonts opened by their path", () => {
     }
     const xml = [...files].find(([name]) => name.endsWith(".designspace"))![1];
     assert.match(xml, /<map input="700" output="600"\/>/);
-    const read = parseDesignspace(xml, ufos);
+    const read = parseDesignspace(xml, ufos).project;
     assert.deepEqual(read.axes, project.axes);
     assert.deepEqual(read.masters.map(({ location }) => location.wght), [100, 400, 700, 900]);
   });

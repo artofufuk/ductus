@@ -64,12 +64,17 @@ export function isDict(value: PlistValue | undefined): value is PlistDict {
   return typeof value === "object" && !Array.isArray(value);
 }
 
-/** The dictionary a property list holds; null when it holds something else, or when there is no `xml`. */
-export function parsePlistDict(xml: string | undefined): PlistDict | null {
+/** The value a property list holds; null when it is malformed or there is no `xml`. */
+export function parsePlist(xml: string | undefined): PlistValue | null {
   const root = xml === undefined ? null : parseXml(xml);
   if (!root) return null;
-  const value = parseValue(root.tag === "plist" && root.children.length > 0 ? root.children[0] : root);
-  return isDict(value) ? value : null;
+  return parseValue(root.tag === "plist" && root.children.length > 0 ? root.children[0] : root);
+}
+
+/** The dictionary a property list holds; null when it holds something else, or when there is no `xml`. */
+export function parsePlistDict(xml: string | undefined): PlistDict | null {
+  const value = parsePlist(xml);
+  return value !== null && isDict(value) ? value : null;
 }
 
 /** The entries of `dict` whose value is a string. */

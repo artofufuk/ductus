@@ -86,7 +86,8 @@ function* readFontFile(path: string, files: FontFiles): Generator<number, Opened
         })
       );
       if (ufos.size === 0) throw new Error("The UFO files that the designspace names are not beside it");
-      return { project: parseDesignspace(xml, ufos), warnings: missing.map((name) => `Missing beside the designspace: ${name}`) };
+      const opened = parseDesignspace(xml, ufos);
+      return { project: opened.project, warnings: [...missing.map((name) => `Missing beside the designspace: ${name}`), ...opened.warnings] };
     }
     default: {
       const program = CLOSED_FORMATS[extension];

@@ -147,7 +147,7 @@ describe("UFO v3 + Designspace 5.0 round-trip & compileAllFormats", () => {
         ["DuctusVF-Regular.ufo", regFiles],
         ["DuctusVF-Bold.ufo", boldFiles]
       ])
-    );
+    ).project;
     assert.equal(dsParsed.masters.length, 2);
     assert.equal(dsParsed.axes.length, 1);
     assert.equal(dsParsed.glyphs["A"].layers?.["bold"]?.advanceWidth, 660);

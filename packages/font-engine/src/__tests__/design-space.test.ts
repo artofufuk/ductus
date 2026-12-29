@@ -215,7 +215,7 @@ describe("hinting and gradients of masters", () => {
       const slash = name.indexOf("/");
       ufos.set(name.slice(0, slash), (ufos.get(name.slice(0, slash)) ?? new Map<string, string>()).set(name.slice(slash + 1), text));
     }
-    const read = parseDesignspace(files.find(([file]) => file.endsWith(".designspace"))![1], ufos);
+    const read = parseDesignspace(files.find(([file]) => file.endsWith(".designspace"))![1], ufos).project;
     const bold = read.masters.find(({ location }) => location.wght === 700)!;
     assert.deepEqual([bold.hinting?.zones, bold.hinting?.verticalStems], [zones, [150, 162]]);
     assert.equal(read.masters.find(({ location }) => location.wght === 400)!.hinting, undefined);

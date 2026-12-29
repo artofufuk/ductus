@@ -11,7 +11,7 @@ import { blueValuesOf, zonesOfBlues } from "../hinting.js";
 import { isLeftClass, isRightClass } from "../kerning.js";
 import { parseGlifXml, renderGlifXml } from "./glif.js";
 import { fileSegment, ufoGlyphFileName, ufoGroupName, uniqueNames } from "./names.js";
-import { isDict, isNumber, parsePlistDict, serializePlist, stringEntries, type PlistDict, type PlistValue } from "./plist.js";
+import { isDict, isNumber, parsePlist, parsePlistDict, serializePlist, stringEntries, type PlistDict, type PlistValue } from "./plist.js";
 
 /** Project fields that fontinfo.plist holds as strings, by their name there. */
 const INFO_STRINGS = [
@@ -192,16 +192,31 @@ function parseKerning(dict: PlistDict): KerningPair[] {
   );
 }
 
+/** The directory name for a named layer from `layercontents.plist`, or null if absent. */
+export function layerDirectory(files: ReadonlyMap<string, string>, layerName: string): string | null {
+  const entries = parsePlist(files.get("layercontents.plist"));
+  if (!Array.isArray(entries)) return null;
+  for (const entry of entries) {
+    if (Array.isArray(entry) && entry[0] === layerName && typeof entry[1] === "string") return entry[1].replace(/[\\/]+$/, "");
+  }
+  return null;
+}
+
 /** Glyphs by name, through contents.plist, or from every `.glif` file when there is none. */
-function parseGlyphs(files: ReadonlyMap<string, string>): Record<string, GlyphData> {
-  const contents = parsePlistDict(files.get("glyphs/contents.plist"));
+export function parseGlyphs(files: ReadonlyMap<string, string>, folder = "glyphs"): Record<string, GlyphData> {
+  const cleanFolder = folder.replace(/[\\/]+$/, "");
+  const contents = parsePlistDict(files.get(`${cleanFolder}/contents.plist`));
+  const prefix = `${cleanFolder}/`;
   const scanned = [...files.keys()].flatMap((path): [string, string][] => {
-    const name = /^glyphs\/(.*)\.glif$/.exec(path)?.[1];
-    return name === undefined ? [] : [[name, `${name}.glif`]];
+    if (!path.startsWith(prefix) || !path.endsWith(".glif")) return [];
+    const rel = path.slice(prefix.length);
+    if (rel.includes("/")) return [];
+    const name = rel.slice(0, -5);
+    return [[name, rel]];
   });
   const glyphs: Record<string, GlyphData> = {};
   for (const [name, file] of contents ? stringEntries(contents) : scanned) {
-    const glyph = parseGlifXml(files.get(`glyphs/${file}`) ?? "", name);
+    const glyph = parseGlifXml(files.get(`${prefix}${file}`) ?? "", name);
     if (glyph) glyphs[glyph.name] = glyph;
   }
   return glyphs;

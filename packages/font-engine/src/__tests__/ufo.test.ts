@@ -44,7 +44,7 @@ function roundTrip(project: FontProject): FontProject {
     const directory = name.slice(0, slash);
     ufos.set(directory, (ufos.get(directory) ?? new Map<string, string>()).set(name.slice(slash + 1), text));
   }
-  return parseDesignspace(files.find(([file]) => file.endsWith(".designspace"))![1], ufos);
+  return parseDesignspace(files.find(([file]) => file.endsWith(".designspace"))![1], ufos).project;
 }
 
 async function inTemporaryDirectory(run: (directory: string) => Promise<void>): Promise<void> {
@@ -194,7 +194,7 @@ describe("damaged UFO sources", () => {
       }
       let project: FontProject;
       try {
-        project = parseDesignspace(broken.endsWith(".designspace") ? damage(designspace) : designspace, ufos);
+        project = parseDesignspace(broken.endsWith(".designspace") ? damage(designspace) : designspace, ufos).project;
       } catch (error) {
         assert.match(String(error), /^Error: (Invalid designspace|Designspace contains)/, `case ${i}`);
         continue;
@@ -283,5 +283,49 @@ describe("vertical text in sources", () => {
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
+  });
+
+  it("reads intermediate layers and rules from a designspace, warning on missing layers and complex rules", () => {
+    const plist = (body: string) => `${HEADER}<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0">${body}</plist>`;
+    const reg: Files = new Map([
+      ["fontinfo.plist", plist("<dict><key>familyName</key><string>T</string><key>styleName</key><string>Regular</string></dict>")],
+      ["layercontents.plist", plist("<array><array><string>public.default</string><string>glyphs</string></array><array><string>{500}</string><string>glyphs.mid</string></array></array>")],
+      ["glyphs/contents.plist", plist("<dict><key>I</key><string>I_.glif</string><key>dollar</key><string>dollar.glif</string><key>dollar.alt</key><string>dollar.alt.glif</string></dict>")],
+      ["glyphs/I_.glif", glif("I", '<advance width="200"/>')],
+      ["glyphs/dollar.glif", glif("dollar", '<advance width="500"/>')],
+      ["glyphs/dollar.alt.glif", glif("dollar.alt", '<advance width="480"/>')],
+      ["glyphs.mid/contents.plist", plist("<dict><key>I</key><string>I_.glif</string></dict>")],
+      ["glyphs.mid/I_.glif", glif("I", '<advance width="350"/>')],
+    ]);
+    const bold: Files = new Map([
+      ["fontinfo.plist", plist("<dict><key>familyName</key><string>T</string><key>styleName</key><string>Bold</string></dict>")],
+      ["glyphs/contents.plist", plist("<dict><key>I</key><string>I_.glif</string><key>dollar</key><string>dollar.glif</string><key>dollar.alt</key><string>dollar.alt.glif</string></dict>")],
+      ["glyphs/I_.glif", glif("I", '<advance width="400"/>')],
+      ["glyphs/dollar.glif", glif("dollar", '<advance width="520"/>')],
+      ["glyphs/dollar.alt.glif", glif("dollar.alt", '<advance width="500"/>')],
+    ]);
+    const ds = `${HEADER}<designspace format="5.0">
+      <axes><axis tag="wght" name="Weight" minimum="400" default="400" maximum="900"/></axes>
+      <sources>
+        <source filename="T-Regular.ufo" name="regular"><location><dimension name="Weight" xvalue="400"/></location></source>
+        <source filename="T-Regular.ufo" name="mid" layer="{500}"><location><dimension name="Weight" xvalue="650"/></location></source>
+        <source filename="T-Regular.ufo" name="gone" layer="{missing}"><location><dimension name="Weight" xvalue="700"/></location></source>
+        <source filename="T-Bold.ufo" name="bold"><location><dimension name="Weight" xvalue="900"/></location></source>
+      </sources>
+      <rules>
+        <rule name="dollarSimple"><conditionset><condition name="Weight" minimum="700"/></conditionset><sub name="dollar" with="dollar.alt"/></rule>
+        <rule name="dollarBounded"><conditionset><condition name="Weight" minimum="500" maximum="700"/></conditionset><sub name="dollar" with="dollar.alt"/></rule>
+      </rules>
+    </designspace>`;
+    const { project, warnings } = parseDesignspace(ds, new Map([["T-Regular.ufo", reg], ["T-Bold.ufo", bold]]));
+    assert.deepEqual(project.masters.map((m) => [m.id, m.location.wght]), [["regular", 400], ["mid", 650], ["bold", 900]]);
+    assert.equal(project.glyphs.I.advanceWidth, 200);
+    assert.equal(project.glyphs.I.layers?.mid?.advanceWidth, 350);
+    assert.equal(project.glyphs.I.layers?.bold?.advanceWidth, 400);
+    assert.equal(project.masters[1].kerning, undefined);
+    assert.equal(project.glyphs.dollar.layers?.mid, undefined);
+    assert.ok(project.glyphs["dollar.wght700"], "expected simple rule to create dollar.wght700");
+    assert.ok(warnings.some((w) => w.includes("{missing}")));
+    assert.ok(warnings.some((w) => w.includes("dollarBounded")));
   });
 });
