@@ -36,7 +36,8 @@ describe("values that do not fit their table", () => {
     const results = compileAll(p, /'A'.*70000.*uses 65535/, /'V'.*-20.*uses 0/, /'O'.*NaN.*uses 0/);
     for (const result of results) {
       const hmtx = table(result, "hmtx");
-      assert.deepEqual([2, 3, 4].map((gid) => hmtx.getUint16(gid * 4)), [65535, 0, 0]);
+      const longCount = table(result, "hhea").getUint16(34);
+      assert.deepEqual([2, 3, 4].map((gid) => hmtx.getUint16(Math.min(gid, longCount - 1) * 4)), [65535, 0, 0]);
       assert.equal(table(result, "hhea").getUint16(10), 65535);
     }
   });

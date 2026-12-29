@@ -118,10 +118,18 @@ function inspect(font: string, gid: number): GlyphReport {
 function hmtx(font: Uint8Array): { lsb: number[]; glyphs: number } {
   const { tables } = readSfntTables(font);
   const data = tables.find((t) => t.tag === "hmtx")!.data;
+  const hhea = tables.find((t) => t.tag === "hhea")!.data;
+  const maxp = tables.find((t) => t.tag === "maxp")!.data;
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const hheaView = new DataView(hhea.buffer, hhea.byteOffset, hhea.byteLength);
+  const maxpView = new DataView(maxp.buffer, maxp.byteOffset, maxp.byteLength);
+  const longCount = hheaView.getUint16(34);
+  const glyphCount = maxpView.getUint16(4);
   const lsb: number[] = [];
-  for (let i = 0; i + 4 <= data.length; i += 4) lsb.push(view.getInt16(i + 2));
-  return { lsb, glyphs: lsb.length };
+  for (let gid = 0; gid < glyphCount; gid++) {
+    lsb.push(gid < longCount ? view.getInt16(gid * 4 + 2) : view.getInt16(longCount * 4 + (gid - longCount) * 2));
+  }
+  return { lsb, glyphs: glyphCount };
 }
 
 describe("glyphometry reads ductus fonts", () => {

@@ -32,6 +32,7 @@ export interface CompiledOutlines {
   glyphIds: ReadonlyMap<string, number>;
   extents: FontExtents;
   hmtx: Uint8Array;
+  numberOfHMetrics: number;
   /** The tables of the outline format: glyf, loca and maxp, or CFF and maxp. */
   tables: TableEntry[];
 }
@@ -39,20 +40,18 @@ export interface CompiledOutlines {
 /** Collects metrics in glyph ID order. */
 export class MetricsBuilder {
   private readonly glyphs: CompiledGlyph[] = [];
-  private readonly hmtx: BinaryWriter;
+  private readonly entries: { advanceWidth: number; leftSideBearing: number }[] = [];
   private bbox: BBox | null = null;
   private advanceWidthMax = 0;
   private minLeftSideBearing = Infinity;
   private minRightSideBearing = Infinity;
 
-  constructor(private readonly order: GlyphOrder) {
-    this.hmtx = new BinaryWriter(order.glyphs.length * 4);
-  }
+  constructor(private readonly order: GlyphOrder) {}
 
   /** `bbox` is null for a glyph that draws nothing. */
   add(glyph: GlyphData, advanceWidth: number, bbox: BBox | null): void {
     const leftSideBearing = bbox?.xMin ?? 0;
-    this.hmtx.uint16(advanceWidth).int16(leftSideBearing);
+    this.entries.push({ advanceWidth, leftSideBearing });
     this.advanceWidthMax = Math.max(this.advanceWidthMax, advanceWidth);
     if (bbox) {
       this.bbox = mergeBBox(this.bbox, bbox);
@@ -63,12 +62,27 @@ export class MetricsBuilder {
     this.glyphs.push({ gid, name: glyph.name, fontName: this.order.fontNames[gid], glyph, advanceWidth, bbox });
   }
 
-  finish(): Pick<CompiledOutlines, "glyphs" | "extents" | "hmtx"> {
+  finish(): Pick<CompiledOutlines, "glyphs" | "extents" | "hmtx" | "numberOfHMetrics"> {
+    let numberOfHMetrics = this.entries.length;
+    while (
+      numberOfHMetrics > 1 &&
+      this.entries[numberOfHMetrics - 1].advanceWidth === this.entries[numberOfHMetrics - 2].advanceWidth
+    ) {
+      numberOfHMetrics--;
+    }
+    const hmtx = new BinaryWriter(numberOfHMetrics * 4 + (this.entries.length - numberOfHMetrics) * 2);
+    for (let i = 0; i < numberOfHMetrics; i++) {
+      hmtx.uint16(this.entries[i].advanceWidth).int16(this.entries[i].leftSideBearing);
+    }
+    for (let i = numberOfHMetrics; i < this.entries.length; i++) {
+      hmtx.int16(this.entries[i].leftSideBearing);
+    }
     const drawn = this.bbox !== null;
     const bbox = this.bbox ?? { xMin: 0, yMin: 0, xMax: 0, yMax: 0 };
     return {
       glyphs: this.glyphs,
-      hmtx: this.hmtx.toUint8Array(),
+      hmtx: hmtx.toUint8Array(),
+      numberOfHMetrics,
       extents: {
         bbox,
         advanceWidthMax: this.advanceWidthMax,

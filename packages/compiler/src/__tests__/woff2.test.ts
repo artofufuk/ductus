@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { brotliCompressSync, brotliDecompressSync } from "node:zlib";
-import { compileTTF, encodeWoff2, readSfntTables } from "../index.js";
+import { compileOTF, compileTTF, encodeWoff2, readFont, readSfntTables, validateFont } from "../index.js";
 import { rebuildWoff2 } from "../read/woff2.js";
 import { FEA, needsWoff2Reader, sampleProject } from "./helpers.js";
 
@@ -141,46 +141,112 @@ print("WOFF2_OK")
     const { bytes } = compileTTF(sampleProject(), { features: FEA });
     const origTables = readSfntTables(bytes).tables;
     const origHmtx = origTables.find((t) => t.tag === "hmtx")!.data;
+    const origHhea = origTables.find((t) => t.tag === "hhea")!.data;
+    const longCount = new DataView(origHhea.buffer, origHhea.byteOffset, origHhea.byteLength).getUint16(34);
+    assert.equal(longCount, 3);
+    assert.equal(origHmtx.length, 3 * 4 + 13 * 2);
+
     const woff2 = encodeWoff2(bytes, brotli);
     const rebuilt = rebuildWoff2(woff2, (d) => new Uint8Array(brotliDecompressSync(d)));
     assert.deepEqual(rebuilt.get("hmtx"), origHmtx);
 
-    // Check hmtx directory entry uses transform version 1 and is smaller than original.
-    const sorted = [...origTables].sort((a, b) => (a.tag < b.tag ? -1 : 1));
-    let at = 48;
-    const base128 = () => {
-      let v = 0;
-      for (;;) {
-        const b = woff2[at++];
-        v = v * 128 + (b & 0x7f);
-        if (!(b & 0x80)) return v;
+    const hmtxEntry = (encoded: Uint8Array) => {
+      const sorted = [...origTables].sort((a, b) => (a.tag < b.tag ? -1 : 1));
+      let at = 48;
+      const base128 = () => {
+        let v = 0;
+        for (;;) {
+          const b = encoded[at++];
+          v = v * 128 + (b & 0x7f);
+          if (!(b & 0x80)) return v;
+        }
+      };
+      for (const t of sorted) {
+        const flags = encoded[at++];
+        const version = flags >> 6;
+        const orig = base128();
+        const isTransformed = t.tag === "glyf" || t.tag === "loca" ? version === 0 : version !== 0;
+        const stored = isTransformed ? base128() : orig;
+        if (t.tag === "hmtx") return { version, stored };
       }
+      return { version: -1, stored: -1 };
     };
-    let hmtxVersion = -1;
-    let hmtxStored = -1;
-    for (const t of sorted) {
-      const flags = woff2[at++];
-      const version = flags >> 6;
-      const orig = base128();
-      const isTransformed = t.tag === "glyf" || t.tag === "loca" ? version === 0 : version !== 0;
-      const stored = isTransformed ? base128() : orig;
-      if (t.tag === "hmtx") {
-        hmtxVersion = version;
-        hmtxStored = stored;
-      }
-    }
-    assert.equal(hmtxVersion, 1);
-    assert.ok(hmtxStored < origHmtx.length, `${hmtxStored} >= ${origHmtx.length}`);
 
-    // Perturb one glyph's proportional LSB so it no longer matches xMin; fallback must keep hmtx untransformed.
-    const altered = bytes.slice();
+    const full = hmtxEntry(woff2);
+    assert.equal(full.version, 1);
+    assert.ok(full.stored < origHmtx.length, `${full.stored} >= ${origHmtx.length}`);
+
+    // Perturb one proportional LSB so only the monospaced LSB tail stays omitted (partial transform).
+    const partial = bytes.slice();
     const hmtxTable = origTables.find((t) => t.tag === "hmtx")!;
     const hmtxAt = hmtxTable.data.byteOffset - bytes.byteOffset;
-    const lsbView = new DataView(altered.buffer, altered.byteOffset + hmtxAt, hmtxTable.data.length);
-    lsbView.setInt16(6, lsbView.getInt16(6) + 17);
-    const fallbackWoff2 = encodeWoff2(altered, brotli);
+    const partialView = new DataView(partial.buffer, partial.byteOffset + hmtxAt, hmtxTable.data.length);
+    partialView.setInt16(6, partialView.getInt16(6) + 17);
+    const partialWoff2 = encodeWoff2(partial, brotli);
+    assert.equal(hmtxEntry(partialWoff2).version, 1);
+    const partialRebuilt = rebuildWoff2(partialWoff2, (d) => new Uint8Array(brotliDecompressSync(d)));
+    assert.deepEqual(partialRebuilt.get("hmtx"), partial.subarray(hmtxAt, hmtxAt + origHmtx.length));
+
+    // Perturb a monospaced tail LSB too; fallback must keep hmtx untransformed.
+    const both = partial.slice();
+    const bothView = new DataView(both.buffer, both.byteOffset + hmtxAt, hmtxTable.data.length);
+    bothView.setInt16(longCount * 4, bothView.getInt16(longCount * 4) + 19);
+    const fallbackWoff2 = encodeWoff2(both, brotli);
+    assert.equal(hmtxEntry(fallbackWoff2).version, 0);
     const fallbackRebuilt = rebuildWoff2(fallbackWoff2, (d) => new Uint8Array(brotliDecompressSync(d)));
-    assert.deepEqual(fallbackRebuilt.get("hmtx"), altered.subarray(hmtxAt, hmtxAt + origHmtx.length));
+    assert.deepEqual(fallbackRebuilt.get("hmtx"), both.subarray(hmtxAt, hmtxAt + origHmtx.length));
+  });
+
+  it("compacts trailing identical advance widths for monospace fonts across TTF, OTF and WOFF2", () => {
+    const base = sampleProject();
+    const glyphs = Object.fromEntries(
+      Object.entries(base.glyphs).map(([name, g]) => [name, { ...g, advanceWidth: 600 }])
+    );
+    glyphs[".notdef"] = {
+      name: ".notdef",
+      unicode: null,
+      status: "approved",
+      advanceWidth: 600,
+      contours: [],
+      anchors: [],
+      components: [],
+    };
+    glyphs["space"] = {
+      name: "space",
+      unicode: 0x20,
+      status: "approved",
+      advanceWidth: 600,
+      contours: [],
+      anchors: [],
+      components: [],
+    };
+    const mono = { ...base, glyphs };
+
+    for (const [label, result] of [
+      ["ttf", compileTTF(mono)],
+      ["otf", compileOTF(mono)],
+    ] as const) {
+      assert.deepEqual(validateFont(result.bytes).errors, [], label);
+      const { tables } = readSfntTables(result.bytes);
+      const hhea = tables.find((t) => t.tag === "hhea")!.data;
+      const hmtx = tables.find((t) => t.tag === "hmtx")!.data;
+      const maxp = tables.find((t) => t.tag === "maxp")!.data;
+      const longCount = new DataView(hhea.buffer, hhea.byteOffset, hhea.byteLength).getUint16(34);
+      const numGlyphs = new DataView(maxp.buffer, maxp.byteOffset, maxp.byteLength).getUint16(4);
+      assert.equal(longCount, 1, label);
+      assert.equal(hmtx.length, 4 + (numGlyphs - 1) * 2, label);
+
+      const roundTripped = readFont(result.bytes).project;
+      for (const glyph of Object.values(roundTripped.glyphs)) {
+        assert.equal(glyph.advanceWidth, 600, `${label}: ${glyph.name}`);
+      }
+
+      if (label === "ttf") {
+        const woff2 = encodeWoff2(result.bytes, brotli);
+        const rebuilt = rebuildWoff2(woff2, (d) => new Uint8Array(brotliDecompressSync(d)));
+        assert.deepEqual(rebuilt.get("hmtx"), hmtx);
+      }
+    }
   });
 
   it("rejects input that is not an sfnt", () => {

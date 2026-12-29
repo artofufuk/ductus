@@ -30,7 +30,7 @@ export function compileCffOutlines(project: FontProject, warnings: string[], hin
     return built.bytes;
   });
 
-  const { glyphs, extents, hmtx } = metrics.finish();
+  const { glyphs, extents, hmtx, numberOfHMetrics } = metrics.finish();
   const underline = underlineMetrics(project.metrics);
   const cff = buildCffTable({
     postscriptName: project.postscriptName,
@@ -51,6 +51,7 @@ export function compileCffOutlines(project: FontProject, warnings: string[], hin
     glyphs,
     extents,
     hmtx,
+    numberOfHMetrics,
     glyphIds: order.ids,
     tables: [
       { tag: "CFF ", data: cff },
