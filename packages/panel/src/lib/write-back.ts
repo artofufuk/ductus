@@ -7,12 +7,16 @@
 import type { FontProject, GlyphContour } from "@ductus/shared";
 import { artboardMasterId, contoursBounds, hasSameOutline, masterLayer, matrixBetween } from "@ductus/font-engine";
 import { LARGE_FONT } from "./font-data";
-import { isRunningInIllustrator, onWritingElsewhere, tellWriting } from "./cep";
+import { reasonOf } from "./alert";
+import { IllustratorBusy, isRunningInIllustrator, onWritingElsewhere, tellWriting } from "./cep";
 import { replaceOutlinesInIllustrator, type WrittenGlyph } from "./illustrator";
 import { shownLayerName } from "./master-layers";
 
 const DELAY_MS = 120;
 const RETRY_MS = 700;
+/** Somebody may leave a dialog open for a while. Less than LONGEST_SILENCE_MS, for the other panels to know that it goes on. */
+const LONGEST_RETRY_MS = 3000;
+/** So often a script may fail that Illustrator does run. */
 const MAX_TRIES = 5;
 /** Illustrator stands still for each part. It looks through the document for each as well, so they are not too small either. */
 const MOST_GLYPHS = 120;
@@ -24,14 +28,21 @@ let latest: FontProject | null = null;
 let timer: number | null = null;
 let isWriting = false;
 let failures = 0;
+let retryMs = RETRY_MS;
 let quietUntil = 0;
 /** Letters by name, each with the outline that its artboard has as far as this panel knows. */
 const pending = new Map<string, readonly GlyphContour[]>();
 /** Runs when Illustrator's canvas has no room for all artboards. */
 let whenCrowded = (): void => {};
+/** Runs with a reason when letters could not be put on their artboards. */
+let whenRefused = (_reason: string): void => {};
 
 export function onCrowdedCanvas(action: () => void): void {
   whenCrowded = action;
+}
+
+export function onRefusedLetters(action: (reason: string) => void): void {
+  whenRefused = action;
 }
 
 if (typeof window !== "undefined" && isRunningInIllustrator()) onWritingElsewhere((isBusy) => (quietUntil = isBusy ? Date.now() + LONGEST_SILENCE_MS : 0));
@@ -95,16 +106,20 @@ async function flush(): Promise<void> {
       try {
         const { isCrowded } = await replaceOutlinesInIllustrator({ glyphs, unitsPerEm: project.metrics.unitsPerEm, descender: project.metrics.descender, layerName: shownLayerName(project) });
         failures = 0;
+        retryMs = RETRY_MS;
         if (isCrowded) whenCrowded();
-      } catch {
-        // Illustrator is busy, for example during a drag: once more in a moment, before the next sync brings the old outlines back
-        if (++failures > MAX_TRIES) {
+      } catch (error) {
+        // A busy Illustrator is asked until it has time. Nothing is read before that, which would bring the old outlines back
+        const isBusy = error instanceof IllustratorBusy;
+        if (!isBusy && ++failures > MAX_TRIES) {
           failures = 0;
           pending.clear();
+          whenRefused(reasonOf(error));
           break;
         }
         for (const { glyphName } of glyphs) pending.set(glyphName, before.get(glyphName) ?? []);
-        if (timer === null) timer = window.setTimeout(() => void flush(), RETRY_MS);
+        if (timer === null) timer = window.setTimeout(() => void flush(), retryMs);
+        if (isBusy) retryMs = Math.min(LONGEST_RETRY_MS, retryMs * 2);
         break;
       }
     }

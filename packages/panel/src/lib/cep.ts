@@ -236,6 +236,13 @@ export function reloadHost(): Promise<void> {
   });
 }
 
+/** Illustrator did not run the script, as while something is dragged or a dialog is open. Whatever it was is worth another try. */
+export class IllustratorBusy extends Error {
+  constructor() {
+    super("Illustrator is busy or did not answer. Finish what is open there and try again");
+  }
+}
+
 /** Calls a function of the script inside Illustrator, and gives back what it answers. */
 export const callHost = <T = unknown>(name: string, ...args: readonly unknown[]): Promise<T> =>
   evalHost<T>(`DuctusHost.${name}(${args.map((arg) => escapeExtendScript(JSON.stringify(arg))).join()})`);
@@ -249,7 +256,7 @@ function evalHost<T>(expression: string, isAgain = false): Promise<T> {
     // However long it takes: a question waits for its answer, and what was not answered yet is still done later
     window.__adobe_cep__!.evalScript(expression, (raw) => {
       if (!raw || raw === "EvalScript error.") {
-        reject(new Error("Illustrator is busy or did not answer. Finish what is open there and try again"));
+        reject(new IllustratorBusy());
         return;
       }
       if (!isAgain && /DuctusHost\.\w+ is not a function/.test(raw)) {

@@ -3,7 +3,7 @@ import React, { useEffect, useState } from "react";
 import { useOutlinesBehind } from "../lib/behind";
 import { connectMcpBridge } from "../lib/bridge";
 import { isRunningInIllustrator } from "../lib/cep";
-import { onCrowdedCanvas } from "../lib/write-back";
+import { onCrowdedCanvas, onRefusedLetters } from "../lib/write-back";
 import type { StudioAction, StudioState } from "../state/project-store";
 import { ArtboardSession } from "./artboard-session";
 
@@ -17,6 +17,7 @@ export function useArtboardSession({ project }: StudioState, dispatch: React.Dis
   useSavedFont(session, project);
   useOutlinesBehind(project, session.isBusyNow);
   useEffect(() => onCrowdedCanvas(() => session.report("The canvas is full: some artboards lie on others. A smaller scale makes room again")), [session]);
+  useEffect(() => onRefusedLetters((reason) => session.report(`The artboards keep the letters as they were: ${reason}`)), [session]);
 
   useEffect(
     () =>

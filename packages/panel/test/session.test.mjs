@@ -31,14 +31,14 @@ globalThis.window = Object.assign(globalThis, {
       try {
         done(JSON.stringify({ ok: true, result: ai.call(name, JSON.parse(json || "null")) }));
       } catch (error) {
-        done(JSON.stringify({ ok: false, error: error.message }));
+        done(error.message === "busy" ? "EvalScript error." : JSON.stringify({ ok: false, error: error.message }));
       }
     }, slowness(script)),
     addEventListener() {},
     dispatchEvent() {},
   },
 });
-const [{ ArtboardSession }, { createBlankProject }, { decodeFontData }, { withSpacing }, { transformedBy }, { writeChangesBack }] = await loadModules(
+const [{ ArtboardSession }, { createBlankProject }, { decodeFontData }, { withSpacing }, { transformedBy }, { onRefusedLetters, writeChangesBack }] = await loadModules(
   "/src/session/artboard-session.ts",
   "/src/state/project-store.tsx",
   "/src/lib/font-data.ts",
@@ -171,6 +171,34 @@ describe("the main panel and its document", () => {
       await idle();
       await session.sync(true);
       assert.ok(right(session.font.glyphs.I) > expected[2] + 5, name);
+    }
+  });
+
+  it("draws what was edited in the panel once a busy Illustrator has time, and says when it cannot be drawn", async () => {
+    for (const [reason, isDrawn] of [["busy", true], ["The layer is gone", false]]) {
+      ai = start();
+      const refused = [];
+      onRefusedLetters((why) => refused.push(why));
+      const { session, idle } = open();
+      await session.draw(font());
+      await idle();
+      const { call } = ai;
+      let isBusy = true;
+      ai.call = (name, opts) => {
+        if (name === "replaceOutlines" && isBusy) throw new Error(reason);
+        return call(name, opts);
+      };
+      const before = session.font;
+      session.font = withSpacing(before, "I", { width: 420 });
+      writeChangesBack(before, session.font);
+      // Longer than five attempts took
+      if (isDrawn) await new Promise((resolve) => setTimeout(resolve, 5000));
+      else await wait(() => refused.length > 0, 8000);
+      isBusy = false;
+      await wait(() => !session.isBusyNow(), 8000);
+      await session.sync(true);
+      assert.equal(session.font.glyphs.I.advanceWidth, isDrawn ? 420 : 300, reason);
+      assert.deepEqual(refused, isDrawn ? [] : ["The layer is gone."]);
     }
   });
 
