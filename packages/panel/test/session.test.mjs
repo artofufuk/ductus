@@ -338,6 +338,24 @@ describe("the main panel and its document", () => {
     assert.ok(!actions.some(({ message }) => /not be/.test(message ?? "")));
   });
 
+  it("keeps the letters of both masters when an earlier version has saved one layer for them", async () => {
+    const { session, idle } = open();
+    const own = font();
+    await session.draw(own);
+    await idle();
+    session.font = { ...session.font, masters: session.font.masters.map((master) => ({ ...master, illustratorLayerName: "Master_Regular" })) };
+    await session.showMaster("bold");
+    await idle();
+    await session.showMaster(session.font.masters[0].id);
+    await idle();
+    assert.deepEqual([right(session.font.glyphs.H), right(session.font.glyphs.H.layers.bold)], [600, 680]);
+    await session.deleteMaster("bold");
+    await session.sync(false);
+    await idle();
+    assert.deepEqual(["H", "I", "O"].map((name) => right(session.font.glyphs[name])), [600, 250, 640]);
+    assert.equal(ai.layer("Master_Regular").list.length, 3);
+  });
+
   it("saves the font once for each change, and reads it back", async () => {
     const { session, idle } = open();
     await session.draw(font());

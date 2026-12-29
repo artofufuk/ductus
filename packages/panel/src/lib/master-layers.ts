@@ -4,40 +4,47 @@ import type { FontMaster, FontProject } from "@ductus/shared";
 
 const usualName = ({ name }: FontMaster) => `Master_${name.replace(/[^A-Za-z0-9]+/g, "") || "Regular"}`;
 
-function freeLayerName(taken: ReadonlySet<string>, wanted: string): string {
-  let name = wanted;
-  for (let n = 2; taken.has(name); n++) name = `${wanted}_${n}`;
-  return name;
-}
-
-function assignedLayerNames(masters: readonly FontMaster[]): string[] {
+/**
+ * The name of the layer of each master, no two the same. Fonts of earlier
+ * versions may have saved one name for two masters: the master on the artboards
+ * keeps it, for it is the one drawn there.
+ */
+function layerNamesOf(project: FontProject): Map<string, string> {
+  const { masters } = project;
+  const shown = artboardMasterId(project);
+  const names = new Map<string, string>();
   const taken = new Set<string>();
-  for (const master of masters) {
-    if (master.illustratorLayerName) taken.add(master.illustratorLayerName);
-  }
-  return masters.map((master) => {
-    if (master.illustratorLayerName) return master.illustratorLayerName;
-    const name = freeLayerName(taken, usualName(master));
+  const give = (id: string, name: string) => {
+    names.set(id, name);
     taken.add(name);
-    return name;
-  });
+  };
+  for (const { id, illustratorLayerName: own } of [...masters].sort((a, b) => Number(b.id === shown) - Number(a.id === shown))) {
+    if (own && !taken.has(own)) give(id, own);
+  }
+  for (const master of masters) {
+    if (names.has(master.id)) continue;
+    const wanted = master.illustratorLayerName || usualName(master);
+    let name = wanted;
+    for (let n = 2; taken.has(name); n++) name = `${wanted}_${n}`;
+    give(master.id, name);
+  }
+  return names;
 }
 
 /** Masters of a font from elsewhere have no layer yet, and get the usual one. */
-export function layerNameOf({ masters }: FontProject, masterId: string): string {
-  const names = assignedLayerNames(masters);
-  const index = masters.findIndex(({ id }) => id === masterId);
-  return names[index >= 0 ? index : 0] ?? "Master_Regular";
+export function layerNameOf(project: FontProject, masterId: string): string {
+  const names = layerNamesOf(project);
+  return names.get(masterId) ?? names.get(project.masters[0].id)!;
 }
 
 /** Keeps the names of the layers, which stay when a master is renamed. */
-export const withLayerNames = (project: FontProject): FontProject => {
-  const names = assignedLayerNames(project.masters);
+export function withLayerNames(project: FontProject): FontProject {
+  const names = layerNamesOf(project);
   return {
     ...project,
-    masters: project.masters.map((master, index) => (master.illustratorLayerName ? master : { ...master, illustratorLayerName: names[index] }))
+    masters: project.masters.map((master) => (master.illustratorLayerName === names.get(master.id) ? master : { ...master, illustratorLayerName: names.get(master.id) }))
   };
-};
+}
 
 /** The layer that the artboards show now. */
 export const shownLayerName = (project: FontProject) => layerNameOf(project, artboardMasterId(project));

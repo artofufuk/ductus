@@ -267,10 +267,10 @@ export function draftGlyphs(project: FontProject, masterId: string, glyphNames =
   return { ...project, glyphs };
 }
 
-/** A name and a layer name that no other master has. */
-function freeName(taken: ReadonlySet<string>, wanted: string): string {
+/** A name, an ID or a layer name that no other master has. */
+function freeName(taken: ReadonlySet<string>, wanted: string, before = " "): string {
   let name = wanted;
-  for (let n = 2; taken.has(name); n++) name = `${wanted} ${n}`;
+  for (let n = 2; taken.has(name); n++) name = `${wanted}${before}${n}`;
   return name;
 }
 
@@ -303,8 +303,8 @@ export function addMaster(project: FontProject, { location, name, from = default
   const source = next.masters.find(({ id }) => id === from) ?? next.masters[0];
   const own = freeName(new Set(next.masters.map((master) => master.name)), name?.trim() || styleNameAt(place));
   const plain = own.replace(/[^A-Za-z0-9]+/g, "") || "Master";
-  const id = freeName(new Set(next.masters.map((master) => master.id)), plain.toLowerCase()).replace(/ /g, "-");
-  const layerName = freeName(new Set(next.masters.map((master) => master.illustratorLayerName ?? "")), `Master_${plain}`).replace(/ /g, "_");
+  const id = freeName(new Set(next.masters.map((master) => master.id)), plain.toLowerCase(), "-");
+  const layerName = freeName(new Set(next.masters.map((master) => master.illustratorLayerName ?? "")), `Master_${plain}`, "_");
   const italicAngle = place.slnt !== undefined && place.slnt !== 0 ? place.slnt : place.ital ? source.metrics.italicAngle || -ITALIC_ANGLE : 0;
   const metrics = { ...(isBetween ? instantiateProject({ ...next, glyphs: {} }, place).metrics : source.metrics), italicAngle };
   const master: FontMaster = { id, name: own, illustratorLayerName: layerName, location: place, metrics };

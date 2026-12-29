@@ -47,6 +47,12 @@ describe("masters", () => {
     assert.throws(() => addMaster(project, { location: {} }), /Regular already/);
   });
 
+  it("gives masters an ID and a layer of their own when their names have no letters from A to Z", () => {
+    let project = family();
+    for (const [i, name] of ["Светлый", "Жирный", "Чёрный", "常规"].entries()) project = addMaster(project, { location: { wght: 500 + 100 * i }, name }).project;
+    for (const key of ["id", "illustratorLayerName"] as const) assert.equal(new Set(project.masters.map((master) => master[key])).size, 5, key);
+  });
+
   it("leans an italic, with its accents, anchors and angle", () => {
     const { project, masterId } = addMaster(family(), { location: { slnt: -12 } });
     const { metrics, name } = project.masters[1];

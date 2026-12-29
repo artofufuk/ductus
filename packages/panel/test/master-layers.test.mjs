@@ -62,4 +62,18 @@ describe("master layer names", () => {
     assert.deepEqual(layersToRead(project), { layerName: "Master_Regular_2", otherLayers: ["Master_Regular"] });
     assert.deepEqual(layersFor(project, "first").masterLayers, ["Master_Regular_2", "Master_Regular"]);
   });
+
+  it("parts masters that were saved with one layer, and leaves it to the one on the artboards", () => {
+    const saved = [
+      { id: "first", name: "Semi Bold", illustratorLayerName: "Master_SemiBold" },
+      { id: "second", name: "SemiBold", illustratorLayerName: "Master_SemiBold" },
+      { id: "third", name: "SemiBold 2", illustratorLayerName: "Master_SemiBold_2" },
+    ];
+    const names = (project) => withLayerNames(project).masters.map((m) => m.illustratorLayerName);
+    assert.deepEqual(names(projectWith(saved)), ["Master_SemiBold", "Master_SemiBold_3", "Master_SemiBold_2"]);
+    const project = { ...projectWith(saved), artboardMasterId: "second" };
+    assert.deepEqual(names(project), ["Master_SemiBold_3", "Master_SemiBold", "Master_SemiBold_2"]);
+    assert.deepEqual(names(withLayerNames(project)), names(project));
+    assert.deepEqual(layersToRead(project), { layerName: "Master_SemiBold", otherLayers: ["Master_SemiBold_3", "Master_SemiBold_2"] });
+  });
 });
