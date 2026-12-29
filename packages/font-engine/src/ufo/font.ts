@@ -39,8 +39,8 @@ const INFO_METRICS = {
   italicAngle: 0,
 } as const satisfies Partial<FontVerticalMetrics>;
 
-/** fontinfo.plist keys for the line gap, in the order in which they are read. */
-const LINE_GAP_KEYS = ["openTypeHheaLineGap", "openTypeOS2TypoLineGap"];
+/** fontinfo.plist keys for the line gap, in the order in which they are read: the typographic one goes with the ascender of the font. */
+const LINE_GAP_KEYS = ["openTypeOS2TypoLineGap", "openTypeHheaLineGap"];
 
 /** lib.plist key for which features are generated and which are written by hand, as JSON. */
 const FEATURES = "com.ductus.features";
@@ -90,7 +90,8 @@ function fontInfo(project: FontProject, master: FontMaster, isDefault: boolean):
     versionMajor: project.versionMajor,
     versionMinor: project.versionMinor,
     ...present(Object.keys(INFO_METRICS).map((field) => [field, master.metrics[field as keyof typeof INFO_METRICS]])),
-    ...(master.metrics.lineGap && Object.fromEntries(LINE_GAP_KEYS.map((key) => [key, Math.round(master.metrics.lineGap)]))),
+    // A gap of 0 is written where hhea has another one, or that would count for both
+    ...((master.metrics.lineGap || master.metrics.lines?.hhea) && Object.fromEntries(LINE_GAP_KEYS.map((key) => [key, Math.round(master.metrics.lineGap || 0)]))),
     ...(master.metrics.lines?.hhea && {
       openTypeHheaAscender: Math.round(master.metrics.lines.hhea.ascender),
       openTypeHheaDescender: Math.round(master.metrics.lines.hhea.descender),

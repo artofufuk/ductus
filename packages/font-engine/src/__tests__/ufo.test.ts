@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { compileTTF, readFont } from "@ductus/compiler";
 import type { FontProject } from "@ductus/shared";
 import { contourArea, generateFeatures, parseDesignspace, parseGlyphs, parseUfo, serializeGlyphs, serializeUfoSources } from "../index.js";
 import { compileAllFormats, openFontFile, readDesignspace, writeUfoSources } from "../node/index.js";
@@ -33,6 +34,11 @@ function twoMasters(names: [string, string] = ["Thin", "Regular"]): FontProject 
     { id: "regular", name: names[1], location: { wght: 400 }, metrics },
   ];
   return project;
+}
+
+/** What the compiled font says about the height of a line, table by table. */
+function lineMetricsOf(project: FontProject): FontProject["metrics"] {
+  return readFont(compileTTF(project).bytes).project.metrics;
 }
 
 /** A project's sources, read back as `readDesignspace` would. */
@@ -90,6 +96,27 @@ describe("UFO round trip", () => {
     project.masters = [{ ...project.masters[0], metrics: project.metrics }];
     const back = roundTrip(project);
     assert.deepEqual(back.metrics.lines, project.metrics.lines);
+  });
+
+  it("keeps a line gap that only one of the tables has, in UFO and Glyphs files", () => {
+    const base = makeBaseProject({ a: makeGlyph("a", 0x61, 500, []) });
+    const withMetrics = (own: Partial<FontProject["metrics"]>): FontProject => {
+      const metrics = { ...base.metrics, ...own };
+      return { ...base, metrics, masters: [{ ...base.masters[0], metrics }] };
+    };
+    const { ascender, descender } = base.metrics;
+    for (const own of [
+      { lineGap: 0, lines: { hhea: { ascender, descender, lineGap: 67 } } },
+      { lineGap: 307, lines: { hhea: { ascender: 905, descender: -212, lineGap: 0 }, useTypo: false } },
+      { lineGap: 90 },
+    ]) {
+      const project = withMetrics(own);
+      for (const back of [roundTrip(project), parseGlyphs(serializeGlyphs(project)).project]) {
+        assert.equal(back.metrics.lineGap, own.lineGap);
+        assert.deepEqual(back.metrics.lines, own.lines);
+        assert.deepEqual(lineMetricsOf(back), lineMetricsOf(project));
+      }
+    }
   });
 
   it("finds a UFO whose file name has to be escaped in the designspace", async () => {

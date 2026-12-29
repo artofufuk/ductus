@@ -341,6 +341,15 @@ export interface MasterChange {
   metrics?: Partial<Omit<FontVerticalMetrics, "unitsPerEm">> | undefined;
 }
 
+/**
+ * Metrics with some of them changed. Another ascender, descender or line gap
+ * counts for the whole font, so what an opened font said for single tables goes.
+ */
+export function changedMetrics({ lines, ...base }: FontVerticalMetrics, change: Partial<FontVerticalMetrics>): FontVerticalMetrics {
+  const keeps = (["ascender", "descender", "lineGap"] as const).every((name) => change[name] === undefined || change[name] === base[name]);
+  return { ...base, ...(lines && keeps && { lines }), ...change };
+}
+
 /** Changes the name, the place or the metrics of a master. The place of the default one is the default of the axes. The em is that of the whole font, see setUnitsPerEm(). */
 export function setMaster(project: FontProject, masterId: string, { name, location, metrics }: MasterChange): FontProject {
   const isDefault = masterId === defaultMasterId(project);
@@ -362,14 +371,8 @@ export function setMaster(project: FontProject, masterId: string, { name, locati
     const places = next.masters.map((master) => next.axes.map((axis) => master.location[axis.tag] ?? axis.default).join());
     if (new Set(places).size < places.length) throw new Error("Two masters cannot be at the same place.");
   }
-  const applyMetrics = (base: FontVerticalMetrics): FontVerticalMetrics => {
-    if (!metrics) return base;
-    const merged = { ...base, ...metrics };
-    if ("lines" in metrics && metrics.lines === undefined) delete merged.lines;
-    return merged;
-  };
-  const masters = next.masters.map((master) => (master.id === masterId ? { ...master, ...(name !== undefined && { name }), metrics: applyMetrics(master.metrics) } : master));
-  return { ...next, masters, ...(isDefault && metrics && { metrics: applyMetrics(next.metrics) }) };
+  const masters = next.masters.map((master) => (master.id === masterId ? { ...master, ...(name !== undefined && { name }), ...(metrics && { metrics: changedMetrics(master.metrics, metrics) }) } : master));
+  return { ...next, masters, ...(isDefault && metrics && { metrics: changedMetrics(next.metrics, metrics) }) };
 }
 
 /** Another name for the default master is one for the font, in the menu and in PostScript. */

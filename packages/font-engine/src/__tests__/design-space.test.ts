@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { compileTTF, compileVariableTTF, readFont, styleFlags, compileOTF } from "@ductus/compiler";
 import type { FontProject, GlyphContour } from "@ductus/shared";
 import {
-  addAxis, addMaster, artboardMasterId, auditGlyph, auditProject, autoKerningClasses, buildAllComposites, drawOutComponents, getKerningValue, getSidebearings, kernedPair, kernPair, moveComponent, postscriptNameOf, removeKerningClass, setKerningException, setKerningPair, setSidebearings, hintingOf, illustratorDrawingToContours, isColorFont, parseDesignspace, serializeUfoSources, setHinting, checkCompatibility, contoursBounds, masterLayer, masterProject, masterStem, mergeArtboards, missingStyles, onArtboard, removeAxis, removeMaster, renameStyle, restyleMaster, setAxis, setMaster, setMasterPlace, undrawnGlyphs, uniqueStyleFonts, draftGlyphs, sortedStyles, styleNameAt, styleProject, withoutDrawings, addComponent, removeComponent, decomposeGlyph, interpolateGlyph, serializeGlyphs, parseGlyphs,
+  addAxis, addMaster, artboardMasterId, auditGlyph, auditProject, autoKerningClasses, buildAllComposites, changedMetrics, drawOutComponents, getKerningValue, getSidebearings, kernedPair, kernPair, moveComponent, postscriptNameOf, removeKerningClass, setKerningException, setKerningPair, setSidebearings, hintingOf, illustratorDrawingToContours, isColorFont, parseDesignspace, serializeUfoSources, setHinting, checkCompatibility, contoursBounds, masterLayer, masterProject, masterStem, mergeArtboards, missingStyles, onArtboard, removeAxis, removeMaster, renameStyle, restyleMaster, setAxis, setMaster, setMasterPlace, undrawnGlyphs, uniqueStyleFonts, draftGlyphs, sortedStyles, styleNameAt, styleProject, withoutDrawings, addComponent, removeComponent, decomposeGlyph, interpolateGlyph, serializeGlyphs, parseGlyphs,
 } from "../index.js";
 import { makeBaseProject, makeGlyph, rectCCW, rectCW } from "./helpers.js";
 
@@ -77,6 +77,18 @@ describe("masters", () => {
     assert.equal(removed.glyphs.H.layers, undefined);
     assert.deepEqual([removed.activeMasterId, artboardMasterId(removed)], [project.masters[0].id, project.masters[0].id]);
     assert.equal(removeMaster(project, project.masters[0].id), project);
+  });
+
+  it("lets go of the line heights of single tables when somebody changes the height of a line, and only then", () => {
+    const { project, masterId } = addMaster(family(), { location: { wght: 700 } });
+    const lines = { hhea: { ascender: 984, descender: -273, lineGap: 0 }, useTypo: false };
+    const own = { ...project, metrics: { ...project.metrics, lines }, masters: project.masters.map((master) => ({ ...master, metrics: { ...master.metrics, lines } })) };
+    assert.deepEqual(setMaster(own, masterId, { metrics: { xHeight: 530 } }).masters[1].metrics.lines, lines);
+    const taller = setMaster(own, own.masters[0].id, { metrics: { ascender: own.metrics.ascender + 50 } });
+    assert.equal("lines" in taller.metrics, false);
+    assert.deepEqual(taller.masters.map(({ metrics }) => metrics.lines), [undefined, lines]);
+    assert.equal("lines" in changedMetrics(own.metrics, { lineGap: 90 }), false);
+    assert.deepEqual(changedMetrics(own.metrics, { descender: own.metrics.descender }).lines, lines);
   });
 
   it("changes metrics of one master", () => {

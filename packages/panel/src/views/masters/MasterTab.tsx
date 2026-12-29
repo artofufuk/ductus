@@ -45,10 +45,8 @@ export function MasterTab({ project, master, slantsLetters, commit }: MasterTabP
     }
   };
   const changeMetrics = (metrics: Partial<Omit<FontVerticalMetrics, "unitsPerEm">>) => {
-    // Editing the vertical line heights drops preserved table lines so the new values apply everywhere.
-    const next = "ascender" in metrics || "descender" in metrics || "lineGap" in metrics ? { ...metrics, lines: undefined } : metrics;
-    commit(setMaster(project, master.id, { metrics: next }), Object.values(metrics).join());
-    if (isRunningInIllustrator()) syncGuidesInIllustrator({ ...master.metrics, ...next }).catch(() => {});
+    commit(setMaster(project, master.id, { metrics }), Object.values(metrics).join());
+    if (isRunningInIllustrator()) syncGuidesInIllustrator({ ...master.metrics, ...metrics }).catch(() => {});
   };
 
   return (

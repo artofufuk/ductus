@@ -7,6 +7,7 @@ import {
   auditGlyph,
   autoKernProject,
   autoSpaceProject,
+  changedMetrics,
   codepointForGlyphName,
   contoursBounds,
   contoursFromSvgPath,
@@ -187,13 +188,13 @@ export function registerDesignTools(server: McpServer, workspace: Workspace): vo
     },
     async ({ familyName, names: nameInput, metrics: metricInput }) => {
       const { project } = workspace;
-      const lines = { ...project.metrics, ...given(metricInput) };
+      const lines = changedMetrics(project.metrics, given(metricInput));
       workspace.project = {
         ...project,
         ...(familyName !== undefined && { familyName }),
         ...given(nameInput),
         metrics: lines,
-        masters: project.masters.map((item) => ({ ...item, metrics: { ...item.metrics, ...given(metricInput) } })),
+        masters: project.masters.map((item) => ({ ...item, metrics: changedMetrics(item.metrics, given(metricInput)) })),
       };
       return json({ familyName: workspace.project.familyName, styleName: workspace.project.styleName, metrics: lines });
     }

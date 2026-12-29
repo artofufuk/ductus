@@ -205,6 +205,9 @@ export function serializeGlyphs(project: FontProject): string {
       const lines = master.metrics.lines;
       const params: Writable[] = [
         ...(axes.length > 0 ? [{ name: "Axis Location", value: axes.map((axis) => ({ Axis: axis.name, Location: round(master.location[axis.tag] ?? axis.default) })) }] : []),
+        // Without one of its own the line gap would be lost: the format has no other place for it
+        ...(master.metrics.lineGap && !lines?.hhea ? [{ name: "hheaLineGap", value: round(master.metrics.lineGap) }] : []),
+        ...(master.metrics.lineGap && !lines?.typo ? [{ name: "typoLineGap", value: round(master.metrics.lineGap) }] : []),
         ...(lines?.hhea ? [
           { name: "hheaAscender", value: round(lines.hhea.ascender) },
           { name: "hheaDescender", value: round(lines.hhea.descender) },
