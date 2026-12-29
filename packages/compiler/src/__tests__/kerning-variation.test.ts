@@ -69,7 +69,7 @@ print(json.dumps(out))`;
     assert.deepEqual(advances, [[-40, -40, -40, -60, 0], [-70, -70, -30, -60, 15], [-100, -100, -20, -60, 30]]);
   });
 
-  it("writes PairPosFormat1 VariationIndex offsets from the start of the subtable", () => {
+  it("writes the VariationIndex offsets of PairPosFormat1 from the start of each PairSet, as OpenType wants", () => {
     const { bytes } = compileVariableTTF(sample());
     const gpos = readSfntTables(bytes).tables.find(({ tag }) => tag === "GPOS")!.data;
     const view = new DataView(gpos.buffer, gpos.byteOffset, gpos.byteLength);
@@ -89,7 +89,7 @@ print(json.dumps(out))`;
           const pairSet = sub + view.getUint16(sub + 10 + i * 2);
           const devOff = view.getUint16(pairSet + 6);
           assert.ok(devOff > 0);
-          assert.equal(view.getUint16(sub + devOff + 4), 0x8000);
+          assert.equal(view.getUint16(pairSet + devOff + 4), 0x8000);
           checked++;
         }
       }
