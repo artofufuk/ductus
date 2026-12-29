@@ -180,6 +180,11 @@ describe("MCP server", () => {
     await callJson("studio_set_glyphs", {
       glyphs: [{ name: "H", advanceWidth: 600, path: "M0 0H100V700H0Z", anchors: [{ name: "top", x: 50, y: 720 }] }],
     });
+    await callJson("studio_set_glyphs", { glyphs: [{ name: "Hbar", advanceWidth: 600, components: [{ baseGlyph: "H" }] }] });
+    await callJson("illustrator_pull_selection", { glyphName: "Hbar" });
+    const [drawn] = await callJson("studio_get_glyphs", { names: ["Hbar"] });
+    assert.deepEqual(drawn.components ?? [], []);
+    await callJson("studio_delete_glyphs", { names: ["Hbar"] });
     await callJson("illustrator_pull_selection", { glyphName: "H", unicode: 0x48 });
     const [glyph] = await callJson("studio_get_glyphs", { names: ["H"] });
     assert.deepEqual(glyph.anchors, [{ name: "top", x: 50, y: 720 }]);

@@ -48,7 +48,8 @@ export function registerIllustratorTools(server: McpServer, workspace: Workspace
         advanceWidth,
         contours,
         anchors: existing?.anchors ?? [],
-        components: existing?.components ?? [],
+        // The drawing is the whole letter: parts that it had would be there twice
+        components: [],
         sourceDrawing: drawing,
       };
       workspace.setGlyph(glyph);
