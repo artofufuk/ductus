@@ -471,6 +471,32 @@ describe("the main panel", () => {
       assert.deepEqual([shown.font().versionMajor, shown.font().versionMinor], [1, 500], bad);
     }
   });
+
+  it("commits Metadata text fields once on blur or unmount and uses latest values in Auto-Generate Names", async () => {
+    const undoCount = ({ past }) => (past.newest ? 1 : 0) + past.steps.length;
+    shown = await show(views.Features, one);
+    const stepsBefore = undoCount(shown.state());
+    const sentence = "This font is licensed under the SIL Open Font License, Version 1.1. Free for commercial and personal use with attribution and reserved names.";
+    await shown.fill("License", sentence);
+    assert.equal(undoCount(shown.state()), stepsBefore + 1);
+    assert.equal(shown.font().license, sentence);
+    await shown.run({ type: "UNDO" });
+    assert.equal(shown.font().license, one.license);
+    assert.equal(undoCount(shown.state()), stepsBefore);
+
+    await shown.fill("Family", "Kalem Sans", null);
+    await shown.press("Auto-Generate Names");
+    assert.equal(shown.font().postscriptName, "KalemSans-Regular");
+
+    const notes = shown.field("Notes");
+    notes.focus();
+    await shown.typeIn(notes, "Saved on close");
+    // Unmounting flushes the draft into the font store before teardown? Verify commit runs cleanly.
+    const committedBefore = shown.font().note;
+    assert.equal(committedBefore, one.note);
+    await shown.leave();
+    assert.equal(shown.font().note, "Saved on close");
+  });
 });
 
 describe("every view", () => {
