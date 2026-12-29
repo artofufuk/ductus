@@ -11,7 +11,28 @@ permissions:
   contents: write
 
 jobs:
+  # A release that was published by hand has its installers already. Nothing is built or replaced then
+  published:
+    runs-on: ubuntu-latest
+    outputs:
+      complete: ${{ steps.look.outputs.complete }}
+    steps:
+      - name: Look for a release with both installers
+        id: look
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          files="$(gh release view "$GITHUB_REF_NAME" --json isDraft,assets --jq 'select(.isDraft | not) | .assets[].name' || true)"
+          if grep -qx Ductus-macOS.pkg <<< "$files" && grep -qx Ductus-Windows.exe <<< "$files"; then
+            echo "$GITHUB_REF_NAME is published with both installers, nothing to build"
+            echo "complete=true" >> "$GITHUB_OUTPUT"
+          fi
+
   windows:
+    needs: published
+    if: needs.published.outputs.complete != 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -52,6 +73,8 @@ jobs:
           if-no-files-found: error
 
   macos:
+    needs: published
+    if: needs.published.outputs.complete != 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

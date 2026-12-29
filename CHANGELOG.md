@@ -1,6 +1,8 @@
 # changes
 
-## Unreleased
+## unreleased
+
+- The release workflow builds nothing for a release that is published with both installers already. It built them again, and failed when GitHub had no Mac for it.
 
 ### fonts
 
