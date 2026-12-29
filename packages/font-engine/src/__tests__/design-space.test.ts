@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { compileTTF, compileVariableTTF, readFont, styleFlags, compileOTF } from "@ductus/compiler";
 import type { FontProject, GlyphContour } from "@ductus/shared";
 import {
-  addAxis, addMaster, artboardMasterId, auditGlyph, auditProject, autoKerningClasses, buildAllComposites, drawOutComponents, getKerningValue, getSidebearings, kernedPair, kernPair, moveComponent, removeKerningClass, setKerningException, setKerningPair, setSidebearings, hintingOf, illustratorDrawingToContours, isColorFont, parseDesignspace, serializeUfoSources, setHinting, checkCompatibility, contoursBounds, masterLayer, masterProject, masterStem, mergeArtboards, missingStyles, onArtboard, removeAxis, removeMaster, restyleMaster, setAxis, setMaster, setMasterPlace, undrawnGlyphs, draftGlyphs, sortedStyles, styleNameAt, styleProject, withoutDrawings, addComponent, removeComponent, decomposeGlyph, interpolateGlyph, serializeGlyphs, parseGlyphs,
+  addAxis, addMaster, artboardMasterId, auditGlyph, auditProject, autoKerningClasses, buildAllComposites, drawOutComponents, getKerningValue, getSidebearings, kernedPair, kernPair, moveComponent, postscriptNameOf, removeKerningClass, setKerningException, setKerningPair, setSidebearings, hintingOf, illustratorDrawingToContours, isColorFont, parseDesignspace, serializeUfoSources, setHinting, checkCompatibility, contoursBounds, masterLayer, masterProject, masterStem, mergeArtboards, missingStyles, onArtboard, removeAxis, removeMaster, restyleMaster, setAxis, setMaster, setMasterPlace, undrawnGlyphs, uniqueStyleFonts, draftGlyphs, sortedStyles, styleNameAt, styleProject, withoutDrawings, addComponent, removeComponent, decomposeGlyph, interpolateGlyph, serializeGlyphs, parseGlyphs,
 } from "../index.js";
 import { makeBaseProject, makeGlyph, rectCCW, rectCW } from "./helpers.js";
 
@@ -388,5 +388,36 @@ describe("smart parts", () => {
     const drawing = { origin: [0, 0] as [number, number], unitsPerPoint: 1, yDown: false, paths: [] };
     const { project: read } = mergeArtboards(makeBaseProject({}), [{ glyphName: "_part.leg", advanceWidthPt: 300, drawing }]);
     assert.equal(read.glyphs["_part.leg"].export, false);
+  });
+
+  it("transliterates and deduplicates PostScript style names", () => {
+    assert.equal(postscriptNameOf("Test", "Regular", 400), "Test-Regular");
+    assert.equal(postscriptNameOf("Test", "SemiBold", 600), "Test-SemiBold");
+    assert.equal(postscriptNameOf("Test", "中等", 500), "Test-W500");
+    assert.equal(postscriptNameOf("Test", "粗体", 700), "Test-W700");
+    assert.equal(postscriptNameOf("Test", "Kalın", 700), "Test-Kalin");
+    assert.equal(postscriptNameOf("Søren", "Groß"), "Soren-Gross");
+
+    const base = family();
+    const made = uniqueStyleFonts(
+      ["中等", "Kalin", "粗体", "Kalın"].map((name, i) => ({
+        ...base,
+        familyName: "Test",
+        styleName: name,
+        postscriptName: postscriptNameOf("Test", name, [500, 600, 700, 700][i]),
+      }))
+    );
+    assert.deepEqual(made.map((f) => f.postscriptName), ["Test-W500", "Test-Kalin", "Test-W700", "Test-Kalin2"]);
+
+    const cases = uniqueStyleFonts([
+      { ...base, postscriptName: "Test-Semibold" },
+      { ...base, postscriptName: "Test-SemiBold" },
+    ]);
+    assert.deepEqual(cases.map((f) => f.postscriptName), ["Test-Semibold", "Test-SemiBold2"]);
+
+    assert.throws(
+      () => uniqueStyleFonts([base, base], ["Custom-One", "custom-one"]),
+      /Two styles share the PostScript name/
+    );
   });
 });

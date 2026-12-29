@@ -18,6 +18,7 @@ import {
   instantiateProject,
   masterLayer,
   measureStems,
+  postscriptNameOf,
   roundContours,
   svgPathFromContours,
   withoutKerningOf,
@@ -81,14 +82,6 @@ function given<T extends object>(input: T | undefined): { [K in keyof T]?: Exclu
 }
 
 /** Names that a font shares between its files: ASCII, without spaces. */
-function postscriptName(family: string, style: string): string {
-  const plain = (name: string) =>
-    name
-      .normalize("NFD")
-      .replace(/ı/g, "i")
-      .replace(/[^\x21-\x7e]|[[\](){}<>/%]/g, "");
-  return `${plain(family) || "Untitled"}-${plain(style) || "Regular"}`;
-}
 
 /** What a client wants to know about a glyph that it drew. */
 function describeGlyph(project: FontProject, name: string, masterId: string) {
@@ -176,7 +169,7 @@ export function registerDesignTools(server: McpServer, workspace: Workspace): vo
         familyName,
         ...credits,
         styleName,
-        postscriptName: credits.postscriptName ?? postscriptName(familyName, styleName),
+        postscriptName: credits.postscriptName ?? postscriptNameOf(familyName, styleName),
         metrics: lines,
         masters: [{ id: "regular", name: styleName, illustratorLayerName: "Master_Regular", location: {}, metrics: lines }],
         glyphs: { space },

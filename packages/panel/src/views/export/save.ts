@@ -1,5 +1,5 @@
 /** Exports to the disk, and as downloads where there is none. */
-import { serializeGlyphs, serializeUfoSources } from "@ductus/font-engine";
+import { serializeGlyphs, serializeUfoSources, uniqueStyleFonts } from "@ductus/font-engine";
 import type { FontProject } from "@ductus/shared";
 import { reasonOf } from "../../lib/alert";
 import type { NodeSystem } from "../../lib/system";
@@ -25,7 +25,8 @@ function safeFileBase(name: string): string {
 
 function filesOf({ fonts, name, format, options }: Export, zlib: NodeSystem["zlib"] = null): { files: FontFile[]; notes: string[] } {
   const compress = zlib && ((data: Uint8Array) => new Uint8Array(zlib.brotliCompressSync(data)));
-  const made = fonts.map((font) => fontFilesOf(font, fonts.length > 1 ? safeFileBase(font.postscriptName) : name, format, options, compress));
+  const named = fonts.length > 1 ? uniqueStyleFonts(fonts) : fonts;
+  const made = named.map((font) => fontFilesOf(font, named.length > 1 ? safeFileBase(font.postscriptName) : name, format, options, compress));
   return { files: made.flatMap(({ files }) => files), notes: made.flatMap(({ notes }) => notes) };
 }
 

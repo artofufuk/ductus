@@ -79,6 +79,23 @@ describe("the export dialog", () => {
     assert.ok(fontIn("All", "fonts", "MyFont-Bold.otf").glyphs.A.contours.length > 0);
   });
 
+  it("writes four distinct files and PostScript names for CJK and Turkish style names", async () => {
+    const styles = [
+      { name: "中等", location: { wght: 500, wdth: 100 } },
+      { name: "Kalin", location: { wght: 600, wdth: 100 } },
+      { name: "粗体", location: { wght: 700, wdth: 100 } },
+      { name: "Kalın", location: { wght: 700, wdth: 100 } },
+    ];
+    const view = await open({ ...three, familyName: "Test", postscriptName: "Test-Regular", instances: styles });
+    await view.choose("Regular", "All 4 Styles");
+    save.answer = "Named";
+    await view.press("Export…");
+    const files = readdirSync(join(folder, "Named", "fonts")).sort();
+    assert.deepEqual(files, ["Test-Kalin.otf", "Test-Kalin2.otf", "Test-W500.otf", "Test-W700.otf"]);
+    const names = files.map((file) => fontIn("Named", "fonts", file).postscriptName);
+    assert.deepEqual(names, ["Test-Kalin", "Test-Kalin2", "Test-W500", "Test-W700"]);
+  });
+
   it("writes variable fonts, web fonts and sources", async () => {
     const view = await open(three);
     await view.choose("OpenType (.otf)", "Variable TrueType (.ttf)");
