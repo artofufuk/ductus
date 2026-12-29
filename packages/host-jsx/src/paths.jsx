@@ -81,7 +81,8 @@ function hasSamePoints(paths, contours) {
   return true;
 }
 
-function hasSameAppearance(paths, contours) {
+/** Whether paths look as contours say: open or closed, their colors, and how these mix. */
+function hasSameAppearance(doc, paths, contours) {
   for (var i = 0; i < paths.length; i++) {
     var path = paths[i];
     var contour = contours[i];
@@ -91,9 +92,7 @@ function hasSameAppearance(paths, contours) {
     if (Boolean(gradient) !== Boolean(contour.gradient)) return false;
     if (contour.gradient) {
       if (gradient.indexOf('{"type":"' + contour.gradient.type + '"') !== 0) return false;
-    } else if (fillOf(path) !== String(contour.fill || "").toLowerCase()) {
-      return false;
-    }
+    } else if (!isSameFill(doc, fillOf(path), String(contour.fill || "").toLowerCase())) return false;
   }
   return true;
 }

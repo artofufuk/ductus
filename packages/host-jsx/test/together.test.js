@@ -186,6 +186,26 @@ for (const hasIds of [true, false]) {
       check(sync(), (letter) => place(letter, (x, y) => [x + 40, y], letter.advanceWidth + 80));
     });
 
+    it("moves a colored letter without drawing it again, as long as its color stays", () => {
+      const cases = [
+        ["RGB", { typename: "RGBColor", red: 255, green: 136, blue: 0 }, "#ff8800", true],
+        ["RGB", { typename: "RGBColor", red: 20, green: 20, blue: 20 }, "#141414", true],
+        ["RGB", { typename: "RGBColor", red: 255, green: 136, blue: 0 }, "#ff0000", false],
+        // Red as Illustrator converts it, and black
+        ["CMYK", { typename: "CMYKColor", cyan: 0, magenta: 99, yellow: 100, black: 5 }, "#ff0000", true],
+        ["CMYK", { typename: "CMYKColor", cyan: 0, magenta: 0, yellow: 0, black: 100 }, "#ff0000", false],
+      ];
+      for (const [space, fillColor, fill, isMoved] of cases) {
+        const { ai, items } = open();
+        ai.document.documentColorSpace = `DocumentColorSpace.${space}`;
+        for (const item of items()) for (const path of item.list ?? [item]) path.fillColor = fillColor;
+        const before = items();
+        const glyphs = LETTERS.map((letter) => ({ ...letter, contours: letter.contours.map(({ nodes }) => ({ ...contour(...nodes.map(({ x, y }) => [x + 40, y])), fill })) }));
+        ai.call("replaceOutlines", { unitsPerEm: EM, descender: -200, layerName: "Master_Regular", glyphs });
+        assert.equal(items().every((item, i) => item === before[i]), isMoved, `${space} ${fill}`);
+      }
+    });
+
     it("keeps artboards in their order, inside the canvas and apart from each other", () => {
       const { ai, sync, transform } = open();
       transform([2, 0, 0, 2]);

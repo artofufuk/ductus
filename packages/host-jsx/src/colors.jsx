@@ -19,9 +19,21 @@ function fillOf(part) {
   var item = painted(part);
   if (!item.filled) return "";
   var rgb = rgbOf(item.fillColor);
-  // Rich and plain black, in either color mode
-  if (!rgb || (rgb[0] < 45 && rgb[1] < 45 && rgb[2] < 45)) return "";
+  if (!rgb || isBlack(rgb)) return "";
   return "#" + hexByte(rgb[0]) + hexByte(rgb[1]) + hexByte(rgb[2]);
+}
+
+/** Rich and plain black, in either color mode. */
+function isBlack(rgb) {
+  return rgb[0] < 45 && rgb[1] < 45 && rgb[2] < 45;
+}
+
+/** Whether a path that has the fill `drawn` was drawn with `wanted`, "#rrggbb" or "". */
+function isSameFill(doc, drawn, wanted) {
+  if (wanted !== "" && isBlack([parseInt(wanted.substr(1, 2), 16), parseInt(wanted.substr(3, 2), 16), parseInt(wanted.substr(5, 2), 16)])) wanted = "";
+  // In a CMYK document Illustrator makes another color of each, so that only black can be told from the others
+  if (String(doc.documentColorSpace).toUpperCase().indexOf("CMYK") >= 0) return (drawn === "") === (wanted === "");
+  return drawn === wanted;
 }
 
 // Red, green and blue of a color, or null for one that is not plain
