@@ -215,7 +215,9 @@ export async function previewVariableGlyphInIllustrator(opts: {
 /** The key of artwork that the panel has just drawn and need not read back. */
 export const TRUSTED_KEY = "drawn";
 /** How long Illustrator may stand still for one part of a large font. */
-const READING_MS = 800;
+const READING_MS = 400;
+/** Cap on serialized path text per pull batch so older CEP runtimes do not stall. */
+const READING_CHARS = 250_000;
 
 /** A path as the host script writes it: anchor, left and right handle and 1 for a smooth point, seven numbers each. */
 interface FlatPath {
@@ -251,7 +253,7 @@ export async function pullArtboardsFromIllustrator(opts: {
   /** Nobody has asked for it: a document without a font has no artboards then. */
   isLooking?: boolean;
 }): Promise<{ artboards: PulledArtboard[]; pending: number }> {
-  const { artboards, pending } = await callHost<{ artboards: PulledArtboard[]; pending?: number }>("pullArtboards", { ...opts, budgetMs: READING_MS });
+  const { artboards, pending } = await callHost<{ artboards: PulledArtboard[]; pending?: number }>("pullArtboards", { ...opts, budgetMs: READING_MS, budgetChars: READING_CHARS });
   for (const artboard of artboards) {
     if (!("drawing" in artboard)) continue;
     artboard.drawing.paths = artboard.drawing.paths.map((path) => ("points" in path ? unpackPath(path as unknown as FlatPath) : path));

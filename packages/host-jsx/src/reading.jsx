@@ -74,9 +74,31 @@ function whatToRead(doc, opts, unitsPerEm, descender) {
     if (!leaf.isPath || leaf.owner < 0) continue;
     var path = leaf.item;
     var b = leaf.bounds;
-    var key = keyOf([b[0], b[1], b[2], b[3], path.pathPoints.length, path.length, path.area, path.closed ? 1 : 0, parseInt(fillOf(path).substr(1) || "0", 16), numberOf(gradientOf(path) + blendOf(path))]);
+    var key = keyOf([b[0], b[1], b[2], b[3], path.pathPoints.length, Number(path.length) || 0, Number(path.area) || 0, path.closed ? 1 : 0, parseInt(fillOf(path).substr(1) || "0", 16), numberOf(gradientOf(path) + blendOf(path))]);
     (reading.byArtboard[leaf.owner] || (reading.byArtboard[leaf.owner] = [])).push({ item: path, key: key });
   }
+  var names = [];
+  var isGlyph = [];
+  var keys = [];
+  for (var ai = 0, artboardCount = doc.artboards.length; ai < artboardCount; ai++) {
+    var ab = doc.artboards[ai];
+    names.push(boardName(ab));
+    var valid = isGlyphBoard(ab);
+    isGlyph.push(valid);
+    if (!valid) {
+      keys.push("");
+      continue;
+    }
+    var frame = reading.frames[ai];
+    var own = reading.byArtboard[ai] || [];
+    var ownKey = keyOf([frame.x, frame.y, frame.width, frame.em, unitsPerEm]);
+    for (var ci = 0; ci < own.length; ci++) ownKey += own[ci].key;
+    keys.push(ownKey);
+  }
+  reading.names = names;
+  reading.isGlyph = isGlyph;
+  reading.keys = keys;
+  reading.ids = boardIds(doc);
   return reading;
 }
 
@@ -254,18 +276,18 @@ expose({
       // artboards that are left are `pending`, and have to be asked for again
       var started = new Date().getTime();
       var budget = (opts && opts.budgetMs) || 1e9;
+      var budgetChars = (opts && opts.budgetChars) || 1e9;
+      var chars = 0;
+      var readCount = 0;
       var pending = 0;
       var results = [];
-      var ids = boardIds(doc);
-      for (var ai = 0, artboardCount = doc.artboards.length; ai < artboardCount; ai++) {
-        var ab = doc.artboards[ai];
-        var name = String(ab.name || "").replace(/^\s+|\s+$/g, "");
-        if (!isGlyphBoard(ab)) continue;
-
+      var ids = reading.ids;
+      for (var ai = 0, artboardCount = reading.names.length; ai < artboardCount; ai++) {
+        if (!reading.isGlyph[ai]) continue;
+        var name = reading.names[ai];
         var frame = reading.frames[ai];
         var own = reading.byArtboard[ai] || [];
-        var key = keyOf([frame.x, frame.y, frame.width, frame.em, unitsPerEm]);
-        for (var ci = 0; ci < own.length; ci++) key += own[ci].key;
+        var key = reading.keys[ai];
         if (isHidden) {
           results.push({ glyphName: name, key: "", unchanged: true });
           continue;
@@ -279,13 +301,18 @@ expose({
           results.push({ glyphName: name, key: key, unchanged: true });
           continue;
         }
-        if (new Date().getTime() - started > budget) {
+        if (new Date().getTime() - started > budget || (readCount > 0 && chars >= budgetChars)) {
           pending++;
           results.push({ glyphName: name, key: "", pending: true });
           continue;
         }
         var paths = [];
-        for (var oi = 0; oi < own.length; oi++) paths.push(pathItemToText(own[oi].item));
+        for (var oi = 0; oi < own.length; oi++) {
+          var text = pathItemToText(own[oi].item);
+          paths.push(text);
+          chars += text.length;
+        }
+        readCount++;
         // A letter that is not back on its artboard, because the user has undone that
         var away = reading.away[ai] || { x: 0, y: 0 };
 

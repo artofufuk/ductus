@@ -565,4 +565,51 @@ describe("the main panel and its document", () => {
     assert.ok(actions.some(({ message }) => /H is locked and stays as it was/.test(message ?? "")));
     assert.equal(Math.round(right(session.font.glyphs.H.layers.bold)), 680);
   });
+
+  it("maps CJK artboard names across batches, retries busy errors, and preserves partial progress", async () => {
+    const { artboards, layers } = ai.document;
+    Object.assign(artboards[0], { name: "中", artboardRect: [0, 0, 100, -100] });
+    artboards.add([200, 0, 300, -100]).name = "文";
+    artboards.add([400, 0, 500, -100]).name = "一";
+    const layer = layers[0];
+    for (const left of [0, 200, 400]) {
+      layer.pathItems.add().setEntirePath([[left + 10, -20], [left + 80, -20], [left + 80, -80], [left + 10, -80]]);
+    }
+
+    const { call } = ai;
+    let pulls = 0;
+    let failBusy = true;
+    ai.call = (name, opts) => {
+      if (name === "pullArtboards") {
+        pulls++;
+        if (pulls === 2 && failBusy) {
+          failBusy = false;
+          throw new Error("busy");
+        }
+        return call(name, { ...opts, budgetChars: 1 });
+      }
+      return call(name, opts);
+    };
+    const { session, idle } = open();
+    await session.sync(false);
+    await wait(() => ["中", "文", "一"].every((ch) => session.font.glyphs[ch]), 5000);
+    await idle();
+    assert.equal(session.font.glyphs["中"].unicode, 0x4e2d);
+    assert.equal(session.font.glyphs["文"].unicode, 0x6587);
+    assert.equal(session.font.glyphs["一"].unicode, 0x4e00);
+
+    const second = open();
+    let secondPulls = 0;
+    ai.call = (name, opts) => {
+      if (name === "pullArtboards") {
+        secondPulls++;
+        if (secondPulls === 2) throw new Error("document closed");
+        return call(name, { ...opts, budgetChars: 1 });
+      }
+      return call(name, opts);
+    };
+    await second.session.sync(false);
+    await wait(() => secondPulls >= 2 && !second.session.isBusyNow(), 5000);
+    assert.equal(second.session.font.glyphs["中"]?.unicode, 0x4e2d);
+  });
 });

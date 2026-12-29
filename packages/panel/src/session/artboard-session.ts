@@ -17,7 +17,7 @@ import {
 import type { FontProject, FontVerticalMetrics, GlyphData } from "@ductus/shared";
 import { askUser, messageOf, reasonOf, showAlert } from "../lib/alert";
 import { readBackup } from "../lib/backup";
-import { isRunningInIllustrator, readAutoFitSetting, reloadHost } from "../lib/cep";
+import { IllustratorBusy, isRunningInIllustrator, readAutoFitSetting, reloadHost } from "../lib/cep";
 import {
   autoFitArtboardsInIllustrator,
   confirmReadingInIllustrator,
@@ -90,6 +90,7 @@ export class ArtboardSession {
   private readonly artboardKeys = new WeakMap<GlyphData, string>();
   /** A large font that is still being read: what has come so far, shown when it is whole. */
   private partlyRead: { base: FontProject; read: FontProject; drawnOn: string[] } | null = null;
+  private readRetries = 0;
 
   constructor(
     font: FontProject,
@@ -333,13 +334,23 @@ export class ArtboardSession {
     try {
       while (isWritingBack()) await pause(100);
       const drawnCount = await this.read(silent);
+      this.readRetries = 0;
       if (drawnCount === null) window.setTimeout(() => void this.sync(silent), READING_PAUSE_MS);
       else if (silent) {
         if (drawnCount > 0) this.liveFont.installLater();
       } else if (drawnCount === 0) this.report("No drawn artboards yet");
       else this.report(`Synced ${drawnCount} glyph(s)${(await this.liveFont.install(this.font)).ok ? " · Live font ready" : ""}`);
     } catch (error) {
+      if (this.partlyRead) {
+        if (error instanceof IllustratorBusy && this.readRetries < 3) {
+          this.readRetries++;
+          window.setTimeout(() => void this.sync(silent), READING_PAUSE_MS * 2);
+          return;
+        }
+        if (this.partlyRead.read !== this.font) this.show(this.partlyRead.read);
+      }
       this.partlyRead = null;
+      this.readRetries = 0;
       if (!silent) this.report(messageOf(error));
     } finally {
       this.isSyncing = false;
@@ -385,7 +396,7 @@ export class ArtboardSession {
     let nextAsk = 0;
     const interval = window.setInterval(async () => {
       // A busy Illustrator answers late; asking again meanwhile only makes a queue
-      if (this.isSyncing || this.isLoading || isAsking || Date.now() < nextAsk) return;
+      if (this.isSyncing || this.isLoading || this.partlyRead || isAsking || Date.now() < nextAsk) return;
       isAsking = true;
       const asked = Date.now();
       let answered = asked;

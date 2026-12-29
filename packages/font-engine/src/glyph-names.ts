@@ -365,6 +365,11 @@ export function codepointForGlyphName(name: string): number | null {
     const cp = parseInt(uMatch[1], 16);
     if (cp <= 0x10ffff) return cp;
   }
+  const chars = [...name];
+  if (chars.length === 1) {
+    const cp = chars[0].codePointAt(0)!;
+    if (cp >= 0x20 && (cp < 0xd800 || cp > 0xdfff)) return cp;
+  }
   return null;
 }
 

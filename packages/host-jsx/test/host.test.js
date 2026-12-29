@@ -1165,4 +1165,39 @@ describe("host script", () => {
     assert.equal(openRes.result.replaced, 1);
     assert.equal(JSON.parse(host.pullArtboards({ unitsPerEm: 1000, descender: -200 })).result.artboards[0].drawing.paths[0].closed, false);
   });
+
+  it("caps pullArtboards batches by budgetChars and guarantees forward progress", () => {
+    const shapes = [0, 200, 400].map((left) =>
+      pathItem([[left + 10, -20], [left + 80, -20], [left + 80, -80], [left + 10, -80]], { filled: false })
+    );
+    const layer = { name: "Master_Regular", visible: true, locked: false, pageItems: shapes };
+    const document = {
+      name: "CJK.ai",
+      artboards: [
+        { name: "中", artboardRect: [0, 0, 100, -100] },
+        { name: "文", artboardRect: [200, 0, 300, -100] },
+        { name: "一", artboardRect: [400, 0, 500, -100] },
+      ],
+      layers: [layer],
+      pathItems: shapes,
+    };
+    const host = hostWith(document);
+    const known = {};
+    const collected = [];
+    let isMore = false;
+    let rounds = 0;
+    for (;;) {
+      rounds++;
+      const res = JSON.parse(host.pullArtboards({ unitsPerEm: 1000, descender: -200, budgetChars: 1, known, isMore })).result;
+      const fresh = res.artboards.filter((a) => "drawing" in a);
+      assert.equal(fresh.length, 1, "expected exactly one artboard per batch when budgetChars=1");
+      collected.push(fresh[0].glyphName);
+      known[fresh[0].glyphName] = fresh[0].key;
+      if (res.pending === 0) break;
+      isMore = true;
+      assert.ok(rounds < 5, "too many rounds");
+    }
+    assert.deepEqual(collected, ["中", "文", "一"]);
+    assert.equal(rounds, 3);
+  });
 });

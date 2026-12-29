@@ -230,6 +230,22 @@ export const GlyphsView = memo(function GlyphsView({
           drawn
         });
       }
+      if (blockId === "entire") {
+        const seenNames = new Set(base.map((slot) => slot.name));
+        const ordered = [...(glyphOrder ?? []), ...Object.keys(glyphs)];
+        for (const name of ordered) {
+          if (name === ".notdef" || name === "space" || seenNames.has(name)) continue;
+          const existing = glyphs[name];
+          if (!existing) continue;
+          seenNames.add(name);
+          base.push({
+            name: existing.name,
+            unicode: existing.unicode,
+            char: existing.character ?? (existing.unicode !== null ? String.fromCodePoint(existing.unicode) : existing.name),
+            drawn: isDrawn(design, existing)
+          });
+        }
+      }
     }
 
     if (!q) return base;
