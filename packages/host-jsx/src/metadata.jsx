@@ -84,6 +84,7 @@ expose({
       }
       var doc = fontDocument();
       if (!doc) return ok({ document: "", data: "", artboards: [] });
+      noteShown(doc);
       if (opts && opts.isNameOnly) return ok({ document: documentKey(doc), data: "", artboards: [] });
       var names = [];
       for (var i = 0; i < doc.artboards.length; i++) names.push(String(doc.artboards[i].name || ""));

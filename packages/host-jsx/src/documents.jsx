@@ -64,10 +64,45 @@ function isKerningDocument(doc) {
   return String(doc.name).indexOf("Ductus_Kerning") === 0;
 }
 
+/** The document whose font the panels show, by its key, and the keys of all that were open when they took it over. */
+var shown = { key: "", open: [] };
+
+function noteShown(doc) {
+  shown = { key: documentKey(doc), open: [] };
+  for (var i = 0; i < app.documents.length; i++) shown.open.push(documentKey(app.documents[i]));
+}
+
+// Runs `action` with the document whose font the panels show. Somebody may have
+// gone on to another one before an edit is drawn, which has letters of the same
+// names: then the first one comes to the front for it. Null when it was closed.
+function withShownDocument(action) {
+  var doc = fontDocument();
+  if (!doc || !shown.key || documentKey(doc) === shown.key) return action(doc);
+  var own = documentWith(shown.key);
+  if (!own) {
+    // Saved under another name it is still the same
+    var isRenamed = shown.open.length === app.documents.length;
+    for (var i = 0; i < shown.open.length; i++) if (shown.open[i] === documentKey(doc)) isRenamed = false;
+    return action(isRenamed ? doc : null);
+  }
+  var front = app.activeDocument;
+  own.activate();
+  forgetGuides();
+  useMeasuresOf(own);
+  try {
+    return action(own);
+  } finally {
+    front.activate();
+    forgetGuides();
+  }
+}
+
 // The document of the font: the active one, unless that is the kerning preview
 function fontDocument() {
   if (app.documents.length === 0) return null;
   var found = isKerningDocument(app.activeDocument) ? null : app.activeDocument;
+  // Behind the preview is the font that it shows, and not whichever comes first
+  if (!found && shown.key) found = documentWith(shown.key);
   for (var i = 0; !found && i < app.documents.length; i++) {
     if (!isKerningDocument(app.documents[i])) found = app.documents[i];
   }

@@ -287,28 +287,29 @@ expose({
   // glyph, or left alone where no such move says it all
   replaceOutlines: function (opts) {
     try {
-      var doc = fontDocument();
-      if (!doc) return ok({ replaced: 0 });
-      var glyphs = opts.glyphs || [];
-      var art = settledArtwork(doc, opts.unitsPerEm, opts.descender);
-      var indexes = boardsByName(doc);
-      var drawn = [];
-      var replaced = 0;
-      var isResized = false;
-      for (var i = 0; i < glyphs.length; i++) {
-        var index = indexes["_" + glyphs[i].glyphName];
-        if (index === undefined) continue;
-        var glyph = glyphs[i];
-        if (glyph.contours && glyph.move !== undefined && isUnread(art.ids[index])) {
-          if (!glyph.move) continue;
-          moveDrawing(art, index, glyph.move);
-          glyph = { glyphName: glyph.glyphName, advanceWidth: glyph.advanceWidth, isMoved: true };
-        } else if (glyph.contours) replaceOutline(doc, art, index, glyph, opts, drawn);
-        if (glyph.advanceWidth !== undefined && fitGlyph(doc, art, index, glyph)) isResized = true;
-        replaced++;
-      }
-      finishDrawing(doc, art, drawn, isResized);
-      return ok({ replaced: replaced, isCrowded: art.isCrowded });
+      return withShownDocument(function (doc) {
+        if (!doc) return ok({ replaced: 0 });
+        var glyphs = opts.glyphs || [];
+        var art = settledArtwork(doc, opts.unitsPerEm, opts.descender);
+        var indexes = boardsByName(doc);
+        var drawn = [];
+        var replaced = 0;
+        var isResized = false;
+        for (var i = 0; i < glyphs.length; i++) {
+          var index = indexes["_" + glyphs[i].glyphName];
+          if (index === undefined) continue;
+          var glyph = glyphs[i];
+          if (glyph.contours && glyph.move !== undefined && isUnread(art.ids[index])) {
+            if (!glyph.move) continue;
+            moveDrawing(art, index, glyph.move);
+            glyph = { glyphName: glyph.glyphName, advanceWidth: glyph.advanceWidth, isMoved: true };
+          } else if (glyph.contours) replaceOutline(doc, art, index, glyph, opts, drawn);
+          if (glyph.advanceWidth !== undefined && fitGlyph(doc, art, index, glyph)) isResized = true;
+          replaced++;
+        }
+        finishDrawing(doc, art, drawn, isResized);
+        return ok({ replaced: replaced, isCrowded: art.isCrowded });
+      });
     } catch (e) {
       return fail(e);
     }

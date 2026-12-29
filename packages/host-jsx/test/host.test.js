@@ -615,6 +615,43 @@ describe("host script", () => {
     }
   });
 
+  it("draws an edit in the document of its font, whichever is in front by then", () => {
+    const documents = ["First.ai", "Second.ai", "Ductus_Kerning"].map((name) => {
+      const rectangle = pathItem([[10, -144], [60, -144], [60, -18], [10, -18]]);
+      rectangle.translate = () => (rectangle.isMoved = true);
+      const document = Object.assign(drawable({ artboards: [{ name: "s", artboardRect: [0, 0, 100, -180] }], items: [rectangle] }), { name, fullName: name, path: "/" });
+      document.activate = () => (app.activeDocument = document);
+      return Object.assign(document, { rectangle });
+    });
+    const [first, second, kerning] = documents;
+    const app = { version: "30.0", documents, activeDocument: second };
+    const host = hostWith(second, { app });
+    const node = (x, y) => ({ x, y, inX: x, inY: y, outX: x, outY: y });
+    const scale = 1000 / 180;
+    const contours = [{ closed: true, nodes: [[15, 0], [65, 0], [65, 126], [15, 126]].map(([x, y]) => node(x * scale, y * scale)) }];
+    /** In which documents something was moved since the last time. */
+    const moved = () => [first, second, kerning].filter(({ rectangle }) => rectangle.isMoved && !(rectangle.isMoved = false)).map(({ name }) => name);
+    const draw = () => assert.equal(JSON.parse(host.replaceOutlines({ unitsPerEm: 1000, descender: -200, glyphs: [{ glyphName: "s", contours }] })).ok, true);
+    assert.equal(JSON.parse(host.readFontData({ isNameOnly: true })).result.document, "Second.ai");
+    // Behind the preview the first one of the list was taken
+    for (const front of [first, kerning]) {
+      app.activeDocument = front;
+      draw();
+      assert.deepEqual(moved(), ["Second.ai"]);
+      assert.equal(app.activeDocument, front);
+    }
+    // Saved under another name
+    second.fullName = "Third.ai";
+    app.activeDocument = second;
+    draw();
+    assert.deepEqual(moved(), ["Second.ai"]);
+    // Closed
+    documents.splice(1, 1);
+    app.activeDocument = first;
+    draw();
+    assert.deepEqual(moved(), []);
+  });
+
   it("answers with the reason when it cannot do something", () => {
     const { ok, error } = JSON.parse(hostWith({ selection: [] }).pullSelection({}));
     assert.equal(ok, false);
