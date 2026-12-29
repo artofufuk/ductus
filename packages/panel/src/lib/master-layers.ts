@@ -4,17 +4,40 @@ import type { FontMaster, FontProject } from "@ductus/shared";
 
 const usualName = ({ name }: FontMaster) => `Master_${name.replace(/[^A-Za-z0-9]+/g, "") || "Regular"}`;
 
+function freeLayerName(taken: ReadonlySet<string>, wanted: string): string {
+  let name = wanted;
+  for (let n = 2; taken.has(name); n++) name = `${wanted}_${n}`;
+  return name;
+}
+
+function assignedLayerNames(masters: readonly FontMaster[]): string[] {
+  const taken = new Set<string>();
+  for (const master of masters) {
+    if (master.illustratorLayerName) taken.add(master.illustratorLayerName);
+  }
+  return masters.map((master) => {
+    if (master.illustratorLayerName) return master.illustratorLayerName;
+    const name = freeLayerName(taken, usualName(master));
+    taken.add(name);
+    return name;
+  });
+}
+
 /** Masters of a font from elsewhere have no layer yet, and get the usual one. */
 export function layerNameOf({ masters }: FontProject, masterId: string): string {
-  const master = masters.find(({ id }) => id === masterId) ?? masters[0];
-  return master.illustratorLayerName || usualName(master);
+  const names = assignedLayerNames(masters);
+  const index = masters.findIndex(({ id }) => id === masterId);
+  return names[index >= 0 ? index : 0] ?? "Master_Regular";
 }
 
 /** Keeps the names of the layers, which stay when a master is renamed. */
-export const withLayerNames = (project: FontProject): FontProject => ({
-  ...project,
-  masters: project.masters.map((master) => (master.illustratorLayerName ? master : { ...master, illustratorLayerName: usualName(master) }))
-});
+export const withLayerNames = (project: FontProject): FontProject => {
+  const names = assignedLayerNames(project.masters);
+  return {
+    ...project,
+    masters: project.masters.map((master, index) => (master.illustratorLayerName ? master : { ...master, illustratorLayerName: names[index] }))
+  };
+};
 
 /** The layer that the artboards show now. */
 export const shownLayerName = (project: FontProject) => layerNameOf(project, artboardMasterId(project));
