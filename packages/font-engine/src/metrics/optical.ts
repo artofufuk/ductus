@@ -237,6 +237,17 @@ export interface AutoKernResult {
   pairsAdded: number;
 }
 
+/** The part of the heights that counts, from the narrowest on. */
+const NARROWEST = 0.2;
+/**
+ * How much of the difference to the wanted gap kerning takes away. With all of
+ * it nearly every pair of open letters ends at the limit. These two and the
+ * default gap are what comes closest to the kerning that seven text fonts have.
+ */
+const SHARE = 0.5;
+/** Of the em, between two letters. */
+const DEFAULT_GAP = 0.12;
+
 function measurePairKern(
   leftEntry: { profile: HorizontalProfile; advance: number },
   rightEntry: { profile: HorizontalProfile; advance: number },
@@ -259,12 +270,12 @@ function measurePairKern(
   if (gaps.length < 2 || !Number.isFinite(minGap)) return null;
 
   gaps.sort((a, b) => a - b);
-  const sampleCount = Math.max(1, Math.ceil(gaps.length * 0.3));
+  const sampleCount = Math.max(1, Math.ceil(gaps.length * NARROWEST));
   let opticalGap = 0;
   for (let k = 0; k < sampleCount; k++) opticalGap += gaps[k];
   opticalGap /= sampleCount;
 
-  let rawKern = targetGap - opticalGap;
+  let rawKern = (targetGap - opticalGap) * SHARE;
   // Never allow any scanline to collide past minClearance
   const safeMinKern = minClearance - minGap;
   if (rawKern < safeMinKern) rawKern = safeMinKern;
@@ -273,19 +284,69 @@ function measurePairKern(
   return { value, safeMinKern };
 }
 
-function kernCategory(glyph: GlyphData): "primary" | "secondary" | null {
-  const cp = glyph.unicode;
-  if (typeof cp === "number" && ((cp >= 0x2500 && cp <= 0x257f) || (cp >= 0x2580 && cp <= 0x259f))) return null;
-  const ch = glyph.character ?? (typeof cp === "number" && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "");
-  if (ch) {
-    if (/[\p{L}\p{Nd}]/u.test(ch)) return "primary";
-    if (/\p{P}/u.test(ch)) return "secondary";
-    return null;
-  }
-  const base = glyph.name.split(".")[0];
-  if (DIGIT_NAMES.has(base) || /^[A-Za-z]/.test(base)) return "primary";
-  return null;
+const SCRIPTS: readonly (readonly [string, RegExp])[] = [
+  ["Latn", /\p{Script=Latin}/u],
+  ["Grek", /\p{Script=Greek}/u],
+  ["Cyrl", /\p{Script=Cyrillic}/u],
+];
+/** The letters of an alphabet, without accents and rare forms. */
+const EVERYDAY = /^[A-Za-zΑ-Ωα-ωА-Яа-я]$/u;
+/** Punctuation that text is full of, other than that of single languages. */
+const PUNCTUATION = /^[!-\/:-?[-_{}¡«·»¿\u2010-\u2027\u2039\u203a]$/;
+
+interface KernCandidate {
+  left: string;
+  right: string;
+  value: number;
+  script: string;
 }
+
+/** The strongest first, but of every script in turn, so that no alphabet takes all places. */
+function byTurns(candidates: readonly KernCandidate[]): KernCandidate[] {
+  const scripts = new Map<string, KernCandidate[]>();
+  for (const candidate of [...candidates].sort((a, b) => Math.abs(b.value) - Math.abs(a.value))) {
+    const own = scripts.get(candidate.script);
+    if (own) own.push(candidate);
+    else scripts.set(candidate.script, [candidate]);
+  }
+  const longest = Math.max(0, ...[...scripts.values()].map(({ length }) => length));
+  return Array.from({ length: longest }, (_, i) => [...scripts.values()].flatMap((own) => own[i] ?? [])).flat();
+}
+
+interface KernSide {
+  name: string;
+  /** Null for figures, which stand beside letters of any script. */
+  script: string | null;
+  isEveryday: boolean;
+  isUpper: boolean;
+  isLower: boolean;
+}
+
+/** What a glyph is in a pair: a letter or figure, punctuation, or null for what is not kerned. */
+function kernSide(glyph: GlyphData): { side: KernSide; isPunctuation: boolean } | null {
+  const character = characterOf(glyph);
+  const base = glyph.name.split(".")[0];
+  const isPunctuation = /^\p{P}$/u.test(character) && PUNCTUATION.test(character);
+  const isLetter = character === "" ? DIGIT_NAMES.has(base) || /^[A-Za-z]/.test(base) : /[\p{L}\p{Nd}]/u.test(character);
+  if (!isLetter && !isPunctuation) return null;
+  const code = character.codePointAt(0) ?? 0;
+  // Letters of other scripts by their part of Unicode, which is close enough here
+  const known = SCRIPTS.find(([, letters]) => letters.test(character))?.[0];
+  const isAlone = /^[\p{Lo}\p{Lu}\p{Ll}]$/u.test(character) && !/\p{Script=Common}/u.test(character) && character.normalize("NFD") === character;
+  return {
+    side: {
+      name: glyph.name,
+      script: /\p{L}/u.test(character) ? (known ?? String(code >> 8)) : null,
+      isEveryday: known ? EVERYDAY.test(character) : /^[0-9]$/.test(character) || isAlone,
+      isUpper: /^\p{Lu}/u.test(character),
+      isLower: /^\p{Ll}/u.test(character),
+    },
+    isPunctuation,
+  };
+}
+
+/** Whether two letters stand beside each other in text: of one script, and no capital after a small letter. */
+const isUsual = (left: KernSide, right: KernSide) => (left.script === null || right.script === null || left.script === right.script) && !(left.isLower && right.isUpper);
 
 /**
  * Computes the optical kerning value for a single pair without scanning the whole font.
@@ -298,7 +359,7 @@ export function autoKernPair(
 ): number | null {
   const masterId = options.masterId ?? defaultMasterId(project);
   const upm = project.metrics.unitsPerEm || 1000;
-  const targetGap = options.targetGap ?? Math.round(upm * 0.1);
+  const targetGap = options.targetGap ?? Math.round(upm * DEFAULT_GAP);
   const minClearance = options.minClearance ?? Math.round(upm * 0.03);
   const minKern = -Math.round(upm * 0.18);
   const maxKern = Math.round(upm * 0.06);
@@ -325,7 +386,8 @@ export function autoKernPair(
  * Computes optical kerning adjustments across drawn glyph pairs using
  * horizontal scanline clearances, guaranteeing zero outline collisions.
  * Respects existing hand-set kerning (including class pairs and explicit 0s),
- * prioritizes letters and digits over punctuation, and emits class pairs when available.
+ * prefers the letters of an alphabet to accented and rare ones and to punctuation,
+ * and writes class pairs where there are classes.
  */
 export function autoKernProject(
   project: FontProject,
@@ -333,7 +395,7 @@ export function autoKernProject(
 ): AutoKernResult {
   const masterId = options.masterId ?? defaultMasterId(project);
   const upm = project.metrics.unitsPerEm || 1000;
-  const targetGap = options.targetGap ?? Math.round(upm * 0.1);
+  const targetGap = options.targetGap ?? Math.round(upm * DEFAULT_GAP);
   const minClearance = options.minClearance ?? Math.round(upm * 0.03);
   const threshold = options.threshold ?? 10;
   const overwrite = options.overwrite ?? false;
@@ -343,20 +405,19 @@ export function autoKernProject(
 
   const ys = buildScanlineYs(project);
   const profiles = new Map<string, { profile: HorizontalProfile; advance: number }>();
-  const primary: string[] = [];
-  const secondary: string[] = [];
+  const letters: KernSide[] = [];
+  const punctuation: KernSide[] = [];
 
   for (const glyph of Object.values(project.glyphs)) {
     if (glyph.name === ".notdef" || glyph.name === "space" || glyph.export === false) continue;
-    const category = kernCategory(glyph);
-    if (!category) continue;
+    const kind = kernSide(glyph);
+    if (!kind) continue;
     const layer = masterLayer(project, glyph.name, masterId);
     if (!layer || isMarkGlyph(glyph, layer)) continue;
     const profile = computeProfile(project, glyph.name, ys, masterId);
     if (profile) {
       profiles.set(glyph.name, { profile, advance: layer.advanceWidth });
-      if (category === "primary") primary.push(glyph.name);
-      else secondary.push(glyph.name);
+      (kind.isPunctuation ? punctuation : letters).push(kind.side);
     }
   }
 
@@ -379,41 +440,50 @@ export function autoKernProject(
     return false;
   };
 
-  const collectPhase = (pairs: [string, string][]): { left: string; right: string; value: number }[] => {
-    const groups = new Map<string, { leftKey: string; rightKey: string; values: number[]; safeFloor: number }>();
-    for (const [leftName, rightName] of pairs) {
+  // Kerning between figures of one width would move the columns that the width is for
+  const tabular = new Map([...tabularFigures(project, ys, masterId)].flatMap(([group, { names }]) => names.map((name) => [name, group] as const)));
+
+  /** Pairs of `lefts` and `rights` that `isWanted` takes. */
+  const collect = (lefts: readonly KernSide[], rights: readonly KernSide[], isWanted: (left: KernSide, right: KernSide) => boolean): KernCandidate[] => {
+    const groups = new Map<string, { leftKey: string; rightKey: string; script: string; values: number[]; safeFloor: number }>();
+    for (const left of lefts) for (const right of rights) {
+      if (!isWanted(left, right)) continue;
+      const [leftName, rightName] = [left.name, right.name];
+      if (tabular.has(leftName) && tabular.get(leftName) === tabular.get(rightName)) continue;
       const leftKey = leftClassOf.get(leftName) ?? leftName;
       const rightKey = rightClassOf.get(rightName) ?? rightName;
       const groupKey = `${leftKey}|${rightKey}`;
       if (!overwrite && (existingKeys.has(groupKey) || hasExisting(leftName, rightName))) continue;
       const measured = measurePairKern(profiles.get(leftName)!, profiles.get(rightName)!, ys.length, targetGap, minClearance, minKern, maxKern);
       if (!measured) continue;
-      const group = groups.get(groupKey) ?? { leftKey, rightKey, values: [], safeFloor: -Infinity };
+      const group = groups.get(groupKey) ?? { leftKey, rightKey, script: left.script ?? right.script ?? "", values: [], safeFloor: -Infinity };
       group.values.push(measured.value);
       if (measured.safeMinKern > group.safeFloor) group.safeFloor = measured.safeMinKern;
       groups.set(groupKey, group);
     }
-    const result: { left: string; right: string; value: number }[] = [];
+    const result: KernCandidate[] = [];
     for (const group of groups.values()) {
       const mean = group.values.reduce((sum, v) => sum + v, 0) / group.values.length;
       const safe = Math.max(mean, group.safeFloor);
       const value = Math.max(minKern, Math.min(maxKern, Math.round(safe / 5) * 5));
-      if (Math.abs(value) >= threshold) result.push({ left: group.leftKey, right: group.rightKey, value });
+      if (Math.abs(value) >= threshold) result.push({ left: group.leftKey, right: group.rightKey, value, script: group.script });
     }
-    result.sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
-    return result;
+    return byTurns(result);
   };
 
-  const primaryPairs: [string, string][] = [];
-  for (const l of primary) for (const r of primary) primaryPairs.push([l, r]);
-  const chosen = collectPhase(primaryPairs).slice(0, maxPairs);
-
-  if (chosen.length < maxPairs && secondary.length > 0) {
-    const secondaryPairs: [string, string][] = [];
-    for (const l of primary) for (const r of secondary) secondaryPairs.push([l, r]);
-    for (const l of secondary) for (const r of primary) secondaryPairs.push([l, r]);
-    chosen.push(...collectPhase(secondaryPairs).slice(0, maxPairs - chosen.length));
-  }
+  const isEverydayPair = (left: KernSide, right: KernSide) => left.isEveryday && right.isEveryday && isUsual(left, right);
+  const isAnyPair = () => true;
+  const everyday = letters.filter(({ isEveryday }) => isEveryday);
+  // Letters come first, but a part of the places is for punctuation: P. and T, are among the widest pairs of a font
+  const beside = byTurns([...collect(everyday, punctuation, isAnyPair), ...collect(punctuation, everyday, isAnyPair)]);
+  const kept = Math.min(beside.length, Math.floor(maxPairs / 5));
+  const chosen = collect(everyday, everyday, isEverydayPair).slice(0, maxPairs - kept);
+  const add = (more: KernCandidate[], places: number) => {
+    const known = new Set(chosen.map(({ left, right }) => `${left}|${right}`));
+    chosen.push(...more.filter(({ left, right }) => !known.has(`${left}|${right}`)).slice(0, Math.max(0, places)));
+  };
+  if (chosen.length < maxPairs - kept) add(collect(letters, letters, (left, right) => !(left.isEveryday && right.isEveryday) && isUsual(left, right)), maxPairs - kept - chosen.length);
+  add(beside, maxPairs - chosen.length);
 
   let current = project;
   let pairsAdded = 0;

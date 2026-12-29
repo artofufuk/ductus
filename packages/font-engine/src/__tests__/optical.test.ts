@@ -119,6 +119,32 @@ describe("optical spacing and auto-kerning", () => {
   });
 
   const triangle = (name: string, code: number) => makeGlyph(name, code, 620, [poly([[60, 0], [560, 0], [310, 700]])]);
+  const wedge = (name: string, code: number) => makeGlyph(name, code, 620, [poly([[310, 0], [560, 700], [60, 700]])]);
+
+  it("kerns the letters of the alphabet before their accented forms, and keeps places for punctuation", () => {
+    const accentedA = [..."ÀÁÂÃÄÅĀĂĄǍ"].map((letter, i) => triangle(`a${i}`, letter.codePointAt(0)!));
+    const accentedY = [..."ÝŶŸȲẎỲỴỶỸ"].map((letter, i) => wedge(`y${i}`, letter.codePointAt(0)!));
+    const period = makeGlyph("period", 0x2e, 200, [poly([[80, 0], [120, 0], [120, 100], [80, 100]])]);
+    // In the order of a font that somebody opens, where the plain letters may come last
+    const list = [...accentedA, ...accentedY, period, triangle("A", 0x41), wedge("V", 0x56), wedge("Y", 0x59)];
+    const { project, pairsAdded } = autoKernProject(baseProject(Object.fromEntries(list.map((glyph) => [glyph.name, glyph]))), { maxPairs: 10 });
+    assert.equal(pairsAdded, 10);
+    for (const [left, right] of [["A", "V"], ["V", "A"], ["A", "Y"], ["Y", "A"], ["V", "period"]]) assert.ok(getKerningValue(project, left, right).value < -20, `${left} ${right} has no kerning`);
+  });
+
+  it("leaves room between open letters and does not take all of them to the limit", () => {
+    const { project } = autoKernProject(baseProject({ A: triangle("A", 0x41), V: wedge("V", 0x56) }));
+    const { value } = getKerningValue(project, "A", "V");
+    assert.ok(value < -40 && value > -180, `A V is ${value}`);
+  });
+
+  it("does not kern figures of one width with each other", () => {
+    const figures = (width: number) => ({ one: { ...triangle("one", 0x31), advanceWidth: width }, seven: wedge("seven", 0x37), A: triangle("A", 0x41) });
+    const tabular = autoKernProject(baseProject(figures(620))).project;
+    assert.equal(getKerningValue(tabular, "one", "seven").value, 0);
+    assert.ok(getKerningValue(tabular, "seven", "A").value < -20);
+    assert.ok(getKerningValue(autoKernProject(baseProject(figures(640))).project, "one", "seven").value < -20);
+  });
 
   it("spaces a letter that has no width yet, and not a mark without one", () => {
     const hebrewPoint = { ...makeGlyph("point", 0x5b0, 0, [poly([[-40, -100], [40, -100], [40, -40], [-40, -40]])]) };
