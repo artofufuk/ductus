@@ -1,28 +1,28 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ExtensionManifest Version="7.0"
   ExtensionBundleId="com.artofufuk.ductus"
-  ExtensionBundleVersion="0.3.0"
+  ExtensionBundleVersion="0.3.1"
   ExtensionBundleName="Ductus"
   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 
   <ExtensionList>
-    <Extension Id="com.artofufuk.ductus.panel" Version="0.3.0"/>
-    <Extension Id="com.artofufuk.ductus.spacing" Version="0.3.0"/>
-    <Extension Id="com.artofufuk.ductus.export" Version="0.3.0"/>
-    <Extension Id="com.artofufuk.ductus.kerning" Version="0.3.0"/>
-    <Extension Id="com.artofufuk.ductus.stage" Version="0.3.0"/>
-    <Extension Id="com.artofufuk.ductus.metrics" Version="0.3.0"/>
-    <Extension Id="com.artofufuk.ductus.outline" Version="0.3.0"/>
-    <Extension Id="com.artofufuk.ductus.anchors" Version="0.3.0"/>
-    <Extension Id="com.artofufuk.ductus.accents" Version="0.3.0"/>
-    <Extension Id="com.artofufuk.ductus.alternates" Version="0.3.0"/>
-    <Extension Id="com.artofufuk.ductus.languages" Version="0.3.0"/>
-    <Extension Id="com.artofufuk.ductus.unicode" Version="0.3.0"/>
-    <Extension Id="com.artofufuk.ductus.masters" Version="0.3.0"/>
-    <Extension Id="com.artofufuk.ductus.features" Version="0.3.0"/>
-    <Extension Id="com.artofufuk.ductus.info" Version="0.3.0"/>
-    <Extension Id="com.artofufuk.ductus.proof" Version="0.3.0"/>
-    <Extension Id="com.artofufuk.ductus.problems" Version="0.3.0"/>
+    <Extension Id="com.artofufuk.ductus.panel" Version="0.3.1"/>
+    <Extension Id="com.artofufuk.ductus.spacing" Version="0.3.1"/>
+    <Extension Id="com.artofufuk.ductus.export" Version="0.3.1"/>
+    <Extension Id="com.artofufuk.ductus.kerning" Version="0.3.1"/>
+    <Extension Id="com.artofufuk.ductus.stage" Version="0.3.1"/>
+    <Extension Id="com.artofufuk.ductus.metrics" Version="0.3.1"/>
+    <Extension Id="com.artofufuk.ductus.outline" Version="0.3.1"/>
+    <Extension Id="com.artofufuk.ductus.anchors" Version="0.3.1"/>
+    <Extension Id="com.artofufuk.ductus.accents" Version="0.3.1"/>
+    <Extension Id="com.artofufuk.ductus.alternates" Version="0.3.1"/>
+    <Extension Id="com.artofufuk.ductus.languages" Version="0.3.1"/>
+    <Extension Id="com.artofufuk.ductus.unicode" Version="0.3.1"/>
+    <Extension Id="com.artofufuk.ductus.masters" Version="0.3.1"/>
+    <Extension Id="com.artofufuk.ductus.features" Version="0.3.1"/>
+    <Extension Id="com.artofufuk.ductus.info" Version="0.3.1"/>
+    <Extension Id="com.artofufuk.ductus.proof" Version="0.3.1"/>
+    <Extension Id="com.artofufuk.ductus.problems" Version="0.3.1"/>
   </ExtensionList>
 
   <ExecutionEnvironment>

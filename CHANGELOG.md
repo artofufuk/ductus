@@ -1,8 +1,31 @@
 # changes
 
-## unreleased
+## 0.3.1
 
+### documents and letters
+
+- A document that has no font is left alone. With the panel open, a poster whose artboards have names lost its layout: the artboards were made larger where the artwork stands out as bleed, and moved apart with what was on them. Now a document is read when it has an artboard that Ductus made, or a font that was saved in it. For artboards that were made and named by hand, press `Sync` once. A document that 0.3.0 has read already still counts as a font.
+- An edit in a panel is drawn as soon as Illustrator has time. While a dialog was open it was given up after four seconds, and the next look at the artboards brought the old letter back.
+- An edit goes to the document of its font. When another one had come to the front meanwhile, or was the first in the list behind the kerning preview, it was drawn there on the letter of the same name.
 - What Illustrator is too busy to save in the document, such as the last kerning, is saved as soon as it has time again. It waited for the next edit, and was missing from a document that was saved and closed before that.
+- `Undo` and `Redo` in a panel that was taken out of its drawer go to the artboards as well.
+- Panels get a large font also when the file for it cannot be read, as with two versions of Illustrator open. They asked each other for it again and again.
+- A letter in several colors is recognized whole after it was drawn, and what is on the artboards is still known when another panel opens.
+- A large font that Illustrator does not save has a copy to recover, and a full disk is not filled up with halves of copies.
+
+### fonts
+
+- The table `OS/2` names all blocks of Unicode and code pages that a font has letters for, for programs that choose fonts by them.
+- WOFF2 files leave out the sidebearings that follow from the outlines.
+- A variable font that is opened has the vertical metrics of each of its masters (`MVAR`).
+- The validator looks into `COLR`, `CPAL`, `fvar`, `HVAR`, `MVAR` and `STAT`. Damaged font files are refused with a reason in more places.
+- On Windows the live font is written also while Illustrator has the last one open.
+
+### mcp server
+
+- The server refuses pages from `http` and `https` addresses that try to connect to it.
+- The server goes on when the panel sends more than it can take. It ended, and the font that it held was gone.
+- `illustrator_pull_selection` keeps the anchors of a letter, and takes away the parts that its new outline replaces.
 
 ## 0.3.0
 

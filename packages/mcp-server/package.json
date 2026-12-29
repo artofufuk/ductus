@@ -1,6 +1,6 @@
 {
   "name": "@ductus/mcp-server",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Local MCP server for Ductus projects and the Illustrator panel",
   "license": "Apache-2.0",
   "repository": {
