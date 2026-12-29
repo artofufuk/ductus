@@ -63,6 +63,10 @@ export class IllustratorBridge {
     server.on("connection", (socket) => {
       this.socket = socket;
       socket.on("message", (raw) => this.receive(raw.toString()));
+      // Without a listener an error ends the server, and with it the font that it holds
+      socket.on("error", (error) => {
+        if (this.socket === socket) this.rejectPending(`What the panel sent could not be read: ${error.message}`);
+      });
       socket.on("close", () => {
         if (this.socket === socket) {
           this.socket = null;

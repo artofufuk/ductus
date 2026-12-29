@@ -176,6 +176,18 @@ describe("MCP server", () => {
     }
   });
 
+  it("goes on after something that is no message, and says so", async () => {
+    const own = new IllustratorBridge(PORT + 2, 2000);
+    await own.listen();
+    const socket = new WebSocket(`ws://127.0.0.1:${PORT + 2}`);
+    // The answer to the first call is a frame that no WebSocket sends
+    socket.on("message", () => (socket as unknown as { _socket: { write: (data: Buffer) => void } })._socket.write(Buffer.from([0xff, 0xff, 0xff])));
+    socket.on("error", () => {});
+    await once(socket, "open");
+    await assert.rejects(own.call("panel.getProject"), /could not be read: /);
+    await own.close();
+  });
+
   it("keeps existing anchors when pulling a selection over an existing glyph", async () => {
     await callJson("studio_set_glyphs", {
       glyphs: [{ name: "H", advanceWidth: 600, path: "M0 0H100V700H0Z", anchors: [{ name: "top", x: 50, y: 720 }] }],
