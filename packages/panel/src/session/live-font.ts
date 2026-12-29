@@ -18,18 +18,27 @@ const loadCompiler = () => import("../lib/live-font");
 export class LiveFont {
   /** What Adobe's fonts folder has. */
   private installed: FontProject | null = null;
+  private readonly installedPaths = new Map<string, string>();
   private timer = 0;
 
   /** `currentFont` gives null while there is none to install. */
   constructor(
     private readonly currentFont: () => FontProject | null,
-    private readonly report: (message: string) => void
+    private readonly report: (message: string) => void,
+    private readonly documentKey: () => string = () => "",
+    private readonly load = loadCompiler
   ) {}
 
   async install(font: FontProject) {
-    const { hotInstallLiveFont } = await loadCompiler();
+    const { hotInstallLiveFont, removeLiveFontFile } = await this.load();
+    const docKey = this.documentKey();
+    const previous = docKey ? this.installedPaths.get(docKey) : undefined;
     const result = hotInstallLiveFont(font);
     this.installed = result.ok ? font : null;
+    if (result.ok && result.path && docKey) {
+      this.installedPaths.set(docKey, result.path);
+      if (previous && previous !== result.path) removeLiveFontFile(previous);
+    }
     return result;
   }
 
