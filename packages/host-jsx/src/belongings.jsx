@@ -28,10 +28,17 @@ function boardName(artboard) {
   return String(artboard.name || "").replace(/^\s+|\s+$/g, "");
 }
 
+/** Whether a trimmed artboard name is Illustrator's own default name in any language. */
+function isDefaultBoardName(name) {
+  if (name.indexOf("Artboard ") === 0) return true;
+  if (measuresInUse && measuresInUse.defaultBoardPrefix && name.indexOf(measuresInUse.defaultBoardPrefix) === 0) return true;
+  return /^\S.*\S\s+\d+$/.test(name);
+}
+
 /** Whether an artboard is for a letter: Illustrator's own names and those of helpers are none. */
 function isGlyphBoard(artboard) {
   var name = boardName(artboard);
-  return name !== "" && name.indexOf("Artboard ") !== 0 && !isHelperName(name);
+  return name !== "" && !isDefaultBoardName(name) && !isHelperName(name);
 }
 
 function boardNamed(doc, name) {

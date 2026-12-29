@@ -4,6 +4,7 @@ import { smartLayer } from "@ductus/compiler";
 import type { FontProject, GlyphComponent, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
 import { DIACRITIC_RECIPES, type DiacriticRecipe } from "./diacritics.js";
 import { defaultMasterId, masterLayer } from "./interpolation/index.js";
+import { withoutKerningOf } from "./kerning.js";
 import { contoursBounds, transformContours, type Matrix } from "./outline/index.js";
 
 export { DIACRITIC_RECIPES } from "./diacritics.js";
@@ -205,6 +206,23 @@ export function drawOutComponents(project: FontProject, glyphName: string): Font
   const layers = Object.entries(glyph.layers ?? {}).map(([id, layer]): [string, GlyphLayer] => [id, { ...layer, contours: decomposeGlyph(project, glyphName, id), components: [] }]);
   const drawn: GlyphData = { ...glyph, contours: decomposeGlyph(project, glyphName, defaultId), components: [], ...(layers.length > 0 && { layers: Object.fromEntries(layers) }) };
   return { ...project, glyphs: { ...project.glyphs, [glyphName]: drawn } };
+}
+
+/** Names of glyphs outside `gone` that reference any glyph in `gone` as a component in any master. */
+export function dependentGlyphs(project: FontProject, gone: ReadonlySet<string>): string[] {
+  const usesGone = (glyph: GlyphData) =>
+    [glyph, ...Object.values(glyph.layers ?? {})].some(({ components = [] }) => components.some(({ baseGlyph }) => gone.has(baseGlyph)));
+  return Object.values(project.glyphs)
+    .filter((glyph) => !gone.has(glyph.name) && usesGone(glyph))
+    .map(({ name }) => name);
+}
+
+/** The font without these letters and their kerning. Letters that are made of them have the parts as outlines of their own. */
+export function deleteLetters(project: FontProject, names: readonly string[]): FontProject {
+  const gone = new Set(names);
+  const whole = dependentGlyphs(project, gone).reduce((font, name) => drawOutComponents(font, name), project);
+  const kept = withoutKerningOf(whole, gone);
+  return { ...kept, glyphs: Object.fromEntries(Object.entries(whole.glyphs).filter(([name]) => !gone.has(name))) };
 }
 
 /** Moves one part of a glyph in one master, or changes its settings if it is a smart one. */

@@ -4,6 +4,10 @@
 
 - The release workflow builds nothing for a release that is published with both installers already. It built them again, and failed when GitHub had no Mac for it.
 
+### fonts
+
+- PostScript names for exported styles transliterate letters such as `ı`, `ø`, `ł`, `ß`, `æ` and accented characters instead of dropping them, fall back to weight (such as `W500`, `W700`) for non-Latin style names, and add numeric suffixes when two generated names collide. Duplicate explicit instance PostScript names stop the export instead of overwriting a file.
+
 ## 0.3.1
 
 ### documents and letters

@@ -4,9 +4,15 @@ import { describe, it } from "node:test";
 import zlib from "node:zlib";
 import type { FontProject, GlyphContour } from "@ductus/shared";
 import { compileOTF, compileTTF, compileVariableOTF, compileVariableTTF, encodeWoff2, readFont, readSfntTables } from "../index.js";
+import { fontTables } from "../read/container.js";
 import { ellipse, glyph, project, rect } from "./helpers.js";
 
-const decoders = { brotliDecompress: (data: Uint8Array) => new Uint8Array(zlib.brotliDecompressSync(data)) };
+const decoders = {
+  inflate: (data: Uint8Array, maxOutputLength?: number) =>
+    new Uint8Array(zlib.inflateSync(data, maxOutputLength !== undefined ? { maxOutputLength } : undefined)),
+  brotliDecompress: (data: Uint8Array, maxOutputLength?: number) =>
+    new Uint8Array(zlib.brotliDecompressSync(data, maxOutputLength !== undefined ? { maxOutputLength } : undefined)),
+};
 
 function sample(): FontProject {
   const font = project([
@@ -272,6 +278,90 @@ describe("license fields", () => {
     new DataView(badWoff.buffer).setUint32(0, 0x774f4646);
     new DataView(badWoff.buffer).setUint16(12, 5);
     assert.throws(() => readFont(badWoff));
+
+    // A WOFF table claiming more than 512 MB reports size, not damage.
+    const hugeWoff = new Uint8Array(64);
+    const hv = new DataView(hugeWoff.buffer);
+    hv.setUint32(0, 0x774f4646);
+    hv.setUint16(12, 1);
+    hv.setUint32(44, 0x68656164); // head
+    hv.setUint32(48, 64);
+    hv.setUint32(52, 0);
+    hv.setUint32(56, 513 * 1024 * 1024);
+    assert.throws(() => fontTables(hugeWoff, decoders), /512 MB.*TTF or OTF/);
+
+    // A WOFF stream whose inflated bytes exceed its declared length fails fast as damaged.
+    const inflated = zlib.deflateSync(new Uint8Array(4096));
+    const bombWoff = new Uint8Array(64 + inflated.length);
+    const bv = new DataView(bombWoff.buffer);
+    bv.setUint32(0, 0x774f4646);
+    bv.setUint16(12, 1);
+    bv.setUint32(44, 0x68656164);
+    bv.setUint32(48, 64);
+    bv.setUint32(52, inflated.length);
+    bv.setUint32(56, 1024);
+    bombWoff.set(inflated, 64);
+    assert.throws(() => fontTables(bombWoff, decoders), /damaged/);
+  });
+
+  it("stops WOFF2 streams that exceed the directory length and accepts directories over 64 MB", () => {
+    const extra = new Uint8Array(1024 * 1024);
+    const bombStream = new Uint8Array(zlib.brotliCompressSync(extra));
+    const base128 = (n: number): number[] => {
+      const out = [n & 0x7f];
+      let v = Math.floor(n / 128);
+      while (v > 0) {
+        out.unshift((v & 0x7f) | 0x80);
+        v = Math.floor(v / 128);
+      }
+      return out;
+    };
+    const makeWoff2 = (declaredLength: number, stream: Uint8Array): Uint8Array => {
+      const dir = [0, ...base128(declaredLength)]; // tag 0 = cmap (null transform)
+      const len = (48 + dir.length + stream.length + 3) & ~3;
+      const out = new Uint8Array(len);
+      const v = new DataView(out.buffer);
+      v.setUint32(0, 0x774f4632);
+      v.setUint32(4, 0x00010000);
+      v.setUint32(8, len);
+      v.setUint16(12, 1);
+      v.setUint32(20, stream.length);
+      out.set(dir, 48);
+      out.set(stream, 48 + dir.length);
+      return out;
+    };
+    let passedLimit = -1;
+    const bomb = makeWoff2(128, bombStream);
+    assert.throws(
+      () =>
+        fontTables(bomb, {
+          brotliDecompress: (data, maxOutputLength) => {
+            passedLimit = maxOutputLength ?? -1;
+            return decoders.brotliDecompress(data, maxOutputLength);
+          },
+        }),
+      /damaged/
+    );
+    assert.equal(passedLimit, 128);
+
+    // A directory declaring 80 MB (> 64 MB, <= 512 MB) is allowed through to the decoder.
+    const big = makeWoff2(80 * 1024 * 1024, new Uint8Array([1, 2, 3]));
+    let seenLimit = 0;
+    assert.throws(
+      () =>
+        fontTables(big, {
+          brotliDecompress: (_data, maxOutputLength) => {
+            seenLimit = maxOutputLength ?? 0;
+            return new Uint8Array(0);
+          },
+        }),
+      /damaged/
+    );
+    assert.equal(seenLimit, 80 * 1024 * 1024);
+
+    // Over 512 MB is rejected with a clear message pointing at TTF/OTF.
+    const tooBig = makeWoff2(513 * 1024 * 1024, new Uint8Array([1, 2, 3]));
+    assert.throws(() => fontTables(tooBig, decoders), /512 MB.*TTF or OTF/);
   });
 
   it("reads MVAR per-master vertical metrics back from variable TTF and OTF", () => {

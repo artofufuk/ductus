@@ -12,7 +12,7 @@ import { useStableCallback } from "../lib/use-stable-callback";
 import { useStudio } from "../state/project-store";
 import { Checkbox } from "./export/Checkbox";
 import { ALL_CHARACTERS, characterOptions, EXTENSIONS, formatOptions, isSource, isVariable, OWN_CHARACTERS, subsetOf, type ExportFormat } from "./export/formats";
-import { ALL_STYLES, fontOf, prepared } from "./export/make-fonts";
+import { ALL_STYLES, fontOf, fontsOfStyles, prepared } from "./export/make-fonts";
 import { versionOf } from "./export/release-folder";
 import { download, exportProblem, saveFile, saveFolder, type Export } from "./export/save";
 
@@ -90,7 +90,7 @@ export function ExportView({ standalone = false }: { standalone?: boolean }) {
     return isAll ? `${(own || "MyFont").replace(/-[^-]*$/, "")}-Styles` : own || "MyFont-Regular";
   };
   const wantedExport = (name: string): Export => {
-    const fonts = isSingle ? [project] : isAll ? styles.map((_, i) => fontOf(project, `style:${i}`, styles)) : [fontOf(project, style, styles)];
+    const fonts = isSingle ? [project] : isAll ? fontsOfStyles(project, styles) : [fontOf(project, style, styles)];
     return {
       name,
       format,

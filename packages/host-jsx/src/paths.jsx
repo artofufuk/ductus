@@ -166,48 +166,55 @@ expose({
       }
 
       return withoutAlerts(function () {
+        var refused = [];
         for (var i = 0; i < glyphs.length; i++) {
           var index = indexes["_" + glyphs[i].glyphName];
           if (index === undefined) continue;
-          if (command === "outlineStroke") {
-            var stroked = [];
-            var paths = pathsNamed(glyphs[i].glyphName);
-            for (var p = 0; p < paths.length; p++) {
-              if (paths[p].stroked && paths[p].strokeWidth > 0) stroked.push(paths[p]);
+          try {
+            if (command === "outlineStroke") {
+              var stroked = [];
+              var paths = pathsNamed(glyphs[i].glyphName);
+              for (var p = 0; p < paths.length; p++) {
+                if (paths[p].stroked && paths[p].strokeWidth > 0) stroked.push(paths[p]);
+              }
+              if (stroked.length === 0) continue;
+              app.redraw();
+              doc.selection = stroked;
+              app.executeMenuCommand("OffsetPath v22");
+            } else if (command === "unite") {
+              if (!glyphs[i].contours || glyphs[i].contours.length === 0) continue;
+              // The panel does not have the last strokes yet, and would bring back the letter without them
+              if (isUnread(art.ids[index])) {
+                unread++;
+                continue;
+              }
+              // Pathfinder takes groups only, and has to know which contours are counters
+              var drawn = [];
+              replaceOutline(doc, art, index, glyphs[i], opts, drawn, true);
+              if (drawn.length === 0) continue;
+              var compound = drawn[0].item;
+              app.redraw();
+              doc.selection = [compound];
+              app.executeMenuCommand("group");
+              app.redraw();
+              app.executeMenuCommand("Live Pathfinder Add");
+              app.redraw();
+              app.executeMenuCommand("expandStyle");
+              app.redraw();
+              app.executeMenuCommand("ungroup");
             }
-            if (stroked.length === 0) continue;
-            app.redraw();
-            doc.selection = stroked;
-            app.executeMenuCommand("OffsetPath v22");
-          } else if (command === "unite") {
-            if (!glyphs[i].contours || glyphs[i].contours.length === 0) continue;
-            // The panel does not have the last strokes yet, and would bring back the letter without them
-            if (isUnread(art.ids[index])) {
-              unread++;
-              continue;
-            }
-            // Pathfinder takes groups only, and has to know which contours are counters
-            var drawn = [];
-            replaceOutline(doc, art, index, glyphs[i], opts, drawn, true);
-            if (drawn.length === 0) continue;
-            var compound = drawn[0].item;
-            app.redraw();
-            doc.selection = [compound];
-            app.executeMenuCommand("group");
-            app.redraw();
-            app.executeMenuCommand("Live Pathfinder Add");
-            app.redraw();
-            app.executeMenuCommand("expandStyle");
-            app.redraw();
-            app.executeMenuCommand("ungroup");
+            // What the command has made is selected
+            noteDrawing(art.ids[index], doc.selection || []);
+            changed++;
+          } catch (_lockedLetter) {
+            refused.push(String(glyphs[i].glyphName));
           }
-          // What the command has made is selected
-          noteDrawing(art.ids[index], doc.selection || []);
-          changed++;
         }
         doc.selection = null;
         app.redraw();
-        return ok({ changed: changed, unread: unread });
+        var result = { changed: changed, unread: unread };
+        if (refused.length > 0) result.refused = refused;
+        return ok(result);
       });
     } catch (e) {
       return fail(e);

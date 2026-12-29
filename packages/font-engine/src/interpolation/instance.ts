@@ -2,6 +2,7 @@
 import { masterKerning, resolvedKerning, verticalFields } from "@ductus/compiler";
 import type { FontMaster, FontProject, FontVerticalMetrics, Gradient, GlyphData, GlyphLayer, KerningPair } from "@ductus/shared";
 import { defaultLayer, defaultMasterId, masterLayer, normalizeLocation } from "./masters.js";
+import { postscriptNameOf } from "../postscript-name.js";
 import { masterWeights } from "./weights.js";
 
 type Location = Record<string, number>;
@@ -162,11 +163,10 @@ export function instantiateProject(project: FontProject, location: Location, sty
     const { advanceWidth, contours, anchors, components = [] } = layer;
     return [name, { ...glyph, ...verticalFields(layer), advanceWidth: Math.round(advanceWidth), contours, anchors, components, layers: undefined }];
   });
-  const lettersAndDigits = (name: string) => name.replace(/[^A-Za-z0-9]/g, "");
   return {
     ...project,
     styleName,
-    postscriptName: `${lettersAndDigits(project.familyName)}-${lettersAndDigits(styleName) || "Regular"}`,
+    postscriptName: postscriptNameOf(project.familyName, styleName, location.wght),
     metrics,
     axes: [],
     masters: [master],

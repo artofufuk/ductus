@@ -1,7 +1,7 @@
 /** Accented glyphs from anchors. */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { buildAllComposites, buildComposite, decomposeGlyph, DIACRITIC_RECIPES } from "../index.js";
+import { buildAllComposites, buildComposite, contoursBounds, decomposeGlyph, deleteLetters, DIACRITIC_RECIPES } from "../index.js";
 import { makeBaseProject, makeGlyph, rectCCW } from "./helpers.js";
 
 describe("composites and Turkish diacritics", () => {
@@ -45,5 +45,70 @@ describe("composites and Turkish diacritics", () => {
 
     const decomposed = decomposeGlyph(withComps, "Gbreve");
     assert.equal(decomposed.length, 2);
+  });
+
+  it("draws out components across masters when deleting a base glyph", () => {
+    const project = makeBaseProject({
+      A: makeGlyph("A", 0x41, 600, [rectCCW(50, 0, 550, 700)], {
+        anchors: [{ name: "top", x: 300, y: 700 }],
+        layers: {
+          bold: {
+            advanceWidth: 660,
+            contours: [rectCCW(30, 0, 630, 700)],
+            anchors: [{ name: "top", x: 330, y: 700 }],
+            components: [],
+          },
+        },
+      }),
+      acutecomb: makeGlyph("acutecomb", 0x0301, 0, [rectCCW(0, 750, 120, 850)], {
+        anchors: [{ name: "_top", x: 60, y: 740 }],
+        layers: {
+          bold: {
+            advanceWidth: 0,
+            contours: [rectCCW(0, 750, 140, 850)],
+            anchors: [{ name: "_top", x: 70, y: 740 }],
+            components: [],
+          },
+        },
+      }),
+      Aacute: makeGlyph("Aacute", 0x00c1, 600, [], {
+        components: [
+          { baseGlyph: "A", xOffset: 0, yOffset: 0 },
+          { baseGlyph: "acutecomb", xOffset: 240, yOffset: -40 },
+        ],
+        layers: {
+          bold: {
+            advanceWidth: 660,
+            contours: [],
+            anchors: [],
+            components: [
+              { baseGlyph: "A", xOffset: 0, yOffset: 0 },
+              { baseGlyph: "acutecomb", xOffset: 260, yOffset: -40 },
+            ],
+          },
+        },
+      }),
+    });
+    project.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }];
+    project.masters = [
+      { id: "regular", name: "Regular", location: { wght: 400 }, metrics: project.metrics },
+      { id: "bold", name: "Bold", location: { wght: 700 }, metrics: project.metrics },
+    ];
+    project.kerning = [{ left: "A", right: "Aacute", value: -20 }];
+
+    const regBefore = contoursBounds(decomposeGlyph(project, "Aacute", "regular"));
+    const boldBefore = contoursBounds(decomposeGlyph(project, "Aacute", "bold"));
+
+    const after = deleteLetters(project, ["A"]);
+    assert.equal(after.glyphs.A, undefined);
+    assert.deepEqual(after.kerning, []);
+    assert.deepEqual(after.glyphs.Aacute.components, []);
+    assert.deepEqual(after.glyphs.Aacute.layers?.bold.components, []);
+    assert.deepEqual(contoursBounds(decomposeGlyph(after, "Aacute", "regular")), regBefore);
+    assert.deepEqual(contoursBounds(decomposeGlyph(after, "Aacute", "bold")), boldBefore);
+
+    const both = deleteLetters(project, ["A", "Aacute"]);
+    assert.equal(both.glyphs.A, undefined);
+    assert.equal(both.glyphs.Aacute, undefined);
   });
 });

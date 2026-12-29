@@ -13,14 +13,16 @@ import {
   correctDirection,
   decomposeGlyph,
   defaultMasterId,
+  deleteLetters,
+  dependentGlyphs,
   kerningOfMaster,
   glyphNameForCodepoint,
   instantiateProject,
   masterLayer,
   measureStems,
+  postscriptNameOf,
   roundContours,
   svgPathFromContours,
-  withoutKerningOf,
 } from "@ductus/font-engine";
 import type { FontProject, GlyphData, GlyphLayer } from "@ductus/shared";
 import { UNTITLED, type Workspace } from "../project.js";
@@ -81,14 +83,6 @@ function given<T extends object>(input: T | undefined): { [K in keyof T]?: Exclu
 }
 
 /** Names that a font shares between its files: ASCII, without spaces. */
-function postscriptName(family: string, style: string): string {
-  const plain = (name: string) =>
-    name
-      .normalize("NFD")
-      .replace(/ı/g, "i")
-      .replace(/[^\x21-\x7e]|[[\](){}<>/%]/g, "");
-  return `${plain(family) || "Untitled"}-${plain(style) || "Regular"}`;
-}
 
 /** What a client wants to know about a glyph that it drew. */
 function describeGlyph(project: FontProject, name: string, masterId: string) {
@@ -176,7 +170,7 @@ export function registerDesignTools(server: McpServer, workspace: Workspace): vo
         familyName,
         ...credits,
         styleName,
-        postscriptName: credits.postscriptName ?? postscriptName(familyName, styleName),
+        postscriptName: credits.postscriptName ?? postscriptNameOf(familyName, styleName),
         metrics: lines,
         masters: [{ id: "regular", name: styleName, illustratorLayerName: "Master_Regular", location: {}, metrics: lines }],
         glyphs: { space },
@@ -287,13 +281,20 @@ export function registerDesignTools(server: McpServer, workspace: Workspace): vo
 
   server.registerTool(
     "studio_delete_glyphs",
-    { description: "Remove glyphs, with the kerning pairs that name them.", inputSchema: { names: z.array(z.string().min(1)).min(1) } },
+    {
+      description: "Remove glyphs, with the kerning pairs that name them. Remaining glyphs built from them have those parts drawn out into outlines.",
+      inputSchema: { names: z.array(z.string().min(1)).min(1) },
+    },
     async ({ names: unwanted }) => {
       for (const name of unwanted) workspace.glyph(name);
       const gone = new Set(unwanted);
-      const project = withoutKerningOf(workspace.project, gone);
-      workspace.project = { ...project, glyphs: Object.fromEntries(Object.entries(project.glyphs).filter(([name]) => !gone.has(name))) };
-      return json({ deleted: unwanted, glyphCount: Object.keys(workspace.project.glyphs).length });
+      const drawnOut = dependentGlyphs(workspace.project, gone);
+      workspace.project = deleteLetters(workspace.project, unwanted);
+      return json({
+        deleted: unwanted,
+        ...(drawnOut.length > 0 && { drawnOut }),
+        glyphCount: Object.keys(workspace.project.glyphs).length,
+      });
     }
   );
 

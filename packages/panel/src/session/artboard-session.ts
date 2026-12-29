@@ -97,7 +97,7 @@ export class ArtboardSession {
   ) {
     this.font = font;
     this.keeper = new FontKeeper(() => this.font, this.report);
-    this.liveFont = new LiveFont(() => (this.isOpening ? null : this.font), this.report);
+    this.liveFont = new LiveFont(() => (this.isOpening ? null : this.font), this.report, () => this.keeper.document);
   }
 
   /** Whether Illustrator has no time for anything that can wait. */
@@ -377,6 +377,7 @@ export class ArtboardSession {
   /** Loads the font of the document in front, and looks again and again whether something has changed there. Returns what stops it. */
   watch(): () => void {
     void this.begin().catch(() => {});
+    void import("../lib/live-font").then((m) => m.pruneOldLiveFonts(30)).catch(() => {});
     let isAsking = false;
     let nextAsk = 0;
     const interval = window.setInterval(async () => {

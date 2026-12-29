@@ -174,6 +174,47 @@ describe("host script", () => {
     assert.deepEqual(pull({ budgetMs: -1 }), { artboards: [{ glyphName: "A", key: "", pending: true }], pending: 1 });
   });
 
+  it("ignores localized default artboards in pull, auto-fit and syncGuides", () => {
+    for (const defaultName of ["Zeichenfläche 2", "Plan de travail 2"]) {
+      const shape = pathItem([[110, -20], [150, -20], [150, -90]]);
+      const bleed = pathItem([[880, 10], [1020, 10], [1020, -110]]);
+      const addedGuides = [];
+      const guideLayer = {
+        name: "Ductus_Metrics",
+        visible: true,
+        locked: false,
+        pathItems: {
+          length: 0,
+          add() {
+            const g = { name: "", note: "", guides: false, stroked: false, filled: false, setEntirePath() {}, remove() {} };
+            addedGuides.push(g);
+            return g;
+          },
+        },
+      };
+      const document = {
+        name: "Font.ai",
+        artboards: [
+          { name: "A", artboardRect: [100, 0, 200, -100] },
+          { name: defaultName, artboardRect: [900, 0, 1000, -100] },
+        ],
+        layers: [{ name: "Master_Regular", visible: true, locked: false, pageItems: [shape, bleed] }, guideLayer],
+        pathItems: [shape, bleed],
+      };
+      const host = hostWith(document);
+      const pulled = JSON.parse(host.pullArtboards({ unitsPerEm: 1000, descender: -200 })).result;
+      assert.deepEqual(pulled.artboards.map((a) => a.glyphName), ["A"], defaultName);
+
+      JSON.parse(host.autoFitArtboards({ unitsPerEm: 1000, descender: -200 }));
+      assert.deepEqual([...document.artboards[1].artboardRect], [900, 0, 1000, -100], defaultName);
+
+      const guidesBefore = addedGuides.length;
+      JSON.parse(host.syncGuides({ unitsPerEm: 1000, ascender: 800, capHeight: 700, xHeight: 500, descender: -200 }));
+      // Guides are added only for A (5 horizontal lines), never for the default artboard.
+      assert.equal(addedGuides.length - guidesBefore, 5, defaultName);
+    }
+  });
+
   it("notices every edit that changes the font, and nothing else", () => {
     const signature = (change = () => {}) => {
       const shape = pathItem([[110, -20], [150, -20], [150, -90]], { length: 197.6, area: 1400 });
@@ -783,5 +824,44 @@ describe("host script", () => {
     assert.equal(typeof first.__build, "string");
     vm.runInNewContext(source, context);
     assert.equal(context.DuctusHost, first);
+  });
+
+  it("skips a locked letter in replaceOutlines while updating the others", () => {
+    const at = (x, y) => ({ x, y, inX: x, inY: y, outX: x, outY: y, degree: 1 });
+    const shapeAt = (left) => pathItem([[left + 10, -20], [left + 50, -20], [left + 50, -80]]);
+    const [h, i, o] = [shapeAt(0), shapeAt(200), shapeAt(400)];
+    i.locked = true;
+    const layer = { name: "Master_Regular", visible: true, locked: false, pageItems: [h, i, o] };
+    h.layer = i.layer = o.layer = layer;
+    const document = {
+      name: "Font.ai",
+      artboards: [
+        { name: "H", artboardRect: [0, 0, 100, -100] },
+        { name: "I", artboardRect: [200, 0, 300, -100] },
+        { name: "O", artboardRect: [400, 0, 500, -100] },
+      ],
+      layers: [layer],
+      pathItems: [h, i, o],
+    };
+    const host = hostWith(document);
+    const moved = [{ closed: true, nodes: [at(100, 0), at(600, 0), at(600, 600)] }];
+    const iBefore = i.pathPoints.map(({ anchor }) => [...anchor]);
+    const res = JSON.parse(
+      host.replaceOutlines({
+        unitsPerEm: 1000,
+        descender: -200,
+        glyphs: [
+          { glyphName: "H", contours: moved },
+          { glyphName: "I", contours: moved },
+          { glyphName: "O", contours: moved },
+        ],
+      })
+    );
+    assert.equal(res.ok, true);
+    assert.equal(res.result.replaced, 2);
+    assert.deepEqual(res.result.refused, ["I"]);
+    assert.deepEqual(h.pathPoints.map(({ anchor }) => [...anchor]), [[10, -80], [60, -80], [60, -20]]);
+    assert.deepEqual(o.pathPoints.map(({ anchor }) => [...anchor]), [[410, -80], [460, -80], [460, -20]]);
+    assert.deepEqual(i.pathPoints.map(({ anchor }) => [...anchor]), iBefore);
   });
 });

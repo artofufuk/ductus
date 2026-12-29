@@ -5,6 +5,7 @@ import { contoursBounds, roundContours, transformContours } from "../outline/con
 import { growContours, keepHeights, slantContours } from "../outline/restyle.js";
 import { countStrokes, measureStems } from "../stems.js";
 import { instantiateProject, interpolateGlyph } from "./instance.js";
+import { postscriptNameOf } from "../postscript-name.js";
 import { defaultLayer, defaultMasterId, masterLayer } from "./masters.js";
 
 type Location = Record<string, number>;
@@ -365,11 +366,9 @@ export function setMaster(project: FontProject, masterId: string, { name, locati
   return { ...next, masters, ...(isDefault && metrics && { metrics: { ...next.metrics, ...metrics } }) };
 }
 
-const lettersAndDigits = (name: string) => name.replace(/[^A-Za-z0-9]/g, "");
-
 /** Another name for the default master is one for the font, in the menu and in PostScript. */
 export function renameStyle(project: FontProject, styleName: string): FontProject {
-  const usual = (style: string) => `${lettersAndDigits(project.familyName)}-${lettersAndDigits(style) || "Regular"}`;
+  const usual = (style: string) => postscriptNameOf(project.familyName, style);
   const followed = project.postscriptName === usual(project.styleName) || project.postscriptName === "";
   return { ...project, styleName, ...(followed && { postscriptName: usual(styleName) }) };
 }

@@ -77,8 +77,8 @@ export async function replaceOutlinesInIllustrator(opts: {
   unitsPerEm: number;
   descender: number;
   layerName?: string;
-}): Promise<{ replaced: number; isCrowded?: boolean }> {
-  return callHost<{ replaced: number; isCrowded?: boolean }>("replaceOutlines", opts);
+}): Promise<{ replaced: number; isCrowded?: boolean; refused?: string[]; reason?: string }> {
+  return callHost<{ replaced: number; isCrowded?: boolean; refused?: string[]; reason?: string }>("replaceOutlines", opts);
 }
 
 /** Where artwork reaches, in units from the origin of the glyph. The artboard is made to show all of it. */
@@ -346,4 +346,10 @@ export async function deleteGlyphArtboardInIllustrator(opts: {
   glyphName: string;
 }): Promise<{ deleted: boolean; glyphName?: string }> {
   return callHost<{ deleted: boolean; glyphName?: string }>("deleteGlyphArtboard", opts);
+}
+
+export async function deleteGlyphArtboardsInIllustrator(opts: {
+  glyphNames: string[];
+}): Promise<{ deleted: string[] }> {
+  return callHost<{ deleted: string[] }>("deleteGlyphArtboards", opts);
 }

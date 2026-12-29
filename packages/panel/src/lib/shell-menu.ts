@@ -4,7 +4,7 @@ import { onPanelMenu, setPanelMenu, type MenuItem } from "./panel-menu";
 import { useStableCallback } from "./use-stable-callback";
 import { BUILD } from "./version";
 
-export type ShellCommand = "open" | "export" | "add" | "sync" | "autofit" | "spacing" | "stageType" | "languages" | "problems" | "info" | "updates";
+export type ShellCommand = "open" | "export" | "add" | "sync" | "autofit" | "spacing" | "stageType" | "languages" | "problems" | "info" | "removeLiveFonts" | "updates";
 
 export interface ShellMenuState {
   hasLetters: boolean;
@@ -28,6 +28,7 @@ const MENU: readonly ({ id: ShellCommand; label: string } | null)[] = [
   { id: "problems", label: "Problems" },
   { id: "info", label: "Font Info" },
   null,
+  { id: "removeLiveFonts", label: "Remove Live Fonts…" },
   { id: "updates", label: "Check for Updates…" }
 ];
 

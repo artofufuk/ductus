@@ -1,6 +1,8 @@
 /** What is done with several letters at once: color labels, leaving them out of the font, deleting them. */
-import { drawOutComponents, isPart, withoutKerningOf } from "@ductus/font-engine";
+import { deleteLetters, isPart } from "@ductus/font-engine";
 import type { FontProject, GlyphData } from "@ductus/shared";
+
+export { deleteLetters };
 
 /** Colors to keep track of the work, whatever they mean to somebody. */
 export const LABELS: readonly { id: number; name: string; color: string }[] = [
@@ -41,15 +43,6 @@ export const labelLetters = (project: FontProject, names: readonly string[], lab
 
 export const exportLetters = (project: FontProject, names: readonly string[], isExported: boolean) =>
   change(project, names, ({ export: _old, ...glyph }) => (isExported ? glyph : { ...glyph, export: false }));
-
-/** The font without these letters and their kerning. Letters that are made of them have the parts as outlines of their own. */
-export function deleteLetters(project: FontProject, names: readonly string[]): FontProject {
-  const gone = new Set(names);
-  const isMadeOfThem = (glyph: GlyphData) => [glyph, ...Object.values(glyph.layers ?? {})].some(({ components = [] }) => components.some(({ baseGlyph }) => gone.has(baseGlyph)));
-  const whole = Object.values(project.glyphs).reduce((font, glyph) => (!gone.has(glyph.name) && isMadeOfThem(glyph) ? drawOutComponents(font, glyph.name) : font), project);
-  const kept = withoutKerningOf(whole, gone);
-  return { ...kept, glyphs: Object.fromEntries(Object.entries(whole.glyphs).filter(([name]) => !gone.has(name))) };
-}
 
 /** The lists that some letter of the font is in, found in one go: a large font has 65,000 letters. */
 export function filtersInUse(glyphs: FontProject["glyphs"]): typeof SHEET_FILTERS {

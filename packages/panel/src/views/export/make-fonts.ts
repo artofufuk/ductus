@@ -1,6 +1,6 @@
 /** From the font in the panel to the files of an export. */
 import { compileOTF, compileTTF, compileVariableOTF, compileVariableTTF, encodeWoff2 } from "@ductus/compiler";
-import { addExtremes, correctDirection, generateFeatures, hasFeature, masterProject, roundContours, styleProject } from "@ductus/font-engine";
+import { addExtremes, correctDirection, generateFeatures, hasFeature, masterProject, roundContours, styleProject, uniqueStyleFonts } from "@ductus/font-engine";
 import type { FontInstance, FontProject, GlyphContour } from "@ductus/shared";
 import { isSource, isVariable, type ExportFormat } from "./formats";
 
@@ -18,6 +18,14 @@ export interface FontFile {
   name: string;
   bytes: Uint8Array;
   mime: string;
+}
+
+/** All styles as static fonts with unique PostScript names. */
+export function fontsOfStyles(project: FontProject, styles: readonly FontInstance[]): FontProject[] {
+  return uniqueStyleFonts(
+    styles.map((own) => styleProject(project, own)),
+    styles.map((own) => own.postscriptName)
+  );
 }
 
 /** A master or a style as a font of its own. */

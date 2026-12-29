@@ -26,8 +26,8 @@ export interface NodeSystem {
   os: { homedir(): string; platform(): string; tmpdir(): string };
   zlib: {
     brotliCompressSync(data: Uint8Array, options?: { params: Record<number, number> }): Uint8Array;
-    brotliDecompressSync(data: Uint8Array): Uint8Array;
-    inflateSync(data: Uint8Array): Uint8Array;
+    brotliDecompressSync(data: Uint8Array, options?: { maxOutputLength?: number }): Uint8Array;
+    inflateSync(data: Uint8Array, options?: { maxOutputLength?: number }): Uint8Array;
   } | null;
 }
 
@@ -48,8 +48,10 @@ export function fontFiles({ fs, zlib }: NodeSystem): FontFiles {
     readBytes: (path) => new Uint8Array(fs.readFileSync(path)),
     list: (directory) => list(directory),
     ...(zlib && {
-      inflate: (data: Uint8Array) => new Uint8Array(zlib.inflateSync(data)),
-      brotliDecompress: (data: Uint8Array) => new Uint8Array(zlib.brotliDecompressSync(data)),
+      inflate: (data: Uint8Array, maxOutputLength?: number) =>
+        new Uint8Array(zlib.inflateSync(data, maxOutputLength !== undefined ? { maxOutputLength } : undefined)),
+      brotliDecompress: (data: Uint8Array, maxOutputLength?: number) =>
+        new Uint8Array(zlib.brotliDecompressSync(data, maxOutputLength !== undefined ? { maxOutputLength } : undefined)),
     }),
   };
 }

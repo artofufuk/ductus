@@ -1,6 +1,10 @@
 /** The connection to the Ductus panel in Illustrator, which calls in over a local WebSocket. */
 import crypto from "node:crypto";
+import fs from "node:fs";
 import type { IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
 import { WebSocket, WebSocketServer } from "ws";
 import type { BridgeRequest, BridgeResponse } from "@ductus/shared";
 
@@ -14,16 +18,63 @@ interface PendingCall {
   timer: NodeJS.Timeout;
 }
 
+/** Matches appDataBase in packages/panel/src/lib/backup.ts so panel and server agree. */
+export function defaultBridgeDir(): string {
+  if (os.platform() === "darwin") return path.join(os.homedir(), "Library", "Application Support", "Ductus", "Bridge");
+  if (os.platform() === "win32") return path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), "Ductus", "Bridge");
+  return path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "Ductus", "Bridge");
+}
+
 export class IllustratorBridge {
   private server: WebSocketServer | null = null;
   private socket: WebSocket | null = null;
   private readonly pending = new Map<string, PendingCall>();
+  private actualPort: number;
+  private listenError: string | null = null;
+  private discoveryFile: string | null = null;
+  private exitHandler: (() => void) | null = null;
+  private readonly token: string | undefined;
 
   constructor(
-    readonly port: number,
+    private readonly requestedPort: number,
     private readonly connectMs = CONNECT_MS,
-    private readonly token = process.env.DUCTUS_WS_TOKEN
-  ) {}
+    token?: string,
+    private readonly discoveryDir: string | null = defaultBridgeDir()
+  ) {
+    this.actualPort = requestedPort;
+    this.token = token ?? process.env.DUCTUS_WS_TOKEN ?? (discoveryDir !== null ? crypto.randomBytes(24).toString("hex") : undefined);
+  }
+
+  get port(): number {
+    return this.actualPort;
+  }
+
+  private removeDiscoveryFile(): void {
+    const file = this.discoveryFile;
+    if (!file) return;
+    this.discoveryFile = null;
+    try {
+      fs.unlinkSync(file);
+    } catch {
+      // Already gone or never written
+    }
+  }
+
+  private writeDiscoveryFile(): void {
+    if (!this.discoveryDir) return;
+    try {
+      fs.mkdirSync(this.discoveryDir, { recursive: true });
+      const file = path.join(this.discoveryDir, `bridge-${process.pid}-${crypto.randomBytes(4).toString("hex")}.json`);
+      const payload = JSON.stringify({ port: this.actualPort, token: this.token, pid: process.pid, startedAt: Date.now() });
+      fs.writeFileSync(file, payload, { mode: 0o600 });
+      this.discoveryFile = file;
+      const cleanup = () => this.removeDiscoveryFile();
+      this.exitHandler = cleanup;
+      process.once("exit", cleanup);
+    } catch (error) {
+      console.error(`ductus mcp bridge: could not write discovery file: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
 
   private rejectPending(reason: string): void {
     for (const [id, call] of this.pending) {
@@ -35,9 +86,10 @@ export class IllustratorBridge {
 
   /** Gives the panel the time to notice a server that has just started. */
   private async connected(): Promise<WebSocket> {
+    if (this.listenError) throw new Error(`MCP bridge could not listen on ws://127.0.0.1:${this.requestedPort}: ${this.listenError}`);
     for (const deadline = Date.now() + this.connectMs; ; await new Promise((resolve) => setTimeout(resolve, 100))) {
       if (this.socket?.readyState === WebSocket.OPEN) return this.socket;
-      if (Date.now() >= deadline) throw new Error(`Adobe Illustrator CEP panel is not connected on ws://127.0.0.1:${this.port}. Open a document and Window > Extensions > Ductus in Illustrator.`);
+      if (Date.now() >= deadline) throw new Error(`Adobe Illustrator CEP panel is not connected on ws://127.0.0.1:${this.actualPort}. Open a document and Window > Extensions > Ductus in Illustrator.`);
     }
   }
 
@@ -48,7 +100,7 @@ export class IllustratorBridge {
   listen(): Promise<void> {
     const server = new WebSocketServer({
       host: "127.0.0.1",
-      port: this.port,
+      port: this.requestedPort,
       verifyClient: ({ req }: { origin: string; req: IncomingMessage }) => {
         const origin = req.headers.origin;
         if (origin && /^https?:/i.test(origin)) return false;
@@ -75,16 +127,27 @@ export class IllustratorBridge {
       });
     });
     return new Promise((resolve) => {
-      server.on("listening", resolve);
+      server.on("listening", () => {
+        const addr = server.address() as AddressInfo | null;
+        if (addr && typeof addr === "object") this.actualPort = addr.port;
+        this.writeDiscoveryFile();
+        resolve();
+      });
       server.on("error", (error) => {
+        this.listenError = error.message;
         console.error(`ductus mcp bridge: ${error.message}`);
         resolve();
       });
     });
   }
 
-  /** Disconnects the panel and frees the port. */
+  /** Disconnects the panel, removes the discovery file, and frees the port. */
   close(): Promise<void> {
+    if (this.exitHandler) {
+      process.removeListener("exit", this.exitHandler);
+      this.exitHandler = null;
+    }
+    this.removeDiscoveryFile();
     this.rejectPending("Illustrator bridge closed.");
     this.socket?.terminate();
     return new Promise((resolve) => (this.server ? this.server.close(() => resolve()) : resolve()));

@@ -334,7 +334,7 @@ expose({
       var resized = 0;
       for (var a = 0; a < rects.length; a++) {
         var name = boardName(doc.artboards[a]);
-        if (!name || name.indexOf("Artboard ") === 0) continue;
+        if (!isGlyphBoard(doc.artboards[a])) continue;
         var frame = frames[a];
         if (initialWidths[name] === undefined) initialWidths[name] = frame.width;
         if (initialLefts[name] === undefined) initialLefts[name] = frame.x;

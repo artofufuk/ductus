@@ -21,7 +21,8 @@ These environment variables are optional:
 
 | Variable | Default | Meaning |
 | :--- | :--- | :--- |
-| `DUCTUS_WS_PORT` | `47831` | Port for the panel. The panel uses the default. |
+| `DUCTUS_WS_PORT` | automatic (`0`) | Port for the panel. When unset, the server picks a free port and writes a discovery file under `Ductus/Bridge` with a per-server token that the panel reads automatically. |
+| `DUCTUS_WS_TOKEN` | random | Optional shared token overriding the generated per-server token. |
 | `FONTC_BIN` | `fontc` | The program that `studio_compile_fontc` runs |
 | `DUCTUS_NATIVE` | on | `0` turns the C++ kernels off |
 
@@ -47,7 +48,7 @@ The server keeps one project in memory, and the project and export tools work on
 With the panel connected; a call waits up to twelve seconds for it:
 
 - `illustrator_status`: connection, active document, artboards, layers and metric guides.
-- `illustrator_pull_selection`: stores the selected paths in a glyph, in font units and PostScript direction.
+- `illustrator_pull_selection`: stores the selected paths in a glyph, in font units and PostScript direction. Accepts optional `advanceWidth` (keeps the existing glyph's width when omitted, or defaults to 600 for a new glyph) and `masterId` (targets a non-default master layer).
 - `illustrator_send_font`: the project to the panel, and its glyphs onto artboards of the open document.
 - `illustrator_read_font`: the panel's project, with what is drawn on the artboards.
 

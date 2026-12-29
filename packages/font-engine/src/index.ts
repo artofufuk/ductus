@@ -5,6 +5,7 @@ export * from "./intersections.js";
 export * from "./components.js";
 export * from "./transform.js";
 export { isPart } from "./part-names.js";
+export * from "./postscript-name.js";
 export * from "./metrics/index.js";
 export * from "./kerning.js";
 export * from "./interpolation/index.js";

@@ -7,7 +7,7 @@ import { nodeSystem, type NodeFs } from "./system";
 
 const KEPT = 20;
 
-function appDataBase(path: { join: (...parts: string[]) => string }, os: { homedir(): string; platform(): string }): string {
+export function appDataBase(path: { join: (...parts: string[]) => string }, os: { homedir(): string; platform(): string }): string {
   if (os.platform() === "darwin") return path.join(os.homedir(), "Library", "Application Support");
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
   return env?.APPDATA || path.join(os.homedir(), "AppData", "Roaming");

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hasOutline } from "@ductus/font-engine";
-import { messageOf, showAlert } from "../lib/alert";
+import { askUser, messageOf, showAlert } from "../lib/alert";
 import { isRunningInIllustrator, openExportExtension, readAutoFitSetting, writeAutoFitSetting } from "../lib/cep";
 import { focusExistingGlyphArtboardInIllustrator, setAutoFitInIllustrator } from "../lib/illustrator";
 import { handOver } from "../lib/handover";
@@ -149,6 +149,17 @@ export function StudioShell() {
       languages: () => drawers.toggle("languages"),
       problems: () => drawers.toggle("problems"),
       info: () => drawers.toggle("info"),
+      removeLiveFonts: () => {
+        void (async () => {
+          const { listDuctusLiveFonts, removeAllDuctusLiveFonts } = await import("../lib/live-font");
+          const files = listDuctusLiveFonts();
+          if (files.length === 0) return session.report("No live fonts to remove");
+          const label = files.length === 1 ? "1 live font" : `${files.length} live fonts`;
+          if (!(await askUser(`Remove ${label}?`, "Documents that use a live font will ask for a replacement until you reopen them."))) return;
+          const { removed, skipped } = removeAllDuctusLiveFonts();
+          session.report(skipped > 0 ? `Removed ${removed} live font(s); ${skipped} in use` : `Removed ${removed} live font(s)`);
+        })();
+      },
       updates: () => void checkForUpdates()
     }
   );

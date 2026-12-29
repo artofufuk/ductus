@@ -8,7 +8,8 @@ import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { IllustratorDrawing, IllustratorPathPoint } from "@ductus/shared";
+import { packProject, unpackProject } from "@ductus/font-engine";
+import type { FontProject, IllustratorDrawing, IllustratorPathPoint } from "@ductus/shared";
 import { WebSocket } from "ws";
 import { IllustratorBridge } from "../bridge.js";
 import { createServer } from "../server.js";
@@ -35,7 +36,7 @@ const drawing: IllustratorDrawing = {
 
 describe("MCP server", () => {
   const client = new Client({ name: "test", version: "1" });
-  const bridge = new IllustratorBridge(PORT, 0);
+  const bridge = new IllustratorBridge(PORT, 0, undefined, null);
   let directory = "";
   let panel: WebSocket | undefined;
 
@@ -165,7 +166,7 @@ describe("MCP server", () => {
   });
 
   it("rejects browser http origins on the bridge", async () => {
-    const guarded = new IllustratorBridge(47897, 0);
+    const guarded = new IllustratorBridge(47897, 0, undefined, null);
     await guarded.listen();
     try {
       const rejected = new WebSocket("ws://127.0.0.1:47897", { headers: { Origin: "https://evil.example" } });
@@ -176,8 +177,42 @@ describe("MCP server", () => {
     }
   });
 
+  it("discovers two servers with port 0 and enforces per-server tokens", async () => {
+    const bridgeDir = await fs.mkdtemp(path.join(os.tmpdir(), "ductus-bridge-"));
+    const first = new IllustratorBridge(0, 1000, undefined, bridgeDir);
+    const second = new IllustratorBridge(0, 1000, undefined, bridgeDir);
+    try {
+      await Promise.all([first.listen(), second.listen()]);
+      assert.notEqual(first.port, second.port);
+      const files = (await fs.readdir(bridgeDir)).filter((f) => f.startsWith("bridge-") && f.endsWith(".json"));
+      assert.equal(files.length, 2);
+      const records = await Promise.all(
+        files.map(async (f) => JSON.parse(await fs.readFile(path.join(bridgeDir, f), "utf8")) as { port: number; token: string })
+      );
+      const rec1 = records.find((r) => r.port === first.port)!;
+      const rec2 = records.find((r) => r.port === second.port)!;
+      assert.ok(rec1?.token && rec2?.token && rec1.token !== rec2.token);
+
+      const noToken = new WebSocket(`ws://127.0.0.1:${first.port}`);
+      assert.match(String((await once(noToken, "error"))[0]), /401/);
+
+      const wrongToken = new WebSocket(`ws://127.0.0.1:${first.port}?token=${rec2.token}`);
+      assert.match(String((await once(wrongToken, "error"))[0]), /401/);
+
+      const authed = new WebSocket(`ws://127.0.0.1:${first.port}?token=${rec1.token}`);
+      await once(authed, "open");
+      authed.close();
+    } finally {
+      await first.close();
+      await second.close();
+      const left = await fs.readdir(bridgeDir);
+      assert.deepEqual(left, []);
+      await fs.rm(bridgeDir, { recursive: true, force: true });
+    }
+  });
+
   it("goes on after something that is no message, and says so", async () => {
-    const own = new IllustratorBridge(PORT + 2, 2000);
+    const own = new IllustratorBridge(PORT + 2, 2000, undefined, null);
     await own.listen();
     const socket = new WebSocket(`ws://127.0.0.1:${PORT + 2}`);
     // The answer to the first call is a frame that no WebSocket sends
@@ -190,16 +225,66 @@ describe("MCP server", () => {
 
   it("keeps existing anchors when pulling a selection over an existing glyph", async () => {
     await callJson("studio_set_glyphs", {
-      glyphs: [{ name: "H", advanceWidth: 600, path: "M0 0H100V700H0Z", anchors: [{ name: "top", x: 50, y: 720 }] }],
+      glyphs: [{ name: "H", advanceWidth: 700, path: "M0 0H100V700H0Z", anchors: [{ name: "top", x: 50, y: 720 }] }],
     });
     await callJson("studio_set_glyphs", { glyphs: [{ name: "Hbar", advanceWidth: 600, components: [{ baseGlyph: "H" }] }] });
     await callJson("illustrator_pull_selection", { glyphName: "Hbar" });
     const [drawn] = await callJson("studio_get_glyphs", { names: ["Hbar"] });
     assert.deepEqual(drawn.components ?? [], []);
     await callJson("studio_delete_glyphs", { names: ["Hbar"] });
-    await callJson("illustrator_pull_selection", { glyphName: "H", unicode: 0x48 });
+
+    // Omitting advanceWidth preserves the existing glyph's width (700).
+    const pulled = await callJson("illustrator_pull_selection", { glyphName: "H", unicode: 0x48 });
+    assert.equal(pulled.advanceWidth, 700);
     const [glyph] = await callJson("studio_get_glyphs", { names: ["H"] });
+    assert.equal(glyph.advanceWidth, 700);
     assert.deepEqual(glyph.anchors, [{ name: "top", x: 50, y: 720 }]);
+
+    // Giving advanceWidth explicitly updates it.
+    assert.equal((await callJson("illustrator_pull_selection", { glyphName: "H", advanceWidth: 640 })).advanceWidth, 640);
+    assert.equal((await callJson("studio_get_glyphs", { names: ["H"] }))[0].advanceWidth, 640);
+
+    // A brand-new glyph without advanceWidth defaults to 600.
+    assert.equal((await callJson("illustrator_pull_selection", { glyphName: "NewPull" })).advanceWidth, 600);
+    await callJson("studio_delete_glyphs", { names: ["NewPull"] });
+
+    // Pulling into a non-default master leaves the default master intact.
+    const boldPull = await callJson("illustrator_pull_selection", { glyphName: "H", masterId: "bold", advanceWidth: 680 });
+    assert.deepEqual([boldPull.masterId, boldPull.advanceWidth], ["bold", 680]);
+    const [defaultH] = await callJson("studio_get_glyphs", { names: ["H"] });
+    const [boldH] = await callJson("studio_get_glyphs", { names: ["H"], masterId: "bold" });
+    assert.equal(defaultH.advanceWidth, 640);
+    assert.equal(boldH.advanceWidth, 680);
+
+    assert.match((await call("illustrator_pull_selection", { glyphName: "H", masterId: "nope" })).text, /Master 'nope' not found/);
+  });
+
+  it("draws out components when deleting a base glyph", async () => {
+    await callJson("studio_set_glyphs", {
+      glyphs: [
+        { name: "A", advanceWidth: 600, path: "M50 0H550V700H50Z" },
+        { name: "acutecomb", advanceWidth: 0, path: "M0 750H120V850H0Z" },
+        {
+          name: "Aacute",
+          unicode: 0x00c1,
+          advanceWidth: 600,
+          components: [
+            { baseGlyph: "A", xOffset: 0, yOffset: 0 },
+            { baseGlyph: "acutecomb", xOffset: 240, yOffset: 0 },
+          ],
+        },
+      ],
+    });
+    const [before] = await callJson("studio_get_glyphs", { names: ["Aacute"] });
+    const removed = await callJson("studio_delete_glyphs", { names: ["A"] });
+    assert.deepEqual(removed.drawnOut, ["Aacute"]);
+    const [after] = await callJson("studio_get_glyphs", { names: ["Aacute"] });
+    assert.deepEqual(after.components, []);
+    assert.deepEqual(
+      [after.xMin, after.yMin, after.xMax, after.yMax],
+      [before.xMin, before.yMin, before.xMax, before.yMax]
+    );
+    await callJson("studio_delete_glyphs", { names: ["Aacute", "acutecomb"] });
   });
 
   it("writes fonts and sources, and reads the sources back", async () => {
@@ -215,5 +300,86 @@ describe("MCP server", () => {
     ]);
     const { ufoDirs } = await callJson("studio_export_ufo", { outputDir: directory });
     assert.equal((await callJson("studio_open_ufo", { ufoDir: ufoDirs[0] })).glyphCount, 2);
+  });
+
+  it("streams a 22,000-glyph font in packed parts and falls back for older panels", async () => {
+    const bigBridge = new IllustratorBridge(0, 2000, undefined, null);
+    await bigBridge.listen();
+    const bigClient = new Client({ name: "big-test", version: "1" });
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await createServer(bigBridge, "1.2.3").connect(serverSide);
+    await bigClient.connect(clientSide);
+
+    const pt = (x: number, y: number) => ({ x, y, inX: x, inY: y, outX: x, outY: y, degree: 1 as const });
+    const contour = (dx: number) => ({ closed: true, nodes: [pt(dx, 0), pt(dx + 100, 0), pt(dx + 100, 600), pt(dx, 600)] });
+    const glyphs: FontProject["glyphs"] = {};
+    for (let i = 0; i < 22_000; i++) {
+      glyphs[`g${i}`] = { name: `g${i}`, unicode: null, status: "draft", advanceWidth: 500 + (i % 7), contours: [contour(i % 20)], anchors: [], components: [] };
+    }
+    const huge: FontProject = {
+      schemaVersion: "1.0",
+      id: "huge",
+      familyName: "Huge",
+      styleName: "Regular",
+      postscriptName: "Huge-Regular",
+      versionMajor: 1,
+      versionMinor: 0,
+      metrics: { unitsPerEm: 1000, ascender: 800, descender: -200, capHeight: 700, xHeight: 500, baseline: 0, italicAngle: 0, lineGap: 0 },
+      axes: [],
+      masters: [{ id: "m1", name: "Regular", location: {}, metrics: { unitsPerEm: 1000, ascender: 800, descender: -200, capHeight: 700, xHeight: 500, baseline: 0, italicAngle: 0, lineGap: 0 } }],
+      activeMasterId: "m1",
+      glyphs,
+      kerning: [],
+      kerningClasses: { left: {}, right: {} },
+      features: [],
+    };
+    const readParts = [...packProject(huge)];
+    let sentParts: string[] = [];
+    let legacyFallback = false;
+    const socket = new WebSocket(`ws://127.0.0.1:${bigBridge.port}`);
+    socket.on("message", (raw) => {
+      const { id, method, params = {} } = JSON.parse(raw.toString()) as { id: string; method: string; params?: Record<string, unknown> };
+      let answer: Record<string, unknown>;
+      if (legacyFallback) {
+        answer = method === "panel.getProject"
+          ? { ok: true, result: { ...huge, glyphs: { g0: huge.glyphs.g0 } } }
+          : { ok: false, error: `Unsupported bridge method: ${method}` };
+      } else if (method === "panel.getProjectStart") {
+        answer = { ok: true, result: { id: "r1", partCount: readParts.length } };
+      } else if (method === "panel.getProjectPart") {
+        answer = { ok: true, result: { part: readParts[Number(params.index)] } };
+      } else if (method === "panel.drawFontStart") {
+        sentParts = [];
+        answer = { ok: true, result: { id: "w1" } };
+      } else if (method === "panel.drawFontPart") {
+        sentParts.push(String(params.part));
+        answer = { ok: true, result: { ok: true } };
+      } else if (method === "panel.drawFontFinish") {
+        answer = { ok: true, result: { drawn: 1 } };
+      } else {
+        answer = { ok: false, error: `Unsupported bridge method: ${method}` };
+      }
+      socket.send(JSON.stringify({ id, ...answer }));
+    });
+    await once(socket, "open");
+    try {
+      const readRes = JSON.parse(((await bigClient.callTool({ name: "illustrator_read_font", arguments: {} })).content as { text: string }[])[0].text);
+      assert.equal(readRes.glyphCount, 22_000);
+      await bigClient.callTool({ name: "illustrator_send_font", arguments: { glyphNames: ["g0", "g11000", "g21999"] } });
+      const received = unpackProject(sentParts);
+      assert.ok(received);
+      for (const name of ["g0", "g11000", "g21999"]) {
+        assert.equal(received.glyphs[name].advanceWidth, huge.glyphs[name].advanceWidth);
+        assert.equal(received.glyphs[name].contours.length, 1);
+      }
+
+      legacyFallback = true;
+      const oldRes = JSON.parse(((await bigClient.callTool({ name: "illustrator_read_font", arguments: {} })).content as { text: string }[])[0].text);
+      assert.equal(oldRes.glyphCount, 1);
+    } finally {
+      socket.close();
+      await bigBridge.close();
+      await bigClient.close();
+    }
   });
 });
