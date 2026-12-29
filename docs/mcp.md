@@ -21,7 +21,8 @@ These environment variables are optional:
 
 | Variable | Default | Meaning |
 | :--- | :--- | :--- |
-| `DUCTUS_WS_PORT` | `47831` | Port for the panel. The panel uses the default. |
+| `DUCTUS_WS_PORT` | automatic (`0`) | Port for the panel. When unset, the server picks a free port and writes a discovery file under `Ductus/Bridge` with a per-server token that the panel reads automatically. |
+| `DUCTUS_WS_TOKEN` | random | Optional shared token overriding the generated per-server token. |
 | `FONTC_BIN` | `fontc` | The program that `studio_compile_fontc` runs |
 | `DUCTUS_NATIVE` | on | `0` turns the C++ kernels off |
 

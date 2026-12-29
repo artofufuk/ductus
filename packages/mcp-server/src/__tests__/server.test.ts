@@ -35,7 +35,7 @@ const drawing: IllustratorDrawing = {
 
 describe("MCP server", () => {
   const client = new Client({ name: "test", version: "1" });
-  const bridge = new IllustratorBridge(PORT, 0);
+  const bridge = new IllustratorBridge(PORT, 0, undefined, null);
   let directory = "";
   let panel: WebSocket | undefined;
 
@@ -165,7 +165,7 @@ describe("MCP server", () => {
   });
 
   it("rejects browser http origins on the bridge", async () => {
-    const guarded = new IllustratorBridge(47897, 0);
+    const guarded = new IllustratorBridge(47897, 0, undefined, null);
     await guarded.listen();
     try {
       const rejected = new WebSocket("ws://127.0.0.1:47897", { headers: { Origin: "https://evil.example" } });
@@ -176,8 +176,42 @@ describe("MCP server", () => {
     }
   });
 
+  it("discovers two servers with port 0 and enforces per-server tokens", async () => {
+    const bridgeDir = await fs.mkdtemp(path.join(os.tmpdir(), "ductus-bridge-"));
+    const first = new IllustratorBridge(0, 1000, undefined, bridgeDir);
+    const second = new IllustratorBridge(0, 1000, undefined, bridgeDir);
+    try {
+      await Promise.all([first.listen(), second.listen()]);
+      assert.notEqual(first.port, second.port);
+      const files = (await fs.readdir(bridgeDir)).filter((f) => f.startsWith("bridge-") && f.endsWith(".json"));
+      assert.equal(files.length, 2);
+      const records = await Promise.all(
+        files.map(async (f) => JSON.parse(await fs.readFile(path.join(bridgeDir, f), "utf8")) as { port: number; token: string })
+      );
+      const rec1 = records.find((r) => r.port === first.port)!;
+      const rec2 = records.find((r) => r.port === second.port)!;
+      assert.ok(rec1?.token && rec2?.token && rec1.token !== rec2.token);
+
+      const noToken = new WebSocket(`ws://127.0.0.1:${first.port}`);
+      assert.match(String((await once(noToken, "error"))[0]), /401/);
+
+      const wrongToken = new WebSocket(`ws://127.0.0.1:${first.port}?token=${rec2.token}`);
+      assert.match(String((await once(wrongToken, "error"))[0]), /401/);
+
+      const authed = new WebSocket(`ws://127.0.0.1:${first.port}?token=${rec1.token}`);
+      await once(authed, "open");
+      authed.close();
+    } finally {
+      await first.close();
+      await second.close();
+      const left = await fs.readdir(bridgeDir);
+      assert.deepEqual(left, []);
+      await fs.rm(bridgeDir, { recursive: true, force: true });
+    }
+  });
+
   it("goes on after something that is no message, and says so", async () => {
-    const own = new IllustratorBridge(PORT + 2, 2000);
+    const own = new IllustratorBridge(PORT + 2, 2000, undefined, null);
     await own.listen();
     const socket = new WebSocket(`ws://127.0.0.1:${PORT + 2}`);
     // The answer to the first call is a frame that no WebSocket sends

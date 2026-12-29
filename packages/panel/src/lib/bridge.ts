@@ -1,4 +1,5 @@
 import type { BridgeRequest, BridgeResponse, FontProject } from "@ductus/shared";
+import { appDataBase } from "./backup";
 import {
   createGlyphArtboardsInIllustrator,
   getIllustratorStatus,
@@ -7,6 +8,7 @@ import {
   pushGlyphToIllustrator,
   syncGuidesInIllustrator
 } from "./illustrator";
+import { nodeSystem, type NodeSystem } from "./system";
 
 export interface BridgeHandlers {
   getProject: () => FontProject;
@@ -14,6 +16,11 @@ export interface BridgeHandlers {
   /** Takes over a project and draws its glyphs, or those named, on artboards. */
   drawFont: (project: FontProject, glyphNames?: string[]) => Promise<unknown>;
   onStatusChange: (connected: boolean) => void;
+}
+
+export interface BridgeTarget {
+  port: number;
+  token?: string;
 }
 
 /**
@@ -25,6 +32,69 @@ function isProject(value: unknown): value is FontProject {
   return project.schemaVersion === "1.0" && Boolean(project.glyphs) && typeof project.glyphs === "object" && Boolean(project.metrics) && typeof project.metrics === "object";
 }
 
+function defaultBridgeDir(system: NodeSystem): string {
+  const { path, os } = system;
+  if (os.platform() === "linux") {
+    const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+    return path.join(env?.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "Ductus", "Bridge");
+  }
+  return path.join(appDataBase(path, os), "Ductus", "Bridge");
+}
+
+/**
+ * Discovers bridge targets from env overrides and per-server discovery files,
+ * newest first, falling back to `fallbackPort` when no env port is given.
+ */
+export function bridgeTargets(
+  fs: Pick<NodeSystem["fs"], "readdirSync" | "readFileSync" | "statSync">,
+  path: Pick<NodeSystem["path"], "join">,
+  bridgeDir: string,
+  fallbackPort = 47831,
+  env?: Record<string, string | undefined>
+): BridgeTarget[] {
+  const targets: BridgeTarget[] = [];
+  const envPort = env?.DUCTUS_WS_PORT ? Number(env.DUCTUS_WS_PORT) : NaN;
+  const hasEnvPort = Number.isInteger(envPort) && envPort > 0 && envPort <= 65535;
+  const envToken = env?.DUCTUS_WS_TOKEN || undefined;
+  const add = (port: number, token?: string) => {
+    if (!targets.some((t) => t.port === port && t.token === token)) {
+      targets.push(token ? { port, token } : { port });
+    }
+  };
+  if (hasEnvPort) add(envPort, envToken);
+
+  try {
+    const found: { startedAt: number; port: number; token?: string }[] = [];
+    for (const entry of fs.readdirSync(bridgeDir)) {
+      if (!entry.startsWith("bridge-") || !entry.endsWith(".json")) continue;
+      const file = path.join(bridgeDir, entry);
+      try {
+        const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as { port?: unknown; token?: unknown; startedAt?: unknown };
+        if (typeof parsed.port !== "number" || !Number.isInteger(parsed.port) || parsed.port <= 0 || parsed.port > 65535) continue;
+        const startedAt = typeof parsed.startedAt === "number" && Number.isFinite(parsed.startedAt) ? parsed.startedAt : fs.statSync(file).mtimeMs;
+        const token = typeof parsed.token === "string" && parsed.token.length > 0 ? parsed.token : undefined;
+        found.push({ startedAt, port: parsed.port, ...(token && { token }) });
+      } catch {
+        // Ignore damaged or partially written discovery files
+      }
+    }
+    found.sort((a, b) => b.startedAt - a.startedAt);
+    for (const { port, token } of found) add(port, token);
+  } catch {
+    // Bridge directory does not exist yet
+  }
+
+  if (!hasEnvPort) add(fallbackPort, envToken);
+  return targets;
+}
+
+function currentTargets(fallbackPort: number): BridgeTarget[] {
+  const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+  const system = nodeSystem();
+  if (!system) return [{ port: fallbackPort }];
+  return bridgeTargets(system.fs, system.path, defaultBridgeDir(system), fallbackPort, env);
+}
+
 export function connectMcpBridge(
   handlers: BridgeHandlers,
   port = 47831
@@ -33,6 +103,7 @@ export function connectMcpBridge(
   let closed = false;
   let retryDelay = 1500;
   let timer: number | null = null;
+  let queue: BridgeTarget[] = [];
 
   async function dispatch(req: BridgeRequest): Promise<unknown> {
     const p = req.params ?? {};
@@ -89,19 +160,27 @@ export function connectMcpBridge(
     }
   }
 
-  function open() {
+  function tryNext() {
     if (closed) return;
+    if (queue.length === 0) {
+      scheduleReconnect();
+      return;
+    }
+    const target = queue.shift()!;
+    const url = `ws://127.0.0.1:${target.port}${target.token ? `?token=${encodeURIComponent(target.token)}` : ""}`;
     let socket: WebSocket;
+    let opened = false;
     try {
-      socket = new WebSocket(`ws://127.0.0.1:${port}`);
+      socket = new WebSocket(url);
       ws = socket;
     } catch {
-      scheduleReconnect();
+      tryNext();
       return;
     }
 
     socket.onopen = () => {
       if (ws !== socket) return;
+      opened = true;
       retryDelay = 1500;
       handlers.onStatusChange(true);
     };
@@ -127,13 +206,23 @@ export function connectMcpBridge(
 
     socket.onclose = () => {
       if (ws !== socket || closed) return;
-      handlers.onStatusChange(false);
-      scheduleReconnect();
+      if (opened) {
+        handlers.onStatusChange(false);
+        scheduleReconnect();
+      } else {
+        tryNext();
+      }
     };
 
     socket.onerror = () => {
       socket.close();
     };
+  }
+
+  function open() {
+    if (closed) return;
+    queue = currentTargets(port);
+    tryNext();
   }
 
   function scheduleReconnect() {

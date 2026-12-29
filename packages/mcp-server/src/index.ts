@@ -7,7 +7,9 @@ import { createServer } from "./server.js";
 async function main(): Promise<void> {
   const packageJson = await fs.readFile(new URL("../package.json", import.meta.url), "utf8");
   const { version } = JSON.parse(packageJson) as { version: string };
-  const bridge = new IllustratorBridge(Number(process.env.DUCTUS_WS_PORT || 47831));
+  const rawPort = process.env.DUCTUS_WS_PORT;
+  const port = rawPort ? Number(rawPort) : 0;
+  const bridge = new IllustratorBridge(Number.isFinite(port) && port >= 0 ? port : 0);
   await bridge.listen();
   await createServer(bridge, version).connect(new StdioServerTransport());
   // The bridge would keep the process alive, and its port from the next client's server
