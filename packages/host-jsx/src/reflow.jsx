@@ -81,7 +81,10 @@ function movesApart(doc, gapX, art) {
     var edge = canvas ? canvas.left + 2 - gapX : null;
     for (var k = 0; k < rows[w].boards.length; k++) {
       var board = rows[w].boards[k];
-      var push = edge !== null && edge + gapX - rects[board][0] > 1 ? Math.round(edge + gapX - rects[board][0]) : 0;
+      // Artboards that somebody has put closer together stay as close
+      var last = k > 0 ? art.before[rows[w].boards[k - 1]] : null;
+      var gap = last ? Math.max(0, Math.min(gapX, art.before[board][0] - last[2])) : gapX;
+      var push = edge !== null && edge + gap - rects[board][0] > 1 ? Math.round(edge + gap - rects[board][0]) : 0;
       dx[board] = push;
       dy[board] = down;
       if (push !== 0 || down !== 0) isMoved = true;
@@ -346,6 +349,8 @@ expose({
         var edges = Math.round(art[0] * 100) + " " + Math.round(art[2] * 100);
         var isDrawnOn = fittedArtwork[name] !== undefined && fittedArtwork[name] !== edges;
         fittedArtwork[name] = edges;
+        // An artboard that somebody has made by hand stays as it is, until more is drawn on it
+        if (!isDrawnOn && !frame.hasGuide) continue;
         if (isDrawnOn && !frame.isBoxed) {
           var left = initialLefts[name];
           var right = left + initialWidths[name];

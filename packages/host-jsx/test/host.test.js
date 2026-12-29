@@ -446,7 +446,9 @@ describe("host script", () => {
   it("shows the whole glyph on its artboard, and leaves its metrics alone", () => {
     const Q = pathItem([[10, -20], [125, -20], [125, -90]]);
     const document = drawable({ artboards: [{ name: "Q", artboardRect: [0, 0, 100, -180] }], items: [Q] });
-    document.XMPString = FONT_DATA;
+    // One that Ductus has made
+    const guides = Object.assign(document.layers.add(), { name: "Ductus_Metrics" });
+    Object.assign(guides.pathItems.add(), { name: "baseline", guides: true }).setEntirePath([[0, -144], [100, -144]]);
     const host = hostWith(document);
     const fit = () => {
       assert.equal(JSON.parse(host.autoFitArtboards({ padPt: 10, unitsPerEm: 1000, descender: -200 })).ok, true);

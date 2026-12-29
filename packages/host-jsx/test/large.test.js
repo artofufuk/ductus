@@ -135,6 +135,39 @@ describe("a large document", () => {
 });
 
 describe("artboards that somebody has made by hand", () => {
+  const FONT = "<ductus:font>data</ductus:font>";
+  const rectsOf = ({ document }) => document.artboards.map(({ artboardRect }) => artboardRect.join());
+
+  it("stay as they are, also when their artwork stands out", () => {
+    const { ai, layer } = madeByHand(60);
+    ai.document.XMPString = FONT;
+    // A stroke that goes a little beyond the edge
+    layer.list[7].change(([x, y]) => [x - 26, y]);
+    const before = rectsOf(ai);
+    for (let i = 0; i < 3; i++) {
+      assert.equal(ai.call("autoFitArtboards", { ...units, padPt: 10, gapX: 24 }).resized, 0);
+      ai.call("pullArtboards", units);
+    }
+    assert.deepEqual(rectsOf(ai), before);
+  });
+
+  it("keep the distance that they have when a letter becomes wider", () => {
+    const { ai, layer } = madeByHand(60);
+    ai.document.XMPString = FONT;
+    const fit = () => ai.call("autoFitArtboards", { ...units, padPt: 10, gapX: 24 });
+    fit();
+    const before = rectsOf(ai);
+    // The first artboard of the second row; the newest item comes first
+    layer.list[layer.list.length - 1 - (20 + 6 + 7)].change(([x, y]) => [x, y]);
+    const [left, top] = ai.document.artboards[25].artboardRect;
+    const own = layer.list.find((item) => { const [x, y] = item.geometricBounds; return x >= left && x < left + SIZE && y <= top && y > top - SIZE; });
+    ai.edit(() => own.change(([x, y]) => [x + (x - left), y]));
+    fit();
+    const moved = rectsOf(ai).flatMap((rect, i) => (rect === before[i] ? [] : [i]));
+    // It, and those after it in its row
+    assert.ok(moved.every((i) => i >= 25 && i < 40), moved.join());
+  });
+
   it("are no letters with the names that Illustrator gives them, and are counted", () => {
     for (const nameOf of [(i) => `画板 ${i + 1}`, (i) => (i === 0 ? "画板 1" : `画板 1 拷贝 ${i + 1}`), (i) => (i < 2 ? "Zeichenfläche 1 Kopie" : `Artboard ${i} copy`)]) {
       const { ai } = madeByHand(9, { nameOf });
