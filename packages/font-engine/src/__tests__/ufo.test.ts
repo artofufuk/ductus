@@ -6,7 +6,8 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import type { FontProject } from "@ductus/shared";
 import { contourArea, generateFeatures, parseDesignspace, parseGlyphs, parseUfo, serializeGlyphs, serializeUfoSources } from "../index.js";
-import { compileAllFormats, readDesignspace, writeUfoSources } from "../node/index.js";
+import { compileAllFormats, openFontFile, readDesignspace, writeUfoSources } from "../node/index.js";
+import { mayReadSource } from "../ufo/designspace.js";
 import { makeBaseProject, makeGlyph, needsFontTools, python, randomNumbers, rectCCW } from "./helpers.js";
 
 type Files = Map<string, string>;
@@ -234,11 +235,26 @@ describe("vertical text in sources", () => {
     assert.match(generateFeatures(project), /feature vert \{[^}]*sub uni4E00 by uni4E00\.vert;/);
   });
 
+  it("reads masters from a folder beside that of the designspace, and nothing else out there", async () => {
+    await inTemporaryDirectory(async (directory) => {
+      const { designspacePath, ufoDirs } = await writeUfoSources(twoMasters(), path.join(directory, "masters"));
+      const xml = await fs.readFile(designspacePath, "utf8");
+      const moved = path.join(directory, "sources", "Font.designspace");
+      await fs.mkdir(path.dirname(moved));
+      await fs.writeFile(moved, ufoDirs.reduce((text, own) => text.replace(path.basename(own), `../masters/${path.basename(own)}`), xml));
+      assert.equal((await readDesignspace(moved)).masters.length, 2);
+      const { project, warnings } = openFontFile(moved);
+      assert.deepEqual([project.masters.length, warnings], [2, []]);
+    });
+    const names = { "Bold.ufo": true, "../masters/Bold.ufo": true, "..\\masters\\Bold.ufo/": true, "/etc/Bold.ufo": false, "C:\\Bold.ufo": false, "\\\\server\\Bold.ufo": false, "../..": false, "../.ufo": false, "../notes": false };
+    for (const [name, isAllowed] of Object.entries(names)) assert.equal(mayReadSource(name), isAllowed, name);
+  });
+
   it("rejects designspace sources outside their folder and prototype entities", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "ductus-ds-safe-"));
     try {
       const ds = path.join(dir, "Test.designspace");
-      await fs.writeFile(ds, `${HEADER}<designspace format="5.0"><sources><source filename="../outside.ufo"/></sources></designspace>`);
+      await fs.writeFile(ds, `${HEADER}<designspace format="5.0"><sources><source filename="../outside"/></sources></designspace>`);
       await assert.rejects(() => readDesignspace(ds), /escapes its folder/);
       const safe = parseUfo(new Map([
         ["fontinfo.plist", `${HEADER}<plist version="1.0"><dict><key>familyName</key><string>&toString;</string><key>__proto__</key><string>x</string></dict></plist>`],

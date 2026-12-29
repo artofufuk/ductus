@@ -2,7 +2,7 @@
 import type { FontDecoders } from "@ductus/compiler";
 import type { FontProject } from "@ductus/shared";
 import { parseGlyphs, parseGlyphsPackage } from "../glyphs-app/read.js";
-import { designspaceSources, parseDesignspace } from "../ufo/designspace.js";
+import { designspaceSources, mayReadSource, parseDesignspace } from "../ufo/designspace.js";
 import { parseUfo } from "../ufo/font.js";
 import { openBinaryFontInSteps } from "./binary.js";
 import { drained, withCompactOutlines, type OpenedFont } from "./opened.js";
@@ -73,8 +73,7 @@ function* readFontFile(path: string, files: FontFiles): Generator<number, Opened
       const missing: string[] = [];
       const ufos = new Map(
         sources.flatMap((name) => {
-          const isOutside = /^(?:[\\/]|[A-Za-z]:)/.test(name) || name.split(/[\\/]/).includes("..");
-          if (isOutside) {
+          if (!mayReadSource(name)) {
             missing.push(name);
             return [];
           }

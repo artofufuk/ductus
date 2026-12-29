@@ -124,6 +124,17 @@ export function designspaceSources(designspaceXml: string): string[] {
   return [...new Set(names)];
 }
 
+/**
+ * Whether a source of a designspace may be read. Its folder may be beside that of
+ * the designspace, `../masters/Bold.ufo`, as in many repositories. A path from the
+ * root of a disk, or one that leads out of the folder to anything else than a UFO,
+ * is none that a font editor writes.
+ */
+export function mayReadSource(name: string): boolean {
+  if (/^(?:[\\/]|[A-Za-z]:)/.test(name)) return false;
+  return !name.split(/[\\/]/).includes("..") || /[^\\/.]\.ufo[\\/]?$/i.test(name);
+}
+
 /** Parses a designspace document and the UFO file maps it refers to, by file name, into a multi-master FontProject. */
 export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<string, ReadonlyMap<string, string>>): FontProject {
   const root = parseXml(designspaceXml);

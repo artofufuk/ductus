@@ -2,7 +2,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { FontProject } from "@ductus/shared";
-import { designspaceSources } from "../ufo/designspace.js";
+import { designspaceSources, mayReadSource } from "../ufo/designspace.js";
 import { parseDesignspace, parseUfo, serializeUfoSources } from "../ufo/index.js";
 
 export interface UfoSources {
@@ -54,8 +54,7 @@ export async function readDesignspace(designspacePath: string): Promise<FontProj
   const ufos = new Map<string, Map<string, string>>();
   for (const filename of designspaceSources(xml)) {
     const resolved = path.resolve(baseDir, filename);
-    const rel = path.relative(baseDir, resolved);
-    if (rel.startsWith("..") || path.isAbsolute(rel)) {
+    if (!mayReadSource(filename)) {
       throw new Error(`Designspace source '${filename}' escapes its folder`);
     }
     ufos.set(filename, await readSourceFiles(resolved));
