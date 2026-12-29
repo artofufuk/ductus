@@ -320,7 +320,7 @@ expose({
     try {
       if (!autoFitEnabled) return ok({ resized: 0 });
       var doc = fontDocument();
-      if (!doc || doc.artboards.length === 0) return ok({ resized: 0 });
+      if (!doc || doc.artboards.length === 0 || !hasFont(doc)) return ok({ resized: 0 });
       var padPt = opts && opts.padPt ? Number(opts.padPt) : 10;
       var gapX = opts && opts.gapX ? Number(opts.gapX) : 24;
 

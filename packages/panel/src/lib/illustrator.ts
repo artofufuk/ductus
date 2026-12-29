@@ -248,6 +248,8 @@ export async function pullArtboardsFromIllustrator(opts: {
   known?: Record<string, string>;
   /** The last answer had artboards pending, and this is for those. */
   isMore?: boolean;
+  /** Nobody has asked for it: a document without a font has no artboards then. */
+  isLooking?: boolean;
 }): Promise<{ artboards: PulledArtboard[]; pending: number }> {
   const { artboards, pending } = await callHost<{ artboards: PulledArtboard[]; pending?: number }>("pullArtboards", { ...opts, budgetMs: READING_MS });
   for (const artboard of artboards) {
@@ -278,6 +280,8 @@ export async function newDocumentInIllustrator(opts: { title: string }): Promise
 export async function prepareDocumentInIllustrator(opts: {
   familyName: string;
   layerName?: string;
+  /** A document that has no font stays as it is. */
+  isLooking?: boolean;
 }): Promise<{ createdDoc: boolean; documentName: string; artboardCount: number }> {
   return callHost<{
     createdDoc: boolean;

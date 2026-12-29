@@ -235,6 +235,37 @@ describe("the main panel and its document", () => {
     assert.equal(asked.filter((name) => name === "readFontData").length, 4);
   });
 
+  it("leaves a document alone that has no font, until somebody wants to have it read", async (t) => {
+    const { artboards, layers } = ai.document;
+    Object.assign(artboards[0], { name: "Cover", artboardRect: [0, 0, 400, -600] });
+    artboards.add([410, 0, 810, -600]).name = "Back";
+    const rectangle = (from, to) => ai.layer("Layer 1").pathItems.add().setEntirePath([[from, 9], [to, 9], [to, -609], [from, -609]]);
+    // With bleed, as every poster has it
+    rectangle(-9, 409);
+    rectangle(420, 800);
+    const looks = () => JSON.stringify([artboards.map(({ name, artboardRect }) => [name, artboardRect]), layers.map(({ name, list }) => [name, list.map(({ geometricBounds }) => geometricBounds)]), ai.document.XMPString]);
+    const before = looks();
+    const { session, idle } = open();
+    const stop = session.watch();
+    t.after(stop);
+    await wait(() => session.keeper.document !== "");
+    await idle();
+    // Somebody goes on with the poster
+    ai.edit(() => ai.layer("Layer 1").list[0].translate(3, 0));
+    const after = looks();
+    asked.length = 0;
+    await wait(() => asked.includes("pullArtboards"), 6000);
+    await idle();
+    await session.save();
+    assert.notEqual(after, before);
+    assert.equal(looks(), after);
+    assert.deepEqual(Object.keys(session.font.glyphs), ["space"]);
+    // The Sync button is for artboards that were made by hand
+    await session.sync();
+    assert.deepEqual(Object.keys(session.font.glyphs), ["space", "Cover", "Back"]);
+    assert.equal(looks(), after);
+  });
+
   it("puts another master on the artboards, and keeps both", async () => {
     const { session, actions, idle } = open();
     await session.draw(font());

@@ -140,6 +140,15 @@ function withoutAlerts(action) {
   }
 }
 
+// Whether a document has a font. Others are only open beside it: a poster has
+// artboards with names, too, and those are no letters. Every artboard that Ductus
+// makes has a baseline, and a font that was read once is in the metadata.
+function hasFont(doc) {
+  var guides = metricGuides(doc);
+  for (var i = 0; i < guides.length; i++) if (guides[i].name === "baseline") return true;
+  return dataPlace(String(doc.XMPString || "")) !== null;
+}
+
 function documentWith(key) {
   for (var i = 0; i < app.documents.length; i++) if (documentKey(app.documents[i]) === key) return app.documents[i];
   return null;
@@ -224,6 +233,8 @@ expose({
       } else {
         doc = app.activeDocument;
       }
+      // A document that somebody has open for something else gets no layers
+      if (!createdDoc && opts && opts.isLooking && !hasFont(doc)) return ok({ createdDoc: false, documentName: doc.name, artboardCount: doc.artboards.length });
 
       var guideLayer = getOrCreateLayer(doc, "Ductus_Metrics");
       guideLayer.locked = true;

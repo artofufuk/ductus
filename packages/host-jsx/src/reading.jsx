@@ -236,6 +236,7 @@ expose({
       if (isKerningDocument(doc)) {
         return ok({ artboards: [] });
       }
+      if (opts && opts.isLooking && !hasFont(doc)) return ok({ artboards: [] });
       useMeasuresOf(doc);
       var unitsPerEm = opts && opts.unitsPerEm ? opts.unitsPerEm : 1000;
       var descender = opts && opts.descender !== undefined ? opts.descender : -200;

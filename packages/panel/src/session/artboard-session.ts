@@ -329,7 +329,7 @@ export class ArtboardSession {
     this.isSyncing = true;
     try {
       while (isWritingBack()) await pause(100);
-      const drawnCount = await this.read();
+      const drawnCount = await this.read(silent);
       if (drawnCount === null) window.setTimeout(() => void this.sync(silent), READING_PAUSE_MS);
       else if (silent) {
         if (drawnCount > 0) this.liveFont.installLater();
@@ -343,8 +343,8 @@ export class ArtboardSession {
     }
   };
 
-  /** How many artboards have a drawing, or null while there is more to read, after Illustrator had time for the user. */
-  private async read(): Promise<number | null> {
+  /** How many artboards have a drawing, or null while there is more to read, after Illustrator had time for the user. A document without a font is read only when somebody wants it, and not when `isLooking`. */
+  private async read(isLooking: boolean): Promise<number | null> {
     const isMore = this.partlyRead !== null;
     if (readAutoFitSetting() && !isMore) {
       const { unitsPerEm, descender } = this.font.metrics;
@@ -358,7 +358,7 @@ export class ArtboardSession {
       if (key) keysKnown[name] = key;
     }
     const { unitsPerEm, descender } = known.metrics;
-    const { artboards, pending } = await pullArtboardsFromIllustrator({ unitsPerEm, descender, ...layersToRead(known), known: keysKnown, isMore });
+    const { artboards, pending } = await pullArtboardsFromIllustrator({ unitsPerEm, descender, ...layersToRead(known), known: keysKnown, isMore, isLooking });
 
     const { project: synced, drawnCount, changed, keys } = mergeReading(start, known, this.font, artboards);
     for (const [name, key] of keys) if (synced.glyphs[name]) this.artboardKeys.set(synced.glyphs[name], key);
@@ -407,7 +407,7 @@ export class ArtboardSession {
     this.isLoading = true;
     try {
       await reloadHost();
-      await prepareDocumentInIllustrator({ familyName: this.font.familyName, layerName: layerNameOf(this.font, this.font.activeMasterId) });
+      await prepareDocumentInIllustrator({ familyName: this.font.familyName, layerName: layerNameOf(this.font, this.font.activeMasterId), isLooking: true });
       await this.takeOver(await documentNameFromIllustrator(), false);
     } finally {
       this.isLoading = false;

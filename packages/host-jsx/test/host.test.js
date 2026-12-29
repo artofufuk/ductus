@@ -59,6 +59,9 @@ function hostWith(document, extra = {}) {
   return context.DuctusHost;
 }
 
+/** In the metadata of a document that has a font. */
+const FONT_DATA = "<ductus:font>data</ductus:font>";
+
 /** A document that can be drawn in: its artboards, layers and paths can be added to. */
 function drawable({ artboards, items }) {
   const paths = (list, layer) =>
@@ -401,6 +404,7 @@ describe("host script", () => {
   it("shows the whole glyph on its artboard, and leaves its metrics alone", () => {
     const Q = pathItem([[10, -20], [125, -20], [125, -90]]);
     const document = drawable({ artboards: [{ name: "Q", artboardRect: [0, 0, 100, -180] }], items: [Q] });
+    document.XMPString = FONT_DATA;
     const host = hostWith(document);
     const fit = () => {
       assert.equal(JSON.parse(host.autoFitArtboards({ padPt: 10, unitsPerEm: 1000, descender: -200 })).ok, true);
@@ -419,6 +423,7 @@ describe("host script", () => {
   it("makes a glyph wider with what is drawn on it, and narrower again", () => {
     const shape = pathItem([[10, -20], [90, -20], [90, -90]]);
     const document = drawable({ artboards: [{ name: "n", artboardRect: [0, 0, 100, -180] }], items: [shape] });
+    document.XMPString = FONT_DATA;
     const host = hostWith(document);
     const fit = (right) => {
       shape.geometricBounds = [10, -20, right, -90];
@@ -594,6 +599,7 @@ describe("host script", () => {
   it("keeps the measures of two fonts apart when they have the same letters", () => {
     const font = (name, left, width) => ({
       name,
+      XMPString: FONT_DATA,
       artboards: [{ name: "s", artboardRect: [left, 0, left + width, -180] }],
       layers: [{ name: "Master_Regular", visible: true, locked: false, pageItems: [pathItem([[left + 5, -20], [left + width - 5, -20], [left + width - 5, -90]])] }],
     });
