@@ -115,11 +115,13 @@ export class FontKeeper {
     this.savedData = "";
     this.savedFont = font;
     let longest = 0;
-    let failed = false;
+    /** Whether `parts` has all of the font, which it does before anything is written. */
+    let isWhole = false;
     try {
       const written = await parts.save(
         withoutDrawings(font),
         async (opts) => {
+          isWhole = true;
           const began = Date.now();
           const answer = await writeFontPartsToIllustrator(document, opts);
           longest = Math.max(longest, Date.now() - began);
@@ -128,20 +130,18 @@ export class FontKeeper {
         rest
       );
       this.delayMs = Math.min(LONGEST_SAVE_DELAY_MS, Math.max(SAVE_DELAY_MS, longest * SAVE_SHARE));
+      isWhole = true;
       if (!written && this.document === document) this.savedFont = null;
     } catch (error) {
       // Tried again with the next change; the copy has it until then
-      failed = true;
       if (this.document === document) this.savedFont = null;
       this.copiedAt = 0;
       this.report(`Not saved in the document yet: ${reasonOf(error)}`);
     }
-    if (Date.now() - this.copiedAt > LARGE_BACKUP_INTERVAL_MS) {
-      const copy = failed ? null : parts.copy(font);
-      if (copy) {
-        this.copiedAt = Date.now();
-        await keepLargeBackup(document, copy);
-      }
+    // Above all when the document has refused it
+    if (isWhole && Date.now() - this.copiedAt > LARGE_BACKUP_INTERVAL_MS) {
+      this.copiedAt = Date.now();
+      await keepLargeBackup(document, parts.copy(font));
     }
   }
 }

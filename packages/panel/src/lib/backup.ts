@@ -3,7 +3,7 @@
  * document, which is only as safe as the last time that was saved: after a
  * crash the copy brings back kerning, features and names.
  */
-import { nodeSystem } from "./system";
+import { nodeSystem, type NodeFs } from "./system";
 
 const KEPT = 20;
 
@@ -22,7 +22,8 @@ function backupFile(document: string): { directory: string; file: string } | nul
   const isPath = /[\\/]/.test(document);
   const rawName = (isPath ? document : document.split("#")[0]).split(/[\\/]/).pop() ?? "";
   let name = rawName;
-  if (document.startsWith("file://")) {
+  // Illustrator gives the path of a saved document as a URI, `Yaz%C4%B1.ai`, and the name of a recovered one as it is
+  if (isPath) {
     try {
       name = decodeURIComponent(rawName);
     } catch {
@@ -32,6 +33,14 @@ function backupFile(document: string): { directory: string; file: string } | nul
   const id = name.replace(/\.ait?$/i, "").replace(/\s*\[[^\]]*\]/g, "").replace(/[^\p{L}\p{N}.-]+/gu, "_").slice(0, 80);
   if (!id) return null;
   return { directory, file: path.join(directory, `${id}.ductus`) };
+}
+
+function remove(fs: NodeFs, file: string): void {
+  try {
+    fs.unlinkSync(file);
+  } catch {
+    // It is not there
+  }
 }
 
 const tempName = (file: string) => `${file}.${Date.now()}.${Math.random().toString(36).slice(2)}.new`;
@@ -49,7 +58,8 @@ export function keepLargeBackup(document: string, data: string): Promise<void> {
   const draft = tempName(place.file);
   return new Promise((resolve) =>
     fs.writeFile!(draft, data, { mode: 0o600 }, (error) => {
-      if (!error) settle(place, draft);
+      if (error) remove(fs, draft);
+      else settle(place, draft);
       resolve();
     })
   );
@@ -65,7 +75,8 @@ export function keepBackup(document: string, data: string): void {
     // Written beside and then moved, so that a crash in between leaves the old copy whole
     fs.writeFileSync(draft, data, { mode: 0o600 });
   } catch {
-    // A full disk must not stop the work on the font
+    // A full disk must not stop the work on the font, nor fill up with halves of copies
+    remove(fs, draft);
     return;
   }
   settle(place, draft);
@@ -81,6 +92,7 @@ function settle(place: { directory: string; file: string }, draft: string): void
     for (const name of copies.sort((a, b) => age(b) - age(a)).slice(KEPT)) fs.unlinkSync(path.join(place.directory, name));
   } catch {
     // A full disk must not stop the work on the font
+    remove(fs, draft);
   }
 }
 
