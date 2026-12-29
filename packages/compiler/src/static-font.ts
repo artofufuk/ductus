@@ -78,7 +78,8 @@ export function buildStaticFont<O extends CompiledOutlines>(
       { tag: "cmap", data: buildCmapTable(codepoints, warnings) },
       { tag: "name", data: buildNameTable(project, warnings) },
       { tag: "post", data: buildPostTable(project, outlines.glyphs, isCff && !options.keepPostNames) },
-      ...(colors ? colorTables(colors, outlines.glyphIds, warnings, outlines.glyphs) : []),
+      // Clip boxes have the size of the default master, and would cut off the bolder ones of a variable font
+      ...(colors ? colorTables(colors, outlines.glyphIds, warnings, options.axes ? undefined : outlines.glyphs) : []),
       ...Object.entries(layoutTables).flatMap(([tag, data]) => (data ? { tag, data } : [])),
     ],
     report: {

@@ -178,4 +178,17 @@ print(json.dumps([c.Version,sorted(v1),kinds(v1["A"]),[r.BaseGlyph for r in c.Ba
     }
     assert.deepEqual(readFont(bytes).warnings, []);
   });
+
+  it("leaves the clip boxes out of a variable font, where bolder letters are larger than those of the default master", () => {
+    const font = gradients();
+    font.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }];
+    font.masters = [
+      { id: "r", name: "Regular", location: { wght: 400 }, metrics: font.metrics },
+      { id: "b", name: "Bold", location: { wght: 700 }, metrics: font.metrics },
+    ];
+    font.activeMasterId = "r";
+    for (const own of Object.values(font.glyphs)) own.layers = { b: { advanceWidth: own.advanceWidth, contours: own.contours, anchors: own.anchors, components: own.components } };
+    const colr = readSfntTables(compileVariableTTF(font).bytes).tables.find(({ tag }) => tag === "COLR")!.data;
+    assert.equal(new DataView(colr.buffer, colr.byteOffset, colr.byteLength).getUint32(22), 0);
+  });
 });
