@@ -41,11 +41,30 @@ export function MenuSelect({
 }: MenuSelectProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const activeIdxRef = useRef(0);
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  const selectedIndex = Math.max(0, options.findIndex((o) => o.value === value));
+
+  const focusOption = (index: number) => {
+    const list = optionsRef.current;
+    if (list.length === 0) return;
+    const clamped = Math.max(0, Math.min(list.length - 1, index));
+    activeIdxRef.current = clamped;
+    optionRefs.current[clamped]?.focus();
+  };
 
   useLayoutEffect(() => {
-    if (open && listRef.current && rootRef.current) placeList(listRef.current, rootRef.current, direction, align);
-  }, [open, direction, align]);
+    if (!open) return;
+    if (listRef.current && rootRef.current) placeList(listRef.current, rootRef.current, direction, align);
+    focusOption(selectedIndex);
+  }, [open, direction, align, selectedIndex]);
 
   useEffect(() => {
     if (!open) return;
@@ -54,14 +73,54 @@ export function MenuSelect({
         setOpen(false);
       }
     };
+    const stop = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+    };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      const list = optionsRef.current;
+      if (list.length === 0) return;
+      const current = activeIdxRef.current;
+      if (e.key === "ArrowDown") {
+        stop(e);
+        focusOption(current + 1);
+      } else if (e.key === "ArrowUp") {
+        stop(e);
+        focusOption(current - 1);
+      } else if (e.key === "Home") {
+        stop(e);
+        focusOption(0);
+      } else if (e.key === "End") {
+        stop(e);
+        focusOption(list.length - 1);
+      } else if (e.key === "Escape") {
+        stop(e);
+        setOpen(false);
+        triggerRef.current?.focus();
+      } else if (e.key === "Enter" || e.key === " ") {
+        stop(e);
+        const chosen = list[current];
+        if (chosen) onChangeRef.current(chosen.value);
+        setOpen(false);
+        triggerRef.current?.focus();
+      } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const lower = e.key.toLowerCase();
+        for (let offset = 1; offset <= list.length; offset++) {
+          const next = (current + offset) % list.length;
+          if (list[next].label.toLowerCase().startsWith(lower)) {
+            stop(e);
+            focusOption(next);
+            break;
+          }
+        }
+      }
     };
     window.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     return () => {
       window.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
     };
   }, [open]);
 
@@ -74,9 +133,19 @@ export function MenuSelect({
       style={{ width }}
     >
       <button
+        ref={triggerRef}
         type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
         className={`ai-menu-trigger ${open ? "is-open" : ""}`}
         onClick={() => setOpen((v) => !v)}
+        onKeyDown={(e) => {
+          if (!open && e.key === "ArrowDown") {
+            e.preventDefault();
+            e.stopPropagation();
+            setOpen(true);
+          }
+        }}
       >
         <span className="ai-menu-trigger-label">{current?.label ?? value}</span>
         <span className="ai-menu-chevron" aria-hidden="true">
@@ -96,18 +165,28 @@ export function MenuSelect({
       </button>
 
       {open && (
-        <div ref={listRef} className={`ai-menu-popover ${align === "right" ? "align-right" : ""}`}>
-          {options.map((opt) => {
+        <div ref={listRef} role="listbox" className={`ai-menu-popover ${align === "right" ? "align-right" : ""}`}>
+          {options.map((opt, idx) => {
             const active = opt.value === value;
             return (
               <React.Fragment key={opt.value}>
                 {opt.dividerBefore && <div className="ai-menu-divider" />}
                 <button
+                  ref={(el) => {
+                    optionRefs.current[idx] = el;
+                  }}
                   type="button"
+                  role="option"
+                  aria-selected={active}
+                  tabIndex={-1}
                   className={`ai-menu-item ${active ? "is-selected" : ""}`}
+                  onFocus={() => {
+                    activeIdxRef.current = idx;
+                  }}
                   onClick={() => {
                     onChange(opt.value);
                     setOpen(false);
+                    triggerRef.current?.focus();
                   }}
                 >
                   <span className="ai-menu-check">

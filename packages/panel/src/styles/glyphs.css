@@ -30,6 +30,11 @@
   border-color: var(--line-78);
 }
 
+.ai-menu-trigger:focus-visible {
+  outline: 1px solid var(--line-ff);
+  outline-offset: 1px;
+}
+
 .ai-menu-trigger:active,
 .ai-menu-trigger.is-open {
   background: var(--press-36);
@@ -99,6 +104,12 @@
 }
 
 .ai-menu-item:hover {
+  background: var(--face-62);
+}
+
+.ai-menu-item:focus-visible {
+  outline: 1px solid var(--line-ff);
+  outline-offset: -1px;
   background: var(--face-62);
 }
 

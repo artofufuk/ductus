@@ -148,7 +148,9 @@ export function ExportView({ standalone = false }: { standalone?: boolean }) {
   // As in every dialog: Return is the default button, unless another one has the focus
   useEffect(() => {
     if (!standalone) return;
-    const onKey = ({ key, target }: KeyboardEvent) => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      const { key, target } = event;
       if (key === "Escape") closeDialog();
       if (key === "Enter" && !(target as Element | null)?.closest?.("button")) void startExport();
     };

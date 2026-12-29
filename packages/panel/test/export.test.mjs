@@ -294,6 +294,39 @@ describe("the export dialog", () => {
     await bundleView.press("Export…");
     assert.ok(dialogs.shown.some((msg) => msg.includes("Old-Regular.ttf")));
   });
+
+  it("keeps Escape and Enter inside an open format menu in the standalone export dialog", async () => {
+    let closed = 0;
+    const origCep = globalThis.__adobe_cep__;
+    globalThis.__adobe_cep__ = {
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent() {},
+      getHostEnvironment: () => "{}",
+      evalScript() {},
+      ...origCep,
+      closeExtension: () => closed++,
+    };
+    try {
+      const view = await open(one, { standalone: true });
+      const trigger = view.button("OpenType (.otf)");
+      trigger.focus();
+      await view.key("ArrowDown");
+      assert.equal(trigger.getAttribute("aria-expanded"), "true");
+      await view.key("Escape");
+      assert.equal(trigger.getAttribute("aria-expanded"), "false");
+      assert.equal(closed, 0);
+
+      await view.key("ArrowDown");
+      await view.key("ArrowDown");
+      await view.key("Enter");
+      assert.equal(trigger.getAttribute("aria-expanded"), "false");
+      assert.equal(save.asked.length, 0);
+      assert.equal(trigger.textContent, "TrueType (.ttf)");
+    } finally {
+      globalThis.__adobe_cep__ = origCep;
+    }
+  });
 });
 
 

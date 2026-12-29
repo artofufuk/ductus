@@ -569,6 +569,51 @@ describe("the main panel", () => {
     await shown.fill("Input Glyphs", "A", "Enter");
     assert.match(shown.state().statusMessage, /1 to 4/);
   });
+
+  it("navigates MenuSelect and Diacritics list rows with the keyboard", async () => {
+    shown = await show(views.Features, one);
+    const trigger = shown.button("Installable: No Limits");
+    assert.equal(trigger.getAttribute("aria-haspopup"), "listbox");
+    assert.equal(trigger.getAttribute("aria-expanded"), "false");
+    trigger.focus();
+    await shown.key("ArrowDown");
+    assert.equal(trigger.getAttribute("aria-expanded"), "true");
+    assert.equal(document.activeElement.getAttribute("role"), "option");
+    assert.equal(document.activeElement.textContent, "Installable: No Limits");
+
+    await shown.key("ArrowDown");
+    assert.equal(document.activeElement.textContent, "Editable Documents");
+    await shown.key("End");
+    assert.equal(document.activeElement.textContent, "No Embedding");
+    await shown.key("Home");
+    assert.equal(document.activeElement.textContent, "Installable: No Limits");
+    await shown.key("p");
+    assert.equal(document.activeElement.textContent, "Preview and Print");
+    await shown.key("Enter");
+    assert.equal(trigger.getAttribute("aria-expanded"), "false");
+    assert.equal(document.activeElement, trigger);
+    assert.equal(shown.font().embedding, 4);
+
+    await shown.key("ArrowDown");
+    await shown.key("Escape");
+    assert.equal(trigger.getAttribute("aria-expanded"), "false");
+    assert.equal(document.activeElement, trigger);
+    await shown.close();
+    shown = null;
+
+    const opened = [];
+    shown = await show(views.Accents, one, { props: { onOpenGlyph: (name) => opened.push(name) } });
+    const listRows = shown.rows().filter((row) => row.getAttribute("role") === "option");
+    assert.ok(listRows.length >= 2);
+    assert.equal(listRows.filter((row) => row.getAttribute("tabindex") === "0").length, 1);
+    listRows[0].focus();
+    await shown.key("ArrowDown");
+    assert.equal(document.activeElement, listRows[1]);
+    await shown.key("ArrowUp");
+    assert.equal(document.activeElement, listRows[0]);
+    await shown.key("Enter");
+    assert.equal(opened.length, 1);
+  });
 });
 
 describe("every view", () => {

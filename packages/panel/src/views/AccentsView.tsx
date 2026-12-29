@@ -1,6 +1,7 @@
 import { highlightText } from "../lib/highlight";
 import { useMemo, useState } from "react";
 import { Icon } from "../components/Icons";
+import { ListRow } from "../components/ListRow";
 import { ComponentParts } from "../components/ComponentParts";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import { buildAllComposites, DIACRITIC_RECIPES, hasOutline } from "@ductus/font-engine";
@@ -105,34 +106,38 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
 
       {/* Full-Bleed IDE / Terminal Diacritics List */}
       <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
-        <div className="ai-term-box ai-mono">
-          {visibleRows.map((row, idx) => {
-            const g = project.glyphs[row.name];
-            const drawn = Boolean(
-              g && (hasOutline(g) || (g.components?.length ?? 0) > 0)
-            );
-            const isSelected = selectedGlyphName === row.name;
-            return (
-              <div
-                key={row.name}
-                className={`ai-term-row ${isSelected ? "is-selected" : ""}`}
-                style={{ gridTemplateColumns: "25px minmax(0, 1fr) 56px" }}
-                onClick={() => onOpenGlyph(row.name, row.char, row.unicode)}
-                title={`${row.name} — click to open its artboard`}
-              >
-                <span className="ai-term-ln">{idx + 1}</span>
-                <span
-                  className="ai-term-label"
-                  style={{ color: drawn || isSelected ? "var(--ink-ff)" : "var(--ink-d0)" }}
+        <div role="listbox" className="ai-term-box ai-mono">
+          {(() => {
+            const focusIndex = Math.max(0, visibleRows.findIndex((row) => row.name === selectedGlyphName));
+            return visibleRows.map((row, idx) => {
+              const g = project.glyphs[row.name];
+              const drawn = Boolean(
+                g && (hasOutline(g) || (g.components?.length ?? 0) > 0)
+              );
+              const isSelected = selectedGlyphName === row.name;
+              return (
+                <ListRow
+                  key={row.name}
+                  selected={isSelected}
+                  focusable={idx === focusIndex}
+                  style={{ gridTemplateColumns: "25px minmax(0, 1fr) 56px" }}
+                  onClick={() => onOpenGlyph(row.name, row.char, row.unicode)}
+                  title={`${row.name} — click to open its artboard`}
                 >
-                  {highlightText(row.parts, activeQuery)}
-                </span>
-                <span className="ai-term-result" style={{ color: drawn || isSelected ? "var(--ink-ff)" : "var(--ink-88)" }}>
-                  {row.char}
-                </span>
-              </div>
-            );
-          })}
+                  <span className="ai-term-ln">{idx + 1}</span>
+                  <span
+                    className="ai-term-label"
+                    style={{ color: drawn || isSelected ? "var(--ink-ff)" : "var(--ink-d0)" }}
+                  >
+                    {highlightText(row.parts, activeQuery)}
+                  </span>
+                  <span className="ai-term-result" style={{ color: drawn || isSelected ? "var(--ink-ff)" : "var(--ink-88)" }}>
+                    {row.char}
+                  </span>
+                </ListRow>
+              );
+            });
+          })()}
           {Array.from(
             { length: Math.max(0, 26 - visibleRows.length) },
             (_, i) => (
