@@ -260,7 +260,7 @@ expose({
       for (var ai = 0, artboardCount = doc.artboards.length; ai < artboardCount; ai++) {
         var ab = doc.artboards[ai];
         var name = String(ab.name || "").replace(/^\s+|\s+$/g, "");
-        if (!name || name.indexOf("Artboard ") === 0 || isHelperName(name)) continue;
+        if (!isGlyphBoard(ab)) continue;
 
         var frame = reading.frames[ai];
         var own = reading.byArtboard[ai] || [];

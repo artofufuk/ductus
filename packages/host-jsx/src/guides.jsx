@@ -275,8 +275,7 @@ expose({
       var isTaller = false;
       withGuideLayer(doc, function (layer) {
         for (var i = 0; i < rects.length; i++) {
-          var name = boardName(doc.artboards[i]);
-          if (!name || name.indexOf("Artboard ") === 0) continue;
+          if (!isGlyphBoard(doc.artboards[i])) continue;
           var frame = frames[i];
           heights = guideHeights(metrics, frame.scale);
           var rect = [rects[i][0], Math.max(rects[i][1], frame.y + heights.ascender), rects[i][2], Math.min(rects[i][3], frame.y + heights.descender)];

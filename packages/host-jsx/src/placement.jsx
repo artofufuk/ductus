@@ -52,6 +52,9 @@ function canvasOf(doc, rects) {
   var active = doc.artboards.getActiveArtboardIndex();
   try {
     probe = doc.artboards.add([box[0], box[1], box[0] + 10, box[1] - 10]);
+    var probeName = String(probe.name || "").replace(/^\s+|\s+$/g, "");
+    var prefixMatch = /^(.+?)\s+\d+$/.exec(probeName);
+    if (prefixMatch) measuresInUse.defaultBoardPrefix = prefixMatch[1] + " ";
     canvas.right = edgeBetween(Math.floor(box[2]), Math.ceil(canvas.right), function (x) { return [x - 10, box[1], x, box[1] - 10]; });
     canvas.bottom = edgeBetween(Math.ceil(box[3]), Math.floor(canvas.bottom), function (y) { return [box[0], y + 10, box[0] + 10, y]; });
     canvas.left = canvas.right - CANVAS;
@@ -173,7 +176,7 @@ function addGlyphArtboard(doc, glyphName, metrics, advanceWidth, em, room) {
   function isEmptyDefaultBoard() {
     var first = doc.artboards[0];
     var name = boardName(first);
-    if (name !== "Artboard 1" && !/\s1$/.test(name)) return false;
+    if (!isDefaultBoardName(name) && !/\s1$/.test(name)) return false;
     var guides = guidesByBoard(doc, boardRects(doc))[0];
     return !guides || guides.length === 0;
   }

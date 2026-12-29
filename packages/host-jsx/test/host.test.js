@@ -174,6 +174,47 @@ describe("host script", () => {
     assert.deepEqual(pull({ budgetMs: -1 }), { artboards: [{ glyphName: "A", key: "", pending: true }], pending: 1 });
   });
 
+  it("ignores localized default artboards in pull, auto-fit and syncGuides", () => {
+    for (const defaultName of ["Zeichenfläche 2", "Plan de travail 2"]) {
+      const shape = pathItem([[110, -20], [150, -20], [150, -90]]);
+      const bleed = pathItem([[880, 10], [1020, 10], [1020, -110]]);
+      const addedGuides = [];
+      const guideLayer = {
+        name: "Ductus_Metrics",
+        visible: true,
+        locked: false,
+        pathItems: {
+          length: 0,
+          add() {
+            const g = { name: "", note: "", guides: false, stroked: false, filled: false, setEntirePath() {}, remove() {} };
+            addedGuides.push(g);
+            return g;
+          },
+        },
+      };
+      const document = {
+        name: "Font.ai",
+        artboards: [
+          { name: "A", artboardRect: [100, 0, 200, -100] },
+          { name: defaultName, artboardRect: [900, 0, 1000, -100] },
+        ],
+        layers: [{ name: "Master_Regular", visible: true, locked: false, pageItems: [shape, bleed] }, guideLayer],
+        pathItems: [shape, bleed],
+      };
+      const host = hostWith(document);
+      const pulled = JSON.parse(host.pullArtboards({ unitsPerEm: 1000, descender: -200 })).result;
+      assert.deepEqual(pulled.artboards.map((a) => a.glyphName), ["A"], defaultName);
+
+      JSON.parse(host.autoFitArtboards({ unitsPerEm: 1000, descender: -200 }));
+      assert.deepEqual([...document.artboards[1].artboardRect], [900, 0, 1000, -100], defaultName);
+
+      const guidesBefore = addedGuides.length;
+      JSON.parse(host.syncGuides({ unitsPerEm: 1000, ascender: 800, capHeight: 700, xHeight: 500, descender: -200 }));
+      // Guides are added only for A (5 horizontal lines), never for the default artboard.
+      assert.equal(addedGuides.length - guidesBefore, 5, defaultName);
+    }
+  });
+
   it("notices every edit that changes the font, and nothing else", () => {
     const signature = (change = () => {}) => {
       const shape = pathItem([[110, -20], [150, -20], [150, -90]], { length: 197.6, area: 1400 });
