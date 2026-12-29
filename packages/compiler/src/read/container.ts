@@ -1,4 +1,5 @@
 /** The tables of a font file: OpenType, a TrueType collection, WOFF or WOFF2. */
+import { MAX_UNPACKED, tooLargeError, unpackLimited } from "./decompress.js";
 import { rebuildWoff2 } from "./woff2.js";
 
 /** Decompressors, which the caller supplies so that this module needs no Node built-ins. */
@@ -14,29 +15,6 @@ export type FontTables = Map<string, Uint8Array>;
 /** What a file starts with. */
 const SIGNATURE = { woff: 0x774f4646, woff2: 0x774f4632, collection: 0x74746366 } as const;
 const SFNT = new Set([0x00010000, 0x4f54544f, 0x74727565, 0x74797031]);
-
-export const MAX_UNPACKED_MB = 512;
-export const MAX_UNPACKED = MAX_UNPACKED_MB * 1024 * 1024;
-export const tooLargeError = () => new Error(`The font has more than ${MAX_UNPACKED_MB} MB when unpacked; open its TTF or OTF file instead`);
-
-const isLimitError = (error: unknown): boolean =>
-  error instanceof RangeError || (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "ERR_BUFFER_TOO_LARGE");
-
-export function unpackLimited(
-  decompress: (data: Uint8Array, maxOutputLength?: number) => Uint8Array,
-  data: Uint8Array,
-  expectedLength: number
-): Uint8Array {
-  let unpacked: Uint8Array;
-  try {
-    unpacked = decompress(data, expectedLength);
-  } catch (error) {
-    if (isLimitError(error)) throw new Error("The font file is damaged");
-    throw error;
-  }
-  if (unpacked.length !== expectedLength) throw new Error("The font file is damaged");
-  return unpacked;
-}
 
 const tagAt = (bytes: Uint8Array, at: number) => String.fromCharCode(...bytes.subarray(at, at + 4));
 

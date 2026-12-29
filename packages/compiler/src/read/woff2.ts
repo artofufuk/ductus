@@ -1,7 +1,7 @@
 /** WOFF2 back to tables: the reverse of ../woff2, with the glyf and hmtx transforms. */
 import { BinaryWriter } from "../binary.js";
 import { KNOWN_TAGS } from "../woff2/tags.js";
-import { MAX_UNPACKED, tooLargeError, unpackLimited } from "./container.js";
+import { MAX_UNPACKED, tooLargeError, unpackLimited } from "./decompress.js";
 import { at, present } from "./present.js";
 
 /** Reads one of the streams that WOFF2 takes tables apart into. */
