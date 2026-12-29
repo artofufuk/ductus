@@ -1,6 +1,6 @@
 /** The export dialog: which files it writes, under which names, and what it says. */
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -193,6 +193,106 @@ describe("the export dialog", () => {
     await noKernView.press("Export…");
     assert.equal(dialogs.shown.length, 1);
     assert.ok(!/line \d+:/.test(dialogs.shown[0]), `unexpected line number: ${dialogs.shown[0]}`);
+  });
+
+  it("keeps the previous file intact on disk-full or in-use errors during export", async () => {
+    const origCepNode = globalThis.cep_node;
+    const realFs = require("node:fs");
+    const target = join(folder, "Atomic.glyphs");
+    const original = "x".repeat(2549);
+    writeFileSync(target, original);
+    try {
+      globalThis.cep_node = {
+        require: (id) => {
+          if (id === "fs") {
+            return {
+              ...realFs,
+              writeFileSync: (file, data, opts) => {
+                realFs.writeFileSync(file, typeof data === "string" ? data.slice(0, 100) : data.subarray(0, 100), opts);
+                throw Object.assign(new Error("no space"), { code: "ENOSPC" });
+              },
+            };
+          }
+          if (id === "child_process") return { execFile: (...command) => revealed.push(command) };
+          return require(id);
+        },
+      };
+      const fullView = await open(one);
+      await fullView.choose("OpenType (.otf)", "Glyphs, FontLab (.glyphs)");
+      save.answer = "Atomic.glyphs";
+      dialogs.shown.length = 0;
+      await fullView.press("Export…");
+      assert.equal(readFileSync(target, "utf8"), original);
+      assert.ok(!readdirSync(folder).some((name) => name.startsWith("Atomic.glyphs.") && name.endsWith(".new")));
+      assert.match(dialogs.shown[0], /The disk is full/);
+      await fullView.close();
+      shown = null;
+
+      globalThis.cep_node = {
+        require: (id) => {
+          if (id === "fs") {
+            return {
+              ...realFs,
+              renameSync: () => {
+                throw Object.assign(new Error("locked"), { code: "EPERM" });
+              },
+            };
+          }
+          if (id === "child_process") return { execFile: (...command) => revealed.push(command) };
+          return require(id);
+        },
+      };
+      const busyView = await open(one);
+      await busyView.choose("OpenType (.otf)", "Glyphs, FontLab (.glyphs)");
+      save.answer = "Atomic.glyphs";
+      dialogs.shown.length = 0;
+      await busyView.press("Export…");
+      assert.equal(readFileSync(target, "utf8"), original);
+      assert.ok(!readdirSync(folder).some((name) => name.startsWith("Atomic.glyphs.") && name.endsWith(".new")));
+      assert.match(dialogs.shown[0], /open in another program/);
+    } finally {
+      globalThis.cep_node = origCepNode;
+    }
+  });
+
+  it("removes stale glyphs from Ductus UFO exports and reports leftover release files", async () => {
+    const ufoTarget = join(folder, "CleanUfo");
+    const ufoGlyphsDir = join(ufoTarget, "My_Font-Regular.ufo", "glyphs");
+    mkdirSync(ufoGlyphsDir, { recursive: true });
+    writeFileSync(join(ufoTarget, "My_Font-Regular.ufo", "metainfo.plist"), "<plist><dict><key>creator</key><string>com.artofufuk.ductus</string></dict></plist>");
+    const staleGlif = join(ufoGlyphsDir, "OldGlyph.glif");
+    writeFileSync(staleGlif, "<glyph name='OldGlyph'/>");
+    const ufoView = await open(one);
+    await ufoView.choose("OpenType (.otf)", "RoboFont, FontForge (.ufo)");
+    save.answer = "CleanUfo";
+    await ufoView.press("Export…");
+    assert.ok(!existsSync(staleGlif), "expected stale Ductus UFO glif to be removed");
+    await ufoView.close();
+    shown = null;
+
+    const foreignTarget = join(folder, "ForeignUfo");
+    const foreignGlyphsDir = join(foreignTarget, "My_Font-Regular.ufo", "glyphs");
+    mkdirSync(foreignGlyphsDir, { recursive: true });
+    writeFileSync(join(foreignTarget, "My_Font-Regular.ufo", "metainfo.plist"), "<plist><dict><key>creator</key><string>org.robofont</string></dict></plist>");
+    const foreignStale = join(foreignGlyphsDir, "OldGlyph.glif");
+    writeFileSync(foreignStale, "<glyph name='OldGlyph'/>");
+    const foreignView = await open(one);
+    await foreignView.choose("OpenType (.otf)", "RoboFont, FontForge (.ufo)");
+    save.answer = "ForeignUfo";
+    await foreignView.press("Export…");
+    assert.ok(existsSync(foreignStale), "expected foreign UFO glif to be kept");
+    await foreignView.close();
+    shown = null;
+
+    const bundleTarget = join(folder, "LeftoverBundle");
+    mkdirSync(join(bundleTarget, "fonts"), { recursive: true });
+    writeFileSync(join(bundleTarget, "fonts", "Old-Regular.ttf"), "old");
+    dialogs.shown.length = 0;
+    const bundleView = await open(one);
+    await bundleView.choose("OpenType (.otf)", "OpenType, TrueType and Web Font");
+    save.answer = "LeftoverBundle";
+    await bundleView.press("Export…");
+    assert.ok(dialogs.shown.some((msg) => msg.includes("Old-Regular.ttf")));
   });
 });
 
