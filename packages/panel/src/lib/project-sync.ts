@@ -85,11 +85,19 @@ export class SharedProject {
     return { kind: "changes", revision: this.revision, base, changes, selectedGlyphName: selected };
   }
 
-  /** The whole font, for a panel that has asked. Several may ask, and several times. */
-  tellAll(project: FontProject, selected: string): SyncMessage {
-    if (this.whole?.revision === this.revision && project === this.project && selected === this.selected) return this.whole;
+  /**
+   * The whole font, for a panel that has asked. Several may ask, and several
+   * times. `isUnread`: the panel could not read the file. Another Illustrator
+   * writes under the same name, and the system clears such files away; then the
+   * font is in the message, or the panel would ask for the same file for ever.
+   */
+  tellAll(project: FontProject, selected: string, isUnread = false): SyncMessage {
+    if (this.whole?.revision === this.revision && project === this.project && selected === this.selected) {
+      if (isUnread && this.whole.kind === "whole" && !this.whole.parts) this.whole = { ...this.whole, parts: [...packProject(project)] };
+      return this.whole;
+    }
     this.agree(project, selected, this.nextRevision());
-    const parts = this.store.leave(project, this.revision) ? null : [...packProject(project)];
+    const parts = !isUnread && this.store.leave(project, this.revision) ? null : [...packProject(project)];
     return (this.whole = { kind: "whole", revision: this.revision, parts, selectedGlyphName: selected });
   }
 

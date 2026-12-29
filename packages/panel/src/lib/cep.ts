@@ -92,17 +92,17 @@ export function dispatchToPanels(type: string, data: string): void {
   }
 }
 
-/** Asks for the whole font: the main panel, or the one that it has missed something of. */
-export function requestProjectSync(sourceId: string, from: string | null = null): void {
-  dispatchToPanels(REQUEST_EVENT_TYPE, JSON.stringify({ sourceId, from }));
+/** Asks for the whole font: the main panel, or the one that it has missed something of, `isUnread` when the file of that one could not be read. */
+export function requestProjectSync(sourceId: string, from: string | null = null, isUnread = false): void {
+  dispatchToPanels(REQUEST_EVENT_TYPE, JSON.stringify({ sourceId, from, ...(isUnread && { isUnread }) }));
 }
 
 /** Runs `answer` when another panel asks for the font, with whom it asks. */
-export function onProjectRequest(sourceId: string, answer: (from: string | null) => void): () => void {
+export function onProjectRequest(sourceId: string, answer: (from: string | null, isUnread: boolean) => void): () => void {
   if (!isRunningInIllustrator()) return () => {};
   const listener = (event?: { data?: unknown }) => {
-    const request = eventData(event) as { sourceId?: string; from?: string | null } | null;
-    if (request && request.sourceId !== sourceId) answer(request.from ?? null);
+    const request = eventData(event) as { sourceId?: string; from?: string | null; isUnread?: boolean } | null;
+    if (request && request.sourceId !== sourceId) answer(request.from ?? null, Boolean(request.isUnread));
   };
   window.__adobe_cep__!.addEventListener(REQUEST_EVENT_TYPE, listener);
   return () => window.__adobe_cep__?.removeEventListener?.(REQUEST_EVENT_TYPE, listener);

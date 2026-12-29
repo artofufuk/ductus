@@ -353,7 +353,8 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       if (broadcastTimerRef.current !== null) return;
       const heard = shared.hear(message);
       if (heard === "missed") {
-        if (hasProjectRef.current && (message.kind === "changes" || message.kind === "whole")) requestProjectSync(sourceIdRef.current, from);
+        const isUnread = message.kind === "whole";
+        if (isUnread || (hasProjectRef.current && message.kind === "changes")) requestProjectSync(sourceIdRef.current, from, isUnread);
       } else if (heard) {
         hasProjectRef.current = true;
         dispatch({ type: "REPLACE_PROJECT_TRANSIENT", project: heard.project });
@@ -364,11 +365,11 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(
     () =>
-      onProjectRequest(sourceIdRef.current, (from) => {
+      onProjectRequest(sourceIdRef.current, (from, isUnread) => {
         isHeardRef.current = true;
         if (from === null ? isSecondaryPanel() : from !== sourceIdRef.current) return;
         const { project, selectedGlyphName } = stateRef.current;
-        broadcastProjectSync(sourceIdRef.current, shared.tellAll(project, selectedGlyphName));
+        broadcastProjectSync(sourceIdRef.current, shared.tellAll(project, selectedGlyphName, isUnread));
       }),
     [shared]
   );

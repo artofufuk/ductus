@@ -65,6 +65,18 @@ describe("the font in several panels", () => {
     assert.equal(b.hear(sent(a.tellAll(project, "g1"))), null, "asked for by a third panel");
   });
 
+  it("puts the font in the message for a panel that cannot read the file", () => {
+    const [a, b] = pair(store);
+    const project = font(10);
+    const inFile = a.tellAll(project, "g1");
+    // Another Illustrator has left its font there
+    files.clear();
+    assert.equal(b.hear(sent(inFile)), "missed");
+    const whole = a.tellAll(project, "g1", true);
+    assert.equal(whole.revision, inFile.revision, "for the others there is nothing new");
+    assert.deepEqual(b.hear(sent(whole)).project, project);
+  });
+
   it("tells the whole font when the glyphs are in another order", () => {
     const [a, b] = pair();
     const project = font(5);
