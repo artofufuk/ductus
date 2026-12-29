@@ -9,7 +9,7 @@ import { defaultMasterId, masterLayer } from "../interpolation/index.js";
 import { classOfGlyph, setGlyphClass, setKerningPair } from "../kerning.js";
 import { contoursBounds, flattenContour } from "../outline/index.js";
 import { applyMetricsKeys } from "./keys.js";
-import { masterMetrics, partsFirst, partUsers, setSidebearings, upright } from "./sidebearings.js";
+import { masterMetrics, partsFirst, partUsers, placeGlyph, setSidebearings, upright } from "./sidebearings.js";
 
 const SCANLINE_COUNT = 24;
 
@@ -110,13 +110,21 @@ export interface AutoSpaceResult {
 }
 
 const MARK_CHAR = /^\p{M}$/u;
+/** Letters and figures that take room of their own; a modifier letter may have none. */
+const LETTER = /^[\p{Lu}\p{Ll}\p{Lt}\p{Lo}\p{Nd}]$/u;
 const DIGIT_NAMES = new Set(["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]);
 
+/** The character of a glyph, or nothing for one that only features reach. */
+function characterOf({ character, unicode }: GlyphData): string {
+  return character ?? (typeof unicode === "number" && unicode >= 0 && unicode <= 0x10ffff ? String.fromCodePoint(unicode) : "");
+}
+
 function isMarkGlyph(glyph: GlyphData, layer: GlyphLayer): boolean {
-  if (glyph.character && MARK_CHAR.test(glyph.character)) return true;
-  if (typeof glyph.unicode === "number" && glyph.unicode >= 0 && glyph.unicode <= 0x10ffff && MARK_CHAR.test(String.fromCodePoint(glyph.unicode))) return true;
+  const character = characterOf(glyph);
+  if (MARK_CHAR.test(character)) return true;
   if ((layer.anchors ?? []).some((anchor) => anchor.name.startsWith("_"))) return true;
-  return layer.advanceWidth === 0;
+  // A letter without a width is one that nobody has spaced yet
+  return layer.advanceWidth === 0 && !LETTER.test(character);
 }
 
 function figureGroupOf(glyph: GlyphData): string | null {
@@ -125,6 +133,22 @@ function figureGroupOf(glyph: GlyphData): string | null {
   if (DIGIT_NAMES.has(base)) return dot < 0 ? "" : glyph.name.slice(dot);
   if (dot < 0 && glyph.unicode !== null && glyph.unicode >= 0x30 && glyph.unicode <= 0x39) return "";
   return null;
+}
+
+/** Drawn figures that all have one width, by their suffix. Those with widths of their own are not among them. */
+function tabularFigures(project: FontProject, ys: number[], masterId: string): Map<string, { names: string[]; oldWidth: number }> {
+  const groups = new Map<string, { name: string; width: number }[]>();
+  for (const glyph of Object.values(project.glyphs)) {
+    const group = figureGroupOf(glyph);
+    if (group === null) continue;
+    const layer = masterLayer(project, glyph.name, masterId);
+    if (!layer || !computeProfile(project, glyph.name, ys, masterId)) continue;
+    groups.set(group, [...(groups.get(group) ?? []), { name: glyph.name, width: layer.advanceWidth }]);
+  }
+  return new Map([...groups].flatMap(([group, entries]) => {
+    const [{ width }] = entries;
+    return entries.length >= 2 && width > 0 && entries.every((entry) => entry.width === width) ? [[group, { names: entries.map(({ name }) => name), oldWidth: width }] as const] : [];
+  }));
 }
 
 /**
@@ -144,25 +168,8 @@ export function autoSpaceProject(
   const ys = buildScanlineYs(project);
   const users = partUsers(project, masterId);
 
-  // Detect tabular figure groups before spacing changes any widths.
-  const figureGroups = new Map<string, { name: string; width: number }[]>();
-  for (const glyph of Object.values(project.glyphs)) {
-    const group = figureGroupOf(glyph);
-    if (group === null) continue;
-    const layer = masterLayer(project, glyph.name, masterId);
-    if (!layer || !computeProfile(project, glyph.name, ys, masterId)) continue;
-    const list = figureGroups.get(group) ?? [];
-    list.push({ name: glyph.name, width: layer.advanceWidth });
-    figureGroups.set(group, list);
-  }
-  const tabularGroups = new Map<string, { names: string[]; oldWidth: number }>();
-  for (const [group, entries] of figureGroups) {
-    if (entries.length < 2) continue;
-    const firstWidth = entries[0].width;
-    if (firstWidth > 0 && entries.every((e) => e.width === firstWidth)) {
-      tabularGroups.set(group, { names: entries.map((e) => e.name), oldWidth: firstWidth });
-    }
-  }
+  // Before any width changes
+  const tabularGroups = tabularFigures(project, ys, masterId);
 
   let current = project;
   const spaced: string[] = [];
@@ -194,14 +201,14 @@ export function autoSpaceProject(
   const mm = masterMetrics(current, masterId);
   for (const { names, oldWidth } of tabularGroups.values()) {
     const newWidths = names.map((name) => masterLayer(current, name, masterId)?.advanceWidth ?? 0);
-    const tabularWidth = Math.max(oldWidth, ...newWidths);
+    // Whole, since the bounds of italics are not, and figures of nearly one width are no tabular ones the next time
+    const tabularWidth = Math.round(Math.max(oldWidth, ...newWidths));
     for (const name of names) {
       const bounds = contoursBounds(upright(decomposeGlyph(current, name, masterId), mm));
       if (!bounds || !Number.isFinite(bounds.xMin) || !Number.isFinite(bounds.xMax)) continue;
       const ink = bounds.xMax - bounds.xMin;
       const lsb = Math.round((tabularWidth - ink) / 2);
-      const rsb = tabularWidth - ink - lsb;
-      current = setSidebearings(current, name, { lsb, rsb }, masterId, users);
+      current = placeGlyph(current, name, { shift: lsb - bounds.xMin, advanceWidth: tabularWidth }, masterId, users);
     }
     keptTabular = true;
   }

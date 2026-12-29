@@ -117,4 +117,31 @@ describe("optical spacing and auto-kerning", () => {
     assert.equal(getKerningValue(kerned, "A", "V").source, "class-class");
     assert.ok(kerned.kerning.every((pair) => pair.left !== "box" && pair.right !== "box"));
   });
+
+  const triangle = (name: string, code: number) => makeGlyph(name, code, 620, [poly([[60, 0], [560, 0], [310, 700]])]);
+
+  it("spaces a letter that has no width yet, and not a mark without one", () => {
+    const hebrewPoint = { ...makeGlyph("point", 0x5b0, 0, [poly([[-40, -100], [40, -100], [40, -40], [-40, -40]])]) };
+    const nameless = { ...hebrewPoint, name: "point.alt", unicode: null, character: "" };
+    const { project, spaced, keptMarks } = autoSpaceProject(baseProject({ A: { ...triangle("A", 0x41), advanceWidth: 0 }, point: hebrewPoint, "point.alt": nameless }));
+    assert.deepEqual(spaced, ["A"]);
+    assert.ok(project.glyphs.A.advanceWidth > 500);
+    assert.equal(keptMarks, 2);
+    assert.equal(project.glyphs["point.alt"].advanceWidth, 0);
+  });
+
+  it("keeps the figures of an italic at one width, also the second time", () => {
+    const slanted = (name: string, code: number, width: number) => makeGlyph(name, code, 500, [poly([[40, 0], [40 + width, 0], [40 + width + 123.4, 700], [163.4, 700]])]);
+    const base = baseProject({ zero: slanted("zero", 0x30, 401), one: slanted("one", 0x31, 97), two: slanted("two", 0x32, 333) });
+    const metrics = { ...base.metrics, italicAngle: -10 };
+    let project: FontProject = { ...base, metrics, masters: base.masters.map((master) => ({ ...master, metrics })) };
+    for (let i = 0; i < 2; i++) {
+      const result = autoSpaceProject(project);
+      project = result.project;
+      assert.ok(result.keptTabular);
+      const widths = ["zero", "one", "two"].map((name) => project.glyphs[name].advanceWidth);
+      assert.equal(new Set(widths).size, 1, widths.join(" "));
+      assert.ok(Number.isInteger(widths[0]));
+    }
+  });
 });
