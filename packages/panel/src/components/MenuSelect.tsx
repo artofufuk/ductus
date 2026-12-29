@@ -80,8 +80,14 @@ export function MenuSelect({
     };
     const onKey = (e: KeyboardEvent) => {
       const list = optionsRef.current;
-      if (list.length === 0) return;
       const current = activeIdxRef.current;
+      if (e.key === "Tab") {
+        // On from the button, as if the menu had never been open
+        setOpen(false);
+        triggerRef.current?.focus();
+        return;
+      }
+      if (list.length === 0 && e.key !== "Escape") return;
       if (e.key === "ArrowDown") {
         stop(e);
         focusOption(current + 1);
@@ -183,10 +189,11 @@ export function MenuSelect({
                   onFocus={() => {
                     activeIdxRef.current = idx;
                   }}
-                  onClick={() => {
+                  onClick={(e) => {
                     onChange(opt.value);
                     setOpen(false);
-                    triggerRef.current?.focus();
+                    // Not after the mouse: Return would open the menu again, and not export the font
+                    if (e.detail === 0) triggerRef.current?.focus();
                   }}
                 >
                   <span className="ai-menu-check">

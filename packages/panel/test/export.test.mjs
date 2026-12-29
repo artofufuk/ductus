@@ -372,6 +372,15 @@ describe("the export dialog", () => {
     assert.deepEqual(dialogs.shown, []);
   });
 
+  it("exports with Return after a format was chosen with the mouse", async () => {
+    const view = await open(one, { standalone: true });
+    await view.choose("OpenType (.otf)", "TrueType (.ttf)");
+    save.answer = "Return.ttf";
+    await view.key("Enter");
+    await view.settle();
+    assert.ok(existsSync(join(folder, "Return.ttf")));
+  });
+
   it("tells about letters that were left out of a variable font", async () => {
     const broken = structuredClone(three);
     broken.glyphs.A.anchors = [{ name: "top", x: NaN, y: 700 }];

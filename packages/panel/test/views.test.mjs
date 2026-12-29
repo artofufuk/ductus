@@ -1,11 +1,13 @@
 /** The views of the panel, used as somebody does: buttons are pressed, fields filled in and menus opened. */
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { afterEach, describe, it } from "node:test";
 import { clipboard, dialogs, loadViews, show } from "./dom.mjs";
 import { smallFont, withMasters } from "./letters-for-tests.mjs";
 
 const NAMES = ["Accents", "Alternates", "Anchors", "Diagnostics", "Features", "Glyphs", "Kerning", "Languages", "Masters", "Metrics", "OpenType", "Outline", "Proof", "Spacing", "Unicode", "Export"];
-const [{ createBlankProject }, engine, { StudioShell }, { placeOfList, widestList }, ...modules] = await loadViews("@ductus/font-engine", "/src/components/StudioShell.tsx", "/src/lib/menu-place.ts", ...NAMES.map((name) => `/src/views/${name}View.tsx`));
+const { act, createElement } = createRequire(import.meta.url)("react");
+const [{ createBlankProject }, engine, { StudioShell }, { placeOfList, widestList }, { MenuSelect }, ...modules] = await loadViews("@ductus/font-engine", "/src/components/StudioShell.tsx", "/src/lib/menu-place.ts", "/src/components/MenuSelect.tsx", ...NAMES.map((name) => `/src/views/${name}View.tsx`));
 const views = Object.fromEntries(NAMES.map((name, i) => [name, modules[i][`${name}View`]]));
 const { contoursBounds, decomposeGlyph, generateFeatures, getKerningValue, getSidebearings, transformContours } = engine;
 const one = smallFont(createBlankProject());
@@ -526,6 +528,35 @@ describe("the main panel", () => {
     await shown.press("Delete Selected Anchor");
     assert.equal(shown.font().glyphs.A.anchors.length, 1);
     assert.equal(shown.font().glyphs.A.anchors[0].name, "bottom");
+  });
+
+  it("closes an open menu with the Tab key and leaves the other keys alone from then on", async () => {
+    const view = (shown = await show(views.Features, one));
+    const trigger = view.button("Installable: No Limits");
+    trigger.focus();
+    await view.key("ArrowDown");
+    assert.equal(trigger.getAttribute("aria-expanded"), "true");
+    await view.key("Tab");
+    assert.equal(trigger.getAttribute("aria-expanded"), "false");
+    // The browser goes on from the button
+    assert.equal(document.activeElement, trigger);
+    let heard = 0;
+    const listen = () => heard++;
+    window.addEventListener("keydown", listen);
+    view.field("Designer").focus();
+    for (const key of ["Home", "End", " "]) await view.key(key);
+    window.removeEventListener("keydown", listen);
+    assert.equal(heard, 3);
+    assert.equal(view.font().embedding, one.embedding);
+  });
+
+  it("closes a menu without entries with Escape", async () => {
+    const Empty = () => createElement(MenuSelect, { value: "", options: [], onChange: nothing });
+    const view = (shown = await show(Empty, one));
+    const trigger = view.elements().find((element) => element.classList.contains("ai-menu-trigger"));
+    await view.pressOn(trigger);
+    await view.key("Escape");
+    assert.equal(trigger.getAttribute("aria-expanded"), "false");
   });
 
   it("opens ligatures without changing feature code and toggles only valid tags via the switch", async () => {
