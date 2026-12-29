@@ -15,6 +15,7 @@
   - Every part of the reading gets on by a letter at least. After the first part Illustrator stands still for a quarter of a second at a time. In a stand-in that takes 0.16 ms for each question, a document with 999 artboards of ten contours each stopped at 386 letters and stood still for 69 seconds at once; now all are read, and the longest part takes 0.8 seconds.
   - Letters are shown while others are still read, and stay when Illustrator is busy or a part goes wrong. The rest follows in a moment, or with `Sync`.
   - The next look after an edit asks for less, too, and no longer collects all paths at once.
+  - The Spacing panel leaves Illustrator more time in such a document.
 - An artboard can be named by the character that is drawn on it: `永` is U+6C38, as `uni6C38` and `U+6C38` are.
 - `Sync` says how many artboards have a drawing and no character, and how to name them.
 - `Entire Font` lists all letters of the font. It had the 99 of Basic Latin only, whatever was drawn.

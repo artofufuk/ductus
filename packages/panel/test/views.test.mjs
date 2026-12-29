@@ -378,6 +378,25 @@ describe("fields for a value", () => {
     assert.equal(view.font().glyphs.A.advanceWidth, width - 2);
   });
 
+  it("ask an Illustrator that answers slowly less often which letter is drawn", async (t) => {
+    let asked = 0;
+    window.__adobe_cep__ = {
+      evalScript: (script, done) => void setTimeout(() => done?.(JSON.stringify({ ok: true, result: { glyphName: "A" } })), /getActiveGlyph/.test(script) ? (asked++, 100) : 0),
+      getHostEnvironment: () => "{}",
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent() {},
+    };
+    t.after(() => delete window.__adobe_cep__);
+    const view = await open("Spacing");
+    await view.settle(1000);
+    assert.equal(asked, 1);
+    await view.settle(600);
+    assert.equal(asked, 2);
+    await view.close();
+    shown = null;
+  });
+
   it("put a number in the place of a metrics key", async () => {
     const view = await open("Spacing");
     const title = "Left Sidebearing (number or =H, =O*0.95, =|n)";

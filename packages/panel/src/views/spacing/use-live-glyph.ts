@@ -4,6 +4,9 @@ import { getActiveGlyphFromIllustrator, type ActiveIllustratorGlyph } from "../.
 import { useStudio } from "../../state/project-store";
 
 const LOOK_INTERVAL_MS = 350;
+/** Illustrator stands still while it answers, in a document with a thousand artboards for long: for a tenth of the time at most. */
+const REST_SHARE = 9;
+const LONGEST_REST_MS = 4000;
 
 /** The letter that is worked on in Illustrator, as it is drawn right now. The panel closes when a document has none at the start. */
 export function useLiveGlyph(onAutoFit: (isOn: boolean) => void): ActiveIllustratorGlyph | null {
@@ -16,9 +19,11 @@ export function useLiveGlyph(onAutoFit: (isOn: boolean) => void): ActiveIllustra
     if (!isRunningInIllustrator()) return;
     let isAsking = false;
     let isFirst = true;
+    let nextAsk = 0;
     const look = async () => {
-      if (isAsking) return;
+      if (isAsking || Date.now() < nextAsk) return;
       isAsking = true;
+      const asked = Date.now();
       try {
         const now = await getActiveGlyphFromIllustrator(unitsPerEm);
         if (now.glyphName) {
@@ -32,6 +37,7 @@ export function useLiveGlyph(onAutoFit: (isOn: boolean) => void): ActiveIllustra
         // Ignore transient busy states during drag
       } finally {
         isAsking = false;
+        nextAsk = Date.now() + Math.min(LONGEST_REST_MS, (Date.now() - asked) * REST_SHARE);
       }
     };
     void look();
