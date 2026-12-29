@@ -344,6 +344,14 @@ describe("the export dialog", () => {
       globalThis.__adobe_cep__ = origCep;
     }
   });
+
+  it("tells about letters that were left out of a variable font", async () => {
+    const broken = structuredClone(three);
+    broken.glyphs.A.anchors = [{ name: "top", x: NaN, y: 700 }];
+    const view = await open(broken);
+    await view.choose("OpenType (.otf)", "Variable TrueType (.ttf)");
+    save.answer = "Notes.ttf";
+    await view.press("Export…");
+    assert.match(dialogs.shown.join("\n"), /anchor 'top' has no position/);
+  });
 });
-
-

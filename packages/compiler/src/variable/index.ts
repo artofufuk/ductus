@@ -39,7 +39,7 @@ import { buildVariableCff } from "./postscript.js";
 import { colorLayers } from "../color.js";
 import { contourToTrueTypePoints, type TTPoint } from "../glyphs/quadratic.js";
 import { withinLimits } from "../limits.js";
-import { compileResult, curveTolerance, type CompileOptions, type CompileReport, type CompileResult } from "../options.js";
+import { compileResult, curveTolerance, exportNotesOf, type CompileOptions, type CompileReport, type CompileResult } from "../options.js";
 import { assembleSfnt, SFNT_VERSION, type TableEntry } from "../sfnt.js";
 import { buildStaticFont, requestedSubset } from "../static-font.js";
 import { buildNameTable } from "../tables/name.js";
@@ -133,14 +133,18 @@ function compileVariable(source: FontProject, options: VariableCompileOptions, i
     }
   );
   const { warnings } = base.report;
+  /** What the person who draws can do something about. The list of the default master holds that already. */
+  const notes = [...(base.report.exportNotes ?? []), ...exportNotesOf(inputWarnings), ...anchorWarnings];
   warnings.push(...inputWarnings, ...anchorWarnings);
   const compiled = mastered.projects.map((project, i) => {
     if (i === defaultIndex) return { project, outlines: base.outlines };
     const own: string[] = [];
     const outlines = isPostScript ? compileCffOutlines(project, own) : compileTrueTypeOutlines(project, tolerance, own, keepAll);
     // What holds for the default master too has been said already.
-    const news = own.filter((warning) => !base.report.warnings.includes(warning));
-    warnings.push(...news.map((warning) => `master '${masters[i].name}': ${warning}`));
+    const isNew = (warning: string) => !base.report.warnings.includes(warning);
+    const inMaster = (warning: string) => `master '${masters[i].name}': ${warning}`;
+    notes.push(...exportNotesOf(own).filter(isNew).map(inMaster));
+    warnings.push(...own.filter(isNew).map(inMaster));
     return { project, outlines };
   });
 
@@ -180,8 +184,8 @@ function compileVariable(source: FontProject, options: VariableCompileOptions, i
   /** The tables that every variable font has, with those of its outlines. */
   function finish(outlineTables: TableEntry[], advances: RegionDelta[][], variedGlyphs: number): CompileResult<VariableCompileReport> {
     const metrics = metricVariations(compiled, model);
-    const axes = buildAxisTables(space.axes, defaultProject.instances ?? [], warnings);
     const nameWarnings: string[] = [];
+    const axes = buildAxisTables(space.axes, defaultProject.instances ?? [], nameWarnings);
     const tables = [
       ...base.tables.filter(({ tag }) => tag !== "name" && tag !== "CFF "),
       ...outlineTables,
@@ -197,7 +201,7 @@ function compileVariable(source: FontProject, options: VariableCompileOptions, i
     warnings.push(...addedNames);
     const report: VariableCompileReport = {
       ...base.report,
-      exportNotes: [...(base.report.exportNotes ?? []), ...addedNames],
+      exportNotes: [...new Set([...notes, ...addedNames])],
       axes: space.axes.length,
       masters: masters.length,
       instances: axes.instanceCount,
