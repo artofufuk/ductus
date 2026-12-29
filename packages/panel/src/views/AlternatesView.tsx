@@ -11,11 +11,32 @@ interface AlternatesViewProps {
 }
 
 interface FeatureRow {
-  tag: string;
+  tag: string | null;
   input: string;
   target: string;
   label: string;
   unicode: number | null;
+}
+
+const KNOWN_FEATURE_TAGS = new Set([
+  "aalt", "c2sc", "calt", "case", "ccmp", "dlig", "dnom", "frac", "hist", "kern",
+  "liga", "lnum", "mark", "numr", "onum", "ordn", "pnum", "rlig", "rvrn", "salt",
+  "sinf", "smcp", "subs", "sups", "swsh", "titl", "tnum", "vert", "zero"
+]);
+
+const VALID_CUSTOM_TAG = /^[A-Za-z0-9]{1,4}$/;
+
+function isKnownFeatureTag(tag: string): boolean {
+  return KNOWN_FEATURE_TAGS.has(tag) || /^ss(0[1-9]|1[0-9]|20)$/.test(tag) || /^cv(0[1-9]|[1-9][0-9])$/.test(tag);
+}
+
+function featureTagForSuffix(base: string, ext: string): string | null {
+  if (ext === "sc") return /^[A-Z]/.test(base) ? "c2sc" : "smcp";
+  if (ext === "tf") return "tnum";
+  if (ext === "osf") return "onum";
+  if (ext === "slash" && base === "zero") return "zero";
+  if (ext === "sinf") return "subs";
+  return isKnownFeatureTag(ext) ? ext : null;
 }
 
 const DEFAULT_LIGATURES: FeatureRow[] = [
@@ -54,21 +75,27 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
     return cp === null || cp === undefined ? name : String.fromCodePoint(cp);
   };
   const ruleOf = (row: FeatureRow) => `sub ${row.input} by ${row.target};`;
-  const isRuleActive = (row: FeatureRow) => hasFeatureRule(project, row.tag, ruleOf(row));
+  const isRuleActive = (row: FeatureRow) => row.tag !== null && hasFeatureRule(project, row.tag, ruleOf(row));
 
-  const toggleRule = (row: FeatureRow) =>
+  const toggleRule = (row: FeatureRow) => {
+    if (!row.tag) return;
     dispatch({ type: "COMMIT_PROJECT", project: setFeatureRule(project, row.tag, ruleOf(row), !isRuleActive(row)) });
+  };
 
   const rows = useMemo<FeatureRow[]>(() => {
     const map = new Map<string, FeatureRow>();
     for (const r of DEFAULT_LIGATURES) map.set(r.target, r);
     for (const g of Object.values(project.glyphs)) {
+      if (g.name.startsWith(".")) continue;
       if ((g.name.includes(".") || g.name.includes("_")) && !map.has(g.name)) {
         if (g.name.includes(".")) {
-          const [base, ext] = g.name.split(".");
+          const dot = g.name.indexOf(".");
+          const base = g.name.slice(0, dot);
+          const ext = g.name.slice(dot + 1);
+          const tag = featureTagForSuffix(base, ext);
           map.set(g.name, {
-            tag: ext || "ss01",
-            input: base,
+            tag,
+            input: base.includes("_") ? base.split("_").join(" ") : base,
             target: g.name,
             label: g.name,
             unicode: g.unicode
@@ -88,7 +115,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
     return Array.from(map.values()).filter(
       (r) =>
         !q ||
-        r.tag.toLowerCase().includes(q) ||
+        (r.tag ?? "").toLowerCase().includes(q) ||
         r.input.toLowerCase().includes(q) ||
         r.target.toLowerCase().includes(q) ||
         r.label.toLowerCase().includes(q)
@@ -96,7 +123,6 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
   }, [activeQuery, project.glyphs]);
 
   const handleOpenRow = (row: FeatureRow) => {
-    if (!isRuleActive(row)) toggleRule(row);
     onOpenGlyph(row.target, row.label, row.unicode);
   };
 
@@ -111,6 +137,10 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
   const handleAddRule = () => {
     const tokens = newInput.trim().split(/\s+/).filter(Boolean);
     const tag = newTag.trim() || (tokens.length > 1 ? "liga" : "ss01");
+    if (!VALID_CUSTOM_TAG.test(tag)) {
+      dispatch({ type: "SET_STATUS", message: `Feature tag '${tag}' must be 1 to 4 letters or digits` });
+      return;
+    }
     if (tokens.length === 0 || !derivedTarget) return;
     const row: FeatureRow = {
       tag,
@@ -119,18 +149,20 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
       label: tokens.length > 1 ? tokens.join("") : derivedTarget,
       unicode: null
     };
-    handleOpenRow(row);
+    if (!isRuleActive(row)) toggleRule(row);
+    onOpenGlyph(row.target, row.label, row.unicode);
     setNewInput("");
     setShowAddRow(false);
   };
 
   const handleEnableStandardLiga = () => {
-    const next = DEFAULT_LIGATURES.filter((row) => row.tag === "liga").reduce((own, row) => setFeatureRule(own, row.tag, ruleOf(row), true), project);
+    const next = DEFAULT_LIGATURES.filter((row) => row.tag === "liga").reduce((own, row) => setFeatureRule(own, row.tag!, ruleOf(row), true), project);
     dispatch({ type: "COMMIT_PROJECT", project: next, message: "Enabled standard ligatures" });
   };
 
   const handleCopyFea = () => {
     const text = rows
+      .filter((r) => r.tag !== null)
       .map((r) => `feature ${r.tag} { sub ${r.input} by ${r.target}; } ${r.tag};`)
       .join("\n");
     void copyText(text, "Copied ligature rules").then((message) => dispatch({ type: "SET_STATUS", message }));
@@ -180,6 +212,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
           <input
             className="ai-kern-val"
             placeholder="liga"
+            aria-label="Feature Tag"
             title="Feature tag (liga, dlig, ss01...)"
             value={newTag}
             onChange={(e) => setNewTag(e.target.value)}
@@ -192,6 +225,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
             className="ai-kern-val"
             autoFocus
             placeholder="f i  or  A"
+            aria-label="Input Glyphs"
             title="Input glyph sequence (press Enter to create)"
             value={newInput}
             onChange={(e) => setNewInput(e.target.value)}
@@ -224,18 +258,42 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
             return (
               <div
                 key={row.target}
-                className={`ai-term-row ${isSelected || active ? "is-selected" : ""}`}
-                style={{ gridTemplateColumns: "25px minmax(0, 1fr) 72px" }}
+                className={`ai-term-row ${isSelected ? "is-selected" : ""}`}
+                style={{ gridTemplateColumns: "25px minmax(0, 1fr) 62px 32px" }}
                 onClick={() => handleOpenRow(row)}
-                title={`sub ${row.input} by ${row.target}; (${row.tag}) — click to open its artboard`}
+                title={`${row.target}${row.tag ? ` (${row.tag})` : ""} — click to open its artboard`}
               >
                 <span className="ai-term-ln">{idx + 1}</span>
-                <span className="ai-term-label" style={{ color: active ? "var(--ink-ff)" : "var(--ink-d0)" }}>
+                <span className="ai-term-label" style={{ color: active || isSelected ? "var(--ink-ff)" : "var(--ink-d0)" }}>
                   {highlightText(row.input.split(" ").map(charOf).join("  "), activeQuery)}
                 </span>
-                <span className="ai-term-result" style={{ color: active ? "var(--ink-ff)" : "var(--ink-88)" }}>
+                <span className="ai-term-result" style={{ color: active || isSelected ? "var(--ink-ff)" : "var(--ink-88)" }}>
                   {row.target.includes(".") ? row.target.slice(row.target.indexOf(".", 1) + 1) : row.label}
                 </span>
+                {row.tag ? (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={active}
+                    aria-label={`Toggle ${row.tag} rule for ${row.target}`}
+                    title={active ? `Disable ${row.tag} rule` : `Enable ${row.tag} rule`}
+                    className="ai-inline-plain ai-mono"
+                    style={{
+                      fontSize: 9.5,
+                      textAlign: "right",
+                      cursor: "pointer",
+                      color: active ? "var(--ink-ff)" : "var(--ink-88)"
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleRule(row);
+                    }}
+                  >
+                    {active ? "On" : "Off"}
+                  </button>
+                ) : (
+                  <span />
+                )}
               </div>
             );
           })}

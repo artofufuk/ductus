@@ -7,7 +7,7 @@ import { smallFont, withMasters } from "./letters-for-tests.mjs";
 const NAMES = ["Accents", "Alternates", "Anchors", "Diagnostics", "Features", "Glyphs", "Kerning", "Languages", "Masters", "Metrics", "OpenType", "Outline", "Proof", "Spacing", "Unicode", "Export"];
 const [{ createBlankProject }, engine, { StudioShell }, { placeOfList, widestList }, ...modules] = await loadViews("@ductus/font-engine", "/src/components/StudioShell.tsx", "/src/lib/menu-place.ts", ...NAMES.map((name) => `/src/views/${name}View.tsx`));
 const views = Object.fromEntries(NAMES.map((name, i) => [name, modules[i][`${name}View`]]));
-const { contoursBounds, decomposeGlyph, getKerningValue, getSidebearings, transformContours } = engine;
+const { contoursBounds, decomposeGlyph, generateFeatures, getKerningValue, getSidebearings, transformContours } = engine;
 const one = smallFont(createBlankProject());
 const three = withMasters(engine, one);
 const nothing = () => {};
@@ -526,6 +526,48 @@ describe("the main panel", () => {
     await shown.press("Delete Selected Anchor");
     assert.equal(shown.font().glyphs.A.anchors.length, 1);
     assert.equal(shown.font().glyphs.A.anchors[0].name, "bottom");
+  });
+
+  it("opens ligatures without changing feature code and toggles only valid tags via the switch", async () => {
+    const withAlts = {
+      ...one,
+      glyphs: {
+        ...one.glyphs,
+        "A.sc": { ...one.glyphs.A, name: "A.sc", unicode: null, character: undefined },
+        "a.alt": { ...one.glyphs.A, name: "a.alt", unicode: null, character: undefined },
+        "i.loclTRK": { ...one.glyphs.A, name: "i.loclTRK", unicode: null, character: undefined },
+      },
+    };
+    const opened = [];
+    shown = await show(views.Alternates, withAlts, { props: { onOpenGlyph: (name) => opened.push(name) } });
+    const beforeFea = generateFeatures(shown.font());
+    const arrowRow = shown.rows().find((row) => row.title.startsWith("arrowright"));
+    assert.ok(arrowRow);
+    await shown.pressOn(arrowRow);
+    assert.deepEqual(opened, ["arrowright"]);
+    assert.equal(generateFeatures(shown.font()), beforeFea);
+
+    const switchOf = (row) => row.querySelector("button");
+    const arrowSwitch = switchOf(arrowRow);
+    assert.ok(arrowSwitch);
+    assert.equal(arrowSwitch.getAttribute("aria-checked"), "false");
+    await shown.pressOn(arrowSwitch);
+    assert.notEqual(generateFeatures(shown.font()), beforeFea);
+    assert.equal(switchOf(shown.rows().find((row) => row.title.startsWith("arrowright"))).getAttribute("aria-checked"), "true");
+    await shown.pressOn(switchOf(shown.rows().find((row) => row.title.startsWith("arrowright"))));
+    assert.equal(generateFeatures(shown.font()), beforeFea);
+
+    const scRow = shown.rows().find((row) => row.title.startsWith("A.sc"));
+    const altRow = shown.rows().find((row) => row.title.startsWith("a.alt"));
+    const trkRow = shown.rows().find((row) => row.title.startsWith("i.loclTRK"));
+    assert.match(switchOf(scRow).getAttribute("aria-label"), /c2sc/);
+    assert.equal(switchOf(altRow), null);
+    assert.equal(switchOf(trkRow), null);
+
+    await shown.press("Add Rule");
+    await shown.fill("Feature Tag", "toolong", null);
+    await shown.fill("Input Glyphs", "A", "Enter");
+    assert.match(shown.state().statusMessage, /1 to 4/);
   });
 });
 
