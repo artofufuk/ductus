@@ -50,7 +50,7 @@ function finiteNumber(value) {
   return typeof value === "number" && isFinite(value) ? value : 0;
 }
 
-function pathItemToText(item) {
+function pathItemToText(item, look) {
   var points = item.pathPoints;
   var values = [];
   for (var k = 0, n = points.length; k < n; k++) {
@@ -60,9 +60,9 @@ function pathItemToText(item) {
     var right = pt.rightDirection;
     values.push(finiteNumber(anchor[0]), finiteNumber(anchor[1]), finiteNumber(left[0]), finiteNumber(left[1]), finiteNumber(right[0]), finiteNumber(right[1]), pt.pointType === PointType.SMOOTH ? 1 : 0);
   }
-  var gradient = gradientOf(item);
-  var fill = gradient ? "" : fillOf(item);
-  var blend = blendOf(item);
+  var gradient = look.gradient;
+  var fill = gradient ? "" : look.fill;
+  var blend = look.blend;
   return '{"closed":' + (item.closed ? "true" : "false") + (fill ? ',"fill":"' + fill + '"' : "") + (gradient ? ',"gradient":' + gradient : "") + (blend ? ',"blend":"' + blend + '"' : "") + ',"points":[' + values.join(",") + "]}";
 }
 

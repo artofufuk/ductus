@@ -12,12 +12,13 @@ import type {
 import type { Matrix } from "@ductus/font-engine";
 import { callHost, isRunningInIllustrator } from "./cep";
 import type { PartsAnswer, WriteParts } from "./font-data";
+import { pause } from "./slices";
 
 export type PulledArtboard = {
   glyphName: string;
   /** Changes with the artwork; give it back as `known` to skip the artboard while it is the same. */
   key: string;
-} & ({ advanceWidthPt: number; drawing: IllustratorDrawing; isUnread?: boolean } | { unchanged: true } | { pending: true });
+} & ({ advanceWidthPt: number; drawing: IllustratorDrawing; isUnread?: boolean } | { unchanged: true; /** Why it could not be read. */ reason?: string } | { pending: true });
 
 export async function getIllustratorStatus(): Promise<IllustratorDocumentStatus> {
   if (!isRunningInIllustrator()) {
@@ -214,9 +215,6 @@ export async function previewVariableGlyphInIllustrator(opts: {
 
 /** The key of artwork that the panel has just drawn and need not read back. */
 export const TRUSTED_KEY = "drawn";
-/** How long Illustrator may stand still for one part of a large font. */
-const READING_MS = 800;
-
 /** A path as the host script writes it: anchor, left and right handle and 1 for a smooth point, seven numbers each. */
 interface FlatPath {
   closed: boolean;
@@ -239,24 +237,76 @@ function unpackPath({ closed, fill, gradient, blend, points }: FlatPath): Illust
   return { closed, ...(fill && { fill }), ...(gradient && { gradient }), ...(blend && { blend }), pathPoints };
 }
 
-export async function pullArtboardsFromIllustrator(opts: {
+/** What to read, and how much of it at once. */
+export interface PullRequest {
   unitsPerEm: number;
   descender?: number;
   /** The layer of the master on the artboards, and those of the others. */
   layerName?: string;
   otherLayers?: string[];
+  /** The keys of what the panel has. Left out once `names` have come: from there on the host knows them. */
   known?: Record<string, string>;
   /** The last answer had artboards pending, and this is for those. */
   isMore?: boolean;
   /** Nobody has asked for it: a document without a font has no artboards then. */
   isLooking?: boolean;
-}): Promise<{ artboards: PulledArtboard[]; pending: number }> {
-  const { artboards, pending } = await callHost<{ artboards: PulledArtboard[]; pending?: number }>("pullArtboards", { ...opts, budgetMs: READING_MS });
-  for (const artboard of artboards) {
+  /** The document that the first part came from. */
+  document?: string;
+  /** How long Illustrator may stand still. */
+  budgetMs?: number;
+}
+
+/** One part of the artboards. */
+export interface PulledPart {
+  artboards: PulledArtboard[];
+  /** How many are still to be read. */
+  pending: number;
+  /** How much of the artwork was looked at, from 0 to 1, as long as no letter was read. */
+  share?: number;
+  /** All artboards that are letters, with the first part that has any. */
+  names?: string[];
+  /** Artboards with a drawing and no name of a letter: how many, and what the first are called. */
+  unnamedCount?: number;
+  unnamed?: string[];
+  /** The document was changed since the last part, and it has to be begun anew. */
+  isOver?: boolean;
+  /** Another document is in front now. */
+  isElsewhere?: boolean;
+  /** This is no document with a font. */
+  isNoFont?: boolean;
+}
+
+export async function pullPartFromIllustrator(opts: PullRequest): Promise<PulledPart> {
+  const part = await callHost<PulledPart>("pullArtboards", opts);
+  for (const artboard of part.artboards) {
     if (!("drawing" in artboard)) continue;
     artboard.drawing.paths = artboard.drawing.paths.map((path) => ("points" in path ? unpackPath(path as unknown as FlatPath) : path));
   }
-  return { artboards, pending: pending ?? 0 };
+  return part;
+}
+
+/** How long Illustrator may stand still for the first part of a reading, in which a small font is whole, and for each further one. */
+export const FIRST_PART_MS = 800;
+export const PART_MS = 250;
+/** Between two parts, for the user to go on. */
+export const PART_PAUSE_MS = 100;
+const MOST_BEGINNINGS = 5;
+
+/** All artboards, for an MCP client. */
+export async function pullArtboardsFromIllustrator(opts: PullRequest): Promise<{ artboards: PulledArtboard[] }> {
+  for (let beginnings = 0; beginnings < MOST_BEGINNINGS; beginnings++) {
+    const artboards: PulledArtboard[] = [];
+    let hasNames = false;
+    for (let isMore = false; ; isMore = true) {
+      const part = await pullPartFromIllustrator({ ...opts, ...(!hasNames && { known: {} }), isMore, budgetMs: isMore ? PART_MS : FIRST_PART_MS });
+      if (part.isOver) break;
+      artboards.push(...part.artboards);
+      if (part.pending === 0) return { artboards };
+      hasNames ||= part.names !== undefined;
+      await pause(PART_PAUSE_MS);
+    }
+  }
+  throw new Error("The document changes all the time. Try again in a moment");
 }
 
 /** The font has these letters now as they were read. Until then the host does not let a panel draw over them. */
@@ -309,8 +359,10 @@ export async function autoFitArtboardsInIllustrator(opts: {
   descender: number;
   padPt?: number;
   gapX?: number;
-}): Promise<{ resized: number }> {
-  return callHost<{ resized: number }>("autoFitArtboards", opts);
+  /** How long Illustrator may stand still. When that is not enough the answer is `pending`, and it has to be asked again. */
+  budgetMs?: number;
+}): Promise<{ resized: number; pending?: boolean; share?: number }> {
+  return callHost<{ resized: number; pending?: boolean; share?: number }>("autoFitArtboards", opts);
 }
 
 export async function pushGlyphToIllustrator(payload: {

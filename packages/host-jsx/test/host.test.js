@@ -171,7 +171,8 @@ describe("host script", () => {
     const [{ key, unchanged }] = pull({ known: { A: "drawn" } }).artboards;
     assert.equal(unchanged, true);
     assert.equal(pull({ known: { A: key } }).artboards[0].unchanged, true);
-    assert.deepEqual(pull({ budgetMs: -1 }), { artboards: [{ glyphName: "A", key: "", pending: true }], pending: 1 });
+    // First everything on the layers is looked at
+    assert.deepEqual(pull({ budgetMs: -1 }), { artboards: [], pending: 1, share: 0 });
   });
 
   it("ignores localized default artboards in pull, auto-fit and syncGuides", () => {
@@ -627,8 +628,8 @@ describe("host script", () => {
     const items = Array.from({ length: 200 }, (_, i) => pathItem([[i, 0], [i + 1, 0], [i + 1, 9]], { length: 20, area: 5 }));
     const document = drawable({ artboards: [{ name: "A", artboardRect: [0, 0, 300, -180] }], items });
     let now = 0;
-    // Each look at the clock is 10 ms later
-    const host = hostWith(document, { Date: class { getTime() { return (now += 10); } } });
+    // Each look at the clock is 1 ms later
+    const host = hostWith(document, { Date: class { getTime() { return now++; } } });
     const whole = JSON.parse(host.getDocumentSignature()).result;
     const looks = [];
     do looks.push(JSON.parse(host.getDocumentSignature({ budgetMs: 25 })).result);

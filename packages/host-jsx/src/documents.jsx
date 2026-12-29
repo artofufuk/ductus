@@ -179,6 +179,10 @@ function withoutAlerts(action) {
 // artboards with names, too, and those are no letters. Every artboard that Ductus
 // makes has a baseline, and a font that was read once is in the metadata.
 function hasFont(doc) {
+  // The guides of an artboard follow each other, so that a few tell it of a large font
+  var layer = findLayerByName(doc, "Ductus_Metrics");
+  var own = layer && layer.pathItems;
+  for (var g = 0; own && g < Math.min(10, own.length); g++) if (String(own[g].name || "").toLowerCase() === "baseline") return true;
   var guides = metricGuides(doc);
   for (var i = 0; i < guides.length; i++) if (guides[i].name === "baseline") return true;
   return dataPlace(String(doc.XMPString || "")) !== null;

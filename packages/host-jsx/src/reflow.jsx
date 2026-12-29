@@ -321,6 +321,8 @@ expose({
       if (!autoFitEnabled) return ok({ resized: 0 });
       var doc = fontDocument();
       if (!doc || doc.artboards.length === 0 || !hasFont(doc)) return ok({ resized: 0 });
+      // The artwork of a large font is looked at in parts, and `share` says how much of it
+      if (opts && opts.budgetMs && !lookAhead(doc, timeFor(opts.budgetMs))) return ok({ resized: 0, pending: true, share: shareLooked() });
       var padPt = opts && opts.padPt ? Number(opts.padPt) : 10;
       var gapX = opts && opts.gapX ? Number(opts.gapX) : 24;
 
@@ -333,8 +335,8 @@ expose({
 
       var resized = 0;
       for (var a = 0; a < rects.length; a++) {
-        var name = boardName(doc.artboards[a]);
-        if (!isGlyphBoard(doc.artboards[a])) continue;
+        var name = nameOfId(artwork.ids[a]);
+        if (!isGlyphName(name)) continue;
         var frame = frames[a];
         if (initialWidths[name] === undefined) initialWidths[name] = frame.width;
         if (initialLefts[name] === undefined) initialLefts[name] = frame.x;
@@ -353,7 +355,9 @@ expose({
           frame.x = left;
           frame.width = right - left;
         }
-        if (setArtboard(doc, artwork, a, rectAround(rects[a], frame, art), frame)) resized++;
+        var rect = rectAround(rects[a], frame, art);
+        if (!isDrawnOn && isSameRect(rect, rects[a])) continue;
+        if (setArtboard(doc, artwork, a, rect, frame)) resized++;
       }
       if (resized > 0) {
         reflowArtboards(doc, gapX, artwork);

@@ -19,15 +19,45 @@ var NARROWEST = 8;
 // things between two calls. `layGuides` keeps the list up to date.
 function metricGuides(doc) {
   if (guidesSeen && guidesSeen.doc === doc) return guidesSeen.list;
+  var list = takeLookedGuides(doc);
+  if (!list) {
+    var walk = guideWalkOf(doc);
+    walkGuides(walk, function () { return true; });
+    list = walk.list;
+  }
+  guidesSeen = { doc: doc, list: list, byBoard: null };
+  return list;
+}
+
+/** Whether a list of Illustrator may have an item with one of these names. It finds that out by itself much faster than a script. */
+function mayHaveNamed(items, names) {
+  if (typeof items.getByName !== "function") return true;
+  for (var i = 0; i < names.length; i++) {
+    try {
+      if (items.getByName(names[i])) return true;
+    } catch (_none) {}
+  }
+  return false;
+}
+
+/** The guides of a document one after the other, for walkGuides(). */
+function guideWalkOf(doc) {
   var layer = findLayerByName(doc, "Ductus_Metrics");
+  var own = layer && layer.pathItems;
+  var count = own ? own.length : 0;
   // Documents from elsewhere may have guides on other layers
-  var isOwnLayer = Boolean(layer && layer.pathItems && layer.pathItems.length > 0);
-  var source = isOwnLayer ? layer.pathItems : doc.pathItems || [];
-  var list = [];
-  for (var i = 0, count = source.length; i < count; i++) {
-    var item = source[i];
+  if (count > 0) return { items: own, isOwnLayer: true, count: count, next: 0, list: [] };
+  var all = doc.pathItems || [];
+  return { items: all, isOwnLayer: false, count: mayHaveNamed(all, ["baseline", "Baseline"]) ? all.length : 0, next: 0, list: [] };
+}
+
+/** Goes on through the guides as long as it `hasTime`. True after the last one. */
+function walkGuides(walk, hasTime) {
+  for (; walk.next < walk.count; walk.next++) {
+    if (!hasTime()) return false;
+    var item = walk.items[walk.next];
     var name = String(item.name || "").toLowerCase();
-    if (!METRIC_GUIDES[name] || (!isOwnLayer && !item.guides)) continue;
+    if (!METRIC_GUIDES[name] || (!walk.isOwnLayer && !item.guides)) continue;
     var guide = { item: item, name: name };
     if (name === "baseline") {
       measureGuide(guide);
@@ -37,10 +67,9 @@ function metricGuides(doc) {
       if (em) guide.em = Number(em[1]);
       if (box) guide.box = { x: Number(box[1]), w: Number(box[2]) };
     }
-    list.push(guide);
+    walk.list.push(guide);
   }
-  guidesSeen = { doc: doc, list: list, byBoard: null };
-  return list;
+  return true;
 }
 
 /** Reading bounds is slow, and most calls need those of the baselines only. */
@@ -54,6 +83,7 @@ function measureGuide(guide) {
 
 function forgetGuides() {
   guidesSeen = null;
+  if (looked) looked.guides = null;
 }
 
 function baselineOn(rect, guides) {

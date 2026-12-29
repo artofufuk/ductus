@@ -11,15 +11,17 @@ import type { PulledArtboard } from "./illustrator";
  */
 export function mergeReading(start: FontProject, read: FontProject, now: FontProject, artboards: readonly PulledArtboard[]): SyncResult & { keys: Map<string, string> } {
   const isEdited = (name: string) => now.glyphs[name] !== start.glyphs[name];
-  const base = now === start ? read : withRead(start, read, now, isEdited);
+  const base = withRead(start, read, now);
   const fresh = now === start ? artboards : artboards.map((artboard) => (isEdited(artboard.glyphName) ? { glyphName: artboard.glyphName, key: "", unchanged: true as const } : artboard));
   const keys = new Map(fresh.flatMap(({ glyphName, key }) => (key ? [[glyphName, key] as const] : [])));
   return { ...mergeArtboards(base, fresh), keys };
 }
 
-function withRead(start: FontProject, read: FontProject, now: FontProject, isEdited: (name: string) => boolean): FontProject {
+/** `now` with the letters that `read` has more or other than `start`, apart from those that were changed in a panel since. */
+export function withRead(start: FontProject, read: FontProject, now: FontProject): FontProject {
+  if (now === start) return read;
   if (read === start) return now;
   const glyphs = { ...now.glyphs };
-  for (const [name, glyph] of Object.entries(read.glyphs)) if (glyph !== start.glyphs[name] && !isEdited(name)) glyphs[name] = glyph;
+  for (const [name, glyph] of Object.entries(read.glyphs)) if (glyph !== start.glyphs[name] && now.glyphs[name] === start.glyphs[name]) glyphs[name] = glyph;
   return { ...now, glyphs };
 }

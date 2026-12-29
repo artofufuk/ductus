@@ -17,7 +17,7 @@ import {
 import type { FontProject, FontVerticalMetrics, GlyphData } from "@ductus/shared";
 import { askUser, messageOf, reasonOf, showAlert } from "../lib/alert";
 import { readBackup } from "../lib/backup";
-import { isRunningInIllustrator, readAutoFitSetting, reloadHost } from "../lib/cep";
+import { IllustratorBusy, isRunningInIllustrator, readAutoFitSetting, reloadHost } from "../lib/cep";
 import {
   autoFitArtboardsInIllustrator,
   confirmReadingInIllustrator,
@@ -26,7 +26,10 @@ import {
   getDocumentSignatureFromIllustrator,
   newDocumentInIllustrator,
   prepareDocumentInIllustrator,
-  pullArtboardsFromIllustrator,
+  FIRST_PART_MS,
+  PART_MS,
+  PART_PAUSE_MS,
+  pullPartFromIllustrator,
   readFontDataFromIllustrator,
   removeMasterLayerInIllustrator,
   showMasterInIllustrator,
@@ -42,10 +45,10 @@ import { mergeReading } from "../lib/merge-reading";
 import { pause } from "../lib/slices";
 import { isWritingBack, lockedMessage } from "../lib/write-back";
 import { activeDrawing, createBlankProject, getActiveGlyphLayer, type StudioAction } from "../state/project-store";
+import { ArtboardReading, namingNote } from "./artboard-reading";
 import { FontKeeper, rest } from "./font-keeper";
 import { LiveFont } from "./live-font";
 
-const READING_PAUSE_MS = 150;
 /** Between two looks at the document, for changes. */
 const LOOK_INTERVAL_MS = 1200;
 /** How long Illustrator may stand still to tell whether something was drawn. */
@@ -88,8 +91,11 @@ export class ArtboardSession {
   private openDocuments: string[] = [];
   /** What the artboard of a glyph looked like when the glyph was read from it; a changed glyph has none. */
   private readonly artboardKeys = new WeakMap<GlyphData, string>();
-  /** A large font that is still being read: what has come so far, shown when it is whole. */
-  private partlyRead: { base: FontProject; read: FontProject; drawnOn: string[] } | null = null;
+  /** The artboards that are being read, and the timer for the next part of them. */
+  private reading: ArtboardReading | null = null;
+  private nextPart = 0;
+  /** Somebody wanted to have a document read that is not in front any more, or was saved under another name. */
+  private isCutOff = false;
 
   constructor(
     font: FontProject,
@@ -101,13 +107,13 @@ export class ArtboardSession {
   }
 
   /** Whether Illustrator has no time for anything that can wait. */
-  isBusyNow = (): boolean => this.isSyncing || this.isLoading || this.isSwitching || this.isOpening || isWritingBack();
+  isBusyNow = (): boolean => this.isSyncing || this.isLoading || this.isSwitching || this.isOpening || this.reading !== null || isWritingBack();
 
   report = (message: string): void => this.dispatch({ type: "SET_STATUS", message });
 
-  /** Saves the font in the document. */
+  /** Saves the font in the document, which has to wait until all of it is read. */
   save = async (): Promise<void> => {
-    while (this.isSyncing) await pause(100);
+    while (this.isSyncing || this.reading) await pause(100);
     await this.keeper.save();
   };
 
@@ -128,6 +134,7 @@ export class ArtboardSession {
   }
 
   private async takeOver(document: string, mayBeRenamed: boolean): Promise<void> {
+    this.stopReading();
     if (!mayBeRenamed) await this.save().catch(() => {});
     const { document: inFront, data, artboards } = await readFontDataFromIllustrator();
     // Somebody has gone on to another document meanwhile, and this is what that one has
@@ -164,6 +171,7 @@ export class ArtboardSession {
     }
     while (this.isSyncing || this.isLoading) await pause(50);
     this.isSyncing = true;
+    this.stopReading();
     try {
       if (newDocument) {
         // What was not saved yet belongs to the document in front now
@@ -283,7 +291,7 @@ export class ArtboardSession {
   };
 
   private async settle(): Promise<void> {
-    while (this.isSyncing || isWritingBack() || this.partlyRead) await pause(50);
+    while (this.isSyncing || isWritingBack() || this.reading) await pause(50);
   }
 
   /** False when the font does not have the master. */
@@ -328,53 +336,152 @@ export class ArtboardSession {
       if (!silent) this.report("Sync reads glyph artboards in Illustrator.");
       return;
     }
+    // Whoever asks while it is being read is told at the end
+    if (this.reading && !silent) this.reading.isAsked = true;
     if (this.isSyncing) return;
+    window.clearTimeout(this.nextPart);
     this.isSyncing = true;
+    const reading = (this.reading ??= new ArtboardReading(this.font, !silent));
     try {
       while (isWritingBack()) await pause(100);
-      const drawnCount = await this.read(silent);
-      if (drawnCount === null) window.setTimeout(() => void this.sync(silent), READING_PAUSE_MS);
-      else if (silent) {
-        if (drawnCount > 0) this.liveFont.installLater();
-      } else if (drawnCount === 0) this.report("No drawn artboards yet");
-      else this.report(`Synced ${drawnCount} glyph(s)${(await this.liveFont.install(this.font)).ok ? " · Live font ready" : ""}`);
+      const drawnCount = await this.readPart(reading);
+      if (drawnCount === null) this.goOnIn(PART_PAUSE_MS);
+      else {
+        this.reading = null;
+        await this.tellRead(reading, drawnCount);
+      }
     } catch (error) {
-      this.partlyRead = null;
-      if (!silent) this.report(messageOf(error));
+      this.stumble(reading, error);
     } finally {
       this.isSyncing = false;
     }
   };
 
-  /** How many artboards have a drawing, or null while there is more to read, after Illustrator had time for the user. A document without a font is read only when somebody wants it, and not when `isLooking`. */
-  private async read(isLooking: boolean): Promise<number | null> {
-    const isMore = this.partlyRead !== null;
-    if (readAutoFitSetting() && !isMore) {
-      const { unitsPerEm, descender } = this.font.metrics;
-      await autoFitArtboardsInIllustrator({ padPt: 10, gapX: 24, unitsPerEm, descender }).catch(() => {});
-    }
-    const start = this.font;
-    const known = this.partlyRead?.base === start ? this.partlyRead.read : start;
-    const keysKnown: Record<string, string> = {};
-    for (const [name, glyph] of Object.entries(known.glyphs)) {
-      const key = this.artboardKeys.get(glyph);
-      if (key) keysKnown[name] = key;
-    }
-    const { unitsPerEm, descender } = known.metrics;
-    const { artboards, pending } = await pullArtboardsFromIllustrator({ unitsPerEm, descender, ...layersToRead(known), known: keysKnown, isMore, isLooking });
+  private goOnIn(ms: number): void {
+    this.nextPart = window.setTimeout(() => void this.sync(true), ms);
+  }
 
-    const { project: synced, drawnCount, changed, keys } = mergeReading(start, known, this.font, artboards);
-    for (const [name, key] of keys) if (synced.glyphs[name]) this.artboardKeys.set(synced.glyphs[name], key);
-    const drawnOn = [...(this.partlyRead?.base === start ? this.partlyRead.drawnOn : []), ...artboards.flatMap((own) => ("isUnread" in own && own.isUnread && keys.has(own.glyphName) ? [own.glyphName] : []))];
-    if (pending > 0) {
-      this.partlyRead = { base: this.font, read: synced, drawnOn };
-      this.report(`Reading ${artboards.length - pending} of ${artboards.length}`);
+  /** Ends a reading where it is. What was read is in the font. */
+  private stopReading(): void {
+    const { reading } = this;
+    if (!reading) return;
+    window.clearTimeout(this.nextPart);
+    this.takeIn(reading);
+    this.reading = null;
+  }
+
+  /** Shows what was read so far. */
+  private takeIn(reading: ArtboardReading): void {
+    const read = reading.fontFor(this.font);
+    if (read === this.font) return;
+    this.show(read);
+    reading.base = reading.read = read;
+  }
+
+  /** An error in the middle of a reading: Illustrator was busy, or something is wrong. It goes on in a moment, with what is missing. */
+  private stumble(reading: ArtboardReading, error: unknown): void {
+    this.takeIn(reading);
+    const isBusy = error instanceof IllustratorBusy;
+    // Who has just pressed Sync hears at once what is the matter
+    const retryMs = reading.isUnderWay || (isBusy && !reading.isAsked) ? reading.retryAfter(isBusy) : null;
+    if (retryMs !== null) {
+      if (!isBusy) reading.beginAnew();
+      return this.goOnIn(retryMs);
+    }
+    this.reading = null;
+    if (reading.isAsked || reading.isUnderWay) this.report(messageOf(error));
+  }
+
+  private async tellRead(reading: ArtboardReading, drawnCount: number): Promise<void> {
+    if (drawnCount > 0 && !reading.isAsked) this.liveFont.installLater();
+    const [first] = reading.unread;
+    if (first) this.report(`${reading.unread.size === 1 ? `${first[0]} was` : `${first[0]} and ${reading.unread.size - 1} more were`} not read: ${reasonOf(first[1])}`);
+    if (!reading.isAsked) return;
+    const note = namingNote(reading, this.font);
+    if (!first) {
+      const more = note ? ` · ${note.short}` : "";
+      if (drawnCount === 0) this.report(`No drawn artboards yet${more}`);
+      else this.report(`Synced ${drawnCount} glyph(s)${more}${(await this.liveFont.install(this.font)).ok ? " · Live font ready" : ""}`);
+    }
+    if (note?.isMost) void showAlert(note.title, note.message, false);
+  }
+
+  /** Reads as much as Illustrator has time for. How many artboards have a drawing, or null while there is more to read. */
+  private async readPart(reading: ArtboardReading): Promise<number | null> {
+    const { unitsPerEm, descender } = this.font.metrics;
+    const budgetMs = reading.isBegun ? PART_MS : FIRST_PART_MS;
+    if (readAutoFitSetting() && !reading.isFitted) {
+      const { pending, share } = await autoFitArtboardsInIllustrator({ padPt: 10, gapX: 24, unitsPerEm, descender, budgetMs }).catch(() => ({ pending: false, share: 0 }));
+      if (pending) return this.waitForMore(reading, share);
+    }
+    reading.isFitted = true;
+
+    const start = this.font;
+    const known = reading.fontFor(start);
+    const isMore = reading.isBegun;
+    const part = await pullPartFromIllustrator({
+      unitsPerEm,
+      descender,
+      ...layersToRead(known),
+      ...(!reading.names && { known: this.keysOf(known) }),
+      isMore,
+      isLooking: !reading.isAsked,
+      document: this.keeper.document,
+      budgetMs
+    });
+    if (part.isNoFont) return 0;
+    if (part.isElsewhere) {
+      // The next look finds the font of the document that is in front now
+      this.lastSignature = "";
+      this.takeIn(reading);
+      if (reading.names) this.report(`Read ${reading.count} of ${reading.names.length}. Sync goes on`);
+      this.isCutOff = reading.isAsked;
+      reading.isAsked = false;
+      return 0;
+    }
+    if (part.isOver) {
+      reading.beginAnew();
       return null;
     }
-    this.partlyRead = null;
-    if (changed || synced !== this.font) this.show(synced);
-    if (drawnOn.length > 0) await confirmReadingInIllustrator(drawnOn);
+    const artboards = reading.artboardsWith(part);
+    if (!artboards) return this.waitForMore(reading, part.share);
+
+    const { project: read, drawnCount, keys } = mergeReading(start, known, this.font, artboards);
+    for (const [name, key] of keys) if (read.glyphs[name]) this.artboardKeys.set(read.glyphs[name], key);
+    reading.begin();
+    reading.base = this.font;
+    reading.read = read;
+    const isWhole = part.pending === 0;
+    reading.count = Math.max(0, artboards.length - part.pending);
+    if (!isWhole) this.report(`Reading ${reading.count} of ${artboards.length}`);
+    if (isWhole || (reading.fontFor(this.font) !== this.font && reading.isDue())) {
+      this.takeIn(reading);
+      if (reading.drawnOn.length > 0) await confirmReadingInIllustrator(reading.drawnOn.splice(0));
+    }
+    if (!isWhole) return null;
+    if (reading.unread.size > 0 && !reading.isRepeated) {
+      // Most often something was deleted since it was looked at
+      reading.isRepeated = true;
+      reading.beginAnew();
+      return null;
+    }
     return drawnCount;
+  }
+
+  private waitForMore(reading: ArtboardReading, share = 0): null {
+    reading.begin();
+    this.report(`Looking at the artwork: ${Math.floor(share * 100)}%`);
+    return null;
+  }
+
+  /** What the artboards looked like that the letters of `font` were read from. */
+  private keysOf(font: FontProject): Record<string, string> {
+    const keys: Record<string, string> = {};
+    for (const [name, glyph] of Object.entries(font.glyphs)) {
+      const key = this.artboardKeys.get(glyph);
+      if (key) keys[name] = key;
+    }
+    return keys;
   }
 
   /** Loads the font of the document in front, and looks again and again whether something has changed there. Returns what stops it. */
@@ -385,7 +492,7 @@ export class ArtboardSession {
     let nextAsk = 0;
     const interval = window.setInterval(async () => {
       // A busy Illustrator answers late; asking again meanwhile only makes a queue
-      if (this.isSyncing || this.isLoading || isAsking || Date.now() < nextAsk) return;
+      if (this.isSyncing || this.reading || this.isLoading || isAsking || Date.now() < nextAsk) return;
       isAsking = true;
       const asked = Date.now();
       let answered = asked;
@@ -429,7 +536,7 @@ export class ArtboardSession {
     let look = await getDocumentSignatureFromIllustrator(LOOKING_MS);
     while (look.pending) {
       await pause(LOOKING_MS * 4);
-      if (isWritingBack() || this.isSyncing) return null;
+      if (isWritingBack() || this.isSyncing || this.reading) return null;
       look = await getDocumentSignatureFromIllustrator(LOOKING_MS);
     }
     return look;
@@ -438,9 +545,11 @@ export class ArtboardSession {
   private async follow({ sig, document, open = [] }: DocumentSignature): Promise<void> {
     if (!sig || sig === this.lastSignature || isWritingBack()) return;
     this.lastSignature = sig;
-    if (document && document !== this.keeper.document) {
+    let isSame = document === this.keeper.document;
+    if (document && !isSame) {
       // Saved under a (new) name, and not another document
       const isRenamed = !open.includes(this.keeper.document) && !this.openDocuments.includes(document) && open.length === this.openDocuments.length;
+      isSame = isRenamed;
       try {
         await this.loadFontOf(document, isRenamed);
       } catch (error) {
@@ -450,7 +559,9 @@ export class ArtboardSession {
       }
     }
     this.openDocuments = open;
-    await this.sync(true);
+    const isWanted = this.isCutOff && isSame;
+    this.isCutOff = false;
+    await this.sync(!isWanted);
   }
 }
 

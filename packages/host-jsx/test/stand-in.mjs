@@ -59,8 +59,57 @@ class CompoundPathItem extends Item {
   }
 }
 
-/** `hasIds`: paths have a uuid, as in Illustrator 2020 and later. */
-export function illustrator(source, { hasIds = true } = {}) {
+class GroupItem extends Item {
+  list = [];
+  pageItems = this.list;
+  constructor(layer, parent, ids) {
+    super("GroupItem", layer, parent, ids);
+    const added = (item) => (this.list.unshift(item), item);
+    this.pathItems = { add: () => added(new PathItem("PathItem", layer, this, ids)) };
+    this.compoundPathItems = { add: () => added(new CompoundPathItem(layer, this, ids)) };
+  }
+  anchors() {
+    return this.list.flatMap((item) => item.anchors());
+  }
+  change(move) {
+    for (const item of this.list) item.change(move);
+  }
+}
+
+/** What a script gets of `document` when every question to Illustrator takes `callMs` on `clock`. A place or a box comes in one answer. */
+function slowed(object, clock, callMs) {
+  const known = new WeakMap();
+  const own = new WeakMap();
+  const inside = (value) => own.get(value) ?? value;
+  const outside = (value) => {
+    if (value === null || typeof value !== "object" || (Array.isArray(value) && typeof value[0] === "number")) return value;
+    if (!known.has(value)) {
+      const proxy = new Proxy(value, {
+        get(target, key) {
+          clock.now += callMs;
+          const found = target[key];
+          return typeof found === "function" ? (...args) => outside(found.apply(target, args.map(inside))) : outside(found);
+        },
+        set(target, key, next) {
+          clock.now += callMs;
+          target[key] = inside(next);
+          return true;
+        },
+      });
+      known.set(value, proxy);
+      own.set(proxy, value);
+    }
+    return known.get(value);
+  };
+  return outside(object);
+}
+
+/**
+ * `hasIds`: paths have a uuid, as in Illustrator 2020 and later. With `callMs`
+ * a script finds that every question to Illustrator takes so long, `clock.now`
+ * goes on by it, and nothing can be undone.
+ */
+export function illustrator(source, { hasIds = true, callMs = 0 } = {}) {
   const ids = hasIds ? { next: 1 } : null;
   const layers = [];
   const newLayer = (name) => {
@@ -73,6 +122,7 @@ export function illustrator(source, { hasIds = true } = {}) {
     layer.pageItems = layer.list;
     Object.defineProperty(layer, "pathItems", { get: () => Object.assign(layer.list.filter(({ typename }) => typename === "PathItem"), { add: () => added(new PathItem("PathItem", layer, layer, ids)) }) });
     layer.compoundPathItems = { add: () => added(new CompoundPathItem(layer, layer, ids)) };
+    layer.groupItems = { add: () => added(new GroupItem(layer, layer, ids)) };
     return layer;
   };
   const canvas = [-CANVAS / 2, CANVAS / 2, CANVAS / 2, -CANVAS / 2];
@@ -98,8 +148,11 @@ export function illustrator(source, { hasIds = true } = {}) {
   const document = { name: "Font.ai", XMPString: "", artboards, layers, activate() {}, views: [], selection: null };
   Object.defineProperty(document, "pageItems", { get: () => layers.flatMap(({ list }) => list) });
   document.pathItems = [];
+  const app = { version: "30.0", documents: [document], activeDocument: document, executeMenuCommand() {}, redraw() {} };
+  const clock = { now: 0 };
   const context = {
-    app: { version: "30.0", documents: [document], activeDocument: document, executeMenuCommand() {}, redraw() {} },
+    app: callMs > 0 ? slowed(app, clock, callMs) : app,
+    ...(callMs > 0 && { Date: class { getTime() { return clock.now; } } }),
     PointType: { SMOOTH: "smooth", CORNER: "corner" },
     RGBColor: class {}, GrayColor: class {}, CMYKColor: class {}, GradientColor: class {}, NoColor: class {},
     DocumentColorSpace: { RGB: "rgb" }, UserInteractionLevel: {}, ZOrderMethod: {}, ElementPlacement: {},
@@ -133,9 +186,16 @@ export function illustrator(source, { hasIds = true } = {}) {
     return result;
   };
   return {
+    app,
     document,
+    clock,
     layer: (name) => layers.find((layer) => layer.name === name),
     call(name, opts) {
+      if (callMs > 0) {
+        const answer = JSON.parse(context.DuctusHost[name](opts));
+        if (!answer.ok) throw new Error(`${name}: ${answer.error}`);
+        return answer.result;
+      }
       const before = JSON.stringify(plain(snapshot()));
       const state = snapshot();
       const answer = JSON.parse(context.DuctusHost[name](opts));

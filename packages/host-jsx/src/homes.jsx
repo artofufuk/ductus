@@ -21,12 +21,17 @@ var MOST_SPOTS = 1500;
 function boardIds(doc) {
   var ids = [];
   var count = {};
-  for (var i = 0, n = doc.artboards.length; i < n; i++) {
-    var name = boardName(doc.artboards[i]);
+  var boards = doc.artboards;
+  for (var i = 0, n = boards.length; i < n; i++) {
+    var name = boardName(boards[i]);
     count["_" + name] = (count["_" + name] || 0) + 1;
     ids.push(name + "\n" + count["_" + name]);
   }
   return ids;
+}
+
+function nameOfId(id) {
+  return id.substring(0, id.lastIndexOf("\n"));
 }
 
 function indexesOf(ids) {
@@ -77,7 +82,7 @@ function matchLeaves(memory, leaves) {
   var older = null;
   for (var i = from; i < end; i++) {
     var leaf = leaves[i];
-    leaf.id = idOf(leaf.item);
+    leaf.id = leaf.id || idOf(leaf.item);
     if (!leaf.id) {
       if (!memory.hasDrawn && end - from === knownEnd - from) leaf.was = known[i];
       continue;
@@ -253,7 +258,7 @@ function mayStay(letters, art) {
 //   isAsBefore   nothing has changed; isUndone: because the user has undone it.
 function artworkOf(doc, rects, frames, isFitting) {
   var memory = homesInUse();
-  var art = readArtwork(doc, isUserDrawLayer);
+  var art = takeLooked(doc) || readArtwork(doc, isUserDrawLayer);
   art.rects = rects;
   art.before = rects.slice(0);
   art.unplaced = {};
@@ -396,8 +401,9 @@ function scaleEach(art, letters) {
 /** Remembers how the document looks now, for the next change to be told from it. */
 function keepArtwork(art, away) {
   var memory = homesInUse();
-  // Whatever was being read may be gone
+  // Whatever was being read may be gone, and what was looked at
   lastReading = null;
+  if (looked && looked.walk.art !== art) looked = null;
   var state = { leaves: [], rects: [], ids: art.ids, away: {}, measures: copyOfMeasures(), isUndone: false };
   var hasSpots = art.leaves.length <= MOST_SPOTS;
   for (var i = 0; i < art.leaves.length; i++) {
@@ -410,7 +416,7 @@ function keepArtwork(art, away) {
     }
     if (!leaf.id) leaf.id = (was && was.id) || idOf(leaf.item);
     if (!leaf.spots && leaf.isPath && hasSpots) leaf.spots = spotsOf(leaf.item);
-    leaf.was = { id: leaf.id, spots: leaf.spots, bounds: leaf.bounds, home: home };
+    leaf.was = { id: leaf.id, spots: hasSpots ? leaf.spots : null, bounds: leaf.bounds, home: home };
     leaf.spots = null;
     state.leaves.push(leaf.was);
   }

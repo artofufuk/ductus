@@ -5,39 +5,126 @@
 //   item, isPath, bounds;
 //   owner   the index of its artboard, or -1;
 //   id      Illustrator's name for it; was: what was known of it, see keepArtwork();
+//   whole   the compound path that it is a part of;
 //   spots   some of its points, see spotsOf().
 // Text, pictures and what else is no path are leaves too, which only move with
 // their artboard.
 function readArtwork(doc, isWanted) {
-  var art = { layers: [], leaves: [] };
+  var walk = walkOf(doc, isWanted);
+  walkOn(walk, function () { return true; });
+  return walk.art;
+}
+
+// A walk through all that is on some layers, which can stop anywhere and go on
+// later: in a document with ten thousands of paths Illustrator would stand still
+// for a minute. What is on top of the layers is listed first, so that nothing
+// comes twice when somebody draws meanwhile. `withIds` it asks for what
+// keepArtwork() needs to know as well.
+function walkOf(doc, isWanted) {
+  var walk = { art: { layers: [], leaves: [] }, tops: [], count: 0, seen: 0, paths: 0, stack: [], withIds: false, isDone: false };
   for (var l = 0; l < doc.layers.length; l++) {
     var layer = doc.layers[l];
     if (!isWanted(layer)) continue;
-    var nodes = [];
-    for (var p = 0, count = layer.pageItems.length; p < count; p++) {
-      var node = nodeOf(layer.pageItems[p]);
-      if (node) nodes.push(node);
-    }
-    art.layers.push({ layer: layer, name: String(layer.name), nodes: nodes });
+    var own = { layer: layer, name: String(layer.name), nodes: [] };
+    walk.art.layers.push(own);
+    var items = layer.pageItems;
+    var count = items.length;
+    walk.tops.push({ own: own, items: items, count: count, list: [] });
+    walk.count += count;
   }
-  listLeaves(art);
-  return art;
+  return walk;
+}
+
+/** Goes on with a walk as long as it `hasTime`. True when it is at its end. */
+function walkOn(walk, hasTime) {
+  var t;
+  for (t = 0; t < walk.tops.length; t++) {
+    var top = walk.tops[t];
+    while (top.list.length < top.count) {
+      if (!hasTime()) return false;
+      try {
+        top.list.push(top.items[top.list.length]);
+      } catch (_gone) {
+        top.count = top.list.length;
+      }
+    }
+  }
+  for (t = 0; t < walk.tops.length; t++) {
+    var from = walk.tops[t];
+    if (!from.isBegun) {
+      from.isBegun = true;
+      walk.stack = [{ items: from.list, count: from.list.length, next: 0, nodes: from.own.nodes, whole: null }];
+    }
+    while (walk.stack.length > 0) {
+      if (!hasTime()) return false;
+      var place = walk.stack[walk.stack.length - 1];
+      if (place.next === place.count) {
+        walk.stack.pop();
+        // A group without anything in it is nothing
+        if (place.node && place.nodes.length > 0) walk.stack[walk.stack.length - 1].nodes.push(place.node);
+        continue;
+      }
+      if (walk.stack.length === 1) walk.seen++;
+      try {
+        visit(walk, place, place.items[place.next++]);
+      } catch (_gone) {} // deleted since the last part
+    }
+  }
+  listLeaves(walk.art);
+  return (walk.isDone = true);
+}
+
+function visit(walk, place, item) {
+  if (place.isPlain) return addLeaf(walk, place, plainLeaf(item, -1));
+  var parts = partsOf(item);
+  if (parts) {
+    var node = { item: item, parts: [], box: walk.withBoxes && walk.stack.length === 1 ? item.geometricBounds : null };
+    var isCompound = item.typename === "CompoundPathItem";
+    walk.stack.push({ items: parts, count: parts.length, next: 0, nodes: node.parts, node: node, whole: isCompound ? node : null, isPlain: isCompound && isPlainPart(parts[0]) });
+    return;
+  }
+  addLeaf(walk, place, leafOf(item, -1));
+}
+
+function addLeaf(walk, place, leaf) {
+  if (!leaf) return;
+  leaf.whole = place.whole;
+  if (walk.withIds) {
+    leaf.id = idOf(leaf.item);
+    if (leaf.isPath && ++walk.paths <= MOST_SPOTS) leaf.spots = spotsOf(leaf.item);
+  }
+  place.nodes.push(leaf);
 }
 
 function nodeOf(item, owner) {
   var parts = partsOf(item);
-  if (parts) {
-    var node = { item: item, parts: [] };
-    for (var i = 0; i < parts.length; i++) {
-      var part = nodeOf(parts[i], owner);
-      if (part) node.parts.push(part);
-    }
-    return node.parts.length > 0 ? node : null;
+  if (!parts) return leafOf(item, owner === undefined ? -1 : owner);
+  var node = { item: item, parts: [] };
+  for (var i = 0; i < parts.length; i++) {
+    var part = nodeOf(parts[i], owner);
+    if (part) node.parts.push(part);
   }
+  return node.parts.length > 0 ? node : null;
+}
+
+/** Whether a compound path, by its first part, is no mask or guide. Then its parts are paths and nothing has to be asked about each. */
+function isPlainPart(part) {
+  return part.typename === "PathItem" && !part.guides && !part.clipping && !part.hidden;
+}
+
+function plainLeaf(item, owner) {
+  return newLeaf(item, item.pathPoints.length >= 2, owner);
+}
+
+function leafOf(item, owner) {
   var paths = [];
   collectPathItems(item, paths);
+  return newLeaf(item, paths.length > 0, owner);
+}
+
+function newLeaf(item, isPath, owner) {
   try {
-    return { item: item, parts: null, isPath: paths.length > 0, bounds: item.geometricBounds, owner: owner === undefined ? -1 : owner, id: "", was: null, spots: null };
+    return { item: item, parts: null, isPath: isPath, bounds: item.geometricBounds, owner: owner, id: "", was: null, spots: null };
   } catch (_empty) {
     return null; // a compound path without paths is nowhere
   }
@@ -128,9 +215,14 @@ function moveArtwork(art, ways) {
   function move(nodes) {
     for (var i = 0; i < nodes.length; i++) {
       var way = wayOf(nodes[i]);
-      if (way === undefined) move(nodes[i].parts);
+      if (way === undefined) {
+        nodes[i].box = null;
+        move(nodes[i].parts);
+      }
       else if (way && (way.x !== 0 || way.y !== 0)) {
         nodes[i].item.translate(way.x, way.y);
+        var box = nodes[i].box;
+        if (box) nodes[i].box = [box[0] + way.x, box[1] + way.y, box[2] + way.x, box[3] + way.y];
         follow(nodes[i], way);
       }
     }

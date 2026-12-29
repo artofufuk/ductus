@@ -12,8 +12,9 @@ function isSameRect(a, b) {
 
 function boardRects(doc) {
   var rects = [];
-  for (var i = 0, count = doc.artboards.length; i < count; i++) {
-    var r = doc.artboards[i].artboardRect;
+  var boards = doc.artboards;
+  for (var i = 0, count = boards.length; i < count; i++) {
+    var r = boards[i].artboardRect;
     rects.push([r[0], r[1], r[2], r[3]]);
   }
   return rects;
@@ -32,12 +33,16 @@ function boardName(artboard) {
 function isDefaultBoardName(name) {
   if (name.indexOf("Artboard ") === 0) return true;
   if (measuresInUse && measuresInUse.defaultBoardPrefix && name.indexOf(measuresInUse.defaultBoardPrefix) === 0) return true;
-  return /^\S.*\S\s+\d+$/.test(name);
+  // "Zeichenfläche 1", "画板 1" and, of a copy, "画板 1 拷贝"
+  return /^\S.*\S\s+\d+(\s+\S+)?$/.test(name);
 }
 
 /** Whether an artboard is for a letter: Illustrator's own names and those of helpers are none. */
 function isGlyphBoard(artboard) {
-  var name = boardName(artboard);
+  return isGlyphName(boardName(artboard));
+}
+
+function isGlyphName(name) {
   return name !== "" && !isDefaultBoardName(name) && !isHelperName(name);
 }
 
