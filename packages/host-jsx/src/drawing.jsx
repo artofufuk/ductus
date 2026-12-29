@@ -167,7 +167,7 @@ function replaceOutline(doc, art, index, glyph, opts, drawn, always) {
   var paths = [];
   for (var l = 0; l < leaves.length; l++) paths.push(leaves[l].item);
   var contours = glyph.contours || [];
-  var hasSame = !always && hasSamePoints(paths, contours);
+  var hasSame = !always && hasSamePoints(paths, contours) && hasSameAppearance(paths, contours);
   // Of a locked letter the width can change all the same
   if (hasSame && isInPlace(paths, contours, frame, 0)) return;
   assertEditable(paths, glyph.glyphName);
