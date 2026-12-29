@@ -1,8 +1,8 @@
 /** Tools that work with the open Illustrator document. */
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { auditGlyph, illustratorDrawingToContours } from "@ductus/font-engine";
-import type { FontProject, GlyphData, IllustratorDrawing } from "@ductus/shared";
+import { auditGlyph, defaultMasterId, illustratorDrawingToContours } from "@ductus/font-engine";
+import type { FontProject, GlyphData, GlyphLayer, IllustratorDrawing } from "@ductus/shared";
 import type { IllustratorBridge } from "../bridge.js";
 import type { Workspace } from "../project.js";
 import { json } from "./result.js";
@@ -32,28 +32,80 @@ export function registerIllustratorTools(server: McpServer, workspace: Workspace
       inputSchema: {
         glyphName: z.string().min(1),
         unicode: z.number().int().min(0).max(0x10ffff).nullable().optional(),
-        advanceWidth: z.number().int().min(0).max(16384).default(600),
+        advanceWidth: z
+          .number()
+          .int()
+          .min(0)
+          .max(16384)
+          .optional()
+          .describe("Advance width in font units; keeps the existing glyph's width when omitted, or defaults to 600 for a new glyph"),
+        masterId: z.string().optional().describe("Target master ID; defaults to the default master"),
       },
     },
-    async ({ glyphName, unicode = null, advanceWidth }) => {
-      const { unitsPerEm, descender } = workspace.project.metrics;
+    async ({ glyphName, unicode = null, advanceWidth, masterId }) => {
+      const defaultId = defaultMasterId(workspace.project);
+      const targetMasterId = masterId ?? defaultId;
+      const targetMaster = workspace.project.masters.find((m) => m.id === targetMasterId);
+      if (masterId !== undefined && !targetMaster) throw new Error(`Master '${masterId}' not found.`);
+      const isDefault = targetMasterId === defaultId;
+      const { unitsPerEm, descender } = targetMaster?.metrics ?? workspace.project.metrics;
+
       const drawing = (await bridge.call("illustrator.pullSelection", { unitsPerEm, descender })) as IllustratorDrawing;
       const contours = illustratorDrawingToContours(drawing, true);
       const existing = workspace.project.glyphs[glyphName];
-      const glyph: GlyphData = {
-        ...existing,
-        name: glyphName,
-        unicode: unicode !== null ? unicode : (existing?.unicode ?? null),
-        status: existing?.status ?? "draft",
-        advanceWidth,
-        contours,
-        anchors: existing?.anchors ?? [],
-        // The drawing is the whole letter: parts that it had would be there twice
-        components: [],
-        sourceDrawing: drawing,
-      };
+
+      let width: number;
+      let glyph: GlyphData;
+      let audited: GlyphData;
+      if (isDefault) {
+        width = advanceWidth ?? existing?.advanceWidth ?? 600;
+        glyph = {
+          ...existing,
+          name: glyphName,
+          unicode: unicode !== null ? unicode : (existing?.unicode ?? null),
+          status: existing?.status ?? "draft",
+          advanceWidth: width,
+          contours,
+          anchors: existing?.anchors ?? [],
+          // The drawing is the whole letter: parts that it had would be there twice
+          components: [],
+          sourceDrawing: drawing,
+        };
+        audited = glyph;
+      } else {
+        const existingLayer = existing?.layers?.[targetMasterId];
+        width = advanceWidth ?? existingLayer?.advanceWidth ?? existing?.advanceWidth ?? 600;
+        const layer: GlyphLayer = {
+          ...existingLayer,
+          advanceWidth: width,
+          contours,
+          anchors: existingLayer?.anchors ?? [],
+          components: [],
+        };
+        glyph = {
+          ...(existing ?? {
+            name: glyphName,
+            unicode: unicode !== null ? unicode : null,
+            status: "draft" as const,
+            advanceWidth: width,
+            contours: [],
+            anchors: [],
+            components: [],
+          }),
+          ...(unicode !== null && { unicode }),
+          layers: { ...existing?.layers, [targetMasterId]: layer },
+          sourceDrawing: drawing,
+        };
+        audited = { ...glyph, ...layer, components: [] };
+      }
       workspace.setGlyph(glyph);
-      return json({ glyphName, contours: contours.length, diagnostics: auditGlyph(glyph) });
+      return json({
+        glyphName,
+        ...(masterId !== undefined && { masterId }),
+        advanceWidth: width,
+        contours: contours.length,
+        diagnostics: auditGlyph(audited),
+      });
     }
   );
 

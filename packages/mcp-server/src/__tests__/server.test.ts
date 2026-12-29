@@ -190,16 +190,38 @@ describe("MCP server", () => {
 
   it("keeps existing anchors when pulling a selection over an existing glyph", async () => {
     await callJson("studio_set_glyphs", {
-      glyphs: [{ name: "H", advanceWidth: 600, path: "M0 0H100V700H0Z", anchors: [{ name: "top", x: 50, y: 720 }] }],
+      glyphs: [{ name: "H", advanceWidth: 700, path: "M0 0H100V700H0Z", anchors: [{ name: "top", x: 50, y: 720 }] }],
     });
     await callJson("studio_set_glyphs", { glyphs: [{ name: "Hbar", advanceWidth: 600, components: [{ baseGlyph: "H" }] }] });
     await callJson("illustrator_pull_selection", { glyphName: "Hbar" });
     const [drawn] = await callJson("studio_get_glyphs", { names: ["Hbar"] });
     assert.deepEqual(drawn.components ?? [], []);
     await callJson("studio_delete_glyphs", { names: ["Hbar"] });
-    await callJson("illustrator_pull_selection", { glyphName: "H", unicode: 0x48 });
+
+    // Omitting advanceWidth preserves the existing glyph's width (700).
+    const pulled = await callJson("illustrator_pull_selection", { glyphName: "H", unicode: 0x48 });
+    assert.equal(pulled.advanceWidth, 700);
     const [glyph] = await callJson("studio_get_glyphs", { names: ["H"] });
+    assert.equal(glyph.advanceWidth, 700);
     assert.deepEqual(glyph.anchors, [{ name: "top", x: 50, y: 720 }]);
+
+    // Giving advanceWidth explicitly updates it.
+    assert.equal((await callJson("illustrator_pull_selection", { glyphName: "H", advanceWidth: 640 })).advanceWidth, 640);
+    assert.equal((await callJson("studio_get_glyphs", { names: ["H"] }))[0].advanceWidth, 640);
+
+    // A brand-new glyph without advanceWidth defaults to 600.
+    assert.equal((await callJson("illustrator_pull_selection", { glyphName: "NewPull" })).advanceWidth, 600);
+    await callJson("studio_delete_glyphs", { names: ["NewPull"] });
+
+    // Pulling into a non-default master leaves the default master intact.
+    const boldPull = await callJson("illustrator_pull_selection", { glyphName: "H", masterId: "bold", advanceWidth: 680 });
+    assert.deepEqual([boldPull.masterId, boldPull.advanceWidth], ["bold", 680]);
+    const [defaultH] = await callJson("studio_get_glyphs", { names: ["H"] });
+    const [boldH] = await callJson("studio_get_glyphs", { names: ["H"], masterId: "bold" });
+    assert.equal(defaultH.advanceWidth, 640);
+    assert.equal(boldH.advanceWidth, 680);
+
+    assert.match((await call("illustrator_pull_selection", { glyphName: "H", masterId: "nope" })).text, /Master 'nope' not found/);
   });
 
   it("draws out components when deleting a base glyph", async () => {
