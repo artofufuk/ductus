@@ -347,3 +347,9 @@ export async function deleteGlyphArtboardInIllustrator(opts: {
 }): Promise<{ deleted: boolean; glyphName?: string }> {
   return callHost<{ deleted: boolean; glyphName?: string }>("deleteGlyphArtboard", opts);
 }
+
+export async function deleteGlyphArtboardsInIllustrator(opts: {
+  glyphNames: string[];
+}): Promise<{ deleted: string[] }> {
+  return callHost<{ deleted: string[] }>("deleteGlyphArtboards", opts);
+}

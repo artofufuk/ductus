@@ -1,7 +1,5 @@
 import { useStudio } from "../state/project-store";
 import { askUser } from "./alert";
-import { isRunningInIllustrator } from "./cep";
-import { deleteGlyphArtboardInIllustrator } from "./illustrator";
 import { deleteLetters } from "./letters";
 import { useStableCallback } from "./use-stable-callback";
 import { writeChangesBack } from "./write-back";
@@ -19,7 +17,6 @@ export function useDeleteLetters(): (names: readonly string[]) => Promise<boolea
     const what = names.length === 1 ? (state.project.glyphs[names[0]].character ?? names[0]) : `${names.length} Letters`;
     if (!(await askUser(`Delete ${what}?`, "The artboards are deleted with their drawings, in every master, and so is the kerning."))) return false;
     remove(names, what);
-    if (isRunningInIllustrator()) for (const glyphName of names) await deleteGlyphArtboardInIllustrator({ glyphName }).catch(() => {});
     return true;
   };
 }

@@ -9,7 +9,8 @@ import { artboardMasterId, contoursBounds, hasSameOutline, masterLayer, matrixBe
 import { LARGE_FONT } from "./font-data";
 import { reasonOf } from "./alert";
 import { IllustratorBusy, isRunningInIllustrator, onWritingElsewhere, tellWriting } from "./cep";
-import { replaceOutlinesInIllustrator, type WrittenGlyph } from "./illustrator";
+import { roomOf } from "./glyph-metrics";
+import { deleteGlyphArtboardsInIllustrator, drawGlyphsInIllustrator, replaceOutlinesInIllustrator, type WrittenGlyph } from "./illustrator";
 import { shownLayerName } from "./master-layers";
 
 const DELAY_MS = 120;
@@ -37,12 +38,21 @@ let retryMs = RETRY_MS;
 let quietUntil = 0;
 /** Letters by name, each with the outline that its artboard has as far as this panel knows. */
 const pending = new Map<string, PendingOutline>();
+/** Letters removed from the project whose artboards still need to be deleted. */
+const pendingDeletes = new Set<string>();
+const deleteSnapshots = new Map<string, FontProject>();
+/** Letters restored by undo that need their artboards drawn again. */
+const pendingRestores = new Set<string>();
 /** Runs when Illustrator's canvas has no room for all artboards. */
 let whenCrowded = (): void => {};
 /** Runs with a reason when letters could not be put on their artboards. */
 let whenRefused = (_reason: string): void => {};
 /** Runs with the previous glyph snapshots for letters that Illustrator refused. */
 let whenRevertGlyphs = (_glyphs: Record<string, GlyphData | undefined>): void => {};
+/** Runs when restored letters could not get an artboard (for example at the 1000-artboard limit). */
+let whenUnboarded = (_names: string[]): void => {};
+/** Runs when deleting artboards failed permanently so the font keeps the letters and kerning. */
+let whenRollbackDeletes = (_names: string[], _snapshot: FontProject): void => {};
 
 export function onCrowdedCanvas(action: () => void): void {
   whenCrowded = action;
@@ -54,6 +64,14 @@ export function onRefusedLetters(action: (reason: string) => void): void {
 
 export function onRevertGlyphs(action: (glyphs: Record<string, GlyphData | undefined>) => void): void {
   whenRevertGlyphs = action;
+}
+
+export function onUnboardedLetters(action: (names: string[]) => void): void {
+  whenUnboarded = action;
+}
+
+export function onRollbackDeletes(action: (names: string[], snapshot: FontProject) => void): void {
+  whenRollbackDeletes = action;
 }
 
 if (typeof window !== "undefined" && isRunningInIllustrator()) onWritingElsewhere((isBusy) => (quietUntil = isBusy ? Date.now() + LONGEST_SILENCE_MS : 0));
@@ -111,13 +129,83 @@ function lockedMessage(refused: readonly string[]): string {
     : `${shown}${more} are locked and stay as they were`;
 }
 
+function scheduleRetry(isBusy: boolean): void {
+  if (timer === null) timer = window.setTimeout(() => void flush(), retryMs);
+  if (isBusy) retryMs = Math.min(LONGEST_RETRY_MS, retryMs * 2);
+}
+
 async function flush(): Promise<void> {
   timer = null;
   if (isWriting) return;
   isWriting = true;
   try {
-    while (pending.size > 0 && latest) {
+    while ((pendingDeletes.size > 0 || pendingRestores.size > 0 || pending.size > 0) && latest) {
       const project = latest;
+      if (pendingDeletes.size > 0) {
+        const names = [...pendingDeletes];
+        tellWriting(true);
+        try {
+          await deleteGlyphArtboardsInIllustrator({ glyphNames: names });
+          for (const name of names) {
+            pendingDeletes.delete(name);
+            deleteSnapshots.delete(name);
+          }
+          failures = 0;
+          retryMs = RETRY_MS;
+        } catch (error) {
+          const isBusy = error instanceof IllustratorBusy;
+          if (!isBusy && ++failures > MAX_TRIES) {
+            failures = 0;
+            const snapshot = deleteSnapshots.get(names[0]);
+            for (const name of names) {
+              pendingDeletes.delete(name);
+              deleteSnapshots.delete(name);
+            }
+            if (snapshot) whenRollbackDeletes(names, snapshot);
+            whenRefused(reasonOf(error));
+            break;
+          }
+          scheduleRetry(isBusy);
+          break;
+        }
+        continue;
+      }
+
+      if (pendingRestores.size > 0) {
+        const names = [...pendingRestores];
+        const masterId = artboardMasterId(project);
+        const metrics = project.masters.find(({ id }) => id === masterId)?.metrics ?? project.metrics;
+        const glyphs = names.flatMap((name) => {
+          const layer = masterLayer(project, name, masterId);
+          if (!layer) return [];
+          return [{ glyphName: name, advanceWidth: layer.advanceWidth, contours: layer.contours, room: roomOf(contoursBounds(layer.contours)) }];
+        });
+        if (glyphs.length === 0) {
+          for (const name of names) pendingRestores.delete(name);
+          continue;
+        }
+        tellWriting(true);
+        try {
+          const { left } = await drawGlyphsInIllustrator({ glyphs, metrics, layerName: shownLayerName(project), isLast: true });
+          for (const name of names) pendingRestores.delete(name);
+          failures = 0;
+          retryMs = RETRY_MS;
+          if (left && left.length > 0) whenUnboarded(left);
+        } catch (error) {
+          const isBusy = error instanceof IllustratorBusy;
+          if (!isBusy && ++failures > MAX_TRIES) {
+            failures = 0;
+            for (const name of names) pendingRestores.delete(name);
+            whenUnboarded(names);
+            whenRefused(reasonOf(error));
+            break;
+          }
+          scheduleRetry(isBusy);
+          break;
+        }
+        continue;
+      }
+
       const before = new Map(pending);
       const glyphs = nextPart(project);
       if (glyphs.length === 0) break;
@@ -146,14 +234,13 @@ async function flush(): Promise<void> {
           const entry = before.get(glyphName);
           if (entry) pending.set(glyphName, entry);
         }
-        if (timer === null) timer = window.setTimeout(() => void flush(), retryMs);
-        if (isBusy) retryMs = Math.min(LONGEST_RETRY_MS, retryMs * 2);
+        scheduleRetry(isBusy);
         break;
       }
     }
   } finally {
     isWriting = false;
-    if (pending.size === 0 && timer === null) {
+    if (pendingDeletes.size === 0 && pendingRestores.size === 0 && pending.size === 0 && timer === null) {
       latest = null;
       tellWriting(false);
     }
@@ -167,17 +254,32 @@ async function flush(): Promise<void> {
  */
 export function writeChangesBack(before: FontProject, after: FontProject): void {
   if (!isRunningInIllustrator()) return;
-  const wasIdle = pending.size === 0;
+  const wasIdle = pendingDeletes.size === 0 && pendingRestores.size === 0 && pending.size === 0;
   const masterId = artboardMasterId(before);
+  for (const name of Object.keys(before.glyphs)) {
+    if (!(name in after.glyphs)) {
+      pending.delete(name);
+      pendingRestores.delete(name);
+      pendingDeletes.add(name);
+      if (!deleteSnapshots.has(name)) deleteSnapshots.set(name, before);
+    }
+  }
+  for (const name of Object.keys(after.glyphs)) {
+    if (!(name in before.glyphs) && after.glyphs[name].sourceDrawing) {
+      pendingDeletes.delete(name);
+      deleteSnapshots.delete(name);
+      pendingRestores.add(name);
+    }
+  }
   for (const name of changedOnArtboards(before, after)) {
-    if (!pending.has(name)) {
+    if (!pendingRestores.has(name) && !pending.has(name)) {
       pending.set(name, {
         contours: masterLayer(before, name, masterId)?.contours ?? [],
         beforeGlyph: before.glyphs[name],
       });
     }
   }
-  if (pending.size === 0) return;
+  if (pendingDeletes.size === 0 && pendingRestores.size === 0 && pending.size === 0) return;
   latest = after;
   // The other panels hear of the change after this, and do not read before it is drawn
   if (wasIdle && !isWriting) tellWriting(true);

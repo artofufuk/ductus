@@ -3,7 +3,7 @@ import React, { useEffect, useState } from "react";
 import { useOutlinesBehind } from "../lib/behind";
 import { connectMcpBridge } from "../lib/bridge";
 import { isRunningInIllustrator } from "../lib/cep";
-import { onCrowdedCanvas, onRefusedLetters, onRevertGlyphs } from "../lib/write-back";
+import { onCrowdedCanvas, onRefusedLetters, onRevertGlyphs, onRollbackDeletes, onUnboardedLetters } from "../lib/write-back";
 import type { StudioAction, StudioState } from "../state/project-store";
 import { ArtboardSession } from "./artboard-session";
 
@@ -30,6 +30,32 @@ export function useArtboardSession({ project }: StudioState, dispatch: React.Dis
           }
         }
         if (changed) dispatch({ type: "REPLACE_PROJECT_TRANSIENT", project: { ...session.font, glyphs } });
+      }),
+    [session, dispatch]
+  );
+  useEffect(
+    () =>
+      onUnboardedLetters((names) => {
+        const glyphs = { ...session.font.glyphs };
+        let changed = false;
+        for (const name of names) {
+          const own = glyphs[name];
+          if (own?.sourceDrawing) {
+            const { sourceDrawing: _, ...without } = own;
+            glyphs[name] = without;
+            changed = true;
+          }
+        }
+        if (changed) dispatch({ type: "REPLACE_PROJECT_TRANSIENT", project: { ...session.font, glyphs } });
+      }),
+    [session, dispatch]
+  );
+  useEffect(
+    () =>
+      onRollbackDeletes((names, snapshot) => {
+        const glyphs = { ...session.font.glyphs };
+        for (const name of names) if (snapshot.glyphs[name]) glyphs[name] = snapshot.glyphs[name];
+        dispatch({ type: "REPLACE_PROJECT_TRANSIENT", project: { ...session.font, glyphs, kerning: snapshot.kerning, kerningClasses: snapshot.kerningClasses } });
       }),
     [session, dispatch]
   );

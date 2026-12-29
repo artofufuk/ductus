@@ -376,5 +376,31 @@ expose({
     } catch (e) {
       return fail(e);
     }
+  },
+
+  /** Deletes the artboards of several letters in one round, with all that is on them. */
+  deleteGlyphArtboards: function (opts) {
+    try {
+      var doc = fontDocument();
+      var names = (opts && opts.glyphNames) || [];
+      var deleted = [];
+      if (!doc || names.length === 0) return ok({ deleted: deleted });
+      for (var i = 0; i < names.length; i++) {
+        var glyphName = String(names[i]);
+        var index = glyphName ? boardNamed(doc, glyphName) : -1;
+        if (index < 0) continue;
+        clearBoard(doc, doc.artboards[index].artboardRect);
+        if (doc.artboards.length > 1) doc.artboards[index].remove();
+        else doc.artboards[index].name = "Artboard 1";
+        deleted.push(glyphName);
+      }
+      if (deleted.length > 0) {
+        forgetGuides();
+        measuresInUse.last = null;
+      }
+      return ok({ deleted: deleted });
+    } catch (e) {
+      return fail(e);
+    }
   }
 });

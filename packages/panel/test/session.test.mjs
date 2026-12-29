@@ -38,13 +38,14 @@ globalThis.window = Object.assign(globalThis, {
     dispatchEvent() {},
   },
 });
-const [{ ArtboardSession }, { createBlankProject }, { decodeFontData }, { withSpacing }, { transformedBy }, { onRefusedLetters, onRevertGlyphs, writeChangesBack }] = await loadModules(
+const [{ ArtboardSession }, { createBlankProject }, { decodeFontData }, { withSpacing }, { transformedBy }, { isWritingBack, onRefusedLetters, onRevertGlyphs, onRollbackDeletes, onUnboardedLetters, writeChangesBack }, { deleteLetters }] = await loadModules(
   "/src/session/artboard-session.ts",
   "/src/state/project-store.tsx",
   "/src/lib/font-data.ts",
   "/src/lib/spacing.ts",
   "/src/lib/transform-fields.ts",
-  "/src/lib/write-back.ts"
+  "/src/lib/write-back.ts",
+  "/src/lib/letters.ts"
 );
 
 const point = (x, y) => ({ x, y, inX: x, inY: y, outX: x, outY: y, degree: 1 });
@@ -383,5 +384,104 @@ describe("the main panel and its document", () => {
       const said = actions.flatMap(({ message }) => (/saved/i.test(message ?? "") ? [message] : []));
       assert.deepEqual(said, ["Not saved in the document yet: Illustrator is busy.", "Saved in the document"], write);
     }
+  });
+
+  it("restores a deleted letter's artboard on undo and removes it again on redo", async () => {
+    ai = start();
+    const { session, idle } = open();
+    onUnboardedLetters((names) => {
+      const glyphs = { ...session.font.glyphs };
+      for (const name of names) if (glyphs[name]?.sourceDrawing) {
+        const { sourceDrawing: _, ...without } = glyphs[name];
+        glyphs[name] = without;
+      }
+      session.font = { ...session.font, glyphs };
+    });
+    const base = { ...font(), kerning: [{ left: "H", right: "I", value: -18 }, { left: "H", right: "O", value: -12 }] };
+    await session.draw(base);
+    await idle();
+    const beforeDelete = session.font;
+    const afterDelete = deleteLetters(beforeDelete, ["I"]);
+    session.font = afterDelete;
+    writeChangesBack(beforeDelete, afterDelete);
+    await wait(() => !isWritingBack(), 5000);
+    await idle();
+    assert.deepEqual(ai.document.artboards.map((b) => b.name), ["H", "O"]);
+
+    // Undo brings I back with its outline, kerning, and artboard.
+    session.font = beforeDelete;
+    writeChangesBack(afterDelete, beforeDelete);
+    await wait(() => !isWritingBack(), 5000);
+    await idle();
+    await session.sync(true);
+    assert.ok(session.font.glyphs.I);
+    assert.ok(ai.document.artboards.some((b) => b.name === "I"));
+    assert.equal(session.font.kerning.find((k) => k.left === "H" && k.right === "I")?.value, -18);
+
+    // Redo deletes the restored artboard again.
+    session.font = afterDelete;
+    writeChangesBack(beforeDelete, afterDelete);
+    await wait(() => !isWritingBack(), 5000);
+    await idle();
+    assert.deepEqual(ai.document.artboards.map((b) => b.name), ["H", "O"]);
+
+    // At the 1000-artboard limit, drawGlyphs returns the letter in `left`: drop sourceDrawing so it stays.
+    const { call } = ai;
+    ai.call = (name, opts) => (name === "drawGlyphs" ? { drawn: 0, artboards: 1000, left: opts.glyphs.map((g) => g.glyphName), reason: "full" } : call(name, opts));
+    session.font = beforeDelete;
+    writeChangesBack(afterDelete, beforeDelete);
+    await wait(() => !isWritingBack(), 5000);
+    await idle();
+    await session.sync(true);
+    assert.ok(session.font.glyphs.I);
+    assert.equal(session.font.glyphs.I.sourceDrawing, undefined);
+  });
+
+  it("retries busy artboard deletions and rolls back on permanent failure", async () => {
+    ai = start();
+    const { session, idle } = open();
+    const refused = [];
+    onRefusedLetters((why) => refused.push(why));
+    onRollbackDeletes((names, snapshot) => {
+      const glyphs = { ...session.font.glyphs };
+      for (const name of names) if (snapshot.glyphs[name]) glyphs[name] = snapshot.glyphs[name];
+      session.font = { ...session.font, glyphs, kerning: snapshot.kerning, kerningClasses: snapshot.kerningClasses };
+    });
+    const base = { ...font(), kerning: [{ left: "H", right: "I", value: -24 }] };
+    await session.draw(base);
+    await idle();
+    const { call } = ai;
+    let busyCount = 0;
+    ai.call = (name, opts) => {
+      if (name === "deleteGlyphArtboards" && busyCount < 2) {
+        busyCount++;
+        throw new Error("busy");
+      }
+      return call(name, opts);
+    };
+    const beforeDelete = session.font;
+    const afterDelete = deleteLetters(beforeDelete, ["I"]);
+    session.font = afterDelete;
+    writeChangesBack(beforeDelete, afterDelete);
+    await wait(() => !isWritingBack(), 8000);
+    await idle();
+    await session.sync(true);
+    assert.equal(busyCount, 2);
+    assert.equal(session.font.glyphs.I, undefined);
+    assert.deepEqual(ai.document.artboards.map((b) => b.name), ["H", "O"]);
+
+    // Permanent script failure keeps H and its kerning intact in the font.
+    ai.call = (name, opts) => {
+      if (name === "deleteGlyphArtboards") throw new Error("Cannot delete artboard");
+      return call(name, opts);
+    };
+    const beforeH = session.font;
+    const afterH = deleteLetters(beforeH, ["H"]);
+    session.font = afterH;
+    writeChangesBack(beforeH, afterH);
+    await wait(() => refused.length > 0, 8000);
+    await wait(() => !isWritingBack(), 8000);
+    assert.ok(session.font.glyphs.H);
+    assert.match(refused[0], /Cannot delete artboard/);
   });
 });
