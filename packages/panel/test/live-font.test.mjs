@@ -67,6 +67,34 @@ describe("live font cleanup", () => {
     assert.deepEqual(list(), ["Kalem-RegularLive.ttf", "Other-RegularLive.ttf"]);
   });
 
+  it("keeps the live fonts of all masters, and a file that another document has too", async () => {
+    let doc = "doc-masters";
+    const live = new LiveFont(() => null, () => {}, () => doc, loadLive);
+    const blank = createBlankProject();
+    const [regular] = blank.masters;
+    const two = {
+      ...blank,
+      familyName: "Two",
+      postscriptName: "Two-Regular",
+      axes: [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }],
+      masters: [{ ...regular, location: { wght: 400 } }, { ...regular, id: "bold", name: "Bold", location: { wght: 700 } }],
+    };
+    const files = () => list().filter((name) => /^(Two|Shared|Later)-/.test(name));
+    await live.install(two);
+    await live.install({ ...two, artboardMasterId: "bold" });
+    assert.deepEqual(files(), ["Two-BoldLive.ttf", "Two-RegularLive.ttf"]);
+    // One that is deleted has no use for its file
+    await live.install({ ...two, masters: [two.masters[0]] });
+    assert.deepEqual(files(), ["Two-RegularLive.ttf"]);
+
+    for (doc of ["doc-one", "doc-other"]) await live.install(fontNamed("Shared", "Shared-Regular"));
+    await live.install(fontNamed("Later", "Later-Regular"));
+    assert.deepEqual(files(), ["Later-RegularLive.ttf", "Shared-RegularLive.ttf", "Two-RegularLive.ttf"]);
+    doc = "doc-one";
+    await live.install(fontNamed("Later", "Later-Regular"));
+    assert.deepEqual(files(), ["Later-RegularLive.ttf", "Two-RegularLive.ttf"]);
+  });
+
   it("does not fail writing when removing a locked earlier file throws EBUSY", async () => {
     let doc = "doc-locked";
     const live = new LiveFont(() => null, () => {}, () => doc, loadLive);

@@ -1,4 +1,5 @@
 /** The font in Adobe's fonts folder, to type with in Illustrator while it is drawn. */
+import { artboardMasterId } from "@ductus/font-engine";
 import type { FontProject } from "@ductus/shared";
 import { messageOf } from "../lib/alert";
 import { insertLiveTypeSampleInIllustrator } from "../lib/illustrator";
@@ -18,7 +19,8 @@ const loadCompiler = () => import("../lib/live-font");
 export class LiveFont {
   /** What Adobe's fonts folder has. */
   private installed: FontProject | null = null;
-  private readonly installedPaths = new Map<string, string>();
+  /** The files of each document, by master: a line of text can be set in the live fonts of several. */
+  private readonly installedPaths = new Map<string, Map<string, string>>();
   private timer = 0;
 
   /** `currentFont` gives null while there is none to install. */
@@ -32,14 +34,25 @@ export class LiveFont {
   async install(font: FontProject) {
     const { hotInstallLiveFont, removeLiveFontFile } = await this.load();
     const docKey = this.documentKey();
-    const previous = docKey ? this.installedPaths.get(docKey) : undefined;
     const result = hotInstallLiveFont(font);
     this.installed = result.ok ? font : null;
     if (result.ok && result.path && docKey) {
-      this.installedPaths.set(docKey, result.path);
-      if (previous && previous !== result.path) removeLiveFontFile(previous);
+      for (const path of this.replacedBy(docKey, font, result.path)) removeLiveFontFile(path);
     }
     return result;
+  }
+
+  /** Notes the file of the master that is drawn, and gives those that no document needs any more: earlier names, and masters that are gone. */
+  private replacedBy(document: string, font: FontProject, path: string): string[] {
+    const own = this.installedPaths.get(document) ?? new Map<string, string>();
+    this.installedPaths.set(document, own);
+    const masterId = artboardMasterId(font);
+    const earlier = [...own].filter(([id]) => id === masterId || !font.masters.some((master) => master.id === id));
+    for (const [id] of earlier) own.delete(id);
+    own.set(masterId, path);
+    // Two fonts of the same name have one file
+    const inUse = new Set([...this.installedPaths.values()].flatMap((paths) => [...paths.values()]));
+    return earlier.map(([, file]) => file).filter((file) => !inUse.has(file));
   }
 
   /** Not with every stroke: a font is made of the letters when the hand rests. */
