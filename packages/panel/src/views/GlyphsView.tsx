@@ -1,3 +1,4 @@
+import type { FontProject, GlyphData } from "@ductus/shared";
 import { hexOf } from "../lib/codepoints";
 import { withGlyphFor } from "../lib/new-glyph";
 import { withSpacing } from "../lib/spacing";
@@ -5,7 +6,7 @@ import { labelColor, SHEET_FILTERS } from "../lib/letters";
 import { memo, useMemo } from "react";
 import { Windowed } from "../components/Windowed";
 import { applyMetricsKeys, glyphMapByCodepoint, glyphNameForCodepoint } from "@ductus/font-engine";
-import { expandBlockCodepoints } from "../data/unicode-blocks";
+import { ENTIRE_FONT, expandBlockCodepoints } from "../data/unicode-blocks";
 import { stepNumber, ValueField } from "../components/ValueField";
 import { getActiveGlyphLayer, useStudio, isDrawn } from "../state/project-store";
 import { writeChangesBack } from "../lib/write-back";
@@ -180,6 +181,15 @@ const GlyphTile = memo(function GlyphTile({
   );
 });
 
+/** Not a letter to look for in the sheet. */
+const UNLISTED = new Set(["space", ".notdef"]);
+
+/** By their characters, and those without one at the end as the font has them. */
+function lettersInOrder(glyphs: FontProject["glyphs"]): GlyphData[] {
+  const place = ({ unicode }: GlyphData) => unicode ?? Infinity;
+  return Object.values(glyphs).sort((a, b) => (place(a) === place(b) ? 0 : place(a) - place(b)));
+}
+
 export const GlyphsView = memo(function GlyphsView({
   blockId,
   search,
@@ -229,6 +239,13 @@ export const GlyphsView = memo(function GlyphsView({
           char: String.fromCodePoint(cp),
           drawn
         });
+      }
+      if (blockId === ENTIRE_FONT) {
+        const listed = new Set(base.map(({ name }) => name));
+        for (const glyph of lettersInOrder(glyphs)) {
+          if (listed.has(glyph.name) || UNLISTED.has(glyph.name)) continue;
+          base.push({ name: glyph.name, unicode: glyph.unicode, char: glyph.character ?? glyph.name, drawn: isDrawn(design, glyph) });
+        }
       }
     }
 

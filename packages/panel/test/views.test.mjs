@@ -288,6 +288,24 @@ describe("the letters panel and the menus of letters", () => {
     assert.deepEqual(await boxOf({ ...deep, glyphs: { A: deep.glyphs.A } }), [-1100, 960]);
   });
 
+  it("lists every letter of the font under Entire Font, after those that each font needs", async () => {
+    const han = (codepoint) => ({ ...one.glyphs.A, name: String.fromCodePoint(codepoint), unicode: codepoint, character: String.fromCodePoint(codepoint) });
+    const more = [han(0x9f98), han(0x4e00), han(0x6c38), { ...one.glyphs.A, name: "A.alt", unicode: null, character: undefined }];
+    const font = { ...one, glyphs: { ...one.glyphs, ...Object.fromEntries(more.map((own) => [own.name, own])) } };
+    const lettersOf = async (own, search = "") => {
+      const view = await open("Glyphs", own, { props: { blockId: "entire", search, selectedSlot: null, multiSelectedNames: [], onActivateSlot: nothing, onMultiSelectSlot: nothing, onHoverSlot: nothing } });
+      const letters = view.all(".ai-glyph-tile-char").map(({ textContent }) => textContent);
+      await view.close();
+      shown = null;
+      return letters;
+    };
+    const letters = await lettersOf(font);
+    assert.deepEqual([letters.length, letters[0], letters[98]], [99 + 6, "A", "\ufb04"]);
+    assert.deepEqual(letters.slice(99), ["\u00b4", "\u00c1", "\u4e00", "\u6c38", "\u9f98", "A.alt"]);
+    assert.deepEqual(await lettersOf(font, "\u6c38"), ["\u6c38"]);
+    assert.equal((await lettersOf(createBlankProject())).length, 99);
+  });
+
   it("puts a list where all of it is seen", () => {
     const area = { left: 0, right: 236, top: 0, bottom: 434 };
     const at = (left, top) => ({ left, right: left + 100, top, bottom: top + 22 });

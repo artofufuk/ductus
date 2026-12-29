@@ -9,6 +9,7 @@ export const UNICODE_BLOCKS: UnicodeBlockDef[] = [
   {
     id: "entire",
     label: "Entire Font",
+    // What else the font has comes after these
     ranges: [
       [0x0041, 0x005a],
       [0x0061, 0x007a],
@@ -76,6 +77,9 @@ export const UNICODE_BLOCKS: UnicodeBlockDef[] = [
     ranges: [[0xfb00, 0xfb06]]
   }
 ];
+
+/** The list of all letters. It begins with those that every font needs, drawn or not. */
+export const ENTIRE_FONT = "entire";
 
 export function expandBlockCodepoints(blockId: string): number[] {
   const def = UNICODE_BLOCKS.find((b) => b.id === blockId);

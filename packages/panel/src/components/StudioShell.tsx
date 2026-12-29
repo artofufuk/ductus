@@ -22,6 +22,7 @@ import { openFontFile } from "../session/open-font";
 import { useArtboardSession } from "../session/use-artboard-session";
 import { isDrawn, useStudio } from "../state/project-store";
 import { GlyphsView, type GlyphSlot } from "../views/GlyphsView";
+import { ENTIRE_FONT } from "../data/unicode-blocks";
 import { AddCharacterBar } from "./AddCharacterBar";
 import type { HoverListener } from "./CodepointReadout";
 import { Icon } from "./Icons";
@@ -46,7 +47,7 @@ export function StudioShell() {
   const { session } = useArtboardSession(state, dispatch);
   const { report } = session;
 
-  const [blockId, setBlockId] = useState("entire");
+  const [blockId, setBlockId] = useState(ENTIRE_FONT);
   const [isExporting, setExporting] = useState(false);
   const [isAdding, setAdding] = useState(false);
   const [addedText, setAddedText] = useState("");
