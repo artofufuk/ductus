@@ -15,6 +15,7 @@ Every tool sits in a drawer beside the glyph grid, from masters, axes and styles
 - [MCP server](docs/mcp.md)
 - [UI kit](docs/ui-kit.md)
 - [Changes](CHANGELOG.md) and [contributing](CONTRIBUTING.md)
+- [Questions and ideas](https://github.com/artofufuk/ductus/discussions), [code of conduct](CODE_OF_CONDUCT.md) and [security](SECURITY.md)
 
 ## what it does
 

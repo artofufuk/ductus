@@ -1,5 +1,7 @@
 # contributing
 
+Questions go to [Discussions](https://github.com/artofufuk/ductus/discussions), bugs and wishes to [issues](https://github.com/artofufuk/ductus/issues/new/choose), and security problems to the [private form](SECURITY.md). Everybody who takes part follows the [code of conduct](CODE_OF_CONDUCT.md).
+
 ## guidelines
 
 1. **Native look:** components in `packages/panel` use the tokens and controls in `packages/panel/src/styles/illustrator-spectrum.css` and follow Illustrator's brightness setting.

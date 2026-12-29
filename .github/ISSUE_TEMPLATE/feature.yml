@@ -1,0 +1,31 @@
+name: Something is missing
+description: A tool, a format, or a step that takes too long
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The [specification](https://github.com/artofufuk/ductus/blob/main/docs/specification.md) lists what is not built yet. If you are not sure what you need, begin a conversation under [Ideas](https://github.com/artofufuk/ductus/discussions/categories/ideas).
+  - type: textarea
+    id: task
+    attributes:
+      label: What you want to do
+      description: The work itself, before any idea for a button.
+      placeholder: I space figures for tables and have to type the same width ten times.
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: How you do it now
+      description: In Ductus, or in another program that does it well.
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Would you work on it?
+      options:
+        - label: Yes, I have read the contributing guide and would like to try

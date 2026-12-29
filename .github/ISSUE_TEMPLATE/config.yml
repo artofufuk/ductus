@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question
+    url: https://github.com/artofufuk/ductus/discussions/categories/q-a
+    about: How something works, or whether it can be done
+  - name: Something you made
+    url: https://github.com/artofufuk/ductus/discussions/categories/show-and-tell
+    about: Typefaces drawn with Ductus
+  - name: Security problem
+    url: https://github.com/artofufuk/ductus/security/advisories/new
+    about: A private report that only the maintainers can read

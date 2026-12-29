@@ -1,0 +1,70 @@
+name: Something does not work
+description: The panel, a font that came out wrong, the installer or the MCP server
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please try the [latest release](https://github.com/artofufuk/ductus/releases/latest) first. For something that can be used against others, use the [private form](https://github.com/artofufuk/ductus/security/advisories/new).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: And what you expected. A picture of the whole panel often says more than words.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to see it
+      placeholder: |
+        1. Open a new document
+        2. Draw an A
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: ductus
+    attributes:
+      label: Ductus version
+      description: The last line of the menu in the corner of the panel. If the panel stays empty, the version of the installer.
+      placeholder: 0.3.1 (01eacc8)
+    validations:
+      required: true
+  - type: input
+    id: illustrator
+    attributes:
+      label: Illustrator version
+      description: From "About Illustrator", with the numbers after the dot. They decide which browser the panel runs in.
+      placeholder: 25.2.3
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: Windows 11 24H2, or macOS 15.3 on an M2
+    validations:
+      required: true
+  - type: dropdown
+    id: size
+    attributes:
+      label: Size of the font
+      options:
+        - No font, or it happens with every font
+        - Up to 300 glyphs
+        - 300 to 2000 glyphs
+        - More than 2000 glyphs
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Where the font comes from
+      description: Drawn in Ductus, or opened from a file. Which kind of file?
+      placeholder: opened from a .glyphs file
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Messages that appeared, whether it happens every time, whether it worked in an earlier version. Attach a font only if everybody may have it.
