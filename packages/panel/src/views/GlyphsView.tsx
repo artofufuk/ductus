@@ -4,7 +4,7 @@ import { withSpacing } from "../lib/spacing";
 import { labelColor, SHEET_FILTERS } from "../lib/letters";
 import { memo, useMemo } from "react";
 import { Windowed } from "../components/Windowed";
-import { applyMetricsKeys, glyphNameForCodepoint } from "@ductus/font-engine";
+import { applyMetricsKeys, glyphMapByCodepoint, glyphNameForCodepoint } from "@ductus/font-engine";
 import { expandBlockCodepoints } from "../data/unicode-blocks";
 import { stepNumber, ValueField } from "../components/ValueField";
 import { getActiveGlyphLayer, useStudio, isDrawn } from "../state/project-store";
@@ -193,7 +193,7 @@ export const GlyphsView = memo(function GlyphsView({
   const { project } = state;
 
   // Not the font itself: the list stays when a letter is only kerned
-  const { glyphs, activeMasterId, axes, masters } = project;
+  const { glyphs, glyphOrder, activeMasterId, axes, masters } = project;
   const design = useMemo(() => ({ activeMasterId, axes, masters }), [activeMasterId, axes, masters]);
   const slots = useMemo<GlyphSlot[]>(() => {
     const q = search.trim().toLowerCase();
@@ -215,11 +215,12 @@ export const GlyphsView = memo(function GlyphsView({
         }));
     } else {
       const cps = expandBlockCodepoints(blockId);
-      const seen = new Set<string>();
+      const byCodepoint = glyphMapByCodepoint({ glyphs, glyphOrder });
+      const seen = new Set<number>();
       for (const cp of cps) {
-        const name = glyphNameForCodepoint(cp);
-        if (seen.has(name)) continue;
-        seen.add(name);
+        if (seen.has(cp)) continue;
+        seen.add(cp);
+        const name = byCodepoint.get(cp) ?? glyphNameForCodepoint(cp);
         const existing = glyphs[name];
         const drawn = Boolean(existing && isDrawn(design, existing));
         base.push({
@@ -238,7 +239,7 @@ export const GlyphsView = memo(function GlyphsView({
         s.char.toLowerCase().includes(q) ||
         (s.unicode !== null && s.unicode.toString(16).includes(q))
     );
-  }, [blockId, glyphs, design, search]);
+  }, [blockId, glyphs, glyphOrder, design, search]);
 
   const upm = project.metrics.unitsPerEm;
   const asc = project.metrics.ascender;
@@ -272,7 +273,7 @@ export const GlyphsView = memo(function GlyphsView({
           const layer = existing ? getActiveGlyphLayer(project, existing) : null;
           return (
             <GlyphTile
-              key={slot.name}
+              key={`${slot.name}:${slot.unicode ?? ""}`}
               name={slot.name}
               unicode={slot.unicode}
               char={slot.char}

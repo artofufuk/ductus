@@ -1,3 +1,5 @@
+import type { FontProject, GlyphData } from "@ductus/shared";
+
 // Adobe Glyph List (AGL) mapping for common Latin, punctuation, symbols, and Turkish.
 const CP_TO_NAME: Record<number, string> = {
   // ASCII
@@ -364,4 +366,62 @@ export function codepointForGlyphName(name: string): number | null {
     if (cp <= 0x10ffff) return cp;
   }
   return null;
+}
+
+const byCodepointCache = new WeakMap<
+  Record<string, GlyphData>,
+  { order: readonly string[] | undefined; map: Map<number, string> }
+>();
+
+const isValidCodepoint = (cp: unknown): cp is number =>
+  typeof cp === "number" && Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff);
+
+function addGlyphCodepoints(map: Map<number, string>, name: string, glyph: GlyphData): void {
+  const candidates = [glyph.unicode, ...(glyph.unicodes ?? [])];
+  for (const cp of candidates) {
+    if (isValidCodepoint(cp) && !map.has(cp)) map.set(cp, name);
+  }
+}
+
+/**
+ * Returns a cached map from Unicode codepoint to the winning glyph name in the project.
+ * Matches compiler cmap order: `.notdef`, `space`, `glyphOrder`, then remaining exported glyphs,
+ * followed by unexported glyphs as a fallback.
+ */
+export function glyphMapByCodepoint(project: Pick<FontProject, "glyphs" | "glyphOrder">): ReadonlyMap<number, string> {
+  const cached = byCodepointCache.get(project.glyphs);
+  if (cached && cached.order === project.glyphOrder) return cached.map;
+
+  const map = new Map<number, string>();
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  for (const name of [".notdef", "space", ...(project.glyphOrder ?? []), ...Object.keys(project.glyphs)]) {
+    if (!seen.has(name) && Object.prototype.hasOwnProperty.call(project.glyphs, name)) {
+      seen.add(name);
+      ordered.push(name);
+    }
+  }
+  for (const name of ordered) {
+    const glyph = project.glyphs[name];
+    if (glyph.export !== false) addGlyphCodepoints(map, name, glyph);
+  }
+  for (const name of ordered) {
+    const glyph = project.glyphs[name];
+    if (glyph.export === false) addGlyphCodepoints(map, name, glyph);
+  }
+  byCodepointCache.set(project.glyphs, { order: project.glyphOrder, map });
+  return map;
+}
+
+/** Finds the glyph name in `project` mapped to the given Unicode code point, if any. */
+export function glyphNameForCharacter(project: FontProject, codepoint: number): string | undefined {
+  return glyphMapByCodepoint(project).get(codepoint);
+}
+
+/** Finds the glyph name in `project` mapped to a single Unicode character, if any. */
+export function glyphNameForChar(project: FontProject, char: string): string | undefined {
+  if ([...char].length !== 1) return undefined;
+  const cp = char.codePointAt(0);
+  if (cp === undefined) return undefined;
+  return glyphMapByCodepoint(project).get(cp);
 }

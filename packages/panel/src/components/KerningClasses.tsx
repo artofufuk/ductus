@@ -1,6 +1,6 @@
-import { autoKerningClasses, removeKerningClass, setGlyphClass } from "@ductus/font-engine";
+import { autoKerningClasses, glyphNameForChar, removeKerningClass, setGlyphClass } from "@ductus/font-engine";
 import type { FontProject } from "@ductus/shared";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Icon } from "./Icons";
 import { TextInput } from "./NumberInput";
 import { ToolbarFooter } from "./ToolbarFooter";
@@ -14,12 +14,11 @@ export function KerningClasses({ project, masterId, onChange }: { project: FontP
   const [side, setSide] = useState<Side>("left");
   const [chosen, setChosen] = useState("");
   const [isAdding, setAdding] = useState(false);
-  const byCharacter = useMemo(() => new Map(Object.values(project.glyphs).flatMap(({ character, name }) => (character ? [[character, name] as const] : []))), [project.glyphs]);
   const classes = Object.entries(project.kerningClasses[side]).sort(([a], [b]) => a.localeCompare(b));
   const letterOf = (name: string) => project.glyphs[name]?.character ?? name;
   /** Letters may be typed as they are, with or without spaces; longer names count as glyph names. */
   const glyphsIn = (text: string) =>
-    [...new Set(text.trim().split(/[\s,]+/).flatMap((word) => (project.glyphs[word] && word.length > 1 ? [word] : [...word].map((character) => byCharacter.get(character) ?? character))))].filter((name) => project.glyphs[name]);
+    [...new Set(text.trim().split(/[\s,]+/).flatMap((word) => (project.glyphs[word] && word.length > 1 ? [word] : [...word].map((character) => glyphNameForChar(project, character) ?? character))))].filter((name) => project.glyphs[name]);
 
   const setMembers = (name: string, text: string) => {
     const members = glyphsIn(text);

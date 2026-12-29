@@ -413,6 +413,19 @@ describe("the main panel", () => {
     await shown.press("Fix All");
     assert.throws(() => shown.button(/\d Warnings?$/));
   });
+
+  it("finds a Cyrillic glyph with a custom name in the sheet without creating a duplicate", async () => {
+    const zhe = { ...one.glyphs.A, name: "Zhe-cy", unicode: 0x0416, character: "Ж" };
+    const fontWithZhe = { ...one, glyphs: { ...one.glyphs, "Zhe-cy": zhe } };
+    const countBefore = Object.keys(fontWithZhe.glyphs).length;
+    shown = await show(StudioShell, fontWithZhe);
+    await shown.choose("Entire Font", "Cyrillic");
+    const cell = shown.all(".ai-glyph-tile").find((el) => (el.title ?? "").startsWith("Zhe-cy"));
+    assert.ok(cell, "expected Cyrillic cell titled Zhe-cy");
+    await shown.pressOn(cell);
+    assert.equal(shown.state().selectedGlyphName, "Zhe-cy");
+    assert.equal(Object.keys(shown.font().glyphs).length, countBefore);
+  });
 });
 
 describe("every view", () => {

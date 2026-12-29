@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { FontProject, GlyphData } from "@ductus/shared";
-import { auditProject, createOutlineResolver, createProjectAuditor, decomposeGlyph } from "../index.js";
+import { auditProject, createOutlineResolver, createProjectAuditor, decomposeGlyph, glyphMapByCodepoint, glyphNameForChar } from "../index.js";
 import { makeBaseProject, makeGlyph, rectCCW, rectCW } from "./helpers.js";
 
 const component = (baseGlyph: string, xOffset = 0) => ({ baseGlyph, xOffset, yOffset: 0 });
@@ -51,5 +51,20 @@ describe("remembered results", () => {
     const project = withGlyph(start, makeGlyph("A", 0x41, 600, [rectCCW(0, 0, 100, 700)], { layers }));
     const resolve = createOutlineResolver();
     for (const master of [undefined, "bold", undefined, "none"]) assert.deepEqual(resolve(project, "A", master), decomposeGlyph(project, "A", master));
+  });
+
+  it("maps characters by cmap order including unicodes and caches per glyphs object", () => {
+    const project = makeBaseProject({
+      "Zhe-cy": makeGlyph("Zhe-cy", 0x0416, 600, [rectCCW(0, 0, 100, 700)], { unicodes: [0x0436] }),
+      uni0416: makeGlyph("uni0416", 0x0416, 500, []),
+      hidden: makeGlyph("hidden", 0x0417, 500, [], { export: false }),
+      shown: makeGlyph("shown", 0x0417, 500, []),
+    });
+    const map = glyphMapByCodepoint(project);
+    assert.equal(glyphMapByCodepoint(project), map);
+    assert.equal(glyphNameForChar(project, "Ж"), "Zhe-cy");
+    assert.equal(glyphNameForChar(project, "ж"), "Zhe-cy");
+    assert.equal(glyphNameForChar(project, "З"), "shown");
+    assert.notEqual(glyphMapByCodepoint({ ...project, glyphs: { ...project.glyphs } }), map);
   });
 });
