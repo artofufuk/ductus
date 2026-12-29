@@ -120,7 +120,10 @@ export function parseGlifXml(xml: string, fallbackName: string, skipped?: Set<st
       const val = library.children[i + 1];
       i++;
       if (key === "public.verticalOrigin") verticalOrigin = parseNumber(val?.text);
-      else if (key === "public.markColor") label = markColorToLabel(val?.text);
+      else if (key === "public.markColor") {
+        label = markColorToLabel(val?.text);
+        if (label === undefined) skipped?.add("Colors of glyphs that no label comes close to");
+      }
       else skipped?.add("Data of other tools");
     }
   }

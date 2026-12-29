@@ -1,12 +1,12 @@
 /** UFO v3 directories, as maps from file path to text. */
-import { verticalFields } from "@ductus/compiler";
+import { styleFlags, verticalFields, type StyleFlags } from "@ductus/compiler";
 import type { FontMaster, FontProject, FontVerticalMetrics, GlyphData, KerningPair, MasterHinting } from "@ductus/shared";
 import { generateFeatures } from "../features/index.js";
 import { parseFeatureCode } from "../features/parse.js";
 import { asOpened } from "../import/opened.js";
 import { decomposeGlyph } from "../components.js";
 import { outlineOf } from "../packed-glyph.js";
-import { kerningOfMaster, masterLayer } from "../interpolation/index.js";
+import { kerningOfMaster, masterLayer, widthClassAt } from "../interpolation/index.js";
 import { blueValuesOf, zonesOfBlues } from "../hinting.js";
 import { isLeftClass, isRightClass } from "../kerning.js";
 import { parseGlifXml, renderGlifXml } from "./glif.js";
@@ -81,7 +81,17 @@ function readHinting(info: PlistDict): MasterHinting | undefined {
   return Object.keys(hinting).length > 0 ? hinting : undefined;
 }
 
+/** Weight and width of one master: of the default one those of the font, of the others by their place or name. */
+function masterClasses(project: FontProject, { name, location }: FontMaster, isDefault: boolean): Pick<StyleFlags, "weightClass" | "widthClass"> {
+  const has = (tag: string) => project.axes.some((axis) => axis.tag === tag) && location[tag] !== undefined;
+  const { weightClass, widthClass } = project;
+  const named = styleFlags({ ...project, styleName: name, weightClass: isDefault ? weightClass : undefined, widthClass: isDefault ? widthClass : undefined });
+  if (isDefault) return named;
+  return { weightClass: has("wght") ? Math.max(1, Math.min(1000, Math.round(location.wght))) : named.weightClass, widthClass: has("wdth") ? widthClassAt(location.wdth) : named.widthClass };
+}
+
 function fontInfo(project: FontProject, master: FontMaster, isDefault: boolean): PlistDict {
+  const { weightClass, widthClass } = masterClasses(project, master, isDefault);
   const ownName = `${lettersAndDigits(project.familyName)}-${lettersAndDigits(master.name) || "Regular"}`;
   return {
     familyName: project.familyName,
@@ -114,8 +124,8 @@ function fontInfo(project: FontProject, master: FontMaster, isDefault: boolean):
     ...(project.embedding !== undefined && { openTypeOS2Type: Array.from({ length: 16 }, (_, bit) => bit).filter((bit) => (project.embedding! >> bit) & 1) }),
     ...(project.verticalText && { openTypeVheaVertTypoAscender: Math.round(master.metrics.unitsPerEm / 2), openTypeVheaVertTypoDescender: -Math.round(master.metrics.unitsPerEm / 2), openTypeVheaVertTypoLineGap: master.metrics.lineGap || 0 }),
     ...(project.panose && { openTypeOS2Panose: project.panose }),
-    ...(project.weightClass !== undefined && { openTypeOS2WeightClass: Math.round(project.weightClass) }),
-    ...(project.widthClass !== undefined && { openTypeOS2WidthClass: Math.round(project.widthClass) }),
+    openTypeOS2WeightClass: weightClass,
+    openTypeOS2WidthClass: widthClass,
   };
 }
 
@@ -259,8 +269,9 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
   const layerEntries = parsePlist(files.get("layercontents.plist"));
   if (Array.isArray(layerEntries)) {
     const extraLayers = layerEntries
-      .map((entry) => (Array.isArray(entry) && typeof entry[0] === "string" ? entry[0] : null))
-      .filter((name): name is string => Boolean(name && name !== "public.default" && !options.ignoreLayers?.has(name)));
+      // The default layer is the one in this folder, whatever its name is
+      .flatMap((entry) => (Array.isArray(entry) && typeof entry[0] === "string" && !/^glyphs[\\/]*$/.test(String(entry[1])) ? [entry[0]] : []))
+      .filter((name) => name !== "" && !options.ignoreLayers?.has(name));
     if (extraLayers.length > 0) skipped.add(`Layers besides the default one: ${extraLayers.join(", ")}`);
   }
   const familyName = String(info.familyName ?? "Untitled");
@@ -333,8 +344,14 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
   if (feaCode && /\binclude\s*\([^)]+\)/i.test(feaCode)) skipped.add("Included feature files (include(...))");
   const masterId = fileSegment(styleName);
   const hinting = readHinting(info);
-  const weightClass = isNumber(info.openTypeOS2WeightClass) && info.openTypeOS2WeightClass >= 1 && info.openTypeOS2WeightClass <= 1000 ? Math.round(info.openTypeOS2WeightClass) : undefined;
-  const widthClass = isNumber(info.openTypeOS2WidthClass) && info.openTypeOS2WidthClass >= 1 && info.openTypeOS2WidthClass <= 9 ? Math.round(info.openTypeOS2WidthClass) : undefined;
+  // Only what the name of the style does not say, or a style with another name would keep the weight of the old one
+  const named = styleFlags({ familyName, styleName, metrics } as FontProject);
+  const classIn = (key: string, most: number, usual: number) => {
+    const value = Math.round(numberOr(info[key], usual));
+    return value >= 1 && value <= most && value !== usual ? value : undefined;
+  };
+  const weightClass = classIn("openTypeOS2WeightClass", 1000, named.weightClass);
+  const widthClass = classIn("openTypeOS2WidthClass", 9, named.widthClass);
   const project: FontProject = {
     schemaVersion: "1.0",
     id: fileSegment(`${familyName}-${styleName}`).toLowerCase(),

@@ -1,13 +1,16 @@
 /** Designspace 5.0 documents, which tie the UFO of each master together. */
 import type { DesignAxis, FontInstance, FontMaster, FontProject, GlyphData } from "@ductus/shared";
 import type { OpenedFont } from "../import/opened.js";
-import { defaultMasterId } from "../interpolation/index.js";
+import { defaultMasterId, instantiateProject } from "../interpolation/index.js";
 import { denormalize, designValue, mappedAxis, type MappedAxis } from "./axis-map.js";
 import { layerDirectory, parseGlyphs, parseUfo, serializeMasterUfo } from "./font.js";
 import { fileSegment, uniqueNames } from "./names.js";
 import { formatNumber, listOf, parseNumber, parseXml, xmlAttributes, type XmlNode } from "./xml.js";
 
 type Location = Record<string, number>;
+
+/** The folder that every UFO has its default layer in, whatever the layer is called. */
+const DEFAULT_LAYER = "glyphs";
 
 /** What the default source gives the font besides its outlines. */
 const COPIED_FROM_DEFAULT = ["lib", "features", "info", "groups"];
@@ -173,8 +176,8 @@ export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<strin
     const files = ufos.get(filename);
     if (!files) return [];
     const layerName = node.attrs.layer;
-    if (layerName && layerName !== "public.default") {
-      const folder = layerDirectory(files, layerName);
+    const folder = layerName && layerName !== "public.default" ? layerDirectory(files, layerName) : DEFAULT_LAYER;
+    if (layerName && folder !== DEFAULT_LAYER) {
       if (!folder) {
         warnings.push(`Layer '${layerName}' was not found in '${filename}'`);
         return [];
@@ -237,7 +240,9 @@ export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<strin
     const maxVal = cond.maximum !== undefined ? parseNumber(cond.maximum, NaN) : undefined;
     const userMin = parsedAxis && hasMin ? parsedAxis.userValue(parseNumber(cond.minimum)) : NaN;
     const userMax = parsedAxis && maxVal !== undefined && Number.isFinite(maxVal) ? parsedAxis.userValue(maxVal) : undefined;
-    if (!parsedAxis || !hasMin || !Number.isFinite(userMin) || (userMax !== undefined && userMax < parsedAxis.axis.max)) {
+    // The name that stands for it has whole numbers above the lowest, see conditionalForms()
+    const isNamed = parsedAxis && Number.isInteger(userMin) && userMin >= 0 && userMin > parsedAxis.axis.min && userMin <= parsedAxis.axis.max;
+    if (!parsedAxis || !hasMin || !isNamed || (userMax !== undefined && userMax < parsedAxis.axis.max)) {
       warnings.push(`Designspace rule '${ruleName}' was not read`);
       continue;
     }
@@ -245,11 +250,12 @@ export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<strin
     for (const sub of subs) {
       const from = sub.attrs.name;
       const to = sub.attrs.with;
-      if (!from || !to || !mergedGlyphs[from] || !mergedGlyphs[to]) {
+      const altName = `${from}.${parsedAxis.axis.tag}${userMin}`;
+      // A glyph that has the name already is another drawing
+      if (!from || !to || !mergedGlyphs[from] || !mergedGlyphs[to] || (altName !== to && mergedGlyphs[altName])) {
         ok = false;
         continue;
       }
-      const altName = `${from}.${parsedAxis.axis.tag}${Math.round(userMin)}`;
       const { unicodes: _u, character: _c, ...alt } = mergedGlyphs[to];
       mergedGlyphs[altName] = {
         ...alt,
@@ -264,6 +270,9 @@ export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<strin
     const { stylename, name, postscriptfontname: postscriptName } = node.attrs;
     return { name: stylename || name || "Instance", ...(postscriptName && { postscriptName }), location: locationOf(node) };
   });
+  // A layer has no line heights, so they lie between those of the masters around it
+  const whole: FontProject = { ...base.project, axes, glyphs: {}, kerning: [], masters: fullSources.map((source) => ({ id: source.id, name: source.styleName, location: source.location, metrics: source.project!.metrics })), activeMasterId: base.id };
+  const metricsAt = (location: Location) => (fullSources.length > 1 ? instantiateProject(whole, location).metrics : base.project!.metrics);
   const project: FontProject = {
     ...base.project,
     familyName: base.familyName,
@@ -271,9 +280,7 @@ export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<strin
     axes,
     masters: sources.map((source): FontMaster => {
       const { id, styleName, location, project: own, isLayerOnly } = source;
-      if (isLayerOnly || !own) {
-        return { id, name: styleName, location, metrics: base.project!.metrics };
-      }
+      if (isLayerOnly || !own) return { id, name: styleName, location, metrics: metricsAt(location) };
       const [{ hinting }] = own.masters;
       return { id, name: styleName, location, metrics: own.metrics, ...(hinting && { hinting }), ...(isKerningVaried && source !== base && { kerning: own.kerning }) };
     }),

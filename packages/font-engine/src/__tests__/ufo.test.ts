@@ -394,4 +394,65 @@ describe("vertical text in sources", () => {
     assert.equal(back.glyphs.A.label, 1);
     assert.equal(back.glyphs.part.export, false);
   });
+
+  const plist = (body: string) => `${HEADER}<plist version="1.0">${body}</plist>`;
+  const dict = (entries: Record<string, string>) => plist(`<dict>${Object.entries(entries).map(([key, value]) => `<key>${key}</key>${value}`).join("")}</dict>`);
+  const text = (value: string) => `<string>${value}</string>`;
+  /** A UFO with these entries in fontinfo.plist, whose default layer has the name that programs before UFO 3 gave it. */
+  const source = (style: string, info: Record<string, string>, widths: Record<string, number>): Files =>
+    new Map([
+      ["fontinfo.plist", dict({ familyName: text("T"), styleName: text(style), ...info })],
+      ["layercontents.plist", plist("<array><array><string>foreground</string><string>glyphs</string></array><array><string>{650}</string><string>glyphs.mid</string></array></array>")],
+      ...Object.entries(widths).map(([name, width]) => [`glyphs/${name}.glif`, glif(name, `<advance width="${width}"/>`)] as const),
+      ["glyphs.mid/I.glif", glif("I", '<advance width="350"/>')],
+    ]);
+  const designspaceOf = (axis: string, rules = "") => `${HEADER}<designspace format="5.0"><axes>${axis}</axes><sources>
+    <source filename="R.ufo" name="regular" layer="foreground"><location><dimension name="Own" xvalue="400"/></location></source>
+    <source filename="R.ufo" name="mid" layer="{650}"><location><dimension name="Own" xvalue="650"/></location></source>
+    <source filename="B.ufo" name="bold"><location><dimension name="Own" xvalue="900"/></location></source>
+  </sources><rules>${rules}</rules></designspace>`;
+  const WEIGHT = '<axis tag="wght" name="Own" minimum="400" default="400" maximum="900"/>';
+  const height = (value: number) => ({ ascender: `<integer>${value}</integer>` });
+  const both = (regular: Record<string, string> = {}, bold: Record<string, string> = {}) =>
+    new Map([["R.ufo", source("Regular", regular, { I: 200, "I.alt": 210 })], ["B.ufo", source("Bold", bold, { I: 400, "I.alt": 410 })]]);
+
+  it("knows the default layer by its folder, and puts the line heights of a layer between those of its neighbors", () => {
+    const { project, warnings } = parseDesignspace(designspaceOf(WEIGHT), both(height(700), height(800)));
+    assert.deepEqual(project.masters.map(({ id, metrics }) => [id, metrics.ascender]), [["regular", 700], ["mid", 750], ["bold", 800]]);
+    assert.deepEqual([project.glyphs.I.advanceWidth, project.glyphs.I.layers?.mid.advanceWidth, project.glyphs.I.layers?.bold.advanceWidth], [200, 350, 400]);
+    // The layer of the second UFO is one that nothing reads
+    assert.deepEqual(warnings, ["Layers besides the default one: {650}"]);
+  });
+
+  it("gives every master the weight of its place, and no style that of another one", () => {
+    const weight = (value: number) => ({ openTypeOS2WeightClass: `<integer>${value}</integer>` });
+    const { project } = parseDesignspace(designspaceOf(WEIGHT), both(weight(400), weight(900)));
+    assert.equal(project.weightClass, undefined);
+    const weights = [...serializeUfoSources({ ...project, weightClass: 380 })].flatMap(([name, content]) => (name.endsWith("fontinfo.plist") ? [Number(/WeightClass<\/key>\s*<integer>(\d+)/.exec(content)?.[1])] : []));
+    assert.deepEqual(weights, [380, 650, 900]);
+    const bold = parseUfo(source("Bold", weight(700), { I: 400 }));
+    assert.equal(bold.weightClass, undefined);
+    assert.equal(parseUfo(source("Bold", weight(720), { I: 400 })).weightClass, 720);
+  });
+
+  it("names the rules of a designspace that no glyph name can stand for", () => {
+    const rule = (name: string, minimum: number, by = "I.alt") => `<rule name="${name}"><conditionset><condition name="Own" minimum="${minimum}"/></conditionset><sub name="I" with="${by}"/></rule>`;
+    const read = (axis: string, rules: string) => parseDesignspace(designspaceOf(axis, rules), both());
+    const fine = read(WEIGHT, rule("fine", 700) + rule("half", 700.5) + rule("always", 400) + rule("taken", 700));
+    assert.deepEqual(fine.warnings.filter((warning) => warning.includes("rule")), ["half", "always", "taken"].map((name) => `Designspace rule '${name}' was not read`));
+    assert.deepEqual(Object.keys(fine.project.glyphs).filter((name) => name.includes("wght")), ["I.wght700"]);
+    const slanted = read('<axis tag="slnt" name="Own" minimum="-900" default="400" maximum="900"/>', rule("slanted", -10));
+    assert.ok(slanted.warnings.includes("Designspace rule 'slanted' was not read"));
+  });
+
+  it("says that a color was left out which no label comes close to", () => {
+    const files = source("Regular", {}, {});
+    const colored = (color: string) => {
+      const warnings: string[] = [];
+      parseUfo(new Map([...files, ["layercontents.plist", ""], ["glyphs/A.glif", glif("A", `<lib><dict><key>public.markColor</key><string>${color}</string></dict></lib>`)]]), { warnings });
+      return warnings;
+    };
+    assert.deepEqual(colored("0.36,0.62,0.39,1"), []);
+    assert.deepEqual(colored("1,0,1,1"), ["Colors of glyphs that no label comes close to"]);
+  });
 });
