@@ -117,10 +117,13 @@ function inspect(font: string, gid: number): GlyphReport {
 
 function hmtx(font: Uint8Array): { lsb: number[]; glyphs: number } {
   const { tables } = readSfntTables(font);
+  const hhea = tables.find((t) => t.tag === "hhea")!.data;
+  const longCount = (hhea[34] << 8) | hhea[35];
   const data = tables.find((t) => t.tag === "hmtx")!.data;
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const lsb: number[] = [];
-  for (let i = 0; i + 4 <= data.length; i += 4) lsb.push(view.getInt16(i + 2));
+  for (let i = 0; i < longCount; i++) lsb.push(view.getInt16(i * 4 + 2));
+  for (let at = longCount * 4; at + 2 <= data.length; at += 2) lsb.push(view.getInt16(at));
   return { lsb, glyphs: lsb.length };
 }
 

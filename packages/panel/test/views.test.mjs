@@ -759,4 +759,19 @@ describe("every view", () => {
       shown = null;
     });
   }
+
+  it("shows CJK and other non-Latin project glyphs in the Entire Font sheet", async () => {
+    const withCjk = {
+      ...one,
+      glyphs: {
+        ...one.glyphs,
+        中: { name: "中", unicode: 0x4e2d, character: "中", status: "draft", advanceWidth: 1000, contours: [], anchors: [], components: [] },
+      },
+    };
+    shown = await show(views.Glyphs ?? views.Sheets ?? StudioShell, withCjk, { selected: "A", props });
+    const text = shown.elements().map((el) => el.textContent ?? "").join(" ");
+    assert.ok(text.includes("中"), "expected CJK glyph 中 to appear in Entire Font sheet");
+    await shown.close();
+    shown = null;
+  });
 });

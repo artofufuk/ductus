@@ -6,6 +6,7 @@
 import { nodeSystem, type NodeFs } from "./system";
 
 const KEPT = 20;
+const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
 export function appDataBase(path: { join: (...parts: string[]) => string }, os: { homedir(): string; platform(): string }): string {
   if (os.platform() === "darwin") return path.join(os.homedir(), "Library", "Application Support");
@@ -30,8 +31,9 @@ function backupFile(document: string): { directory: string; file: string } | nul
       name = rawName;
     }
   }
-  const id = name.replace(/\.ait?$/i, "").replace(/\s*\[[^\]]*\]/g, "").replace(/[^\p{L}\p{N}.-]+/gu, "_").slice(0, 80);
-  if (!id) return null;
+  const rawId = name.replace(/\.ait?$/i, "").replace(/\s*\[[^\]]*\]/g, "").replace(/[^\p{L}\p{N}.-]+/gu, "_").slice(0, 80);
+  if (!rawId) return null;
+  const id = RESERVED_NAME.test(rawId.split(".")[0]) ? `_${rawId}` : rawId;
   return { directory, file: path.join(directory, `${id}.ductus`) };
 }
 

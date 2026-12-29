@@ -71,11 +71,16 @@ const pathOf = (data: unknown): string | null => {
   const own = Array.isArray(data) ? data[0] : data;
   if (typeof own !== "string" || own === "") return null;
   if (!own.startsWith("file://")) return own;
+  const stripped = own.replace(/^file:\/\//, "");
+  let decoded = stripped;
   try {
-    return decodeURIComponent(own.replace(/^file:\/\//, "")).replace(/^\/(?=[A-Za-z]:)/, "");
+    decoded = decodeURIComponent(stripped);
   } catch {
-    return own.replace(/^file:\/\//, "").replace(/^\/(?=[A-Za-z]:)/, "");
+    // Keep raw path when percent-encoding is malformed
   }
+  if (decoded.startsWith("/")) return decoded.replace(/^\/(?=[A-Za-z]:)/, "");
+  if (/^localhost\//i.test(decoded)) return decoded.slice("localhost".length).replace(/^\/(?=[A-Za-z]:)/, "");
+  return `//${decoded}`;
 };
 
 /** Asks with the open dialog of the system; null when it was cancelled. */

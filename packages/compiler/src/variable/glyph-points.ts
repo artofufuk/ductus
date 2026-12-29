@@ -55,7 +55,7 @@ function readComposite(cursor: Cursor): GlyphPoints {
 }
 
 /** The points of every glyph, in glyph ID order. */
-export function readGlyphPoints({ glyphs, glyf, loca, hmtx }: TrueTypeOutlines, placeOf?: (glyph: GlyphData) => VerticalPlace): GlyphPoints[] {
+export function readGlyphPoints({ glyphs, numberOfHMetrics, glyf, loca, hmtx }: TrueTypeOutlines, placeOf?: (glyph: GlyphData) => VerticalPlace): GlyphPoints[] {
   const [glyfView, locaView, hmtxView] = [glyf, loca, hmtx].map(viewOf);
   return glyphs.map(({ gid, glyph }) => {
     const start = locaView.getUint32(gid * 4);
@@ -68,8 +68,10 @@ export function readGlyphPoints({ glyphs, glyf, loca, hmtx }: TrueTypeOutlines, 
       const cursor = new Cursor(glyfView, start + 10);
       points = contourCount >= 0 ? readSimple(cursor, contourCount) : readComposite(cursor);
     }
-    const origin = xMin - hmtxView.getInt16(gid * 4 + 2);
-    points.coords.push(origin, 0, origin + hmtxView.getUint16(gid * 4), 0);
+    const advance = hmtxView.getUint16(Math.min(gid, numberOfHMetrics - 1) * 4);
+    const lsb = gid < numberOfHMetrics ? hmtxView.getInt16(gid * 4 + 2) : hmtxView.getInt16(numberOfHMetrics * 4 + (gid - numberOfHMetrics) * 2);
+    const origin = xMin - lsb;
+    points.coords.push(origin, 0, origin + advance, 0);
     const vertical = placeOf?.(glyph);
     points.coords.push(0, vertical ? vertical.origin : 0, 0, vertical ? vertical.origin - vertical.height : 0);
     return points;

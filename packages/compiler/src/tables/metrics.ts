@@ -51,7 +51,7 @@ function caretSlope(italicAngle: number): { rise: number; run: number } {
   return { rise: 1000, run: Math.round(Math.tan((-italicAngle * Math.PI) / 180) * 1000) };
 }
 
-export function buildHheaTable(project: FontProject, { glyphs, extents }: CompiledOutlines): Uint8Array {
+export function buildHheaTable(project: FontProject, { numberOfHMetrics, extents }: CompiledOutlines): Uint8Array {
   const { ascender, descender, lineGap, italicAngle, lines } = project.metrics;
   const hhea = lines?.hhea;
   const { rise, run } = caretSlope(italicAngle || 0);
@@ -62,6 +62,6 @@ export function buildHheaTable(project: FontProject, { glyphs, extents }: Compil
   w.int16(extents.minLeftSideBearing).int16(extents.minRightSideBearing).int16(extents.xMaxExtent);
   w.int16(rise).int16(run);
   w.zeros(12); // caretOffset, reserved, metricDataFormat
-  w.uint16(glyphs.length); // numberOfHMetrics
+  w.uint16(numberOfHMetrics);
   return w.toUint8Array();
 }

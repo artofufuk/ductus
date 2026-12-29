@@ -27,19 +27,58 @@ EOF
 # copy in the user's own folder (scripts/install-cep.sh) would hide this one.
 cat > "$WORK_DIR/scripts/postinstall" <<'EOF'
 #!/bin/sh
-CONSOLE_USER="$(stat -f '%Su' /dev/console 2>/dev/null || true)"
-if [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != "root" ] && [ "$CONSOLE_USER" != "loginwindow" ]; then
-  USER_HOME="$(dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory 2>/dev/null | sed -e 's/^NFSHomeDirectory://' -e 's/^ *//' | tr -d '\n')"
-  CONSOLE_UID="$(id -u "$CONSOLE_USER" 2>/dev/null || true)"
-  if [ -n "$USER_HOME" ]; then
+is_regular_user() {
+  case "$1" in
+    ""|root|loginwindow) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+configure_user() {
+  TARGET_USER="$1"
+  USER_HOME="$(dscl . -read "/Users/$TARGET_USER" NFSHomeDirectory 2>/dev/null | sed -e 's/^NFSHomeDirectory://' -e 's/^ *//' | tr -d '\n')"
+  if [ -z "$USER_HOME" ] && [ -d "/Users/$TARGET_USER" ]; then
+    USER_HOME="/Users/$TARGET_USER"
+  fi
+  USER_UID="$(id -u "$TARGET_USER" 2>/dev/null || true)"
+  if [ -n "$USER_HOME" ] && [ -d "$USER_HOME" ]; then
     rm -rf "$USER_HOME/Library/Application Support/Adobe/CEP/extensions/com.artofufuk.ductus"
     rm -rf "$USER_HOME/Library/Caches/CSXS/cep_cache/"*ductus* 2>/dev/null || true
   fi
-  if [ -n "$CONSOLE_UID" ]; then
+  if [ -n "$USER_UID" ]; then
     for v in 10 11 12 13 14 15 16 17; do
-      launchctl asuser "$CONSOLE_UID" sudo -u "$CONSOLE_USER" defaults write "com.adobe.CSXS.$v" PlayerDebugMode 1 >/dev/null 2>&1 || true
+      launchctl asuser "$USER_UID" sudo -u "$TARGET_USER" defaults write "com.adobe.CSXS.$v" PlayerDebugMode 1 >/dev/null 2>&1 \
+        || sudo -u "$TARGET_USER" defaults write "com.adobe.CSXS.$v" PlayerDebugMode 1 >/dev/null 2>&1 \
+        || true
+    done
+    killall -u "$TARGET_USER" cfprefsd >/dev/null 2>&1 || true
+    for v in 10 11 12 13 14 15 16 17; do
+      launchctl asuser "$USER_UID" sudo -u "$TARGET_USER" defaults read "com.adobe.CSXS.$v" PlayerDebugMode >/dev/null 2>&1 \
+        || sudo -u "$TARGET_USER" defaults read "com.adobe.CSXS.$v" PlayerDebugMode >/dev/null 2>&1 \
+        || true
     done
   fi
+}
+
+CONSOLE_USER="$(stat -f '%Su' /dev/console 2>/dev/null || true)"
+if is_regular_user "$CONSOLE_USER"; then
+  configure_user "$CONSOLE_USER"
+elif is_regular_user "${SUDO_USER:-}"; then
+  configure_user "$SUDO_USER"
+elif is_regular_user "${USER:-}"; then
+  configure_user "$USER"
+else
+  for dir in /Users/*; do
+    [ -d "$dir" ] || continue
+    BASE="$(basename "$dir")"
+    case "$BASE" in
+      Shared|Guest|.*) continue ;;
+    esac
+    CAND_UID="$(id -u "$BASE" 2>/dev/null || true)"
+    if [ -n "$CAND_UID" ] && [ "$CAND_UID" -ge 500 ] 2>/dev/null; then
+      configure_user "$BASE"
+    fi
+  done
 fi
 exit 0
 EOF

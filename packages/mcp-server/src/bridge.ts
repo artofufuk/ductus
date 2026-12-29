@@ -48,6 +48,13 @@ function removeStaleFiles(directory: string): void {
   }
 }
 
+function tokensMatch(provided: string | null, expected: string): boolean {
+  if (provided === null) return false;
+  const a = Buffer.from(provided, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 export class IllustratorBridge {
   private server: WebSocketServer | null = null;
   private socket: WebSocket | null = null;
@@ -86,7 +93,8 @@ export class IllustratorBridge {
   private writeDiscoveryFile(): void {
     if (!this.discoveryDir) return;
     try {
-      fs.mkdirSync(this.discoveryDir, { recursive: true });
+      fs.mkdirSync(this.discoveryDir, { recursive: true, mode: 0o700 });
+      if (process.platform !== "win32") fs.chmodSync(this.discoveryDir, 0o700);
       removeStaleFiles(this.discoveryDir);
       const file = path.join(this.discoveryDir, `bridge-${process.pid}-${crypto.randomBytes(4).toString("hex")}.json`);
       const payload = JSON.stringify({ port: this.actualPort, token: this.token, pid: process.pid, startedAt: Date.now() });
@@ -129,8 +137,13 @@ export class IllustratorBridge {
         const origin = req.headers.origin;
         if (origin && /^https?:/i.test(origin)) return false;
         if (this.token) {
-          const url = new URL(req.url ?? "/", "http://127.0.0.1");
-          if (url.searchParams.get("token") !== this.token) return false;
+          let provided: string | null;
+          try {
+            provided = new URL(req.url ?? "/", "http://127.0.0.1").searchParams.get("token");
+          } catch {
+            return false;
+          }
+          if (!tokensMatch(provided, this.token)) return false;
         }
         return true;
       },

@@ -9,6 +9,7 @@ import type { FontProject } from "@ductus/shared";
 import { contourArea, generateFeatures, openFont, parseDesignspace, parseGlyphs, parseUfo, serializeGlyphs, serializeUfoSources, setUnitsPerEm } from "../index.js";
 import { compileAllFormats, openFontFile, readDesignspace, writeUfoSources } from "../node/index.js";
 import { mayReadSource } from "../ufo/designspace.js";
+import { fileSegment, ufoGlyphFileName } from "../ufo/names.js";
 import { makeBaseProject, makeGlyph, needsFontTools, python, randomNumbers, rectCCW } from "./helpers.js";
 
 type Files = Map<string, string>;
@@ -474,5 +475,53 @@ describe("vertical text in sources", () => {
     };
     assert.deepEqual(colored("0.36,0.62,0.39,1"), []);
     assert.deepEqual(colored("1,0,1,1"), ["Colors of glyphs that no label comes close to"]);
+  });
+
+  it("escapes Windows reserved device names in glyph file names, segments, and UFO round-trips", () => {
+    const cases: [string, string][] = [
+      ["nul", "_nul.glif"],
+      ["con", "_con.glif"],
+      ["aux", "_aux.glif"],
+      ["prn", "_prn.glif"],
+      ["com1", "_com1.glif"],
+      ["lpt9", "_lpt9.glif"],
+      ["con.alt", "_con.alt.glif"],
+      ["aux.sc", "_aux.sc.glif"],
+      ["a.con", "a._con.glif"],
+      ["CON", "C_O_N_.glif"],
+      ["com0", "com0.glif"],
+    ];
+    for (const [input, expected] of cases) {
+      assert.equal(ufoGlyphFileName(input), expected, input);
+    }
+    assert.equal(fileSegment("CON"), "_CON");
+    assert.equal(fileSegment("aux"), "_aux");
+    assert.equal(fileSegment("MyFont"), "MyFont");
+
+    const project: FontProject = {
+      ...makeBaseProject({
+        nul: makeGlyph("nul", 0x0000, 0, []),
+        con: makeGlyph("con", null, 500, [rectCCW(50, 0, 450, 700)]),
+        "con.alt": makeGlyph("con.alt", null, 520, [rectCCW(50, 0, 470, 700)]),
+      }),
+      familyName: "CON",
+    };
+    const serialized = serializeUfoSources(project);
+    const keys = [...serialized.keys()];
+    assert.ok(keys.some((k) => k.endsWith("/_nul.glif")));
+    assert.ok(keys.some((k) => k.endsWith("/_con.glif")));
+    assert.ok(keys.some((k) => k.endsWith("/_con.alt.glif")));
+    assert.ok(!keys.some((k) => /\/(nul|con|con\.alt)\.glif$/.test(k)));
+    assert.ok(keys.some((k) => k.startsWith("_CON-")));
+
+    const ufoFiles: Files = new Map(
+      [...serialized]
+        .filter(([name]) => name.includes(".ufo/"))
+        .map(([name, value]) => [name.slice(name.indexOf(".ufo/") + 5), value])
+    );
+    const back = parseUfo(ufoFiles);
+    assert.equal(back.glyphs.nul.advanceWidth, 0);
+    assert.equal(back.glyphs.con.advanceWidth, 500);
+    assert.equal(back.glyphs["con.alt"].advanceWidth, 520);
   });
 });

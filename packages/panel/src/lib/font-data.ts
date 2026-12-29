@@ -163,6 +163,7 @@ export class FontParts {
         }
         answer = await write({ parts: batch, count: texts.length, from: saved?.stamp ?? null, stamp, isFirst: at === batch.length, isLast: at >= changed.length });
         if (answer === "gone") return false;
+        if (answer === "again") break;
         await rest();
         if (batch.length === 0) break;
       }

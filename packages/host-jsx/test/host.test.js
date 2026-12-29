@@ -890,4 +890,282 @@ describe("host script", () => {
       assert.equal(JSON.stringify(first.pathPoints), before);
     }
   });
+
+  it("moves guides and ghost items when Ductus_Metrics and Ductus_Ghost are hidden", () => {
+    const at = (x, y) => ({ x, y, inX: x, inY: y, outX: x, outY: y, degree: 1 });
+    const guideItem = (layer, name, rect, note = "") => {
+      const item = pathItem([[rect[0], rect[1]], [rect[2], rect[1]]], { name, note, guides: true, closed: false, layer });
+      item.setEntirePath = (pts) => {
+        if (!layer.visible || layer.locked) throw new Error("Cannot edit guide on hidden or locked layer");
+        item.pathPoints = pts.map((anchor) => ({ anchor, leftDirection: anchor, rightDirection: anchor, pointType: "corner" }));
+        item.geometricBounds = [Math.min(pts[0][0], pts[1][0]), Math.max(pts[0][1], pts[1][1]), Math.max(pts[0][0], pts[1][0]), Math.min(pts[0][1], pts[1][1])];
+      };
+      item.translate = (dx, dy) => {
+        if (!layer.visible || layer.locked) throw new Error("Cannot move item on hidden or locked layer");
+        item.pathPoints.forEach((pt) => {
+          ["anchor", "leftDirection", "rightDirection"].forEach((k) => (pt[k] = [pt[k][0] + dx, pt[k][1] + dy]));
+        });
+        const b = item.geometricBounds;
+        item.geometricBounds = [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy];
+      };
+      return item;
+    };
+    const artboards = Object.assign(
+      [
+        { name: "A", artboardRect: [0, 0, 100, -100] },
+        { name: "B", artboardRect: [120, 0, 220, -100] },
+      ],
+      {
+        getActiveArtboardIndex: () => 0,
+        setActiveArtboardIndex: () => {},
+        add(rect) {
+          const ab = { name: "probe", artboardRect: rect, remove: () => this.pop() };
+          this.push(ab);
+          return ab;
+        },
+      }
+    );
+    const drawLayer = { name: "Master_Regular", visible: true, locked: false, pageItems: [] };
+    const shapeA = pathItem([[10, -20], [50, -20], [50, -80]], { layer: drawLayer });
+    shapeA.translate = (dx, dy) => {
+      shapeA.pathPoints.forEach((pt) => ["anchor", "leftDirection", "rightDirection"].forEach((k) => (pt[k] = [pt[k][0] + dx, pt[k][1] + dy])));
+      const b = shapeA.geometricBounds;
+      shapeA.geometricBounds = [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy];
+    };
+    const shapeB = pathItem([[130, -20], [170, -20], [170, -80]], { layer: drawLayer });
+    shapeB.translate = (dx, dy) => {
+      shapeB.pathPoints.forEach((pt) => ["anchor", "leftDirection", "rightDirection"].forEach((k) => (pt[k] = [pt[k][0] + dx, pt[k][1] + dy])));
+      const b = shapeB.geometricBounds;
+      shapeB.geometricBounds = [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy];
+    };
+    shapeA.remove = () => drawLayer.pageItems.splice(drawLayer.pageItems.indexOf(shapeA), 1);
+    drawLayer.pageItems.push(shapeA, shapeB);
+    drawLayer.compoundPathItems = {
+      add: () => {
+        const paths = [];
+        return {
+          pathItems: Object.assign(paths, {
+            add: () => {
+              const p = pathItem([[0, 0]], { layer: drawLayer, closed: false });
+              p.pathPoints = Object.assign([], { add() { this.push({}); return this[this.length - 1]; } });
+              paths.push(p);
+              return p;
+            },
+          }),
+          remove: () => {},
+        };
+      },
+    };
+    const metricsLayer = { name: "Ductus_Metrics", visible: false, locked: true, pathItems: [], pageItems: [] };
+    const guideA = guideItem(metricsLayer, "baseline", [0, -80, 100, -80], "em=100");
+    const guideB = guideItem(metricsLayer, "baseline", [120, -80, 220, -80], "em=100");
+    metricsLayer.pathItems.push(guideA, guideB);
+    metricsLayer.pageItems = metricsLayer.pathItems;
+    const ghostLayer = { name: "Ductus_Ghost", visible: false, locked: true, pageItems: [] };
+    const ghostB = guideItem(ghostLayer, "ghostB", [140, -30, 180, -30]);
+    ghostLayer.pageItems.push(ghostB);
+    const document = { name: "Font.ai", artboards, layers: [drawLayer, metricsLayer, ghostLayer], pathItems: [] };
+    const host = hostWith(document);
+    const res = JSON.parse(
+      host.replaceOutlines({
+        unitsPerEm: 1000,
+        descender: -200,
+        glyphs: [
+          {
+            glyphName: "A",
+            advanceWidth: 1800,
+            contours: [{ closed: true, nodes: [at(100, 0), at(500, 0), at(500, 600)] }],
+          },
+        ],
+      })
+    );
+    assert.equal(res.ok, true);
+    assert.equal(res.result.replaced, 1);
+    const shiftB = artboards[1].artboardRect[0] - 120;
+    assert.ok(shiftB > 0, `expected artboard B to shift right, got ${shiftB}`);
+    assert.equal(guideA.geometricBounds[2], artboards[0].artboardRect[2]);
+    assert.equal(guideB.geometricBounds[0], 120 + shiftB);
+    assert.equal(guideB.geometricBounds[2], 220 + shiftB);
+    assert.equal(ghostB.geometricBounds[0], 140 + shiftB);
+    assert.equal(metricsLayer.visible, false);
+    assert.equal(metricsLayer.locked, true);
+    assert.equal(ghostLayer.visible, false);
+    assert.equal(ghostLayer.locked, true);
+  });
+
+  it("redraws an outline when gradient type, closed, fill, or blend changes without moving points", () => {
+    class RGBColor {
+      constructor() {
+        this.typename = "RGBColor";
+        this.red = 0;
+        this.green = 0;
+        this.blue = 0;
+      }
+    }
+    class GradientColor {
+      constructor() {
+        this.typename = "GradientColor";
+        this.gradient = null;
+        this.angle = 0;
+        this.length = 100;
+        this.origin = [0, 0];
+        this.hiliteLength = 0;
+        this.hiliteAngle = 0;
+        this.matrix = { mValueA: 1, mValueB: 0, mValueC: 0, mValueD: 1, mValueTX: 0, mValueTY: 0 };
+      }
+    }
+    class Matrix {
+      constructor() {
+        this.mValueA = 1;
+        this.mValueB = 0;
+        this.mValueC = 0;
+        this.mValueD = 1;
+        this.mValueTX = 0;
+        this.mValueTY = 0;
+      }
+    }
+    const GradientType = { RADIAL: "GradientType.RADIAL", LINEAR: "GradientType.LINEAR" };
+    const BlendModes = { MULTIPLY: "BlendModes.MULTIPLY", SCREEN: "BlendModes.SCREEN" };
+    const Transformation = { DOCUMENTORIGIN: "DOCUMENTORIGIN" };
+
+    const makeDoc = (makeInitial) => {
+      const layer = { name: "Master_Regular", visible: true, locked: false, pageItems: [] };
+      const gradients = [];
+      gradients.add = () => {
+        const stops = [];
+        stops.add = () => {
+          const stop = { rampPoint: 0, midPoint: 50, opacity: 100, color: new RGBColor() };
+          stops.push(stop);
+          return stop;
+        };
+        const g = { name: "", type: GradientType.RADIAL, gradientStops: stops };
+        gradients.push(g);
+        return g;
+      };
+      const compounds = [];
+      layer.compoundPathItems = {
+        add: () => {
+          const pathItems = [];
+          const compound = { typename: "CompoundPathItem", pathItems, note: "", blendingMode: "", layer };
+          pathItems.add = () => {
+            const p = { typename: "PathItem", closed: false, filled: false, stroked: false, fillColor: new RGBColor(), parent: compound, layer, note: "", blendingMode: "" };
+            const pts = [];
+            pts.add = () => {
+              const pt = {};
+              pts.push(pt);
+              return pt;
+            };
+            p.pathPoints = pts;
+            p.setEntirePath = (anchors) => {
+              pts.splice(0, pts.length, ...anchors.map((anchor) => ({ anchor, leftDirection: anchor, rightDirection: anchor, pointType: "corner" })));
+            };
+            Object.defineProperty(p, "geometricBounds", {
+              configurable: true,
+              get: () => {
+                const xs = pts.map(({ anchor }) => anchor[0]);
+                const ys = pts.map(({ anchor }) => anchor[1]);
+                return [Math.min(...xs), Math.max(...ys), Math.max(...xs), Math.min(...ys)];
+              },
+            });
+            p.remove = () => {
+              const idx = pathItems.indexOf(p);
+              if (idx >= 0) pathItems.splice(idx, 1);
+              if (pathItems.length === 0) {
+                const ci = layer.pageItems.indexOf(compound);
+                if (ci >= 0) layer.pageItems.splice(ci, 1);
+              }
+            };
+            pathItems.push(p);
+            return p;
+          };
+          compound.transform = (m) => {
+            const apply = (pt) => [m.mValueA * pt[0] + m.mValueC * pt[1] + m.mValueTX, m.mValueB * pt[0] + m.mValueD * pt[1] + m.mValueTY];
+            for (const p of pathItems) {
+              for (const pt of p.pathPoints) {
+                pt.anchor = apply(pt.anchor);
+                pt.leftDirection = apply(pt.leftDirection);
+                pt.rightDirection = apply(pt.rightDirection);
+              }
+              if (p.fillColor && p.fillColor.typename === "GradientColor") {
+                p.fillColor.matrix = { mValueA: m.mValueA, mValueB: m.mValueB, mValueC: m.mValueC, mValueD: m.mValueD, mValueTX: m.mValueTX, mValueTY: m.mValueTY };
+              }
+            }
+          };
+          compound.remove = () => {
+            const ci = layer.pageItems.indexOf(compound);
+            if (ci >= 0) layer.pageItems.splice(ci, 1);
+          };
+          layer.pageItems.unshift(compound);
+          compounds.push(compound);
+          return compound;
+        },
+      };
+      const initial = makeInitial(layer);
+      layer.pageItems.push(initial.compound);
+      const doc = {
+        name: "Font.ai",
+        artboards: [{ name: "A", artboardRect: [0, 0, 100, -100] }],
+        layers: [layer],
+        pathItems: [],
+        gradients,
+      };
+      return { doc, layer, compounds };
+    };
+
+    const at = (x, y) => ({ x, y, inX: x, inY: y, outX: x, outY: y, degree: 1 });
+    const grad = {
+      type: "radial",
+      stops: [{ offset: 0, color: "#ff0000" }, { offset: 1, color: "#0000ff" }],
+      start: [500, 500],
+      end: [900, 500],
+      side: [500, 900],
+    };
+    const { doc } = makeDoc((layer) => {
+      const rgb = (r, g, b) => Object.assign(new RGBColor(), { red: r, green: g, blue: b });
+      const fillColor = Object.assign(new GradientColor(), {
+        gradient: { type: GradientType.RADIAL, gradientStops: [{ rampPoint: 0, midPoint: 50, color: rgb(255, 0, 0), opacity: 100 }, { rampPoint: 100, midPoint: 50, color: rgb(0, 0, 255), opacity: 100 }] },
+        angle: 0,
+        length: 40,
+        origin: [0, 0],
+        matrix: { mValueA: 1, mValueB: 0, mValueC: 0, mValueD: 1, mValueTX: 50, mValueTY: -50 },
+      });
+      const outer = pathItem([[10, -20], [90, -20], [90, -80]], { filled: true, fillColor, layer });
+      const compound = { typename: "CompoundPathItem", pathItems: [outer], note: "", blendingMode: "", layer };
+      outer.parent = compound;
+      outer.remove = () => {
+        const ci = layer.pageItems.indexOf(compound);
+        if (ci >= 0) layer.pageItems.splice(ci, 1);
+      };
+      return { compound };
+    });
+
+    const host = hostWith(doc, { RGBColor, GradientColor, Matrix, GradientType, BlendModes, Transformation });
+    const nodes = [at(100, 600), at(900, 600), at(900, 0)];
+    // Switch radial -> sweep without moving points
+    const sweepRes = JSON.parse(host.replaceOutlines({ unitsPerEm: 1000, descender: -200, glyphs: [{ glyphName: "A", contours: [{ closed: true, gradient: { ...grad, type: "sweep" }, nodes }] }] }));
+    assert.equal(sweepRes.result.replaced, 1);
+    assert.equal(doc.layers[0].pageItems[0].note, "sweep");
+    const pulledSweep = JSON.parse(host.pullArtboards({ unitsPerEm: 1000, descender: -200 })).result.artboards[0].drawing.paths[0];
+    assert.equal(pulledSweep.gradient.type, "sweep");
+
+    // Switch sweep -> radial without moving points
+    const radialRes = JSON.parse(host.replaceOutlines({ unitsPerEm: 1000, descender: -200, glyphs: [{ glyphName: "A", contours: [{ closed: true, gradient: { ...grad, type: "radial" }, nodes }] }] }));
+    assert.equal(radialRes.result.replaced, 1);
+    assert.equal(doc.layers[0].pageItems[0].note, "");
+    const pulledRadial = JSON.parse(host.pullArtboards({ unitsPerEm: 1000, descender: -200 })).result.artboards[0].drawing.paths[0];
+    assert.equal(pulledRadial.gradient.type, "radial");
+
+    // Change fill, blend, and closed without moving points
+    const fillRes = JSON.parse(host.replaceOutlines({ unitsPerEm: 1000, descender: -200, glyphs: [{ glyphName: "A", contours: [{ closed: true, fill: "#ff0000", nodes }] }] }));
+    assert.equal(fillRes.result.replaced, 1);
+    assert.equal(JSON.parse(host.pullArtboards({ unitsPerEm: 1000, descender: -200 })).result.artboards[0].drawing.paths[0].fill, "#ff0000");
+
+    const blendRes = JSON.parse(host.replaceOutlines({ unitsPerEm: 1000, descender: -200, glyphs: [{ glyphName: "A", contours: [{ closed: true, fill: "#ff0000", blend: "multiply", nodes }] }] }));
+    assert.equal(blendRes.result.replaced, 1);
+    assert.equal(JSON.parse(host.pullArtboards({ unitsPerEm: 1000, descender: -200 })).result.artboards[0].drawing.paths[0].blend, "multiply");
+
+    const openRes = JSON.parse(host.replaceOutlines({ unitsPerEm: 1000, descender: -200, glyphs: [{ glyphName: "A", contours: [{ closed: false, fill: "#ff0000", blend: "multiply", nodes }] }] }));
+    assert.equal(openRes.result.replaced, 1);
+    assert.equal(JSON.parse(host.pullArtboards({ unitsPerEm: 1000, descender: -200 })).result.artboards[0].drawing.paths[0].closed, false);
+  });
 });

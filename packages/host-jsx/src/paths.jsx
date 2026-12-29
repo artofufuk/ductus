@@ -81,6 +81,23 @@ function hasSamePoints(paths, contours) {
   return true;
 }
 
+function hasSameAppearance(paths, contours) {
+  for (var i = 0; i < paths.length; i++) {
+    var path = paths[i];
+    var contour = contours[i];
+    if (Boolean(path.closed) !== Boolean(contour.closed)) return false;
+    if (blendOf(path) !== (contour.blend || "")) return false;
+    var gradient = gradientOf(path);
+    if (Boolean(gradient) !== Boolean(contour.gradient)) return false;
+    if (contour.gradient) {
+      if (gradient.indexOf('{"type":"' + contour.gradient.type + '"') !== 0) return false;
+    } else if (fillOf(path) !== String(contour.fill || "").toLowerCase()) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** Whether paths are where contours are, or `shift` points to the right of there. */
 function isInPlace(paths, contours, frame, shift) {
   function isNear(point, x, y) {

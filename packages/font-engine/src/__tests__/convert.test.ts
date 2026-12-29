@@ -32,6 +32,10 @@ describe("convert and glyph names", () => {
     assert.equal(codepointForGlyphName("Gbreve"), 0x011e);
     assert.equal(codepointForGlyphName("uni0259"), 0x0259);
     assert.equal(codepointForGlyphName("u1F600"), 0x1f600);
+    assert.equal(codepointForGlyphName("中"), 0x4e2d);
+    assert.equal(codepointForGlyphName("，"), 0xff0c);
+    assert.equal(codepointForGlyphName("😀"), 0x1f600);
+    assert.equal(codepointForGlyphName("foo"), null);
   });
 
   it("takes the character itself as a name, as on artboards that were named by hand", () => {

@@ -5,9 +5,9 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { brotliCompressSync, brotliDecompressSync } from "node:zlib";
-import { compileTTF, encodeWoff2, readSfntTables } from "../index.js";
+import { compileTTF, compileVariableTTF, encodeWoff2, readFont, readSfntTables, validateFont } from "../index.js";
 import { rebuildWoff2 } from "../read/woff2.js";
-import { FEA, needsWoff2Reader, sampleProject } from "./helpers.js";
+import { FEA, glyph, needsWoff2Reader, project, rect, sampleProject, variableProject } from "./helpers.js";
 
 describe("WOFF2", () => {
   const brotli = (d: Uint8Array) => brotliCompressSync(d);
@@ -181,6 +181,62 @@ print("WOFF2_OK")
     const fallbackWoff2 = encodeWoff2(altered, brotli);
     const fallbackRebuilt = rebuildWoff2(fallbackWoff2, (d) => new Uint8Array(brotliDecompressSync(d)));
     assert.deepEqual(fallbackRebuilt.get("hmtx"), altered.subarray(hmtxAt, hmtxAt + origHmtx.length));
+  });
+
+  it("compacts trailing equal advance widths in hmtx and hhea, including monospace and variable fonts", () => {
+    const sample = sampleProject();
+    const { bytes } = compileTTF(sample, { features: FEA });
+    assert.deepEqual(validateFont(bytes).errors, []);
+    const tables = readSfntTables(bytes).tables;
+    const hhea = tables.find((t) => t.tag === "hhea")!.data;
+    const maxp = tables.find((t) => t.tag === "maxp")!.data;
+    const hmtx = tables.find((t) => t.tag === "hmtx")!.data;
+    const numGlyphs = (maxp[4] << 8) | maxp[5];
+    const longCount = (hhea[34] << 8) | hhea[35];
+    assert.ok(longCount < numGlyphs, `expected compacted hmtx: ${longCount} < ${numGlyphs}`);
+    assert.equal(hmtx.length, longCount * 4 + (numGlyphs - longCount) * 2);
+    const { project: roundTripped } = readFont(bytes);
+    assert.ok(Object.keys(roundTripped.glyphs).length > 0);
+    for (const [name, g] of Object.entries(sample.glyphs)) {
+      if (roundTripped.glyphs[name]) assert.equal(roundTripped.glyphs[name].advanceWidth, g.advanceWidth, name);
+    }
+
+    // Perturb a trailing mono LSB in hmtx and verify WOFF2 round-trips untransformed tail accurately.
+    const monoAltered = bytes.slice();
+    const hmtxTable = tables.find((t) => t.tag === "hmtx")!;
+    const hmtxAt = hmtxTable.data.byteOffset - bytes.byteOffset;
+    const tailOffset = longCount * 4;
+    const tailView = new DataView(monoAltered.buffer, monoAltered.byteOffset + hmtxAt, hmtxTable.data.length);
+    tailView.setInt16(tailOffset, tailView.getInt16(tailOffset) + 9);
+    const monoRebuilt = rebuildWoff2(encodeWoff2(monoAltered, brotli), (d) => new Uint8Array(brotliDecompressSync(d)));
+    assert.deepEqual(monoRebuilt.get("hmtx"), monoAltered.subarray(hmtxAt, hmtxAt + hmtx.length));
+
+    // Monospace font compacts numberOfHMetrics all the way down to 1.
+    const mono = project([
+      glyph(".notdef", null, [rect(50, 0, 450, 700)], { advanceWidth: 500 }),
+      glyph("space", 0x20, [], { advanceWidth: 500 }),
+      glyph("A", 0x41, [rect(50, 0, 450, 700)], { advanceWidth: 500 }),
+      glyph("B", 0x42, [rect(60, 0, 440, 700)], { advanceWidth: 500 }),
+      glyph("C", 0x43, [rect(70, 0, 430, 700)], { advanceWidth: 500 }),
+    ]);
+    const monoCompiled = compileTTF(mono);
+    assert.deepEqual(monoCompiled.report.validation?.errors, []);
+    const monoTables = readSfntTables(monoCompiled.bytes).tables;
+    const monoHhea = monoTables.find((t) => t.tag === "hhea")!.data;
+    const monoHmtx = monoTables.find((t) => t.tag === "hmtx")!.data;
+    const monoLong = (monoHhea[34] << 8) | monoHhea[35];
+    assert.equal(monoLong, 1);
+    assert.equal(monoHmtx.length, 4 + 4 * 2);
+    const monoWoff2 = encodeWoff2(monoCompiled.bytes, brotli);
+    assert.deepEqual(rebuildWoff2(monoWoff2, (d) => new Uint8Array(brotliDecompressSync(d))).get("hmtx"), monoHmtx);
+
+    // Variable font with trailing equal advance widths exercises readGlyphPoints for gid >= numberOfHMetrics.
+    const vf = variableProject(4);
+    for (const name of Object.keys(vf.glyphs)) vf.glyphs[name].advanceWidth = 600;
+    const vfCompiled = compileVariableTTF(vf);
+    assert.deepEqual(vfCompiled.report.validation?.errors, []);
+    const vfHhea = readSfntTables(vfCompiled.bytes).tables.find((t) => t.tag === "hhea")!.data;
+    assert.ok(((vfHhea[34] << 8) | vfHhea[35]) <= 3);
   });
 
   it("rejects input that is not an sfnt", () => {

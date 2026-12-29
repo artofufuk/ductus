@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs/promises";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -207,6 +208,49 @@ describe("MCP server", () => {
       await second.close();
       const left = await fs.readdir(bridgeDir);
       assert.deepEqual(left, []);
+      await fs.rm(bridgeDir, { recursive: true, force: true });
+    }
+  });
+
+  it("hardens discovery directory mode, checks token byte length, and rejects malformed URLs", async () => {
+    const bridgeDir = await fs.mkdtemp(path.join(os.tmpdir(), "ductus-bridge-sec-"));
+    if (process.platform !== "win32") await fs.chmod(bridgeDir, 0o755);
+    const token = "secret-token-123";
+    const guarded = new IllustratorBridge(0, 1000, token, bridgeDir);
+    try {
+      await guarded.listen();
+      if (process.platform !== "win32") {
+        const mode = (await fs.stat(bridgeDir)).mode & 0o777;
+        assert.equal(mode, 0o700);
+      }
+
+      // Same UTF-16 code unit length as token, different UTF-8 byte length.
+      const multiByte = "é".repeat(token.length);
+      const wrongLen = new WebSocket(`ws://127.0.0.1:${guarded.port}?token=${encodeURIComponent(multiByte)}`);
+      assert.match(String((await once(wrongLen, "error"))[0]), /401/);
+
+      // Malformed upgrade URL must not crash the bridge.
+      const status = await new Promise<string>((resolve, reject) => {
+        const socket = net.connect(guarded.port, "127.0.0.1", () => {
+          socket.write("GET http://[bad HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n");
+        });
+        let data = "";
+        socket.on("data", (chunk) => {
+          data += chunk.toString("latin1");
+          if (data.includes("\r\n")) {
+            socket.destroy();
+            resolve(data.split("\r\n")[0]);
+          }
+        });
+        socket.on("error", reject);
+      });
+      assert.match(status, /^HTTP\/1\.1 (400|401)\b/);
+
+      const authed = new WebSocket(`ws://127.0.0.1:${guarded.port}?token=${token}`);
+      await once(authed, "open");
+      authed.close();
+    } finally {
+      await guarded.close();
       await fs.rm(bridgeDir, { recursive: true, force: true });
     }
   });
