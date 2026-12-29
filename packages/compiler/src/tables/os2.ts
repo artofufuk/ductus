@@ -285,8 +285,10 @@ export function buildOS2Table(
   w.uint16(first).uint16(last);
   const typo = m.lines?.typo;
   w.int16(typo?.ascender ?? m.ascender).int16(typo?.descender ?? m.descender).int16(typo?.lineGap ?? (m.lineGap || 0)); // typographic line metrics
-  w.uint16(Math.max(0, m.lines?.win?.ascent ?? Math.round(m.ascender), yMax)); // usWinAscent
-  w.uint16(Math.max(0, m.lines?.win?.descent ?? Math.abs(Math.round(m.descender)), -yMin)); // usWinDescent
+  const win = m.lines?.win;
+  // Windows cuts off what is higher. Where the font has let that happen it goes on, or its lines would move
+  w.uint16(Math.max(0, win?.ascent ?? Math.round(m.ascender), yMax > (win?.top ?? 0) ? yMax : 0)); // usWinAscent
+  w.uint16(Math.max(0, win?.descent ?? Math.abs(Math.round(m.descender)), -yMin > (win?.bottom ?? 0) ? -yMin : 0)); // usWinDescent
   w.uint32(codePageRange1(codepoints)).uint32(0);
   w.int16(m.xHeight || 0).int16(m.capHeight || 0);
   w.uint16(0); // usDefaultChar

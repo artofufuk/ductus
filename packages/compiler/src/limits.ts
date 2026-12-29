@@ -65,6 +65,7 @@ class LimitCheck {
         }
         if (lines.win) {
           lines.win = {
+            ...lines.win,
             ascent: this.fit(lines.win.ascent, UINT16, `${where}win.ascent`),
             descent: this.fit(lines.win.descent, UINT16, `${where}win.descent`),
           };

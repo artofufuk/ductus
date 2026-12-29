@@ -169,7 +169,8 @@ export interface GlyphData extends VerticalMetrics {
 export interface FontLineMetrics {
   hhea?: { ascender: number; descender: number; lineGap: number } | undefined;
   typo?: { ascender: number; descender: number; lineGap: number } | undefined;
-  win?: { ascent: number; descent: number } | undefined;
+  /** `top` and `bottom` are how far the letters went over these when the font was opened. Only what goes further makes them larger. */
+  win?: { ascent: number; descent: number; top?: number | undefined; bottom?: number | undefined } | undefined;
   useTypo?: boolean | undefined;
 }
 

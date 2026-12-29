@@ -124,7 +124,7 @@ export function setUnitsPerEm(project: FontProject, unitsPerEm: number): FontPro
       lines: {
         ...(lines.hhea && { hhea: { ascender: scale(lines.hhea.ascender), descender: scale(lines.hhea.descender), lineGap: scale(lines.hhea.lineGap) } }),
         ...(lines.typo && { typo: { ascender: scale(lines.typo.ascender), descender: scale(lines.typo.descender), lineGap: scale(lines.typo.lineGap) } }),
-        ...(lines.win && { win: { ascent: scale(lines.win.ascent), descent: scale(lines.win.descent) } }),
+        ...(lines.win && { win: Object.fromEntries(Object.entries(lines.win).flatMap(([name, value]) => (value === undefined ? [] : [[name, scale(value)]]))) as typeof lines.win }),
         ...(lines.useTypo !== undefined && { useTypo: lines.useTypo }),
       },
     }),

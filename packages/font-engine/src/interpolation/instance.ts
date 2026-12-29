@@ -115,6 +115,11 @@ function interpolateMetrics(project: FontProject, location: Location): FontVerti
   const roundBy = (pick: (m: FontVerticalMetrics) => number) => Math.round(mixBy(pick));
   const hasLines = masters.some((master) => master.metrics.lines !== undefined);
   const defaultLines = masters[defaultIndex]?.metrics.lines ?? metrics.lines;
+  /** Outlines between masters go no further than those of the masters. */
+  const mostOf = (side: "top" | "bottom") => {
+    const own = masters.flatMap((master) => master.metrics.lines?.win?.[side] ?? []);
+    return own.length > 0 ? { [side]: Math.max(...own) } : {};
+  };
   const lines = hasLines
     ? {
         ...(masters.some((m) => m.metrics.lines?.hhea) && {
@@ -135,6 +140,8 @@ function interpolateMetrics(project: FontProject, location: Location): FontVerti
           win: {
             ascent: roundBy((m) => m.lines?.win?.ascent ?? Math.max(0, Math.round(m.ascender))),
             descent: roundBy((m) => m.lines?.win?.descent ?? Math.max(0, Math.abs(Math.round(m.descender)))),
+            ...mostOf("top"),
+            ...mostOf("bottom"),
           },
         }),
         ...(defaultLines?.useTypo !== undefined && { useTypo: defaultLines.useTypo }),

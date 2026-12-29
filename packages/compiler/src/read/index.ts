@@ -381,6 +381,7 @@ function masterAt(
               }),
               ...(metrics.lines.win && {
                 win: {
+                  ...metrics.lines.win,
                   ascent: Math.round(metrics.lines.win.ascent + metricDelta("hcla", place)),
                   descent: Math.round(metrics.lines.win.descent + metricDelta("hcld", place)),
                 },
@@ -402,13 +403,17 @@ function readMetrics(table: (tag: string) => View | undefined, head: View): Font
   const hasHeights = os2 && os2.u16(0) >= 2 && os2.has(86, 4);
   const useTypo = os2?.has(62, 2) ? (os2.u16(62) & 0x80) !== 0 : undefined;
   const winLine = os2?.has(74, 4) ? ([os2.u16(74), os2.u16(76)] as const) : null;
+  // How far the letters go, as the font says it itself
+  const [top, bottom] = head.has(36, 8) ? [head.i16(42), -head.i16(38)] : [0, 0];
+  const over = winLine && { ...(top > winLine[0] && { top }), ...(bottom > winLine[1] && { bottom }) };
   const sameLine = (a: readonly [number, number, number]) => a[0] === ascender && a[1] === descender && a[2] === lineGap;
   const lines = {
     ...(hheaLine && !sameLine(hheaLine) && { hhea: { ascender: hheaLine[0], descender: hheaLine[1], lineGap: hheaLine[2] } }),
     ...(typoLine && !sameLine(typoLine) && { typo: { ascender: typoLine[0], descender: typoLine[1], lineGap: typoLine[2] } }),
+    // Also where they are those of the font but the letters go further
     ...(winLine &&
-      (winLine[0] !== Math.max(0, Math.round(ascender)) || winLine[1] !== Math.max(0, Math.abs(Math.round(descender)))) && {
-        win: { ascent: winLine[0], descent: winLine[1] },
+      (Object.keys(over!).length > 0 || winLine[0] !== Math.max(0, Math.round(ascender)) || winLine[1] !== Math.max(0, Math.abs(Math.round(descender)))) && {
+        win: { ascent: winLine[0], descent: winLine[1], ...over },
       }),
     ...(useTypo === false && { useTypo: false }),
   };

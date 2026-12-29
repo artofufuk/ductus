@@ -4,6 +4,7 @@ import { parseGlyphs, parseGlyphsPackage } from "../glyphs-app/read.js";
 import { designspaceSources, mayReadSource, parseDesignspace } from "../ufo/designspace.js";
 import { parseUfo } from "../ufo/font.js";
 import { openBinaryFontInSteps } from "./binary.js";
+import { withReach } from "./reach.js";
 import { drained, withCompactOutlines, type OpenedFont } from "./opened.js";
 
 /** What reading needs of the system; the panel and Node bring their own. */
@@ -44,7 +45,10 @@ export function openFont(path: string, files: FontFiles): OpenedFont {
 
 /** Like openFont(), with pauses while a large font is read; each gives how much is done, from 0 to 1. */
 export function* openFontInSteps(path: string, files: FontFiles): Generator<number, OpenedFont> {
-  return withCompactOutlines(yield* readFontFile(path, files));
+  const { project, warnings } = yield* readFontFile(path, files);
+  // A font with one master says it itself
+  const isMeasured = project.masters.length < 2 && /\.(otf|ttf|ttc|otc|woff2?)$/i.test(path);
+  return withCompactOutlines({ project: isMeasured ? project : yield* withReach(project), warnings });
 }
 
 function* readFontFile(path: string, files: FontFiles): Generator<number, OpenedFont> {

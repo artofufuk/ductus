@@ -270,7 +270,8 @@ function parseMetrics(font: Dict, master: Dict, isVersion3: boolean): FontVertic
   const lines = {
     ...(hheaLine && !sameAsBase(hheaLine) && { hhea: hheaLine }),
     ...(typoLine && !sameAsBase(typoLine) && { typo: typoLine }),
-    ...(winLine && (winLine.ascent !== Math.max(0, Math.round(ascender)) || winLine.descent !== Math.max(0, Math.abs(Math.round(descender)))) && { win: winLine }),
+    // Also where they are those of the font: without them they would follow the tallest letter
+    ...(winLine && { win: winLine }),
     ...(useTypo === false && { useTypo: false }),
   };
   return {

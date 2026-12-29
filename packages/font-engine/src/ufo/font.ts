@@ -311,7 +311,8 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
   const preservedLines = {
     ...(hheaLine && !sameAsBase(hheaLine) && { hhea: hheaLine }),
     ...(typoLine && !sameAsBase(typoLine) && { typo: typoLine }),
-    ...(winLine && (winLine.ascent !== Math.max(0, Math.round(metrics.ascender)) || winLine.descent !== Math.max(0, Math.abs(Math.round(metrics.descender)))) && { win: winLine }),
+    // Also where they are those of the font: without them they would follow the tallest letter
+    ...(winLine && { win: winLine }),
     ...(useTypo === false && { useTypo: false }),
   };
   if (Object.keys(preservedLines).length > 0) metrics.lines = preservedLines;

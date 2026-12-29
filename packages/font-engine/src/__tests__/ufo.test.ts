@@ -6,7 +6,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { compileTTF, readFont } from "@ductus/compiler";
 import type { FontProject } from "@ductus/shared";
-import { contourArea, generateFeatures, parseDesignspace, parseGlyphs, parseUfo, serializeGlyphs, serializeUfoSources } from "../index.js";
+import { contourArea, generateFeatures, openFont, parseDesignspace, parseGlyphs, parseUfo, serializeGlyphs, serializeUfoSources, setUnitsPerEm } from "../index.js";
 import { compileAllFormats, openFontFile, readDesignspace, writeUfoSources } from "../node/index.js";
 import { mayReadSource } from "../ufo/designspace.js";
 import { makeBaseProject, makeGlyph, needsFontTools, python, randomNumbers, rectCCW } from "./helpers.js";
@@ -116,6 +116,26 @@ describe("UFO round trip", () => {
         assert.deepEqual(back.metrics.lines, own.lines);
         assert.deepEqual(lineMetricsOf(back), lineMetricsOf(project));
       }
+    }
+  });
+
+  it("lets the letters of an opened font stay higher than Windows shows, until one goes further", () => {
+    const base = makeBaseProject({ a: makeGlyph("a", 0x61, 500, [rectCCW(50, -300, 450, 900)]), b: makeGlyph("b", 0x62, 500, [rectCCW(50, 0, 450, 500)]) });
+    const metrics = { ...base.metrics, lines: { win: { ascent: 850, descent: 250 }, useTypo: false } };
+    const project = { ...base, metrics, masters: [{ ...base.masters[0], metrics }] };
+    const glyphsFile = serializeGlyphs(project);
+    const files = new Map([...serializeUfoSources(project)].filter(([name]) => name.includes(".ufo/")).map(([name, content]) => [name.slice(name.indexOf(".ufo/") + 5), content]));
+    const readers = { readBytes: () => new Uint8Array(), list: () => [...files.keys()], readText: (name: string) => (name.endsWith(".glyphs") ? glyphsFile : files.get(name.slice("T.ufo/".length))!) };
+    for (const name of ["T.ufo", "T.glyphs"]) {
+      const opened = openFont(name, readers).project;
+      const windowsHeights = (own: FontProject) => {
+        const { ascent, descent } = lineMetricsOf(own).lines!.win!;
+        return [ascent, descent];
+      };
+      assert.deepEqual(windowsHeights(opened), [850, 250], name);
+      const taller = { ...opened, glyphs: { ...opened.glyphs, b: { ...opened.glyphs.b, contours: [rectCCW(50, 0, 450, 1000)] } } };
+      assert.deepEqual(windowsHeights(taller), [1000, 250], name);
+      assert.deepEqual(windowsHeights(setUnitsPerEm(opened, 2000)), [1700, 500], name);
     }
   });
 
