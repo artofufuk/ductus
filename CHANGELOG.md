@@ -11,6 +11,14 @@
 - Something locked in one letter no longer keeps the others from being changed. The status line names the letter, which stays as it was.
 - Artboards with the name that Illustrator gives them, such as `Zeichenfläche 2`, are no letters in any language.
 - Live fonts of earlier names are taken away, and those that were not written for 30 days. `Remove Live Fonts…` in the menu of the panel deletes all of them.
+- Documents with hundreds of artboards are read to their end. When Illustrator needed long for each question, reading stopped at some letter and asked for the same ones for ever, with Illustrator standing still most of the time ([#52](https://github.com/artofufuk/ductus/issues/52)).
+  - Every part of the reading gets on by a letter at least. After the first part Illustrator stands still for a quarter of a second at a time. In a stand-in that takes 0.16 ms for each question, a document with 999 artboards of ten contours each stopped at 386 letters and stood still for 69 seconds at once; now all are read, and the longest part takes 0.8 seconds.
+  - Letters are shown while others are still read, and stay when Illustrator is busy or a part goes wrong. The rest follows in a moment, or with `Sync`.
+  - The next look after an edit asks for less, too, and no longer collects all paths at once.
+- An artboard can be named by the character that is drawn on it: `永` is U+6C38, as `uni6C38` and `U+6C38` are.
+- `Sync` says how many artboards have a drawing and no character, and how to name them.
+- `Entire Font` lists all letters of the font. It had the 99 of Basic Latin only, whatever was drawn.
+- Artboards that were made by hand are not made larger for artwork that was there before, and stay as close together as they are. 0.3.1 still did so with the first edit after the font was saved in the document.
 
 ### fonts
 

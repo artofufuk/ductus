@@ -43,13 +43,13 @@ Each package uses only the ones above it in this list, through their entry point
 | | `transform`, `sync` | Scaling and slanting of whole letters, and drawings that come from artboards |
 | | `audit` | Preflight checks |
 | `mcp-server` | `bridge`, `project`, `tools/` | The WebSocket to the panel, the active project, the tools |
-| `panel` | `session/` | The main panel and its document: `artboard-session` draws, reads and changes masters, `font-keeper` saves, `live-font` installs the font to type with |
+| `panel` | `session/` | The main panel and its document: `artboard-session` draws, reads and changes masters, `artboard-reading` is one reading in parts, `font-keeper` saves, `live-font` installs the font to type with |
 | | `lib/cep`, `lib/illustrator`, `lib/bridge` | What CEP does for a panel, the calls into Illustrator, and the WebSocket to the MCP server |
 | | `lib/write-back`, `lib/merge-reading` | Edits of all panels on their way to the artboards, one after the other, and what was read meanwhile |
 | | `state/`, `lib/history` | The project, and what undo and redo go back to |
 | | `views/`, `components/`, `data/` | The parts of the panel, character ranges |
 | `host-jsx` | `belongings`, `placement`, `reflow` | Which path belongs to which artboard, places for new ones, and artboards that move apart |
-| | `artwork`, `changes`, `homes` | The paths of a document, how letters were changed together, and which letter each path was a part of before |
+| | `artwork`, `looking`, `changes`, `homes` | The paths of a document, all at once or in parts, how letters were changed together, and which letter each path was a part of before |
 | | `guides`, `layers`, `drawing`, `colors`, `paths` | Metric guides and the frame of a glyph, layers of masters, outlines and what they are painted with |
 | | `reading`, `metadata`, `documents` | Artboards that are read back, the font data in the document, and the document of the font |
 | | `specimens` | Reference characters and the live sample |
@@ -69,3 +69,5 @@ The files of `packages/host-jsx/src`, which `npm run build` puts into one script
 - The script remembers for a few states of the document which letter each path belongs to. When many letters change at once, and some lie over their neighbors, `changes` finds how each letter was changed as a whole, and `homes` which one it is; the same states tell that `Edit > Undo` has taken something back.
 - An edit in any panel goes through one queue (`lib/write-back`), a few letters at a time. Until it is done no panel reads the artboards.
 - The panel asks for a signature of the document (`getDocumentSignature`) every 1.2 seconds and reads the artboards again when it changes. In a large document it looks for 60 ms at a time.
+- Illustrator stands still while a script runs, and every question to it takes time. So `pullArtboards` reads for 0.8 seconds, then for a quarter of a second at a time: first it looks at the artwork (`looking`), then it reads one letter after the other, one at least in each part. The panel shows what has come once a second. An error, or a dialog that is open, puts the next part off; what was read stays.
+- The name of an artboard says which letter it is: the character itself (`永`), `uni6C38`, `U+6C38` or a glyph name such as `exclam`. Names that Illustrator gives, such as `Artboard 1` or `画板 1`, are no letters; the panel says how many there are. An artboard that was made by hand stays as large as it is until more is drawn on it.

@@ -19,7 +19,7 @@ Every tool sits in a drawer beside the glyph grid, from masters, axes and styles
 
 ## what it does
 
-- **Glyphs on artboards:** a click on a glyph opens or makes its artboard, with metric guides and a faint reference character. What is drawn on unlocked layers appears in the panel by itself.
+- **Glyphs on artboards:** a click on a glyph opens or makes its artboard, with metric guides and a faint reference character. What is drawn on unlocked layers appears in the panel by itself. Artboards that were made by hand come in with `Sync` when they are named after their characters, for example `永` or `uni6C38`.
 - **Live type:** after every change the font is compiled into Adobe's fonts folder, so Illustrator's type tool sets it without an export.
 - **Kerning:** pairs of the drawn glyphs and kerning groups, with the selected pair shown in a document of its own.
 - **Fonts without other tools:** glyphs, kerning, marks and OpenType features compile in `@ductus/compiler`, with no Python and no dependencies. Exports can be cut down to the characters a page needs, and every font passes a built-in validator.
