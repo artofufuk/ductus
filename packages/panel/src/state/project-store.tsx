@@ -34,6 +34,8 @@ export interface StudioState {
   statusMessage: string;
   /** Counts undo and redo, whose outlines have to go back to the artboards. */
   historySteps: number;
+  /** Whether the last of them was an undo. */
+  isUndone: boolean;
 }
 
 export type StudioAction =
@@ -179,6 +181,7 @@ function reducer(state: StudioState, action: StudioAction): StudioState {
         future: remember(state.future, state.project),
         selectedNodes: [],
         historySteps: state.historySteps + 1,
+        isUndone: true,
         statusMessage: "Undo"
       };
     }
@@ -193,6 +196,7 @@ function reducer(state: StudioState, action: StudioAction): StudioState {
         future: withoutNewest(state.future),
         selectedNodes: [],
         historySteps: state.historySteps + 1,
+        isUndone: false,
         statusMessage: "Redo"
       };
     }
@@ -306,7 +310,8 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       selectedGlyphName: selectedGlyphName ?? chosenIn(project, FIRST_LETTER),
       selectedNodes: [],
       statusMessage: "",
-      historySteps: 0
+      historySteps: 0,
+      isUndone: false
     };
   });
 
@@ -317,7 +322,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     const last = historyRef.current;
     historyRef.current = { project: state.project, historySteps: state.historySteps };
     if (last.historySteps === state.historySteps) return;
-    writeChangesBack(last.project, state.project);
+    writeChangesBack(last.project, state.project, state.isUndone);
     const heights = metricsOnArtboards(state.project);
     if (metricsOnArtboards(last.project) !== heights && isRunningInIllustrator()) syncGuidesInIllustrator(heights).catch(() => {});
   }, [state.project, state.historySteps]);

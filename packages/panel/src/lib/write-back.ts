@@ -285,9 +285,11 @@ async function flush(): Promise<void> {
 /**
  * Puts on the artboards whatever has changed from `before` to `after`. Every edit
  * of outlines or widths in a panel ends here. Calls in quick succession, as from a
- * held arrow, go together.
+ * held arrow, go together. Letters that `after` does not have lose their artboards,
+ * but not when it `isUndo`: that takes away a letter that an edit had added, and
+ * what somebody has drawn for it since then is no part of that edit.
  */
-export function writeChangesBack(before: FontProject, after: FontProject): void {
+export function writeChangesBack(before: FontProject, after: FontProject, isUndo = false): void {
   if (!isRunningInIllustrator()) return;
   const wasIdle = pendingDeletes.size === 0 && pendingRestores.size === 0 && pending.size === 0;
   const masterId = artboardMasterId(before);
@@ -295,6 +297,7 @@ export function writeChangesBack(before: FontProject, after: FontProject): void 
     if (!(name in after.glyphs)) {
       pending.delete(name);
       pendingRestores.delete(name);
+      if (isUndo) continue;
       pendingDeletes.add(name);
       if (!deleteSnapshots.has(name)) deleteSnapshots.set(name, before);
     }
