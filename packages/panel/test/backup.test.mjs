@@ -61,4 +61,15 @@ describe("the copy beside the document", () => {
     isFull = false;
     assert.deepEqual(kept().filter((name) => name.endsWith(".new")), []);
   });
+
+  it("escapes Windows reserved device names for recovery backups", () => {
+    keepBackup("CON.ai", "con data");
+    keepBackup("nul.v1.ai", "nul data");
+    assert.equal(readBackup("CON.ai"), "con data");
+    assert.equal(readBackup("nul.v1.ai"), "nul data");
+    assert.ok(kept().includes("_CON.ductus"));
+    assert.ok(kept().includes("_nul.v1.ductus"));
+    assert.ok(!kept().includes("CON.ductus"));
+    assert.ok(!kept().includes("nul.v1.ductus"));
+  });
 });

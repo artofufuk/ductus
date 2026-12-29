@@ -1,15 +1,19 @@
 /** File and group names in UFO sources. */
 
+const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
 /** `name` without accents, and with everything but ASCII letters, digits, `_` and `-` as single underscores. */
 export function fileSegment(name: string, fallback = "Font"): string {
   const plain = name.normalize("NFD").replace(/\p{M}/gu, "").replace(/ı/g, "i");
-  return plain.replace(/[^A-Za-z0-9_-]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "") || fallback;
+  const clean = plain.replace(/[^A-Za-z0-9_-]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "") || fallback;
+  return RESERVED_NAME.test(clean) ? `_${clean}` : clean;
 }
 
 /** UFO v3 `.glif` file name of a glyph: capitals get an underscore, for file systems that ignore case. */
 export function ufoGlyphFileName(name: string): string {
-  const safe = name.replace(/([A-Z])/g, "$1_").replace(/[^A-Za-z0-9._-]/g, "_");
-  return `${safe.replace(/^\./, "_")}.glif`;
+  const safe = name.replace(/([A-Z])/g, "$1_").replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\./, "_");
+  const escaped = safe.split(".").map((part) => (RESERVED_NAME.test(part) ? `_${part}` : part)).join(".");
+  return `${escaped}.glif`;
 }
 
 /**
