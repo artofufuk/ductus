@@ -16,6 +16,22 @@
 
 - The limit for WOFF and WOFF2 files is 512 MB when unpacked, and a file that holds more than it says is refused before it fills the memory.
 - PostScript names for exported styles transliterate letters such as `ı`, `ø`, `ł`, `ß`, `æ` and accented characters instead of dropping them, fall back to weight (such as `W500`, `W700`) for non-Latin style names, and add numeric suffixes when two generated names collide. Duplicate explicit instance PostScript names stop the export instead of overwriting a file.
+- Kerning by shape leaves pairs alone that have a value already, also from their classes, and writes pairs of classes. It starts with the plain letters of every script and keeps places for punctuation, does not touch marks or figures of one width, and comes close to the kerning that text fonts have. A font of 2300 glyphs takes a second.
+- Spacing by shape keeps marks, and figures that share a width, in italics too.
+- A font that is opened and exported again keeps its line heights: `hhea`, the typographic and the Windows values, `USE_TYPO_METRICS` and the line gap, also through UFO and `.glyphs`. Another ascender, descender or line gap counts for all of them, as before.
+- Layers of a designspace that are masters of their own are read as such, and simple rules become letters such as `dollar.wght700`. What a UFO or a designspace has and Ductus cannot keep is listed after opening.
+- UFO keeps glyphs that are not exported (`public.skipExportGlyphs`), labels, the description, and the weight and width of every master.
+- After an export the dialog lists feature rules and characters that were left out, in variable fonts too.
+- An export that fails leaves the old file as it was. Exporting UFO again deletes letters that are gone, only where the UFO says that Ductus made it.
+
+### panels
+
+- A click on a ligature or an alternate opens the letter and changes nothing. A switch in the row turns its rule on and off, and only a suffix that is a real feature has one.
+- Menus, and the rows of `Diacritics`, work with the keyboard: arrow keys, `Home`, `End`, letters, `Return` and `Escape`.
+- The fields of `Metadata` and `Anchors` count when they are left or with `Return`, as one step of `Undo`. A version of `1.5` is 1.500, and an anchor can have a negative place.
+- `Problems` lists glyphs that share a character with another one (`W301`).
+- The sheet finds letters by their character, whatever the glyph is called. It made a second, empty glyph for a letter such as `Zhe-cy`.
+- `Languages` has the names of languages and countries in every version of Illustrator.
 
 ### MCP
 

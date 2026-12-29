@@ -91,7 +91,7 @@ export function auditProject(project: FontProject): QADiagnostic[];
 // ufo/ (pure: path -> text maps)
 export function serializeUfoSources(project: FontProject): Map<string, string>; // "<Family>-<Master>.ufo/..." files plus "<Family>.designspace"
 export function parseUfo(files: Map<string, string>): FontProject;               // keys relative to the .ufo root ("fontinfo.plist", "glyphs/A_.glif", ...)
-export function parseDesignspace(designspaceXml: string, ufos: Map<string, Map<string, string>>): FontProject;
+export function parseDesignspace(designspaceXml: string, ufos: Map<string, Map<string, string>>): { project: FontProject; warnings: string[] };
 
 // convert.ts
 export function illustratorDrawingToContours(drawing: IllustratorDrawing, roundToInt?: boolean): GlyphContour[]; // output in PostScript direction
