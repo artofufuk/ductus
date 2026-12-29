@@ -211,12 +211,60 @@ function contextFindings(project: FontProject, glyphName: string, betweenMasters
 
 const masterFindings = (project: FontProject, glyphName: string): QADiagnostic[] => (project.glyphs[glyphName].layers ? [...checkCompatibility(project, glyphName), ...masterKinks(project, glyphName)] : []);
 
+const isValidUnicode = (cp: unknown): cp is number =>
+  typeof cp === "number" && Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff);
+
+function sameCodepoints(a: GlyphData | undefined, b: GlyphData): boolean {
+  if (!a) return false;
+  if (a === b) return true;
+  if (a.export !== b.export || a.unicode !== b.unicode) return false;
+  const ua = a.unicodes ?? [];
+  const ub = b.unicodes ?? [];
+  return ua.length === ub.length && ua.every((cp, i) => cp === ub[i]);
+}
+
+function duplicateUnicodeFindings(project: FontProject): QADiagnostic[] {
+  const seenNames = new Set<string>();
+  const ordered: string[] = [];
+  for (const name of [".notdef", "space", ...(project.glyphOrder ?? []), ...Object.keys(project.glyphs)]) {
+    if (!seenNames.has(name) && Object.prototype.hasOwnProperty.call(project.glyphs, name)) {
+      seenNames.add(name);
+      if (project.glyphs[name].export !== false) ordered.push(name);
+    }
+  }
+  const owners = new Map<number, string>();
+  const findings: QADiagnostic[] = [];
+  for (const name of ordered) {
+    const glyph = project.glyphs[name];
+    const cps = [glyph.unicode, ...(glyph.unicodes ?? [])];
+    for (const cp of cps) {
+      if (!isValidUnicode(cp)) continue;
+      const owner = owners.get(cp);
+      if (owner === undefined) {
+        owners.set(cp, name);
+      } else if (owner !== name) {
+        const hex = cp.toString(16).toUpperCase().padStart(4, "0");
+        findings.push({
+          code: "DUPLICATE_UNICODE",
+          severity: "warning",
+          glyphName: name,
+          message: `U+${hex} (${String.fromCodePoint(cp)}) belongs to '${owner}' already; '${name}' cannot be typed.`,
+        });
+      }
+    }
+  }
+  return findings;
+}
+
 /**
  * Audits an entire FontProject: runs auditGlyph on every glyph, checks missing
- * component bases, and validates master interpolation compatibility.
+ * component bases, duplicate Unicode code points, and master interpolation compatibility.
  */
 export function auditProject(project: FontProject): QADiagnostic[] {
-  return Object.keys(project.glyphs).flatMap((name) => [...auditGlyph(project.glyphs[name]), ...contextFindings(project, name, masterFindings)]);
+  return [
+    ...Object.keys(project.glyphs).flatMap((name) => [...auditGlyph(project.glyphs[name]), ...contextFindings(project, name, masterFindings)]),
+    ...duplicateUnicodeFindings(project),
+  ];
 }
 
 export interface ProjectAuditor {
@@ -238,6 +286,7 @@ export function createProjectAuditor(): ProjectAuditor {
   const projects = new WeakMap<FontProject, QADiagnostic[]>();
   const glyphs = new WeakMap<GlyphData, QADiagnostic[]>();
   const masters = new WeakMap<GlyphData, { of: FontProject["masters"]; axes: FontProject["axes"]; findings: QADiagnostic[] }>();
+  let lastDup: { glyphs: FontProject["glyphs"]; order: FontProject["glyphOrder"]; findings: QADiagnostic[] } | null = null;
   let progress: { project: FontProject; names: string[]; next: number } | null = null;
 
   const audit = (glyph: GlyphData): QADiagnostic[] => {
@@ -255,6 +304,20 @@ export function createProjectAuditor(): ProjectAuditor {
     masters.set(glyph, { of: project.masters, axes: project.axes, findings });
     return findings;
   };
+  const duplicatesOf = (project: FontProject): QADiagnostic[] => {
+    if (lastDup && lastDup.order === project.glyphOrder) {
+      const prev = lastDup.glyphs;
+      const next = project.glyphs;
+      const keys = Object.keys(next);
+      const prevKeys = Object.keys(prev);
+      if (keys.length === prevKeys.length && keys.every((k, i) => k === prevKeys[i] && sameCodepoints(prev[k], next[k]))) {
+        return lastDup.findings;
+      }
+    }
+    const findings = duplicateUnicodeFindings(project);
+    lastDup = { glyphs: project.glyphs, order: project.glyphOrder, findings };
+    return findings;
+  };
 
   const auditor = (project: FontProject): readonly QADiagnostic[] => {
     let findings = projects.get(project);
@@ -264,6 +327,7 @@ export function createProjectAuditor(): ProjectAuditor {
       for (const finding of audit(project.glyphs[name])) findings.push(finding);
       for (const finding of contextFindings(project, name, betweenMasters)) findings.push(finding);
     }
+    for (const finding of duplicatesOf(project)) findings.push(finding);
     projects.set(project, findings);
     return findings;
   };

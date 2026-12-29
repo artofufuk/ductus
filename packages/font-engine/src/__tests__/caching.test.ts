@@ -28,7 +28,9 @@ const steps: FontProject[] = [
 describe("remembered results", () => {
   it("audits as auditProject does after every edit", () => {
     const audit = createProjectAuditor();
-    for (const project of steps) assert.deepEqual(audit(project), auditProject(project));
+    const withDupes = withGlyph(start, makeGlyph("Zed", 0x41, 600, [rectCCW(0, 0, 80, 700)]));
+    const withDupesEdited = withGlyph(withDupes, makeGlyph("Zed", 0x41, 600, [rectCCW(0, 0, 90, 700)]));
+    for (const project of [...steps, withDupes, withDupesEdited]) assert.deepEqual(audit(project), auditProject(project));
     assert.equal(audit(start), audit(start));
   });
 

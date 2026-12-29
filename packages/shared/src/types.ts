@@ -349,7 +349,8 @@ export interface QADiagnostic {
     | "KINK"
     | "LONG_HANDLE"
     | "MASTER_KINK"
-    | "SMART_MISMATCH";
+    | "SMART_MISMATCH"
+    | "DUPLICATE_UNICODE";
   severity: QASeverity;
   glyphName: string;
   contourIndex?: number;

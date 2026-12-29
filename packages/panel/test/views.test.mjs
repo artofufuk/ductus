@@ -414,6 +414,15 @@ describe("the main panel", () => {
     assert.throws(() => shown.button(/\d Warnings?$/));
   });
 
+  it("shows W301 for duplicate Unicode code points in the Problems panel", async () => {
+    const dup = { ...one, glyphs: { ...one.glyphs, Zed: { ...one.glyphs.A, name: "Zed", unicode: 0x0041, character: "A" } } };
+    shown = await show(views.Diagnostics, dup);
+    await shown.settle(300);
+    const row = shown.rows().find((el) => el.textContent.includes("W301"));
+    assert.ok(row, "expected W301 row in Problems view");
+    assert.match(row.textContent, /Zed/);
+  });
+
   it("finds a Cyrillic glyph with a custom name in the sheet without creating a duplicate", async () => {
     const zhe = { ...one.glyphs.A, name: "Zhe-cy", unicode: 0x0416, character: "Ж" };
     const fontWithZhe = { ...one, glyphs: { ...one.glyphs, "Zhe-cy": zhe } };
