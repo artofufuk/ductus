@@ -38,7 +38,7 @@ globalThis.window = Object.assign(globalThis, {
     dispatchEvent() {},
   },
 });
-const [{ ArtboardSession }, { createBlankProject }, { decodeFontData }, { withSpacing }, { transformedBy }, { onRefusedLetters, writeChangesBack }] = await loadModules(
+const [{ ArtboardSession }, { createBlankProject }, { decodeFontData }, { withSpacing }, { transformedBy }, { onRefusedLetters, onRevertGlyphs, writeChangesBack }] = await loadModules(
   "/src/session/artboard-session.ts",
   "/src/state/project-store.tsx",
   "/src/lib/font-data.ts",
@@ -200,6 +200,33 @@ describe("the main panel and its document", () => {
       assert.equal(session.font.glyphs.I.advanceWidth, isDrawn ? 420 : 300, reason);
       assert.deepEqual(refused, isDrawn ? [] : ["The layer is gone."]);
     }
+  });
+
+  it("keeps moving other letters when one letter is locked and reverts the locked one", async () => {
+    ai = start();
+    const refused = [];
+    onRefusedLetters((why) => refused.push(why));
+    const { session, idle } = open();
+    onRevertGlyphs((reverted) => {
+      const glyphs = { ...session.font.glyphs };
+      for (const [name, previous] of Object.entries(reverted)) if (previous) glyphs[name] = previous;
+      session.font = { ...session.font, glyphs };
+    });
+    await session.draw(font());
+    await idle();
+    const locked = pathOf("H");
+    locked.locked = true;
+    const plain = { wh: 0, wv: 0, sx: 50, sy: 100, sl: 0, rot: 0, dx: 0, dy: 0 };
+    const before = session.font;
+    session.font = transformedBy(before, before, ["H", "I", "O"], false, plain);
+    writeChangesBack(before, session.font);
+    await wait(() => refused.length > 0, 5000);
+    await wait(() => !session.isBusyNow(), 5000);
+    await session.sync(true);
+    assert.equal(Math.round(right(session.font.glyphs.H)), 600);
+    assert.ok(right(session.font.glyphs.I) < 200);
+    assert.ok(right(session.font.glyphs.O) < 400);
+    assert.match(refused[0], /H is locked/);
   });
 
   it("reads what is drawn right after the letters were put on the artboards", async () => {

@@ -143,6 +143,16 @@ function drawCompound(layer, contours, frame, fillColor) {
   }
 }
 
+/** True when an item and every parent group or layer up to the document can be edited. */
+function isItemEditable(item) {
+  if (!item) return true;
+  if (item.locked || item.editable === false) return false;
+  for (var p = item.parent; p && p.typename !== "Document"; p = p.parent) {
+    if (p.locked || p.editable === false) return false;
+  }
+  return true;
+}
+
 // Puts the outline of a glyph on its artboard. Paths whose points only moved
 // keep their appearance; else they are drawn again as one compound path, which
 // is added to `drawn` for takeUp(). The box of the glyph is `art.frames[index]`.
@@ -151,6 +161,9 @@ function replaceOutline(doc, art, index, glyph, opts, drawn, always) {
   var leaves = pathsOf(art, index);
   var paths = [];
   for (var l = 0; l < leaves.length; l++) paths.push(leaves[l].item);
+  for (var k = 0; k < paths.length; k++) {
+    if (!isItemEditable(paths[k])) throw new Error(String(glyph.glyphName) + " is locked");
+  }
   var contours = glyph.contours || [];
   if (!always && hasSamePoints(paths, contours)) {
     if (isInPlace(paths, contours, frame, 0)) return;
@@ -171,6 +184,7 @@ function replaceOutline(doc, art, index, glyph, opts, drawn, always) {
   var layer = paths.length > 0 ? paths[0].layer : null;
   if (!layer) {
     layer = getOrCreateLayer(doc, String(opts.layerName || "Master_Regular"));
+    if (!isItemEditable(layer.parent)) throw new Error(String(glyph.glyphName) + " is locked");
     layer.locked = false;
   }
   for (var r = paths.length - 1; r >= 0; r--) {
@@ -295,20 +309,32 @@ expose({
         var drawn = [];
         var replaced = 0;
         var isResized = false;
+        var refused = [];
+        var refusedReason = "";
         for (var i = 0; i < glyphs.length; i++) {
           var index = indexes["_" + glyphs[i].glyphName];
           if (index === undefined) continue;
           var glyph = glyphs[i];
-          if (glyph.contours && glyph.move !== undefined && isUnread(art.ids[index])) {
-            if (!glyph.move) continue;
-            moveDrawing(art, index, glyph.move);
-            glyph = { glyphName: glyph.glyphName, advanceWidth: glyph.advanceWidth, isMoved: true };
-          } else if (glyph.contours) replaceOutline(doc, art, index, glyph, opts, drawn);
-          if (glyph.advanceWidth !== undefined && fitGlyph(doc, art, index, glyph)) isResized = true;
-          replaced++;
+          try {
+            if (glyph.contours && glyph.move !== undefined && isUnread(art.ids[index])) {
+              if (!glyph.move) continue;
+              moveDrawing(art, index, glyph.move);
+              glyph = { glyphName: glyph.glyphName, advanceWidth: glyph.advanceWidth, isMoved: true };
+            } else if (glyph.contours) replaceOutline(doc, art, index, glyph, opts, drawn);
+            if (glyph.advanceWidth !== undefined && fitGlyph(doc, art, index, glyph)) isResized = true;
+            replaced++;
+          } catch (letterError) {
+            refused.push(String(glyph.glyphName));
+            if (!refusedReason) refusedReason = String(letterError && letterError.message ? letterError.message : letterError);
+          }
         }
         finishDrawing(doc, art, drawn, isResized);
-        return ok({ replaced: replaced, isCrowded: art.isCrowded });
+        var result = { replaced: replaced, isCrowded: art.isCrowded };
+        if (refused.length > 0) {
+          result.refused = refused;
+          result.reason = refusedReason;
+        }
+        return ok(result);
       });
     } catch (e) {
       return fail(e);
@@ -358,11 +384,16 @@ expose({
           continue;
         }
         // A letter that the panel does not have may be on the layer all the same
-        if (glyphs[i].contours) {
-          replaceOutline(doc, art, index, glyphs[i], frameOpts, drawn);
-          noteRead(art.ids[index]);
+        try {
+          if (glyphs[i].contours) {
+            replaceOutline(doc, art, index, glyphs[i], frameOpts, drawn);
+            noteRead(art.ids[index]);
+          }
+          if (fitGlyph(doc, art, index, glyphs[i])) isResized = true;
+        } catch (lockedError) {
+          left.push(name);
+          if (!reason) reason = String(lockedError && lockedError.message ? lockedError.message : lockedError);
         }
-        if (fitGlyph(doc, art, index, glyphs[i])) isResized = true;
       }
       if (art) {
         // Artboards that were added stand after the others and are in nobody's way
