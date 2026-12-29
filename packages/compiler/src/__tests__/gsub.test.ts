@@ -54,6 +54,43 @@ describe("built-in GSUB compiler", () => {
     assert.match(res.warnings[1], /twice/);
   });
 
+  it("keeps the current lookup open when a script statement repeats the active default system", () => {
+    const map = new Map(["b", "c", "i", "j"].map((g, idx) => [g, idx + 1]));
+    const repeated = buildGsubFromFea(
+      [
+        "languagesystem DFLT dflt;",
+        "languagesystem latn dflt;",
+        "feature smcp {",
+        "  script DFLT;",
+        "  sub b by c;",
+        "  script DFLT;",
+        "  sub j i by c;",
+        "} smcp;",
+      ].join("\n"),
+      map
+    );
+    assert.deepEqual(repeated.unsupported, []);
+    assert.deepEqual(repeated.warnings, []);
+    assert.equal(repeated.lookupCount, 1);
+
+    const switched = buildGsubFromFea(
+      [
+        "languagesystem DFLT dflt;",
+        "languagesystem latn dflt;",
+        "feature smcp {",
+        "  script DFLT;",
+        "  sub b by c;",
+        "  script latn;",
+        "  sub j i by c;",
+        "} smcp;",
+      ].join("\n"),
+      map
+    );
+    assert.deepEqual(switched.unsupported, []);
+    assert.deepEqual(switched.warnings, []);
+    assert.equal(switched.lookupCount, 2);
+  });
+
   it("matches fontTools feaLib on scripts, languages, features and lookups", needsFontTools, () => {
     const p = sampleProject();
     const { bytes, report } = compileTTF(p, { features: FEA });
