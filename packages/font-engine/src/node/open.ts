@@ -17,7 +17,7 @@ export function openFontFile(file: string): OpenedFont {
     readText: (own) => fs.readFileSync(own, "utf8"),
     readBytes: (own) => new Uint8Array(fs.readFileSync(own)),
     list: filesUnder,
-    inflate: (data) => new Uint8Array(zlib.inflateSync(data)),
-    brotliDecompress: (data) => new Uint8Array(zlib.brotliDecompressSync(data)),
+    inflate: (data, maxOutputLength) => new Uint8Array(zlib.inflateSync(data, maxOutputLength !== undefined ? { maxOutputLength } : undefined)),
+    brotliDecompress: (data, maxOutputLength) => new Uint8Array(zlib.brotliDecompressSync(data, maxOutputLength !== undefined ? { maxOutputLength } : undefined)),
   });
 }

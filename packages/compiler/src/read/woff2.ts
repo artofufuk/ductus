@@ -1,6 +1,7 @@
 /** WOFF2 back to tables: the reverse of ../woff2, with the glyf and hmtx transforms. */
 import { BinaryWriter } from "../binary.js";
 import { KNOWN_TAGS } from "../woff2/tags.js";
+import { MAX_UNPACKED, tooLargeError, unpackLimited } from "./container.js";
 import { at, present } from "./present.js";
 
 /** Reads one of the streams that WOFF2 takes tables apart into. */
@@ -171,7 +172,10 @@ function rebuildHmtx(data: Uint8Array, longCount: number, xMins: number[]): Uint
   return w.toUint8Array();
 }
 
-export function rebuildWoff2(bytes: Uint8Array, decompress: ((data: Uint8Array) => Uint8Array) | undefined): Map<string, Uint8Array> {
+export function rebuildWoff2(
+  bytes: Uint8Array,
+  decompress: ((data: Uint8Array, maxOutputLength?: number) => Uint8Array) | undefined
+): Map<string, Uint8Array> {
   if (!decompress) throw new Error("WOFF2 files need a Brotli decompressor");
   const file = new Stream(bytes);
   file.bytes(4);
@@ -193,8 +197,8 @@ export function rebuildWoff2(bytes: Uint8Array, decompress: ((data: Uint8Array) 
 
   const compressed = file.bytes(compressedLength);
   const totalStored = directory.reduce((sum, entry) => sum + entry.stored, 0);
-  if (totalStored > 64 * 1024 * 1024) throw new Error("woff2: the font is too large");
-  const data = new Stream(decompress(compressed));
+  if (totalStored > MAX_UNPACKED) throw tooLargeError();
+  const data = new Stream(unpackLimited(decompress, compressed, totalStored));
   const tables = new Map<string, Uint8Array>();
   const transformed = new Set<string>();
   for (const entry of directory) {

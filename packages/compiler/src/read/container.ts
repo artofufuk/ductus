@@ -4,9 +4,9 @@ import { rebuildWoff2 } from "./woff2.js";
 /** Decompressors, which the caller supplies so that this module needs no Node built-ins. */
 export interface FontDecoders {
   /** zlib, for WOFF. */
-  inflate?: ((data: Uint8Array) => Uint8Array) | undefined;
+  inflate?: ((data: Uint8Array, maxOutputLength?: number) => Uint8Array) | undefined;
   /** Brotli, for WOFF2. */
-  brotliDecompress?: ((data: Uint8Array) => Uint8Array) | undefined;
+  brotliDecompress?: ((data: Uint8Array, maxOutputLength?: number) => Uint8Array) | undefined;
 }
 
 export type FontTables = Map<string, Uint8Array>;
@@ -15,7 +15,29 @@ export type FontTables = Map<string, Uint8Array>;
 const SIGNATURE = { woff: 0x774f4646, woff2: 0x774f4632, collection: 0x74746366 } as const;
 const SFNT = new Set([0x00010000, 0x4f54544f, 0x74727565, 0x74797031]);
 
-const MAX_DECOMPRESSED = 64 * 1024 * 1024;
+export const MAX_UNPACKED_MB = 512;
+export const MAX_UNPACKED = MAX_UNPACKED_MB * 1024 * 1024;
+export const tooLargeError = () => new Error(`The font has more than ${MAX_UNPACKED_MB} MB when unpacked; open its TTF or OTF file instead`);
+
+const isLimitError = (error: unknown): boolean =>
+  error instanceof RangeError || (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "ERR_BUFFER_TOO_LARGE");
+
+export function unpackLimited(
+  decompress: (data: Uint8Array, maxOutputLength?: number) => Uint8Array,
+  data: Uint8Array,
+  expectedLength: number
+): Uint8Array {
+  let unpacked: Uint8Array;
+  try {
+    unpacked = decompress(data, expectedLength);
+  } catch (error) {
+    if (isLimitError(error)) throw new Error("The font file is damaged");
+    throw error;
+  }
+  if (unpacked.length !== expectedLength) throw new Error("The font file is damaged");
+  return unpacked;
+}
+
 const tagAt = (bytes: Uint8Array, at: number) => String.fromCharCode(...bytes.subarray(at, at + 4));
 
 /** Reads the directory at `start`. */
@@ -39,16 +61,18 @@ function woffTables(bytes: Uint8Array, view: DataView, inflate: FontDecoders["in
   const tables: FontTables = new Map();
   const count = view.getUint16(12);
   if (44 + count * 20 > bytes.length) throw new Error("The font file is incomplete. Download or export it again");
+  let totalUnpacked = 0;
   for (let i = 0; i < count; i++) {
     const at = 44 + i * 20;
     const offset = view.getUint32(at + 4);
     const stored = view.getUint32(at + 8);
     const length = view.getUint32(at + 12);
-    if (offset + stored > bytes.length || stored > length || length > MAX_DECOMPRESSED) throw new Error("The font file is damaged");
+    if (offset + stored > bytes.length || stored > length) throw new Error("The font file is damaged");
+    totalUnpacked += length;
+    if (length > MAX_UNPACKED || totalUnpacked > MAX_UNPACKED) throw tooLargeError();
     const data = bytes.subarray(offset, offset + stored);
     if (stored < length && !inflate) throw new Error("WOFF files need a zlib decompressor");
-    const table = stored < length ? inflate!(data) : data;
-    if (table.length !== length) throw new Error("The font file is damaged");
+    const table = stored < length ? unpackLimited(inflate!, data, length) : data;
     tables.set(tagAt(bytes, at), table);
   }
   return tables;
