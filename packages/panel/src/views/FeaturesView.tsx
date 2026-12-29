@@ -85,13 +85,22 @@ const BOTTOM_FIELDS: readonly FieldSpec[] = [
 interface MetaTextFieldProps {
   spec: FieldSpec;
   value: string;
+  /** Another number for another font. */
+  openedFonts: number;
   onCommit: (value: string) => void;
 }
 
-function MetaTextField({ spec, value, onCommit }: MetaTextFieldProps) {
+function MetaTextField({ spec, value, openedFonts, onCommit }: MetaTextFieldProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const draftRef = useRef<string | null>(null);
   draftRef.current = draft;
+  const fontRef = useRef(openedFonts);
+  if (fontRef.current !== openedFonts) {
+    // The document of the font that this was typed for is no longer the one in front
+    fontRef.current = openedFonts;
+    draftRef.current = null;
+    setDraft(null);
+  }
   const valueRef = useRef(value);
   valueRef.current = value;
   const onCommitRef = useRef(onCommit);
@@ -197,6 +206,7 @@ export function FeaturesView() {
       <MetaTextField
         spec={spec}
         value={project[spec.key] ?? ""}
+        openedFonts={state.openedFonts}
         onCommit={(next) => updateFontInfo({ [spec.key]: next })}
       />
     </div>

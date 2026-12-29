@@ -34,6 +34,8 @@ export interface StudioState {
   statusMessage: string;
   /** Counts undo and redo, whose outlines have to go back to the artboards. */
   historySteps: number;
+  /** Counts the fonts that were opened, one with every document. What is typed for one is not for the next. */
+  openedFonts: number;
   /** Whether the last of them was an undo. */
   isUndone: boolean;
 }
@@ -170,6 +172,7 @@ function reducer(state: StudioState, action: StudioAction): StudioState {
         past: NO_HISTORY,
         future: NO_HISTORY,
         selectedNodes: [],
+        openedFonts: state.openedFonts + 1,
         selectedGlyphName: chosenIn(action.project, state.selectedGlyphName)
       };
     case "UNDO": {
@@ -312,6 +315,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       selectedGlyphName: selectedGlyphName ?? chosenIn(project, FIRST_LETTER),
       selectedNodes: [],
       statusMessage: "",
+      openedFonts: 0,
       historySteps: 0,
       isUndone: false
     };

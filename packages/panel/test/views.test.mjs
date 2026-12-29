@@ -530,6 +530,15 @@ describe("the main panel", () => {
     assert.equal(shown.font().glyphs.A.anchors[0].name, "bottom");
   });
 
+  it("does not write what was typed for one font into the next one", async () => {
+    const view = (shown = await show(views.Features, one));
+    await view.fill("License", "Only for this one", null);
+    await view.run({ type: "LOAD_PROJECT", project: { ...one, familyName: "Another", license: "OFL-1.1" } });
+    assert.equal(view.field("License").value, "OFL-1.1");
+    await view.leave();
+    assert.deepEqual([view.font().familyName, view.font().license], ["Another", "OFL-1.1"]);
+  });
+
   it("changes the anchors of the letter that is shown, also right after another one was", async () => {
     const top = { name: "top", x: 300, y: 700 };
     const two = { ...one, glyphs: { ...one.glyphs, A: { ...one.glyphs.A, anchors: [top, { ...top, name: "ogonek", y: 0 }] }, V: { ...one.glyphs.V, anchors: [{ ...top, name: "bottom", y: 10 }, { ...top, name: "cedilla", y: 5 }] } } };
