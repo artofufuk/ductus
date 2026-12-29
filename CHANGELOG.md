@@ -20,6 +20,11 @@
 - `Sync` says how many artboards have a drawing and no character, and how to name them.
 - `Entire Font` lists all letters of the font. It had the 99 of Basic Latin only, whatever was drawn.
 - Artboards that were made by hand are not made larger for artwork that was there before, and stay as close together as they are. 0.3.1 still did so with the first edit after the font was saved in the document.
+- Guides and the letters behind go along with their artboards while their layers are hidden, and the layers are hidden again after that ([#41](https://github.com/artofufuk/ductus/issues/41)). They stayed where they were, and the next letters were read with a wrong width.
+- `Sweep` and `Radial` in the Outline panel reach the artboard, and so does another change of color that moves no point ([#42](https://github.com/artofufuk/ductus/issues/42)).
+- Every master has a layer of its own, also when two names differ in spaces only or have no Latin letters ([#43](https://github.com/artofufuk/ductus/issues/43)). Fonts that were saved with one layer for two masters get the second one back when it is shown.
+- Saving a large font stops at once when the document wants all of it anew ([#44](https://github.com/artofufuk/ductus/issues/44)).
+- On Windows the live font is written under another name when the old file is in use and Windows calls that a missing permission, and no temporary file is left when that fails. Files on a server open and save from the dialogs ([#47](https://github.com/artofufuk/ductus/issues/47)).
 
 ### fonts
 
@@ -32,6 +37,8 @@
 - UFO keeps glyphs that are not exported (`public.skipExportGlyphs`), labels, the description, and the weight and width of every master.
 - After an export the dialog lists feature rules and characters that were left out, in variable fonts too.
 - An export that fails leaves the old file as it was. Exporting UFO again deletes letters that are gone, only where the UFO says that Ductus made it.
+- Advance widths that are the same at the end of a font are stored once, in `hmtx` of all formats. That is smaller for fonts with one width and for CJK, and fontTools reads the WOFF2 files again ([#49](https://github.com/artofufuk/ductus/issues/49)).
+- UFO sources and the copies for recovery have no file with a name that Windows keeps for itself, such as `con.glif` or `nul.glif`. They are written as `_con.glif` ([#53](https://github.com/artofufuk/ductus/issues/53)).
 
 ### panels
 
@@ -47,6 +54,11 @@
 - The panel finds the server by itself, on any free port and with a token of its own, so that several clients can run at once. The server needs a panel from the same version on: that of 0.3.1 has no token and cannot connect, while a new panel still finds an older server.
 - Fonts with many thousands of glyphs go through the bridge in parts.
 - `illustrator_pull_selection` keeps the width of a letter that is there, and takes a `masterId`. `studio_delete_glyphs` gives accented letters the outline of a part that is deleted.
+- The folder with the address and the token of the server is open to its user only, and a request with a broken address is refused ([#45](https://github.com/artofufuk/ductus/issues/45)).
+
+### installers
+
+- `Ductus-macOS.pkg` turns the panel on for the accounts of the Mac when nobody is logged in, as with a remote installation, and the setting counts without a new login ([#46](https://github.com/artofufuk/ductus/issues/46)).
 
 ## 0.3.1
 

@@ -67,20 +67,19 @@ interface CepFiles {
 }
 
 const dialogs = (): CepFiles => (window as unknown as { cep?: { fs?: CepFiles } }).cep?.fs ?? {};
+/** The path that a dialog has answered with, which may be a URI: `file:///Users/…`, `file://C:/…` or, on a server, `file://server/share/…`. */
 const pathOf = (data: unknown): string | null => {
   const own = Array.isArray(data) ? data[0] : data;
   if (typeof own !== "string" || own === "") return null;
   if (!own.startsWith("file://")) return own;
-  const stripped = own.replace(/^file:\/\//, "");
-  let decoded = stripped;
+  let path = own.slice("file://".length);
   try {
-    decoded = decodeURIComponent(stripped);
+    path = decodeURIComponent(path);
   } catch {
-    // Keep raw path when percent-encoding is malformed
+    // A percent sign of the name itself
   }
-  if (decoded.startsWith("/")) return decoded.replace(/^\/(?=[A-Za-z]:)/, "");
-  if (/^localhost\//i.test(decoded)) return decoded.slice("localhost".length).replace(/^\/(?=[A-Za-z]:)/, "");
-  return `//${decoded}`;
+  path = path.replace(/^localhost(?=\/)/i, "").replace(/^\/(?=[A-Za-z]:)/, "");
+  return /^(\/|[A-Za-z]:)/.test(path) ? path : `//${path}`;
 };
 
 /** Asks with the open dialog of the system; null when it was cancelled. */

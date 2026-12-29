@@ -21,6 +21,8 @@ describe("dialog path normalization", () => {
       ["file://server/share/My%20Font.ttf", "//server/share/My Font.ttf"],
       ["file:////server/share/Font.ttf", "//server/share/Font.ttf"],
       ["file:///C:/Users/Font%20A.ttf", "C:/Users/Font A.ttf"],
+      ["file://C:/Fonts/A.ttf", "C:/Fonts/A.ttf"],
+      ["file://D:/100%.ttf", "D:/100%.ttf"],
       ["file://localhost/C:/Fonts/A.ttf", "C:/Fonts/A.ttf"],
       ["file:///Users/me/Font.ttf", "/Users/me/Font.ttf"],
       ["\\\\server\\share\\Font.ttf", "\\\\server\\share\\Font.ttf"],
