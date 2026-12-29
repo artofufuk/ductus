@@ -167,6 +167,7 @@ expose({
 
       return withoutAlerts(function () {
         var refused = [];
+        var reason = "";
         for (var i = 0; i < glyphs.length; i++) {
           var index = indexes["_" + glyphs[i].glyphName];
           if (index === undefined) continue;
@@ -178,6 +179,7 @@ expose({
                 if (paths[p].stroked && paths[p].strokeWidth > 0) stroked.push(paths[p]);
               }
               if (stroked.length === 0) continue;
+              assertEditable(stroked, glyphs[i].glyphName);
               app.redraw();
               doc.selection = stroked;
               app.executeMenuCommand("OffsetPath v22");
@@ -206,14 +208,18 @@ expose({
             // What the command has made is selected
             noteDrawing(art.ids[index], doc.selection || []);
             changed++;
-          } catch (_lockedLetter) {
+          } catch (letterError) {
             refused.push(String(glyphs[i].glyphName));
+            if (!reason) reason = String(letterError && letterError.message ? letterError.message : letterError);
           }
         }
         doc.selection = null;
         app.redraw();
         var result = { changed: changed, unread: unread };
-        if (refused.length > 0) result.refused = refused;
+        if (refused.length > 0) {
+          result.refused = refused;
+          result.reason = reason;
+        }
         return ok(result);
       });
     } catch (e) {

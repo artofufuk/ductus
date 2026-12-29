@@ -864,4 +864,27 @@ describe("host script", () => {
     assert.deepEqual(o.pathPoints.map(({ anchor }) => [...anchor]), [[410, -80], [460, -80], [460, -20]]);
     assert.deepEqual(i.pathPoints.map(({ anchor }) => [...anchor]), iBefore);
   });
+
+  it("touches no path of a letter when one of them is locked", () => {
+    const at = (x, y) => ({ x, y, inX: x, inY: y, outX: x, outY: y, degree: 1 });
+    const make = () => {
+      const [first, second] = [pathItem([[10, -80], [40, -80], [40, -20]]), pathItem([[50, -80], [90, -80], [90, -20]])];
+      second.locked = true;
+      const layer = { name: "Master_Regular", visible: true, locked: false, pageItems: [first, second] };
+      first.layer = second.layer = layer;
+      const document = { name: "Font.ai", artboards: [{ name: "H", artboardRect: [0, 0, 100, -100] }], layers: [layer], pathItems: [first, second] };
+      return { host: hostWith(document), first };
+    };
+    const contours = [[50, 200], [250, 450]].map(([from, to]) => ({ closed: true, nodes: [at(from, 0), at(to, 0), at(to, 600)] }));
+    const replace = (host, glyph) => JSON.parse(host.replaceOutlines({ unitsPerEm: 1000, descender: -200, glyphs: [{ glyphName: "H", ...glyph }] })).result;
+
+    // The panel does not know this drawing yet, so that it is changed by a matrix
+    for (const move of [undefined, [0.5, 0, 0, 1, 0, 0]]) {
+      const { host, first } = make();
+      const before = JSON.stringify(first.pathPoints);
+      const { refused, reason } = replace(host, { contours, move });
+      assert.deepEqual([refused, reason], [["H"], "H is locked"]);
+      assert.equal(JSON.stringify(first.pathPoints), before);
+    }
+  });
 });

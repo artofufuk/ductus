@@ -136,8 +136,8 @@ export async function runPathCommandInIllustrator(opts: {
   glyphs: { glyphName: string; contours: GlyphContour[] }[];
   unitsPerEm: number;
   descender: number;
-}): Promise<{ changed: number; unread?: number }> {
-  return callHost<{ changed: number; unread?: number }>("runPathCommand", opts);
+}): Promise<{ changed: number; unread?: number; refused?: string[]; reason?: string }> {
+  return callHost<{ changed: number; unread?: number; refused?: string[]; reason?: string }>("runPathCommand", opts);
 }
 
 export interface DocumentFontData {

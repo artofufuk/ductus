@@ -135,7 +135,7 @@ export function OutlineView() {
   const runPathCommand = async (label: string, command: PathCommand) => {
     resetInputs();
     try {
-      const { changed, unread = 0 } = await runPathCommandInIllustrator({
+      const { changed, unread = 0, refused = [], reason = "" } = await runPathCommandInIllustrator({
         command,
         glyphs: targetNames.flatMap((name) => {
           const glyph = project.glyphs[name];
@@ -144,7 +144,8 @@ export function OutlineView() {
         unitsPerEm: project.metrics.unitsPerEm,
         descender: project.metrics.descender
       });
-      dispatch({ type: "SET_STATUS", message: changed > 0 ? `${label} (${changed})` : unread > 0 ? "The last strokes are being read. Try again in a moment" : `${label}: nothing to do` });
+      const left = refused.length > 1 ? `${reason}, and ${refused.length - 1} more were left as they are` : reason;
+      dispatch({ type: "SET_STATUS", message: refused.length > 0 ? (changed > 0 ? `${label} (${changed}). ${left}` : left) : changed > 0 ? `${label} (${changed})` : unread > 0 ? "The last strokes are being read. Try again in a moment" : `${label}: nothing to do` });
     } catch (err) {
       dispatch({ type: "SET_STATUS", message: err instanceof Error ? err.message : String(err) });
     }

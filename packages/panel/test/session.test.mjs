@@ -531,4 +531,38 @@ describe("the main panel and its document", () => {
     assert.deepEqual(session.font.kerning.map(({ left, right, value }) => [left, right, value]), [["H", "H", -5], ["H", "I", -24]]);
     assert.deepEqual(ai.document.artboards.map(({ name }) => name).sort(), ["H", "I", "O"]);
   });
+
+  it("gives a locked letter another width, for which its paths stay as they are", async () => {
+    const { session, idle } = open();
+    const refused = [];
+    onRefusedLetters((why) => refused.push(why));
+    await session.draw(font());
+    await idle();
+    pathOf("H").locked = true;
+    const before = session.font;
+    session.font = withSpacing(before, "H", { width: 800 });
+    writeChangesBack(before, session.font);
+    await idle();
+    await session.sync(true);
+    assert.deepEqual([session.font.glyphs.H.advanceWidth, refused], [800, []]);
+  });
+
+  it("says which letters of another master are locked, and shows them as they are drawn", async () => {
+    const { session, actions, idle } = open();
+    await session.draw(font());
+    await idle();
+    await session.showMaster("bold");
+    await idle();
+    await session.showMaster("regular");
+    await idle();
+    const { glyphs } = session.font;
+    const { H } = glyphs;
+    session.font = { ...session.font, glyphs: { ...glyphs, H: { ...H, layers: { bold: { ...H.layers.bold, contours: [box(50, 0, 400, 700)] } } } } };
+    for (const item of ai.document.layers.find(({ name }) => /bold/i.test(name)).list) item.locked = true;
+    actions.length = 0;
+    await session.showMaster("bold");
+    await idle();
+    assert.ok(actions.some(({ message }) => /H is locked and stays as it was/.test(message ?? "")));
+    assert.equal(Math.round(right(session.font.glyphs.H.layers.bold)), 680);
+  });
 });

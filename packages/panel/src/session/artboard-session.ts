@@ -40,7 +40,7 @@ import { chooseKernMaster } from "../lib/kern-master";
 import { layerNameOf, layersFor, layersToRead, withLayerNames } from "../lib/master-layers";
 import { mergeReading } from "../lib/merge-reading";
 import { pause } from "../lib/slices";
-import { isWritingBack } from "../lib/write-back";
+import { isWritingBack, lockedMessage } from "../lib/write-back";
 import { activeDrawing, createBlankProject, getActiveGlyphLayer, type StudioAction } from "../state/project-store";
 import { FontKeeper, rest } from "./font-keeper";
 import { LiveFont } from "./live-font";
@@ -299,6 +299,7 @@ export class ArtboardSession {
       artboardMasterId: masterId === defaultMasterId(from) ? undefined : masterId,
       masters: from.masters.map((master) => (master.id === leavingId && leavingId !== masterId ? { ...master, moreLayers: hidden } : master))
     };
+    const locked: string[] = [];
     const onBoards = Object.values(next.glyphs).filter(({ sourceDrawing }) => sourceDrawing);
     for (let i = 0; i < onBoards.length; i += DRAW_BATCH) {
       const glyphs = onBoards.slice(i, i + DRAW_BATCH).map((glyph) => {
@@ -306,16 +307,18 @@ export class ArtboardSession {
         const contours = layer && layer.contours.length > 0 ? layer.contours : undefined;
         return { glyphName: glyph.name, advanceWidth: layer?.advanceWidth ?? glyph.advanceWidth, contours, room: roomOf(contoursBounds(contours ?? [])) };
       });
-      await drawGlyphsInIllustrator({ glyphs, metrics: target.metrics, layerName: layerNameOf(from, masterId), isLast: false });
+      const { left = [] } = await drawGlyphsInIllustrator({ glyphs, metrics: target.metrics, layerName: layerNameOf(from, masterId), isLast: false });
+      locked.push(...left);
       if (onBoards.length > DRAW_BATCH) this.report(`Drawing ${Math.min(i + DRAW_BATCH, onBoards.length)} of ${onBoards.length}`);
     }
     const leaving = from.masters.find(({ id }) => id === leavingId);
     const isSameHeight = (["ascender", "descender", "capHeight", "xHeight"] as const).every((key) => target.metrics[key] === leaving?.metrics[key]);
     if (!isSameHeight) await syncGuidesInIllustrator(target.metrics);
     // Those without an outline are read: what is on the layer belongs to the font
-    this.trustArtboards(next, onBoards, (font, name) => (masterLayer(font, name, masterId)?.contours.length ?? 0) > 0);
+    const isLeft = new Set(locked);
+    this.trustArtboards(next, onBoards, (font, name) => !isLeft.has(name) && (masterLayer(font, name, masterId)?.contours.length ?? 0) > 0);
     chooseKernMaster(masterId);
-    this.report(target.name);
+    this.report(locked.length > 0 ? `${target.name}. ${lockedMessage(locked)}` : target.name);
     return true;
   }
 

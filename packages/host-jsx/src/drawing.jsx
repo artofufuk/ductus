@@ -153,6 +153,11 @@ function isItemEditable(item) {
   return true;
 }
 
+/** Before anything of a letter is touched: with the first of three paths changed and the second one locked it would be neither old nor new. */
+function assertEditable(paths, glyphName) {
+  for (var i = 0; i < paths.length; i++) if (!isItemEditable(paths[i])) throw new Error(String(glyphName) + " is locked");
+}
+
 // Puts the outline of a glyph on its artboard. Paths whose points only moved
 // keep their appearance; else they are drawn again as one compound path, which
 // is added to `drawn` for takeUp(). The box of the glyph is `art.frames[index]`.
@@ -161,12 +166,12 @@ function replaceOutline(doc, art, index, glyph, opts, drawn, always) {
   var leaves = pathsOf(art, index);
   var paths = [];
   for (var l = 0; l < leaves.length; l++) paths.push(leaves[l].item);
-  for (var k = 0; k < paths.length; k++) {
-    if (!isItemEditable(paths[k])) throw new Error(String(glyph.glyphName) + " is locked");
-  }
   var contours = glyph.contours || [];
-  if (!always && hasSamePoints(paths, contours)) {
-    if (isInPlace(paths, contours, frame, 0)) return;
+  var hasSame = !always && hasSamePoints(paths, contours);
+  // Of a locked letter the width can change all the same
+  if (hasSame && isInPlace(paths, contours, frame, 0)) return;
+  assertEditable(paths, glyph.glyphName);
+  if (hasSame) {
     var hasGradient = false;
     for (var g = 0; g < paths.length; g++) if (gradientOf(paths[g])) hasGradient = true;
     // A gradient is fitted again when points move, and has to be drawn with them
@@ -198,13 +203,16 @@ function replaceOutline(doc, art, index, glyph, opts, drawn, always) {
 }
 
 /** Changes what the user has drawn for a glyph meanwhile in the way in which the panel has changed the glyph: `map` is [a, b, c, d, x, y], in units. */
-function moveDrawing(art, index, map) {
+function moveDrawing(art, index, map, glyphName) {
   var frame = art.frames[index];
   function moved(point) {
     var at = mapped(map, [(point[0] - frame.x) / frame.scale, (point[1] - frame.y) / frame.scale]);
     return [frame.x + at[0] * frame.scale, frame.y + at[1] * frame.scale];
   }
   var leaves = pathsOf(art, index);
+  var paths = [];
+  for (var p = 0; p < leaves.length; p++) paths.push(leaves[p].item);
+  assertEditable(paths, glyphName);
   for (var i = 0; i < leaves.length; i++) {
     if (isMove(map)) leaves[i].item.translate(map[4] * frame.scale, map[5] * frame.scale);
     else {
@@ -318,7 +326,7 @@ expose({
           try {
             if (glyph.contours && glyph.move !== undefined && isUnread(art.ids[index])) {
               if (!glyph.move) continue;
-              moveDrawing(art, index, glyph.move);
+              moveDrawing(art, index, glyph.move, glyph.glyphName);
               glyph = { glyphName: glyph.glyphName, advanceWidth: glyph.advanceWidth, isMoved: true };
             } else if (glyph.contours) replaceOutline(doc, art, index, glyph, opts, drawn);
             if (glyph.advanceWidth !== undefined && fitGlyph(doc, art, index, glyph)) isResized = true;

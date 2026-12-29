@@ -123,7 +123,8 @@ function nextPart(project: FontProject): WrittenGlyph[] {
   return part;
 }
 
-function lockedMessage(refused: readonly string[]): string {
+/** What the status line says of letters with something locked in them. */
+export function lockedMessage(refused: readonly string[]): string {
   const shown = refused.slice(0, 4).join(", ");
   const more = refused.length > 4 ? ` and ${refused.length - 4} more` : "";
   return refused.length === 1 && !more
