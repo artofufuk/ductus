@@ -4,7 +4,7 @@ import { StageInfo } from "./stage/StageInfo";
 import { StageTools } from "./stage/StageTools";
 import { stageLayout } from "./stage/layout";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { autoKernProject, getKerningValue, kernedPair, kernPair } from "@ductus/font-engine";
+import { autoKernPair, getKerningValue, kernedPair, kernPair } from "@ductus/font-engine";
 import { useKernMaster } from "../lib/kern-master";
 import { glyphOutline } from "../lib/outlines";
 import { defaultAdvanceForGlyph, defaultSidebearingsForGlyph } from "../lib/glyph-metrics";
@@ -276,11 +276,8 @@ export function KerningStage({
   };
 
   const handleAutoKernActive = () => {
-    const res = autoKernProject(project, { masterId });
-    if (res.pairsAdded > 0) {
-      const computed = getKerningValue(res.project, activeLeft, activeRight, masterId).value;
-      updateKern(activeLeft, activeRight, computed);
-    }
+    const computed = autoKernPair(project, activeLeft, activeRight, { masterId });
+    if (computed !== null) updateKern(activeLeft, activeRight, computed);
   };
 
   const cycleContext = () => {
