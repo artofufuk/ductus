@@ -21,7 +21,7 @@ const DIRECTIONS = [
 ];
 
 /** Parses decimal font versions (`1.5` -> `1.500`, `1,5` -> `1.500`). */
-export function parseFontVersion(text: string): { versionMajor: number; versionMinor: number } | null {
+function parseFontVersion(text: string): { versionMajor: number; versionMinor: number } | null {
   const normalized = text.trim().replace(",", ".");
   const match = /^(\d+)(?:\.(\d{1,3}))?$/.exec(normalized);
   if (!match) return null;
