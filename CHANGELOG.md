@@ -1,5 +1,9 @@
 # changes
 
+## unreleased
+
+- The release workflow builds nothing for a release that is published with both installers already. It built them again, and failed when GitHub had no Mac for it.
+
 ## 0.3.1
 
 ### documents and letters
