@@ -163,6 +163,7 @@
   white-space: nowrap;
 }
 
+.ai-term-row:focus,
 .ai-term-row:hover {
   background: rgba(var(--shine), 0.06);
 }

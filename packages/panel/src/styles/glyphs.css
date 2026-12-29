@@ -103,6 +103,8 @@
   text-overflow: ellipsis;
 }
 
+/* Illustrator 2021 does not know :focus-visible, and the arrow keys have to show where they are */
+.ai-menu-item:focus,
 .ai-menu-item:hover {
   background: var(--face-62);
 }
