@@ -40,9 +40,9 @@ function shownStyle({ masters, activeMasterId }: FontProject, styles: readonly F
 
 /** Shows a file or folder that was written, in Finder or the Explorer. */
 function reveal({ os }: NodeSystem, target: string): void {
-  const processes = nodeModule<{ execFile: (file: string, args: string[]) => void }>("child_process");
+  const processes = nodeModule<{ execFile: (file: string, args: string[], options?: { windowsVerbatimArguments?: boolean }) => void }>("child_process");
   if (os.platform() === "darwin") processes?.execFile("open", ["-R", target]);
-  else processes?.execFile("explorer.exe", [`/select,${target}`]);
+  else processes?.execFile("explorer.exe", [`/select,"${target}"`], { windowsVerbatimArguments: true });
 }
 
 const closeDialog = () => window.__adobe_cep__?.closeExtension?.();
@@ -64,6 +64,7 @@ export function ExportView({ standalone = false }: { standalone?: boolean }) {
   const [showsWhenDone, setShowsWhenDone] = useState(true);
   const [status, setStatus] = useState<string | null>(null);
   const isExporting = useRef(false);
+  const platform = nodeSystem()?.os.platform() ?? null;
 
   const hasVariations = project.masters.length > 1 && project.axes.length > 0;
   const isForEditors = isSource(format);
@@ -201,7 +202,7 @@ export function ExportView({ standalone = false }: { standalone?: boolean }) {
             />
           )}
           <Checkbox label="Release Folder with Metadata, License and Specimen" isChecked={isFolder} isDisabled={format === "bundle" || isAll || isForEditors} onChange={setWantsFolder} />
-          <Checkbox label="Show in Finder When Done" isChecked={showsWhenDone} onChange={setShowsWhenDone} />
+          {platform && <Checkbox label={platform === "win32" ? "Show in Explorer When Done" : "Show in Finder When Done"} isChecked={showsWhenDone} onChange={setShowsWhenDone} />}
         </fieldset>
       </div>
 

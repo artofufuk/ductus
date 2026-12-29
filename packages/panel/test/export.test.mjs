@@ -128,6 +128,34 @@ describe("the export dialog", () => {
     assert.match(dialogs.shown.at(-1), /^The Font Could Not Be Exported\n\nThe folder is gone/);
     assert.match(view.text(), /Not exported/);
   });
+
+  it("uses Explorer wording and verbatim /select quoting on Windows, and hides the option in browsers", async () => {
+    const origCepNode = globalThis.cep_node;
+    try {
+      globalThis.cep_node = {
+        require: (id) => {
+          if (id === "child_process") return { execFile: (...command) => revealed.push(command) };
+          if (id === "os") return { ...require("os"), platform: () => "win32" };
+          return require(id);
+        },
+      };
+      const winView = await open(one);
+      assert.ok(winView.field("Show in Explorer When Done"));
+      await winView.press("Export…");
+      assert.equal(revealed.length, 1);
+      assert.equal(revealed[0][0], "explorer.exe");
+      assert.match(revealed[0][1][0], /^\/select,".*MyFont-Regular\.otf"$/);
+      assert.deepEqual(revealed[0][2], { windowsVerbatimArguments: true });
+      await winView.close();
+      shown = null;
+
+      delete globalThis.cep_node;
+      const webView = await open(one);
+      assert.throws(() => webView.field(/Show in .* When Done/));
+    } finally {
+      globalThis.cep_node = origCepNode;
+    }
+  });
 });
 
 
