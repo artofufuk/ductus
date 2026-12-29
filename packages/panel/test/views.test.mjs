@@ -497,6 +497,36 @@ describe("the main panel", () => {
     await shown.leave();
     assert.equal(shown.font().note, "Saved on close");
   });
+
+  it("edits anchor positions and names with ValueField, allowing negatives and refusing duplicates", async () => {
+    const withAnchors = {
+      ...one,
+      glyphs: {
+        ...one.glyphs,
+        A: {
+          ...one.glyphs.A,
+          anchors: [
+            { name: "top", x: 300, y: 700 },
+            { name: "bottom", x: 300, y: 0 },
+          ],
+        },
+      },
+    };
+    shown = await show(views.Anchors, withAnchors, { selected: "A" });
+    await shown.fill("Y (UPM)", "-50");
+    assert.equal(shown.font().glyphs.A.anchors[0].y, -50);
+    await shown.fill("Y (UPM)", "abc");
+    assert.equal(shown.font().glyphs.A.anchors[0].y, -50);
+
+    await shown.fill("Anchor Name", "bottom");
+    assert.equal(shown.font().glyphs.A.anchors[0].name, "top");
+    assert.match(shown.state().statusMessage, /already exists/);
+
+    await shown.fill("X (UPM)", "320", null);
+    await shown.press("Delete Selected Anchor");
+    assert.equal(shown.font().glyphs.A.anchors.length, 1);
+    assert.equal(shown.font().glyphs.A.anchors[0].name, "bottom");
+  });
 });
 
 describe("every view", () => {
