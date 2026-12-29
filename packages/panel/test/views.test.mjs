@@ -530,6 +530,32 @@ describe("the main panel", () => {
     assert.equal(shown.font().glyphs.A.anchors[0].name, "bottom");
   });
 
+  it("changes the anchors of the letter that is shown, also right after another one was", async () => {
+    const top = { name: "top", x: 300, y: 700 };
+    const two = { ...one, glyphs: { ...one.glyphs, A: { ...one.glyphs.A, anchors: [top, { ...top, name: "ogonek", y: 0 }] }, V: { ...one.glyphs.V, anchors: [{ ...top, name: "bottom", y: 10 }, { ...top, name: "cedilla", y: 5 }] } } };
+    const view = (shown = await show(views.Anchors, two, { selected: "A" }));
+    await view.run({ type: "SELECT_GLYPH", name: "V" });
+    await view.fill("Y (UPM)", "-50");
+    assert.deepEqual(view.font().glyphs.V.anchors.map(({ name, y }) => [name, y]), [["bottom", -50], ["cedilla", 5]]);
+    // A field that somebody is in belongs to its letter
+    await view.fill("Y (UPM)", "-70", null);
+    await view.run({ type: "SELECT_GLYPH", name: "A" });
+    await view.leave();
+    assert.deepEqual(view.font().glyphs.A.anchors.map(({ name, y }) => [name, y]), [["top", 700], ["ogonek", 0]]);
+    await view.run({ type: "SELECT_GLYPH", name: "V" });
+    await view.press("Delete Selected Anchor");
+    assert.deepEqual(view.font().glyphs.V.anchors.map(({ name }) => name), ["cedilla"]);
+  });
+
+  it("deletes the anchor whose field somebody went into with the Tab key", async () => {
+    const anchors = ["top", "bottom"].map((name) => ({ name, x: 300, y: 0 }));
+    const view = (shown = await show(views.Anchors, { ...one, glyphs: { ...one.glyphs, A: { ...one.glyphs.A, anchors } } }, { selected: "A" }));
+    const fields = view.elements().filter((element) => element.title === "Y (UPM)");
+    await act(async () => fields[1].focus());
+    await view.press("Delete Selected Anchor");
+    assert.deepEqual(view.font().glyphs.A.anchors.map(({ name }) => name), ["top"]);
+  });
+
   it("closes an open menu with the Tab key and leaves the other keys alone from then on", async () => {
     const view = (shown = await show(views.Features, one));
     const trigger = view.button("Installable: No Limits");

@@ -20,11 +20,12 @@ export function AnchorsView() {
   const activeLayer = activeGlyph ? getActiveGlyphLayer(project, activeGlyph) : null;
   const anchors = activeLayer?.anchors ?? [];
 
-  const lastProjectRef = useRef(project);
+  /** Newer than what is shown while a field that is left and a button that is pressed come right after each other. */
+  const shownRef = useRef({ project, glyph: activeGlyph?.name });
   const projectRef = useRef(project);
   const anchorsRef = useRef(anchors);
-  if (lastProjectRef.current !== project) {
-    lastProjectRef.current = project;
+  if (shownRef.current.project !== project || shownRef.current.glyph !== activeGlyph?.name) {
+    shownRef.current = { project, glyph: activeGlyph?.name };
     projectRef.current = project;
     anchorsRef.current = anchors;
   }
@@ -200,10 +201,11 @@ export function AnchorsView() {
               const isSelected = safeSelectedIdx === idx;
               return (
                 <div
-                  key={origIdx}
+                  key={`${activeGlyph?.name}:${origIdx}`}
                   className={`ai-term-row ${isSelected ? "is-selected" : ""}`}
                   style={{ gridTemplateColumns: "25px minmax(0, 1fr) 83px", paddingRight: 0 }}
                   onClick={() => setSelectedIdx(idx)}
+                  onFocus={() => setSelectedIdx(idx)}
                 >
                   <span className="ai-term-ln">{idx + 1}</span>
                   <span className="ai-term-label" style={{ paddingLeft: 7 }}>
