@@ -87,4 +87,39 @@ describe("metrics and metrics keys", () => {
     const keyed = applyMetricsKeys({ ...project, glyphs: { ...project.glyphs, A: { ...project.glyphs.A, leftMetricsKey: "=100" } } }).project;
     assert.deepEqual([places(keyed, "Adouble"), getSidebearings(keyed, "Adouble").lsb], [before[1], 100]);
   });
+
+  it("keeps combining marks at their width and preserves tabular figure groups", () => {
+    const digits = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+    const glyphs: Record<string, ReturnType<typeof makeGlyph>> = {
+      acutecomb: { ...makeGlyph("acutecomb", 0x0301, 0, [rectCCW(-80, 600, 80, 720)]), character: "\u0301" },
+      customMark: { ...makeGlyph("customMark", null, 300, [rectCCW(20, 600, 120, 720)]), anchors: [{ name: "_top", x: 70, y: 600 }] },
+      H: makeGlyph("H", 0x48, 600, [rectCCW(50, 0, 550, 700)]),
+    };
+    digits.forEach((name, i) => {
+      glyphs[name] = makeGlyph(name, 0x30 + i, 560, [rectCCW(80, 0, i === 1 ? 220 : 480, 700)]);
+      glyphs[`${name}.tf`] = makeGlyph(`${name}.tf`, null, 600, [rectCCW(100, 0, i === 1 ? 240 : 500, 700)]);
+    });
+    const res = autoSpaceProject(makeBaseProject(glyphs));
+    assert.equal(res.keptMarks, 2);
+    assert.equal(res.keptTabular, true);
+    assert.equal(res.project.glyphs.acutecomb.advanceWidth, 0);
+    assert.equal(res.project.glyphs.customMark.advanceWidth, 300);
+    const baseWidths = new Set(digits.map((name) => res.project.glyphs[name].advanceWidth));
+    const tfWidths = new Set(digits.map((name) => res.project.glyphs[`${name}.tf`].advanceWidth));
+    assert.equal(baseWidths.size, 1);
+    assert.equal(tfWidths.size, 1);
+    assert.ok([...baseWidths][0] >= 560);
+    assert.ok([...tfWidths][0] >= 600);
+    assert.ok(res.spaced.includes("H"));
+  });
+
+  it("allows proportional figures with differing initial widths to space individually", () => {
+    const project = makeBaseProject({
+      one: makeGlyph("one", 0x31, 300, [rectCCW(50, 0, 150, 700)]),
+      zero: makeGlyph("zero", 0x30, 620, [rectCCW(50, 0, 550, 700)]),
+    });
+    const res = autoSpaceProject(project);
+    assert.equal(res.keptTabular, false);
+    assert.notEqual(res.project.glyphs.one.advanceWidth, res.project.glyphs.zero.advanceWidth);
+  });
 });

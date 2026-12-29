@@ -3,7 +3,7 @@
  * Pure TypeScript (no Node built-ins) so it runs identically in the Illustrator panel,
  * CLI, and MCP server.
  */
-import type { FontProject } from "@ductus/shared";
+import type { FontProject, GlyphData, GlyphLayer } from "@ductus/shared";
 import { decomposeGlyph } from "../components.js";
 import { defaultMasterId, masterLayer } from "../interpolation/index.js";
 import { setGlyphClass, setKerningPair } from "../kerning.js";
@@ -105,12 +105,33 @@ export interface AutoSpaceOptions {
 export interface AutoSpaceResult {
   project: FontProject;
   spaced: string[];
+  keptMarks: number;
+  keptTabular: boolean;
+}
+
+const MARK_CHAR = /^\p{M}$/u;
+const DIGIT_NAMES = new Set(["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]);
+
+function isMarkGlyph(glyph: GlyphData, layer: GlyphLayer): boolean {
+  if (glyph.character && MARK_CHAR.test(glyph.character)) return true;
+  if (typeof glyph.unicode === "number" && glyph.unicode >= 0 && glyph.unicode <= 0x10ffff && MARK_CHAR.test(String.fromCodePoint(glyph.unicode))) return true;
+  if ((layer.anchors ?? []).some((anchor) => anchor.name.startsWith("_"))) return true;
+  return layer.advanceWidth === 0;
+}
+
+function figureGroupOf(glyph: GlyphData): string | null {
+  const dot = glyph.name.indexOf(".");
+  const base = dot < 0 ? glyph.name : glyph.name.slice(0, dot);
+  if (DIGIT_NAMES.has(base)) return dot < 0 ? "" : glyph.name.slice(dot);
+  if (dot < 0 && glyph.unicode !== null && glyph.unicode >= 0x30 && glyph.unicode <= 0x39) return "";
+  return null;
 }
 
 /**
  * Assigns optically balanced LSB and RSB to all drawn glyphs based on their
  * horizontal edge profiles: flat stems get full base sidebearings, round edges
  * get medium sidebearings, and diagonal/open edges get tighter sidebearings.
+ * Combining marks keep their width and position, and tabular figure groups keep a shared width.
  */
 export function autoSpaceProject(
   project: FontProject,
@@ -123,13 +144,41 @@ export function autoSpaceProject(
   const ys = buildScanlineYs(project);
   const users = partUsers(project, masterId);
 
+  // Detect tabular figure groups before spacing changes any widths.
+  const figureGroups = new Map<string, { name: string; width: number }[]>();
+  for (const glyph of Object.values(project.glyphs)) {
+    const group = figureGroupOf(glyph);
+    if (group === null) continue;
+    const layer = masterLayer(project, glyph.name, masterId);
+    if (!layer || !computeProfile(project, glyph.name, ys, masterId)) continue;
+    const list = figureGroups.get(group) ?? [];
+    list.push({ name: glyph.name, width: layer.advanceWidth });
+    figureGroups.set(group, list);
+  }
+  const tabularGroups = new Map<string, { names: string[]; oldWidth: number }>();
+  for (const [group, entries] of figureGroups) {
+    if (entries.length < 2) continue;
+    const firstWidth = entries[0].width;
+    if (firstWidth > 0 && entries.every((e) => e.width === firstWidth)) {
+      tabularGroups.set(group, { names: entries.map((e) => e.name), oldWidth: firstWidth });
+    }
+  }
+
   let current = project;
   const spaced: string[] = [];
+  let keptMarks = 0;
 
   for (const name of partsFirst(project, Object.keys(project.glyphs), masterId)) {
     if (name === ".notdef" || name === "space") continue;
+    const glyph = current.glyphs[name];
+    const layer = masterLayer(current, name, masterId);
+    if (!glyph || !layer) continue;
     const profile = computeProfile(current, name, ys, masterId);
     if (!profile) continue;
+    if (isMarkGlyph(glyph, layer)) {
+      keptMarks++;
+      continue;
+    }
 
     const leftOpen = edgeOpenness(profile, "left", upm);
     const rightOpen = edgeOpenness(profile, "right", upm);
@@ -141,8 +190,24 @@ export function autoSpaceProject(
     spaced.push(name);
   }
 
+  let keptTabular = false;
+  const mm = masterMetrics(current, masterId);
+  for (const { names, oldWidth } of tabularGroups.values()) {
+    const newWidths = names.map((name) => masterLayer(current, name, masterId)?.advanceWidth ?? 0);
+    const tabularWidth = Math.max(oldWidth, ...newWidths);
+    for (const name of names) {
+      const bounds = contoursBounds(upright(decomposeGlyph(current, name, masterId), mm));
+      if (!bounds || !Number.isFinite(bounds.xMin) || !Number.isFinite(bounds.xMax)) continue;
+      const ink = bounds.xMax - bounds.xMin;
+      const lsb = Math.round((tabularWidth - ink) / 2);
+      const rsb = tabularWidth - ink - lsb;
+      current = setSidebearings(current, name, { lsb, rsb }, masterId, users);
+    }
+    keptTabular = true;
+  }
+
   const cascaded = applyMetricsKeys(current, undefined, masterId);
-  return { project: cascaded.project, spaced };
+  return { project: cascaded.project, spaced, keptMarks, keptTabular };
 }
 
 export interface AutoKernOptions {

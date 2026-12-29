@@ -154,7 +154,17 @@ export function MasterTools({ project, master, slantsLetters, commit, onToggleSl
       <button type="button" className={`ai-flat-icon-btn ${slantsLetters ? "is-active" : ""}`} title="Slant the Letters with the Italic Angle" aria-label="Slant Letters" onClick={onToggleSlanting}>
         <Icon name="slantLetters" />
       </button>
-      <button type="button" className="ai-flat-icon-btn" title="Space All Letters of the Master by Their Shapes" aria-label="Auto-Space Master" onClick={() => commit(autoSpaceProject(project, { masterId: master.id }).project, "Spaced", true)}>
+      <button
+        type="button"
+        className="ai-flat-icon-btn"
+        title="Space All Letters of the Master by Their Shapes"
+        aria-label="Auto-Space Master"
+        onClick={() => {
+          const { project: next, spaced, keptMarks, keptTabular } = autoSpaceProject(project, { masterId: master.id });
+          const kept = [keptMarks > 0 ? `${keptMarks} marks` : "", keptTabular ? "the width of the figures" : ""].filter(Boolean);
+          commit(next, `Spaced ${spaced.length} letters${kept.length > 0 ? `, kept ${kept.join(" and ")}` : ""}`, true);
+        }}
+      >
         <Icon name="autoSpace" />
       </button>
       <button type="button" className="ai-flat-icon-btn" title="Kern All Letters of the Master by Their Shapes" aria-label="Auto-Kern Master" onClick={() => commit(autoKernProject(project, { masterId: master.id }).project, "Kerned")}>
