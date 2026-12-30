@@ -58,6 +58,9 @@ export class FontKeeper {
 
   /** `font` is what the document has, `parts` for a large one. */
   hasSaved(font: FontProject, parts: FontParts | null): void {
+    window.clearTimeout(this.copyTimer);
+    this.copyTimer = 0;
+    this.copiedAt = 0;
     this.isLeftAlone = false;
     this.parts = parts;
     this.savedData = isLargeFont(font) ? "" : encodeFontData(font);
@@ -67,6 +70,9 @@ export class FontKeeper {
 
   /** The document has something else than the font, all of which is saved next. */
   hasNothing(): void {
+    window.clearTimeout(this.copyTimer);
+    this.copyTimer = 0;
+    this.copiedAt = 0;
     this.isLeftAlone = false;
     this.parts = null;
     this.savedData = "";
@@ -98,9 +104,10 @@ export class FontKeeper {
     this.delayMs = SAVE_DELAY_MS;
     const data = encodeFontData(font);
     this.savedFont = font;
+    // Default-master outlines are stripped from `data`, so schedule recovery copies even when `data` matches
+    this.copySoon(document);
     if (data === this.savedData) return;
     this.savedData = data;
-    this.copySoon(document);
     const forget = () => {
       if (this.document === document) [this.savedData, this.savedFont] = ["", null];
     };
@@ -111,7 +118,11 @@ export class FontKeeper {
     } catch (error) {
       // Tried again in a moment; the copy has it until then
       forget();
-      keepBackup(document, encodeProject(this.currentFont()));
+      try {
+        keepBackup(document, encodeProject(this.currentFont()));
+      } catch {
+        // Backup failures must not prevent scheduling a retry
+      }
       this.putOff(document, error);
     }
   }

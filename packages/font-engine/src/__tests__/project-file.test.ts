@@ -127,7 +127,41 @@ describe("a project file that is not whole", () => {
     refuses(bad((font) => (font.metrics.unitsPerEm = 0)), /no font/);
     refuses(bad((font) => (font.kerning[0].value = null)), /no font/);
     refuses(bad((font) => (font.schemaVersion = "2.0")), /no font/);
+    refuses(bad((font) => (font.kerningClasses.left = null)), /no font/);
     refuses(bad((font) => (font.glyphs.ink.advanceWidth = null)), /letters that Ductus cannot read/);
     refuses(bad((font) => (font.glyphs.ink.contours[0].nodes[0].x = "left")), /letters that Ductus cannot read/);
+  });
+
+  it("rejects invalid UTF-8, a null end section, and missing header space as ProjectFileError", () => {
+    const encoder = new TextEncoder();
+    assert.equal(isProjectFile(encoder.encode("ductus-projectX{}")), false);
+    refuses(encoder.encode("ductus-projectX{}\n"), /not a Ductus project/);
+    const badUtf8 = new Uint8Array([...encoder.encode("ductus-project "), 0xff, 0xfe, 0x0a]);
+    refuses(badUtf8, /damaged/);
+    const [head, font, glyphs] = projectFileLines(fullProject(), "0.3.1");
+    const crcTable = Uint32Array.from({ length: 256 }, (_, i) => {
+      let v = i;
+      for (let b = 0; b < 8; b++) v = v & 1 ? 0xedb88320 ^ (v >>> 1) : v >>> 1;
+      return v;
+    });
+    const crc32 = (s: string) => {
+      const b = encoder.encode(s);
+      let v = 0xffffffff;
+      for (let i = 0; i < b.length; i++) v = crcTable[(v ^ b[i]) & 0xff] ^ (v >>> 8);
+      return ((v ^ 0xffffffff) >>> 0).toString(16).padStart(8, "0");
+    };
+    refuses(bytesOf([head, font, glyphs, `end ${crc32("null")} null\n`]), /damaged/);
+  });
+
+  it("preserves vertical metrics, vertical kerning, and variation sequences", () => {
+    const base = fullProject();
+    const project: FontProject = {
+      ...base,
+      metrics: { ...base.metrics, lines: { vhea: { ascender: 500, descender: -500, lineGap: 0 } } },
+      verticalKerning: [{ left: "Ş", right: "f_i", value: -25 }],
+      verticalKerningClasses: { left: { "@MMK_L_S": ["Ş"] }, right: {} },
+      variationSequences: [{ base: 0x15e, selector: 0xfe0e, glyph: "Ş" }],
+    };
+    assert.deepEqual(plain(read(bytesOf(projectFileLines(project, "0.3.1")))), plain(project));
   });
 });

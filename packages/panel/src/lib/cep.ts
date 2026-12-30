@@ -236,10 +236,11 @@ export function reloadHost(): Promise<void> {
   const raw = cep?.getSystemPath?.("extension") ?? "";
   let folder = raw;
   if (raw.startsWith("file://")) {
+    const stripped = raw.replace(/^file:\/\//, "").replace(/^\/(?=[A-Za-z]:)/, "");
     try {
-      folder = decodeURI(raw.replace(/^file:\/\/(?=\/)/, ""));
+      folder = decodeURIComponent(stripped);
     } catch {
-      folder = raw.replace(/^file:\/\/(?=\/)/, "");
+      folder = stripped;
     }
   }
   folder = folder.replace(/^\/(?=[A-Za-z]:)/, "");

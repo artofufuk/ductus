@@ -79,7 +79,15 @@ const NEWLINE = 0x0a;
 
 /** Whether a file begins like a project. */
 export function isProjectFile(bytes: Uint8Array): boolean {
-  return bytes.length > MAGIC.length && [...MAGIC].every((letter, i) => bytes[i] === letter.charCodeAt(0));
+  return bytes.length > MAGIC.length + 1 && bytes[MAGIC.length] === 0x20 && [...MAGIC].every((letter, i) => bytes[i] === letter.charCodeAt(0));
+}
+
+function decodeUtf8(decoder: TextDecoder, bytes: Uint8Array): string {
+  try {
+    return decoder.decode(bytes);
+  } catch {
+    throw new ProjectFileError(DAMAGED);
+  }
 }
 
 /**
@@ -101,7 +109,7 @@ export function* readProjectFile(bytes: Uint8Array): Generator<number, OpenedFon
     return line;
   };
 
-  const header = headerOf(decoder.decode(nextLine()!));
+  const header = headerOf(decodeUtf8(decoder, nextLine()!));
   if (header.format > PROJECT_FORMAT) throw new ProjectFileError(`The project was saved by a later version of Ductus${header.writer ? ` (${header.writer})` : ""}. Update Ductus to open it`);
 
   let project: FontProject | null = null;
@@ -110,8 +118,8 @@ export function* readProjectFile(bytes: Uint8Array): Generator<number, OpenedFon
     if (!line) throw new ProjectFileError(DAMAGED);
     const { name, json } = partsOf(line, decoder);
     if (name === END) {
-      const { sections: wanted, glyphs } = parsed(json) as { sections?: number; glyphs?: number };
-      if (!project || sections !== wanted || Object.keys(project.glyphs).length !== glyphs || at < bytes.length) throw new ProjectFileError(DAMAGED);
+      const endData = parsed(json) as { sections?: number; glyphs?: number } | null;
+      if (!endData || typeof endData !== "object" || !project || sections !== endData.sections || Object.keys(project.glyphs).length !== endData.glyphs || at < bytes.length) throw new ProjectFileError(DAMAGED);
       return { project, warnings: [] };
     }
     if (name === FONT) {
@@ -129,6 +137,7 @@ export function* readProjectFile(bytes: Uint8Array): Generator<number, OpenedFon
 }
 
 function headerOf(line: string): Header {
+  if (!line.startsWith(`${MAGIC} `)) throw new ProjectFileError(DAMAGED);
   const header = parsed(line.slice(MAGIC.length + 1)) as Partial<Header> | null;
   if (!header || !Number.isInteger(header.format) || header.format! < 1) throw new ProjectFileError(DAMAGED);
   return { format: header.format!, writer: typeof header.writer === "string" ? header.writer.slice(0, 40) : "" };
@@ -139,10 +148,10 @@ function partsOf(line: Uint8Array, decoder: TextDecoder): { name: string; json: 
   const space = line.indexOf(0x20);
   const from = space + 10;
   if (space < 1 || line[from - 1] !== 0x20) throw new ProjectFileError(DAMAGED);
-  const head = decoder.decode(line.subarray(0, from - 1));
+  const head = decodeUtf8(decoder, line.subarray(0, from - 1));
   const body = line.subarray(from);
   if (head.slice(space + 1) !== checksum(body)) throw new ProjectFileError(DAMAGED);
-  return { name: head.slice(0, space), json: decoder.decode(body) };
+  return { name: head.slice(0, space), json: decodeUtf8(decoder, body) };
 }
 
 function parsed(json: string): unknown {
@@ -168,7 +177,9 @@ function checkedFont(value: unknown): FontProject {
     font.masters!.every((master) => typeof master?.id === "string" && typeof master.name === "string" && hasMetrics(master.metrics) && typeof master.location === "object" && master.location !== null) &&
     font.axes!.every((axis) => typeof axis?.tag === "string" && [axis.min, axis.default, axis.max].every(isNumber)) &&
     font.kerning!.every((pair) => typeof pair?.left === "string" && typeof pair.right === "string" && isNumber(pair.value)) &&
+    font.kerningClasses?.left !== null &&
     typeof font.kerningClasses?.left === "object" &&
+    font.kerningClasses?.right !== null &&
     typeof font.kerningClasses?.right === "object" &&
     typeof font.familyName === "string";
   if (!isWhole) throw new ProjectFileError("The file has no font that Ductus can read");

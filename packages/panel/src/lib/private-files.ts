@@ -47,9 +47,22 @@ export function writePrivately(system: NodeSystem, name: string, parts: Iterable
     } finally {
       fs.closeSync(out);
     }
-    fs.renameSync(draft, file);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        fs.renameSync(draft, file);
+        break;
+      } catch (renameError) {
+        const code = (renameError as { code?: string } | null)?.code;
+        if (attempt < 2 && (code === "EPERM" || code === "EBUSY")) continue;
+        throw renameError;
+      }
+    }
   } catch (error) {
-    fs.unlinkSync(draft);
+    try {
+      fs.unlinkSync(draft);
+    } catch {
+      // Already gone; keep the original error
+    }
     throw error;
   }
   return file;
@@ -83,7 +96,13 @@ export function removeOldPrivateFiles(now = Date.now()): void {
   try {
     // Not where the folder is a link to another one
     const folder = privateFolder(system);
-    for (const name of fs.readdirSync(folder)) if (fs.lstatSync(path.join(folder, name)).mtimeMs < now - DAY_MS) removePrivately(system, name);
+    for (const name of fs.readdirSync(folder)) {
+      try {
+        if (fs.lstatSync(path.join(folder, name)).mtimeMs < now - DAY_MS) removePrivately(system, name);
+      } catch {
+        // Another panel removed it, or it cannot be inspected right now
+      }
+    }
   } catch {
     // Another panel was faster, or there is no such folder
   }

@@ -5,7 +5,9 @@
 import { drained, isProjectFile, PROJECT_EXTENSION, projectFileLines, readProjectFile, type OpenedFont } from "@ductus/font-engine";
 import type { FontProject } from "@ductus/shared";
 import { appDataBase } from "./backup";
+import type { AtomicWriteError } from "./atomic-write";
 import { decodeFontData } from "./font-data";
+import { pause } from "./slices";
 import type { NodeSystem } from "./system";
 import { VERSION } from "./version";
 
@@ -36,12 +38,12 @@ export function stampOf({ fs }: Pick<NodeSystem, "fs">, file: string): FileStamp
 export const projectNameOf = ({ path }: Pick<NodeSystem, "path">, file: string): string => path.basename(file).replace(new RegExp(`\\.${PROJECT_EXTENSION}$`, "i"), "");
 
 /** The file itself, where `file` is a link to it. */
-function realFile({ fs }: Pick<NodeSystem, "fs">, file: string): string {
+function realFile({ fs, path }: Pick<NodeSystem, "fs" | "path">, file: string): string {
   try {
     return fs.realpathSync(file);
   } catch {
-    // There is none yet
-    return file;
+    // Normalize separators (e.g. CEP C:/... vs Node C:\...) when the file does not exist yet
+    return path.resolve(file);
   }
 }
 
@@ -114,6 +116,7 @@ export async function saveProjectFile(system: NodeSystem, wanted: string, projec
   const file = realFile(system, wanted);
   // In the same folder, so that taking the place of the last file is one step. Short, for folders with a long path
   const draft = path.join(path.dirname(file), `.ductus-${Math.random().toString(36).slice(2)}.new`);
+  let wrote = false;
   try {
     const out = fs.openSync(draft, "wx", 0o666);
     try {
@@ -126,13 +129,28 @@ export async function saveProjectFile(system: NodeSystem, wanted: string, projec
     const { project: found } = await inTurns(readBack(fs.readFileSync(draft)), rest);
     if (Object.keys(found.glyphs).length !== Object.keys(project.glyphs).length) throw new Error("The file was not written as it should be");
     keepVersion(system, file);
-    fs.renameSync(draft, file);
+    wrote = true;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        fs.renameSync(draft, file);
+        break;
+      } catch (renameError) {
+        const { code } = (renameError ?? {}) as AtomicWriteError;
+        if (attempt < 2 && (code === "EPERM" || code === "EBUSY")) {
+          await pause(50 * (attempt + 1));
+          continue;
+        }
+        throw renameError;
+      }
+    }
   } catch (error) {
     try {
       fs.unlinkSync(draft);
     } catch {
       // It was never made
     }
+    const { code } = (error ?? {}) as AtomicWriteError;
+    if (wrote && (code === "EPERM" || code === "EBUSY" || code === "EACCES")) (error as AtomicWriteError).isOldFileKept = true;
     throw error;
   }
   return stampOf(system, file) ?? { mtimeMs: 0, size: 0 };
@@ -147,7 +165,7 @@ export interface ReadProject extends OpenedFont {
 export async function openProjectFile({ fs }: NodeSystem, file: string, rest: Rest): Promise<ReadProject> {
   const bytes = fs.readFileSync(file);
   if (isProjectFile(bytes)) return { ...(await inTurns(readProjectFile(bytes), rest)), isCopy: false };
-  const copy = decodeFontData(fs.readFileSync(file, "utf8"));
+  const copy = decodeFontData(new TextDecoder("utf-8").decode(bytes));
   // Says that it is no project
   if (!copy) return { ...drained(readProjectFile(bytes)), isCopy: false };
   return { project: copy, warnings: [], isCopy: true };

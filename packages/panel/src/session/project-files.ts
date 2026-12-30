@@ -54,6 +54,14 @@ function write(key: string, value: unknown): void {
   }
 }
 
+function writeText(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Storage may be full or blocked
+  }
+}
+
 const hasLetters = (font: FontProject): boolean => Object.keys(font.glyphs).some((name) => name !== ".notdef" && name !== "space");
 const fileName = (name: string): string => name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/g, "") || "My Font";
 
@@ -75,6 +83,7 @@ export class ProjectFiles {
   }
 
   private remember(document: string, path: string, stamp: FileStamp): void {
+    if (!document) return;
     const others = (read<[string, KnownFile][]>(FILES_KEY) ?? []).filter(([own]) => own !== document);
     write(FILES_KEY, [...others, [document, { path, ...stamp }]].slice(-MOST_REMEMBERED));
   }
@@ -135,7 +144,7 @@ export class ProjectFiles {
     const target = hasExtension ? chosen : `${chosen}.${PROJECT_EXTENSION}`;
     // The dialog has asked about the name that was typed, and not about this one
     if (!hasExtension && stampOf(system, target) && !(await askUser(`Replace "${path.basename(target)}"?`, "There is a project of this name already. With Yes the new one takes its place, and the old one is kept among the earlier versions."))) return null;
-    window.localStorage.setItem(DIRECTORY_KEY, path.dirname(target));
+    writeText(DIRECTORY_KEY, path.dirname(target));
     return target;
   }
 
@@ -177,7 +186,7 @@ export class ProjectFiles {
       const picked = askWhatToOpen(title, start, [PROJECT_EXTENSION], "Ductus Project");
       if (!picked) return;
       name = system.path.basename(picked);
-      if (isOwnFile) window.localStorage.setItem(DIRECTORY_KEY, system.path.dirname(picked));
+      if (isOwnFile) writeText(DIRECTORY_KEY, system.path.dirname(picked));
       session.report(`Opening '${name}'`);
       const stamp = stampOf(system, picked);
       const { project, warnings, isCopy } = await openProjectFile(system, picked, async (done) => {
@@ -212,7 +221,6 @@ export class ProjectFiles {
   /** After a start: whether the last one ended in the middle of work that no open document has. Returns what stops it. */
   offerRecovery(): () => void {
     const work = read<UnsavedWork>(WORK_KEY);
-    write(WORK_KEY, null);
     if (!work) return () => {};
     const timer = window.setTimeout(() => void this.recover(work).catch(() => {}), OFFER_AFTER_MS);
     return () => window.clearTimeout(timer);
@@ -221,19 +229,23 @@ export class ProjectFiles {
   private async recover(work: UnsavedWork): Promise<void> {
     const { session } = this;
     const system = nodeSystem();
+    if (!system || session.isOpening || this.isSaving) return;
+    write(WORK_KEY, null);
     // A document that Illustrator has brought back asks about its copy itself
     const isOpen = [session.keeper.document, ...session.openDocuments].some((document) => backupName(document) === backupName(work.document));
-    if (!system || isOpen || session.isOpening) return;
+    if (isOpen) return;
     const copy = decodeFontData(readBackup(work.document) ?? "");
     if (!copy || !hasLetters(copy)) return;
     const count = Object.keys(copy.glyphs).length;
     const time = new Date(work.at).toLocaleString();
     if (work.file) {
       const file = await openProjectFile(system, work.file, () => pause(0)).catch(() => null);
+      if (session.isOpening || this.isSaving) return;
       if (file && isSameFont({ ...file.project, activeMasterId: "" }, { ...withoutPlaces(copy), activeMasterId: "" })) return;
     }
     const question = `Illustrator or Ductus ended on ${time} before "${copy.familyName}" was saved as a project. There is a copy from then, with ${count} ${count === 1 ? "glyph" : "glyphs"}. Do you want to open it in a new document?\n\n${work.file ? `Your file "${system.path.basename(work.file)}" stays as it is. ` : ""}With No the copy is kept, and Recover Project… in the menu of the panel opens it.`;
     if (!(await askUser("Recover Unsaved Work?", question))) return;
+    if (session.isOpening || this.isSaving) return;
     session.isOpening = true;
     session.beginStoppable();
     try {
@@ -252,6 +264,13 @@ function withoutPlaces({ artboardMasterId: _shown, ...font }: FontProject): Font
   return {
     ...font,
     masters: font.masters.map(({ moreLayers: _layers, ...master }) => master),
-    glyphs: Object.fromEntries(Object.entries(font.glyphs).map(([name, { sourceDrawing: _drawing, ...glyph }]) => [name, glyph as FontProject["glyphs"][string]]))
+    glyphs: Object.fromEntries(
+      Object.entries(font.glyphs).map(([name, glyph]) => {
+        if (!glyph.sourceDrawing) return [name, glyph];
+        const own = Object.create(Object.getPrototypeOf(glyph) as object, Object.getOwnPropertyDescriptors(glyph)) as FontProject["glyphs"][string];
+        delete own.sourceDrawing;
+        return [name, own];
+      })
+    )
   };
 }

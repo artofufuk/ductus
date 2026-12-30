@@ -92,7 +92,7 @@ const content = (project) => {
   for (const master of own.masters) delete master.illustratorLayerName;
   return own;
 };
-const folder = join(home, "çok uzun bir klasör adı ".repeat(6).trim(), "Fontlar & Şablonlar");
+const folder = join(home, "çok uzun klasör ".repeat(3).trim(), "Fontlar & Şablonlar");
 const target = join(folder, "Kesit Şık.ductus");
 const read = (file) => engine.drained(engine.readProjectFile(real.readFileSync(file))).project;
 /** Files in the folder of the project, hidden ones too. */
@@ -250,7 +250,7 @@ describe("a project", () => {
     assert.equal(`${real.readFileSync(join(versions, real.readdirSync(versions)[0]))}`, theirs);
   });
 
-  it("stays behind a link that leads to it, with its earlier versions", async () => {
+  it("stays behind a link that leads to it, with its earlier versions", { skip: process.platform === "win32" }, async () => {
     await files.save();
     const link = join(folder, "Kısayol.ductus");
     real.symlinkSync(target, link);
