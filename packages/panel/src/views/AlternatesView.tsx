@@ -2,6 +2,7 @@ import { highlightText } from "../lib/highlight";
 import { useMemo, useState } from "react";
 import { GlyphPicture } from "../components/GlyphPicture";
 import { Icon } from "../components/Icons";
+import { Windowed } from "../components/Windowed";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import { codepointForGlyphName, glyphNameForCharacter, hasFeatureRule, setFeatureRule } from "@ductus/font-engine";
 import { copyText } from "../lib/clipboard";
@@ -266,7 +267,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
       {/* Full-Bleed IDE / Terminal Ligatures View */}
       <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
         <div className="ai-term-box ai-mono">
-          {rows.map((row, idx) => {
+          <Windowed items={rows}>{(row, idx) => {
             const active = isRuleActive(row);
             const isSelected = selectedGlyphName === row.target;
             const picture = GlyphPicture({ project, glyphName: row.target, height: 18 });
@@ -311,7 +312,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
                 )}
               </div>
             );
-          })}
+          }}</Windowed>
           {Array.from(
             { length: Math.max(0, 26 - rows.length) },
             (_, i) => (

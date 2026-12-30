@@ -23,10 +23,18 @@ export function writeAuthor(name: string): void {
 
 export const openThreads = ({ reviews = [] }: Pick<GlyphData, "reviews">): ReviewThread[] => reviews.filter(({ resolved }) => !resolved);
 
+/** How many notes are open. A large font is gone through with every edit, so nothing is made for letters without notes. */
+export function countOpenNotes({ glyphs }: Pick<FontProject, "glyphs">): number {
+  let count = 0;
+  for (const name in glyphs) if (glyphs[name].reviews) count += openThreads(glyphs[name]).length;
+  return count;
+}
+
 /** Letters that somebody still has something to say about, those with the newest remark first. */
 export function lettersWithNotes({ glyphs }: FontProject): { glyph: GlyphData; open: number }[] {
   const newest = (glyph: GlyphData) => openThreads(glyph).reduce((last, { comments }) => comments.reduce((own, { at }) => (at > own ? at : own), last), "");
   return Object.values(glyphs)
+    .filter(({ reviews }) => reviews)
     .map((glyph) => ({ glyph, open: openThreads(glyph).length }))
     .filter(({ open }) => open > 0)
     .sort((a, b) => (newest(a.glyph) < newest(b.glyph) ? 1 : -1));
