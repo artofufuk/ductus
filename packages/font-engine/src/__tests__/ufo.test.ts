@@ -536,4 +536,60 @@ describe("vertical text in sources", () => {
     assert.doesNotThrow(() => parseUfo(new Map([["glyphs/contents.plist", `<plist><dict><key>A</key><string>A.glif</string></dict></plist>`], ["glyphs/A.glif", unclosedComment]])));
     assert.ok(performance.now() - start < 2000);
   });
+
+  it("preserves non-default glyphs, vertical metrics, and reports designspace differences", () => {
+    const base = makeBaseProject({
+      A: { ...makeGlyph("A", 0x41, 600, [rectCCW(50, 0, 550, 700)]), advanceHeight: 1000, verticalOrigin: 880 },
+    });
+    const bold: FontProject = {
+      ...base,
+      styleName: "Bold",
+      metrics: { ...base.metrics, unitsPerEm: 2000 },
+      masters: [{ ...base.masters[0], metrics: { ...base.masters[0].metrics, unitsPerEm: 2000 } }],
+      glyphs: {
+        A: { ...makeGlyph("A", 0x42, 650, [rectCCW(50, 0, 600, 700)]), advanceHeight: 1200, verticalOrigin: 950, export: false },
+        B: { ...makeGlyph("B", 0x42, 600, [rectCCW(50, 0, 550, 700)]) },
+      },
+      kerningClasses: { left: { "@MMK_L_A": ["A", "B"] }, right: {} },
+    };
+    const toUfo = (p: FontProject) => {
+      const files = new Map<string, string>();
+      for (const [k, v] of serializeUfoSources(p)) {
+        const slash = k.indexOf("/");
+        if (slash > 0) files.set(k.slice(slash + 1), v);
+      }
+      return files;
+    };
+    const ds = `<?xml version="1.0" encoding="UTF-8"?>
+<designspace format="5.0">
+  <axes><axis tag="wght" name="Weight" minimum="400" default="400" maximum="700"/></axes>
+  <sources>
+    <source filename="Regular.ufo" name="m"><info copy="1"/><location><dimension name="Weight" xvalue="400"/></location></source>
+    <source filename="Bold.ufo" name="m"><location><dimension name="Weight" xvalue="700"/></location></source>
+    <source filename="Missing.ufo" name="miss"><location><dimension name="Weight" xvalue="550"/></location></source>
+  </sources>
+  <variable-fonts><variable-font name="VF"/></variable-fonts>
+</designspace>`;
+    const { project, warnings } = parseDesignspace(ds, new Map([["Regular.ufo", toUfo(base)], ["Bold.ufo", toUfo(bold)]]));
+    // Non-default-only glyph B preserved in project and glyphOrder.
+    assert.ok(project.glyphs.B, "glyph B from Bold UFO must be preserved");
+    assert.ok(project.glyphOrder?.includes("B"));
+    // Duplicate source IDs deduplicated.
+    assert.equal(new Set(project.masters.map((m) => m.id)).size, 2);
+    const boldMaster = project.masters.find((m) => m.location.wght === 700)!;
+    // Vertical metrics preserved per master.
+    assert.equal(project.glyphs.A.advanceHeight, 1000);
+    assert.equal(project.glyphs.A.verticalOrigin, 880);
+    assert.equal(project.glyphs.A.layers?.[boldMaster.id]?.advanceHeight, 1200);
+    assert.equal(project.glyphs.A.layers?.[boldMaster.id]?.verticalOrigin, 950);
+    // Warnings reported for every difference.
+    const joined = warnings.join("\n");
+    assert.match(joined, /Missing\.ufo/);
+    assert.match(joined, /Glyphs present only in 'Bold\.ufo'/);
+    assert.match(joined, /unitsPerEm 2000/);
+    assert.match(joined, /different Unicode code point/);
+    assert.match(joined, /different export flag/);
+    assert.match(joined, /variable-fonts/);
+    assert.ok(Object.keys(project.kerningClasses.left).length > 0);
+  });
 });

@@ -103,25 +103,82 @@ function parseAxisRange({ attrs }: XmlNode): DesignAxis {
 /** A master as a designspace describes it, with the project its UFO holds or a sparse layer. */
 interface ParsedSource {
   id: string;
+  filename: string;
   familyName: string;
   styleName: string;
   location: Location;
   project?: FontProject;
   glyphs: Record<string, GlyphData>;
   isLayerOnly: boolean;
+  copyFlags: Set<string>;
 }
 
-/** The default source's glyphs, with those of the other sources as layers. */
-function mergeGlyphs(sources: ParsedSource[], base: ParsedSource): Record<string, GlyphData> {
-  const merged = Object.fromEntries(Object.entries(base.glyphs).map(([name, glyph]) => [name, { ...glyph, layers: undefined } as GlyphData]));
-  for (const { id, glyphs } of sources) {
-    if (id === base.id) continue;
-    for (const [name, { advanceWidth, contours, anchors, components }] of Object.entries(glyphs)) {
-      const glyph = merged[name];
-      if (glyph) glyph.layers = { ...glyph.layers, [id]: { advanceWidth, contours, anchors, components } };
+/** The layer data extracted from a source glyph, keeping all GlyphLayer fields (including vertical metrics). */
+function layerFromGlyph(glyph: GlyphData): FontProject["glyphs"][string]["layers"] extends Record<string, infer L> | undefined ? L : never {
+  return {
+    advanceWidth: glyph.advanceWidth,
+    ...(glyph.advanceHeight !== undefined && { advanceHeight: glyph.advanceHeight }),
+    ...(glyph.verticalOrigin !== undefined && { verticalOrigin: glyph.verticalOrigin }),
+    contours: glyph.contours,
+    anchors: glyph.anchors,
+    components: glyph.components,
+  };
+}
+
+/** The default source's glyphs merged with those of the other sources, preserving vertical metrics and non-default-only glyphs. */
+function mergeGlyphs(sources: ParsedSource[], base: ParsedSource, warnings: string[]): { glyphs: Record<string, GlyphData>; addedOrder: string[] } {
+  const merged: Record<string, GlyphData> = Object.fromEntries(
+    Object.entries(base.glyphs).map(([name, glyph]) => [name, { ...glyph, layers: undefined } as GlyphData])
+  );
+  const addedOrder: string[] = [];
+  const onlyInOthers = new Map<string, string[]>();
+  for (const source of sources) {
+    if (source.id === base.id) continue;
+    for (const [name, sourceGlyph] of Object.entries(source.glyphs)) {
+      const layer = layerFromGlyph(sourceGlyph);
+      let glyph = merged[name];
+      if (!glyph) {
+        glyph = {
+          name,
+          unicode: sourceGlyph.unicode,
+          ...(sourceGlyph.unicodes && sourceGlyph.unicodes.length > 0 && { unicodes: sourceGlyph.unicodes }),
+          ...(sourceGlyph.character !== undefined && { character: sourceGlyph.character }),
+          ...(sourceGlyph.export === false && { export: false }),
+          status: "draft",
+          advanceWidth: 0,
+          contours: [],
+          anchors: [],
+          components: [],
+        };
+        merged[name] = glyph;
+        addedOrder.push(name);
+        const list = onlyInOthers.get(source.filename) ?? [];
+        list.push(name);
+        onlyInOthers.set(source.filename, list);
+      } else {
+        const baseHasContours = glyph.contours.length > 0;
+        const baseHasComps = glyph.components.length > 0;
+        const srcHasContours = sourceGlyph.contours.length > 0;
+        const srcHasComps = (sourceGlyph.components ?? []).length > 0;
+        if ((baseHasContours && !baseHasComps && srcHasComps && !srcHasContours) || (baseHasComps && !baseHasContours && srcHasContours && !srcHasComps)) {
+          warnings.push(`Glyph '${name}' mixes outlines and components in '${source.filename}'`);
+        }
+        if (sourceGlyph.unicode !== glyph.unicode) {
+          warnings.push(`Glyph '${name}' has a different Unicode code point in '${source.filename}'`);
+        }
+        if (Boolean(sourceGlyph.export === false) !== Boolean(glyph.export === false)) {
+          warnings.push(`Glyph '${name}' has a different export flag in '${source.filename}'`);
+        }
+      }
+      glyph.layers = { ...glyph.layers, [source.id]: layer };
     }
   }
-  return merged;
+  for (const [filename, names] of onlyInOthers) {
+    const sample = names.slice(0, 8).join(", ");
+    const extra = names.length > 8 ? ` (+${names.length - 8} more)` : "";
+    warnings.push(`Glyphs present only in '${filename}' (empty in default master): ${sample}${extra}`);
+  }
+  return { glyphs: merged, addedOrder };
 }
 
 /** File names of the UFOs that a designspace document refers to. */
@@ -178,10 +235,29 @@ export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<strin
     }
   }
   const ufoWarnings = new Set<string>();
+  const usedSourceIds = new Set<string>();
+  const uniqueSourceId = (wanted: string): string => {
+    const baseId = wanted || "master";
+    let id = baseId;
+    for (let n = 2; usedSourceIds.has(id); n++) id = `${baseId}-${n}`;
+    usedSourceIds.add(id);
+    return id;
+  };
+  const copyFlagsOf = (node: XmlNode): Set<string> => {
+    const flags = new Set<string>();
+    for (const child of node.children) {
+      if (COPIED_FROM_DEFAULT.includes(child.tag) && child.attrs.copy === "1") flags.add(child.tag);
+    }
+    return flags;
+  };
   const sources = sourceNodes.flatMap((node): ParsedSource[] => {
     const filename = node.attrs.filename ?? "";
     const files = ufos.get(filename);
-    if (!files) return [];
+    if (!files) {
+      warnings.push(`Designspace source '${filename}' was not found`);
+      return [];
+    }
+    const copyFlags = copyFlagsOf(node);
     const layerName = node.attrs.layer;
     const folder = layerName && layerName !== "public.default" ? layerDirectory(files, layerName) : DEFAULT_LAYER;
     if (layerName && folder !== DEFAULT_LAYER) {
@@ -192,12 +268,14 @@ export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<strin
       const styleName = node.attrs.stylename || layerName;
       return [
         {
-          id: node.attrs.name || fileSegment(styleName),
+          id: uniqueSourceId(node.attrs.name || fileSegment(styleName)),
+          filename,
           familyName: node.attrs.familyname || "",
           styleName,
           location: locationOf(node),
           glyphs: parseGlyphs(files, folder),
           isLayerOnly: true,
+          copyFlags,
         },
       ];
     }
@@ -208,25 +286,65 @@ export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<strin
     const styleName = node.attrs.stylename || project.styleName;
     return [
       {
-        id: node.attrs.name || fileSegment(styleName),
+        id: uniqueSourceId(node.attrs.name || fileSegment(styleName)),
+        filename,
         familyName: node.attrs.familyname || project.familyName,
         styleName,
         location: locationOf(node),
         project,
         glyphs: project.glyphs,
         isLayerOnly: false,
+        copyFlags,
       },
     ];
   });
   for (const item of ufoWarnings) warnings.push(item);
+  if (listOf(root, "mappings", "mapping").length > 0 || root.children.some(({ tag }) => tag === "mappings")) {
+    warnings.push("Designspace <mappings> element was not read");
+  }
+  if (root.children.some(({ tag }) => tag === "variable-fonts")) {
+    warnings.push("Designspace <variable-fonts> element was not read");
+  }
   const atDefault = ({ location }: ParsedSource) => axes.every((axis) => (location[axis.tag] ?? axis.default) === axis.default);
   const fullSources = sources.filter((source) => !source.isLayerOnly && source.project);
-  const base = fullSources.find(atDefault) ?? fullSources[0] ?? sources[0];
+  const copyBase = (part: string) => fullSources.find((source) => source.copyFlags.has(part));
+  const base = copyBase("info") ?? fullSources.find(atDefault) ?? fullSources[0] ?? sources[0];
   if (!base?.project) throw new Error("Designspace contains no resolvable UFO sources.");
+
+  // Compare font-wide settings across full sources and merge compatible kerning groups.
+  const groupsSource = copyBase("groups") ?? base;
+  const featuresSource = copyBase("features") ?? base;
+  const mergedKerningClasses: FontProject["kerningClasses"] = {
+    left: { ...(groupsSource.project!.kerningClasses.left ?? {}) },
+    right: { ...(groupsSource.project!.kerningClasses.right ?? {}) },
+  };
+  for (const source of fullSources) {
+    if (source === base) continue;
+    const own = source.project!;
+    if (own.metrics.unitsPerEm !== base.project.metrics.unitsPerEm) {
+      warnings.push(`Source '${source.filename}' has unitsPerEm ${own.metrics.unitsPerEm}; expected ${base.project.metrics.unitsPerEm}`);
+    }
+    if (source !== featuresSource && JSON.stringify(own.features) !== JSON.stringify(featuresSource.project!.features)) {
+      warnings.push(`Source '${source.filename}' has different OpenType features than '${featuresSource.filename}'`);
+    }
+    if (source !== groupsSource) {
+      for (const side of ["left", "right"] as const) {
+        const target = mergedKerningClasses[side];
+        for (const [groupName, members] of Object.entries(own.kerningClasses[side] ?? {})) {
+          if (!(groupName in target)) {
+            target[groupName] = [...members];
+          } else if (JSON.stringify([...target[groupName]].sort()) !== JSON.stringify([...members].sort())) {
+            warnings.push(`Source '${source.filename}' has differing ${side} kerning group '${groupName}'`);
+          }
+        }
+      }
+    }
+  }
 
   // Where one full master differs, one that does not has to say so, or it would lie between them
   const isKerningVaried = fullSources.some(({ project }) => JSON.stringify(project!.kerning) !== JSON.stringify(base.project!.kerning));
-  const mergedGlyphs = mergeGlyphs(sources, base);
+  const { glyphs: mergedGlyphs, addedOrder } = mergeGlyphs(sources, base, warnings);
+  const addedRuleGlyphs: string[] = [];
 
   for (const ruleNode of listOf(root, "rules", "rule")) {
     const ruleName = ruleNode.attrs.name || "unnamed";
@@ -269,6 +387,7 @@ export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<strin
         name: altName,
         unicode: null,
       };
+      if (altName !== to && !addedRuleGlyphs.includes(altName)) addedRuleGlyphs.push(altName);
     }
     if (!ok) warnings.push(`Designspace rule '${ruleName}' was not read`);
   }
@@ -280,10 +399,16 @@ export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<strin
   // A layer has no line heights, so they lie between those of the masters around it
   const whole: FontProject = { ...base.project, axes, glyphs: {}, kerning: [], masters: fullSources.map((source) => ({ id: source.id, name: source.styleName, location: source.location, metrics: source.project!.metrics })), activeMasterId: base.id };
   const metricsAt = (location: Location) => (fullSources.length > 1 ? instantiateProject(whole, location).metrics : base.project!.metrics);
+  const baseOrder = base.project.glyphOrder ?? Object.keys(base.project.glyphs);
+  const glyphOrder = [...new Set([...baseOrder, ...addedOrder, ...addedRuleGlyphs])].filter((name) => mergedGlyphs[name]);
   const project: FontProject = {
     ...base.project,
     familyName: base.familyName,
     styleName: base.styleName,
+    features: featuresSource.project!.features,
+    ...(featuresSource.project!.rawFeaHeader !== undefined && { rawFeaHeader: featuresSource.project!.rawFeaHeader }),
+    kerningClasses: mergedKerningClasses,
+    glyphOrder,
     axes,
     masters: sources.map((source): FontMaster => {
       const { id, styleName, location, project: own, isLayerOnly } = source;
