@@ -18,19 +18,22 @@ export const labelColor = (label: number | undefined) => LABELS.find(({ id }) =>
 
 /** Illustrator allows this many in a document. */
 export const MOST_ARTBOARDS = 1000;
-/** Of a font without Latin letters so many are drawn at first. */
-const FIRST_GLYPHS = 300;
 
 /** Latin with its accents, punctuation and currency signs. */
 const isCommonCharacter = (cp: number) => (cp > 0x20 && cp <= 0x17f) || (cp >= 0x2010 && cp <= 0x203a) || (cp >= 0x20a0 && cp <= 0x20bf);
 
-/** The letters of a large font that get an artboard when it is opened: Latin ones, or else the first that are for a character. */
+/** Fill the first document, prioritizing common characters and then other encoded glyphs. */
 export function lettersToBeginWith(drawable: readonly GlyphData[]): string[] {
-  const namesOf = (glyphs: readonly GlyphData[]) => glyphs.map(({ name }) => name);
-  const common = drawable.filter(({ unicode }) => unicode !== null && isCommonCharacter(unicode));
-  if (common.some(({ unicode }) => /\p{L}/u.test(String.fromCodePoint(unicode!)))) return namesOf(common).slice(0, MOST_ARTBOARDS);
-  const encoded = drawable.filter(({ unicode }) => unicode !== null).sort((a, b) => a.unicode! - b.unicode!);
-  return namesOf(encoded.length > 0 ? encoded : drawable).slice(0, FIRST_GLYPHS);
+  const names: string[] = [];
+  for (const priority of [0, 1, 2]) {
+    for (const { name, unicode } of drawable) {
+      const group = unicode == null ? 2 : isCommonCharacter(unicode) ? 0 : 1;
+      if (group !== priority) continue;
+      names.push(name);
+      if (names.length === MOST_ARTBOARDS) return names;
+    }
+  }
+  return names;
 }
 
 const change = (project: FontProject, names: readonly string[], edit: (glyph: GlyphData) => GlyphData): FontProject => ({
