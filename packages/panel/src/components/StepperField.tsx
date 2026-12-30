@@ -15,6 +15,8 @@ interface StepperFieldProps {
   step?: number;
   suffix?: string;
   presets?: StepperPreset[];
+  /** There is nothing to change: the field shows a dash. */
+  isDisabled?: boolean;
   onChange: (next: number) => void;
 }
 
@@ -31,6 +33,7 @@ export function StepperField({
   step = 1,
   suffix = "",
   presets,
+  isDisabled = false,
   onChange
 }: StepperFieldProps) {
   const [open, setOpen] = useState(false);
@@ -71,7 +74,7 @@ export function StepperField({
   };
 
   return (
-    <div ref={wrapRef} className="ai-char-field" title={title}>
+    <div ref={wrapRef} className={`ai-char-field ${isDisabled ? "is-disabled" : ""}`} title={title}>
       <span className="ai-char-icon" aria-hidden="true">
         {icon}
       </span>
@@ -82,6 +85,7 @@ export function StepperField({
             type="button"
             className="ai-char-spin-btn"
             tabIndex={-1}
+            disabled={isDisabled}
             aria-label={`Increase ${title}`}
             onClick={() => nudge(step)}
           >
@@ -93,6 +97,7 @@ export function StepperField({
             type="button"
             className="ai-char-spin-btn"
             tabIndex={-1}
+            disabled={isDisabled}
             aria-label={`Decrease ${title}`}
             onClick={() => nudge(-step)}
           >
@@ -105,7 +110,8 @@ export function StepperField({
         <ValueField
           className="ai-char-input"
           aria-label={title}
-          value={`${Math.round(value)}${suffix}`}
+          disabled={isDisabled}
+          value={isDisabled ? "–" : `${Math.round(value)}${suffix}`}
           plain={String(Math.round(value))}
           step={(text, delta) => {
             const next = clamp(numberIn(text) + delta * step);
@@ -114,7 +120,7 @@ export function StepperField({
           onCommit={commit}
         />
 
-        {presets && presets.length > 0 && (
+        {presets && presets.length > 0 && !isDisabled && (
           <button
             type="button"
             className={`ai-char-drop-btn ${open ? "is-open" : ""}`}

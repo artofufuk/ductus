@@ -59,6 +59,11 @@
 
 ### panels
 
+- The stems, contours and nodes in the Outline panel are fields that can be typed over, beside those for the size. A stem gets the width that is typed, and what the outline measures then is shown. The median of all letters is named as such, and changing it says first how many letters that is about.
+  - New nodes halve the longest curves and move nothing. Nodes that are taken out are those that the outline misses least, and the status line says how far it has moved. All masters with the same points go along.
+  - A new contour is a copy of one that is there, a rectangle or an ellipse, and is shown before it comes. No contour goes away before somebody has chosen it.
+- The weight fields of the Outline panel make letters with counters heavier, such as `O`. Both sides of a stroke moved the same way, so that it stayed as wide as it was.
+- The Unicode list has a table as its icon, which nobody takes for the plus beside it. In Proof the figures and the sample in all sizes have icons of their own, and a sample is marked only as long as its text is there.
 - On a narrow panel, drawers can use its full width, the buttons wrap and a notice is shown whole over the top of the panel ([#54](https://github.com/artofufuk/ductus/issues/54)).
 - `Auto-Fix` corrects a letter in every master. Where points at the extremes would not fit all of them, it corrects the direction and the width only, and says how many letters it left alone. One `Undo` takes back the whole fix ([#56](https://github.com/artofufuk/ductus/issues/56)).
 - `Problems` and the warnings menu show the affected letter. The copied log includes the glyph name. The list stays while a large font is checked again. Filtering out a selection or opening another font clears it ([#57](https://github.com/artofufuk/ductus/issues/57)).

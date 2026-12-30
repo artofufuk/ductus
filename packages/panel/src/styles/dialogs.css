@@ -1,24 +1,74 @@
-/* Measured strokes below the fields of the Outline panel */
-.ai-measure {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  column-gap: 14px;
-  row-gap: 5px;
-  align-items: baseline;
-  padding: 1px 4px 0 2px;
+/* Whose measures the fields below show, and what is usual in the font */
+.ai-measure-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 2px;
   font-size: 10.5px;
   color: var(--ink-a4);
 }
 
-.ai-measure > :nth-child(3n + 2),
-.ai-measure > :nth-child(3n) {
-  min-width: 34px;
-  text-align: right;
+.ai-measure-head > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.ai-measure b {
-  font-weight: 500;
-  color: var(--ink-e6);
+/* Which contour comes or goes, before it does */
+.ai-contour-edit {
+  display: flex;
+  gap: 8px;
+}
+
+.ai-contour-edit svg {
+  flex: none;
+  width: 84px;
+  height: 84px;
+  background: #fff;
+}
+
+.ai-contour-edit-plain {
+  fill: #b9b9b9;
+}
+
+.ai-contour-edit-marked {
+  fill: #111;
+}
+
+.ai-contour-edit-marked.is-going {
+  fill: none;
+  stroke: #d43c3c;
+  stroke-width: 1px;
+  stroke-dasharray: 3 2;
+}
+
+.ai-contour-edit-fields {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-contour-edit-fields p {
+  margin: 0;
+  font-size: 10.5px;
+  color: var(--ink-a4);
+}
+
+.ai-contour-edit-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: auto;
+}
+
+.ai-contour-edit-buttons .ai-dialog-button {
+  min-width: 0;
+  height: 21px;
+  padding: 0 10px;
+  font-size: 11px;
 }
 
 /* Dialogs, measured on Illustrator's own (Document Setup): a plain surface, a

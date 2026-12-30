@@ -299,6 +299,10 @@
   min-width: 0;
 }
 
+.ai-char-field.is-disabled {
+  opacity: 0.45;
+}
+
 /* Odd, as the icons are, and from the top of the field: in the middle of its 22 px they would lie between pixels */
 .ai-char-icon {
   align-self: flex-start;

@@ -1,14 +1,15 @@
 import { WEIGHT_PRESETS, SCALE_PRESETS, SLANT_PRESETS, ROTATE_PRESETS, SHIFT_PRESETS, WIDTH_PRESETS, HEIGHT_PRESETS, MARK_PRESETS } from "./outline/presets";
+import { MeasuredFields } from "./outline/MeasuredFields";
 import { OutlineActions } from "./outline/OutlineActions";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { FontProject, GlyphContour } from "@ductus/shared";
+import type { FontProject } from "@ductus/shared";
 import { FieldIcon } from "../components/Icons";
 import { isRunningInIllustrator } from "../lib/cep";
 import { runPathCommandInIllustrator, type PathCommand } from "../lib/illustrator";
 import { isAsLeft, transformedBy, type TransformFields } from "../lib/transform-fields";
 import { writeChangesBack } from "../lib/write-back";
-import { contoursBounds, measureStems, transformContours, transformGlyphs, type GlyphChange, type StemWidths } from "@ductus/font-engine";
-import { activeDrawing, getActiveGlyphLayer, isDrawn, updateActiveGlyphLayer, useStudio } from "../state/project-store";
+import { contoursBounds, transformContours, transformGlyphs, type GlyphChange } from "@ductus/font-engine";
+import { getActiveGlyphLayer, isDrawn, updateActiveGlyphLayer, useStudio } from "../state/project-store";
 import { ComponentParts } from "../components/ComponentParts";
 import { GradientKind } from "../components/GradientKind";
 import { MenuSelect, type MenuOption } from "../components/MenuSelect";
@@ -20,22 +21,6 @@ const SCOPE_OPTIONS: MenuOption[] = [
   { value: "selected", label: "Selected Glyph" },
   { value: "all", label: "All Drawn Glyphs" }
 ];
-
-const measured = new WeakMap<GlyphContour[], StemWidths>();
-
-/** So many letters say how thick the strokes of a font usually are. */
-const STEM_SAMPLE = 400;
-
-function measureOnce(contours: GlyphContour[]): StemWidths {
-  let stems = measured.get(contours);
-  if (!stems) measured.set(contours, (stems = measureStems(contours)));
-  return stems;
-}
-
-function median(values: (number | null)[]): number | null {
-  const known = values.filter((v): v is number => v !== null).sort((a, b) => a - b);
-  return known.length > 0 ? known[Math.floor(known.length / 2)] : null;
-}
 
 export function OutlineView() {
   const { state, dispatch } = useStudio();
@@ -61,14 +46,8 @@ export function OutlineView() {
   const activeLayer = activeGlyph ? getActiveGlyphLayer(project, activeGlyph) : null;
 
   const stats = useMemo(() => {
-    if (!activeLayer || activeLayer.contours.length === 0) {
-      return { contours: 0, nodes: 0, width: 0, height: 0 };
-    }
-    const nodes = activeLayer.contours.reduce((acc, c) => acc + c.nodes.length, 0);
-    const b = contoursBounds(activeLayer.contours);
+    const b = activeLayer && contoursBounds(activeLayer.contours);
     return {
-      contours: activeLayer.contours.length,
-      nodes,
       width: b ? Math.round(b.xMax - b.xMin) : 0,
       height: b ? Math.round(b.yMax - b.yMin) : 0
     };
@@ -105,6 +84,12 @@ export function OutlineView() {
     // The transform fields begin at the outline that they were first used on
     resetInputs();
     dispatch({ type: "COMMIT_PROJECT", project: next, message });
+  };
+
+  const commitDrawn = (next: FontProject, message: string) => {
+    if (next === project) return dispatch({ type: "SET_STATUS", message });
+    writeChangesBack(project, next);
+    commitParts(next, message);
   };
 
   const resetInputs = () => {
@@ -152,19 +137,6 @@ export function OutlineView() {
   };
   const canRunPathCommands = isRunningInIllustrator() && targetNames.length > 0;
 
-  // Strokes of this glyph beside those usual in the font
-  const stems = useMemo(() => {
-    const own = activeLayer ? measureOnce(activeLayer.contours) : { vertical: null, horizontal: null };
-    // Of a large font a part of the letters, evenly spread, says the same
-    const glyphs = Object.values(project.glyphs);
-    const step = Math.max(1, Math.floor(glyphs.length / STEM_SAMPLE));
-    const all = glyphs.filter((_, i) => i % step === 0).map((g) => measureOnce(activeDrawing(project, g).contours));
-    return {
-      own,
-      font: { vertical: median(all.map((s) => s.vertical)), horizontal: median(all.map((s) => s.horizontal)) }
-    };
-  }, [project, activeLayer]);
-
   const currentParams = {
     wh: weightH,
     wv: weightV,
@@ -198,7 +170,7 @@ export function OutlineView() {
             min={-60}
             max={80}
             step={5}
-            title="Horizontal Stem Weight Offset (+/- UPM)"
+            title="Weight of Vertical Stems, more or less (+/- UPM)"
             presets={WEIGHT_PRESETS}
             onChange={(v) => {
               setWeightH(v);
@@ -211,7 +183,7 @@ export function OutlineView() {
             min={-60}
             max={80}
             step={5}
-            title="Vertical Stem / Bar Weight Offset (+/- UPM)"
+            title="Weight of Horizontal Stems, more or less (+/- UPM)"
             presets={WEIGHT_PRESETS}
             onChange={(v) => {
               setWeightV(v);
@@ -416,21 +388,7 @@ export function OutlineView() {
 
         <div className="ai-char-divider" />
 
-        {/* Measured strokes, as in the Dimensions palette of a font editor */}
-        <div className="ai-measure">
-          <span />
-          <span>{activeGlyph?.name ?? "Glyph"}</span>
-          <span title="Median of all drawn glyphs">Font</span>
-          <span title="Width of upright strokes (UPM)">Vertical stem</span>
-          <b className="ai-mono">{stems.own.vertical ?? "–"}</b>
-          <span className="ai-mono">{stems.font.vertical ?? "–"}</span>
-          <span title="Height of bars (UPM)">Horizontal stem</span>
-          <b className="ai-mono">{stems.own.horizontal ?? "–"}</b>
-          <span className="ai-mono">{stems.font.horizontal ?? "–"}</span>
-          <span title="Contours and nodes of this glyph">Contours / Nodes</span>
-          <b className="ai-mono">{stats.contours}</b>
-          <b className="ai-mono">{stats.nodes}</b>
-        </div>
+        <MeasuredFields project={project} glyphName={letter && activeLayer && activeGlyph ? activeGlyph.name : null} names={targetNames} onChange={commitDrawn} />
         <GradientKind project={project} glyphName={selectedGlyphName ?? ""} onChange={commitParts} />
       </div>
 

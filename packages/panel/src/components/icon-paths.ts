@@ -81,7 +81,11 @@ const PADLOCK = `${box(2, 6, 9, 6)}M6 8v2h1V8z`;
 
 export const TOOL_ICONS = {
   // the font
-  unicode: { line: "M2 1.5h9q.5 0 .5.5v9q0 .5-.5.5H2q-.5 0-.5-.5V2q0-.5.5-.5z", fill: A(3.6, 9.6, 5.8, 6.2, 1.3) },
+  // a table of characters, one of which is chosen
+  unicode: { line: "M1.5 1.5h10v10h-10zM4.5 2v9M8.5 2v9M2 4.5h9M2 8.5h9", fill: "M5 5h3v3H5z" },
+  // figures, and one text in growing sizes
+  figures: { line: "M2.5 2v8M1.2 3.5h1.3M1 10.5h3M7 4.7q0-2.2 2.2-2.2t2.3 2q0 1.4-1.5 2.9L7 10.5h5" },
+  waterfall: { fill: "M1 1h5v1H1zM1 4h8v2H1zM1 8h11v4H1z" },
   plus: { line: "M2 1.5h9q.5 0 .5.5v9q0 .5-.5.5H2q-.5 0-.5-.5V2q0-.5.5-.5zM6.5 4v5M4 6.5h5" },
   sync: {
     line: "M2 6.5a4.5 4.5 0 0 1 7.9-3M11 6.5a4.5 4.5 0 0 1-7.9 3",
@@ -193,6 +197,11 @@ export const FIELD_ICONS = {
   // the shape of the outline
   stemsVertical: { fill: "M3 3h3v11H3zM11 3h3v11h-3zM6 8h5v1H6z" },
   stemsHorizontal: { fill: "M3 3h1v11H3zM13 3h1v11h-1zM4 7h9v3H4z" },
+  // what was measured: the arrows show from where to where
+  stemWidth: { line: "M6.5 11v5M10.5 11v5", fill: "M6 1h5v8H6zM5 13.5L2 11v5zM12 13.5L15 11v5z" },
+  stemHeight: { line: "M11 6.5h5M11 10.5h5", fill: "M1 6h8v5H1zM13.5 5L11 2h5zM13.5 12L11 15h5z" },
+  contours: { line: "M8.5 1.5a7 7 0 1 1 0 14 7 7 0 0 1 0-14zM8.5 5.5a3 3 0 1 1 0 6 3 3 0 0 1 0-6z" },
+  nodes: { line: "M3 13.5q0-10 11-10", fill: `${node(2, 12)}${node(12, 2)}${node(5, 5)}` },
   scaleHorizontal: { line: "M5 13.5h7", fill: `${T(3, 1, 11, 9)}M2 13.5L6 11v5zM15 13.5L11 11v5z` },
   scaleVertical: { line: "M3.5 5v7", fill: `${T(7, 3, 9, 11)}M3.5 1L6 5H1zM3.5 16L6 12H1z` },
   shear: { fill: "M6.5 3h8.8q.8 0 .4.8l-4.3 9.6q-.3.6-1 .6H1.7q-.8 0-.4-.8L5.5 3.6q.3-.6 1-.6z" },

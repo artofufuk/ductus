@@ -1,9 +1,11 @@
-import { signedContourArea } from "@ductus/font-engine";
 import type { GlyphContour } from "@ductus/shared";
 
 /**
  * Independent Horizontal & Vertical stem offset (Glyphs/FontLab Offset Curve).
- * Expands outer contours (CCW) and tightens counters (CW) along contour normals.
+ * Every node goes to the right of the way that its contour runs. With outer
+ * contours counterclockwise and counters clockwise, see correctDirection(), that
+ * expands the first and tightens the others, so that strokes become wider on
+ * both sides.
  */
 export function offsetContourAnisotropic(
   contours: GlyphContour[],
@@ -14,8 +16,6 @@ export function offsetContourAnisotropic(
   return contours.map((c) => {
     const n = c.nodes.length;
     if (!c.closed || n < 3) return c;
-    const area = signedContourArea(c);
-    const sign = area >= 0 ? 1 : -1;
     const nextNodes = c.nodes.map((node, i) => {
       const prev = c.nodes[(i - 1 + n) % n];
       const next = c.nodes[(i + 1) % n];
@@ -25,10 +25,10 @@ export function offsetContourAnisotropic(
       const dx2 = next.x - node.x;
       const dy2 = next.y - node.y;
       const l2 = Math.hypot(dx2, dy2) || 1;
-      const nx1 = (dy1 / l1) * sign;
-      const ny1 = (-dx1 / l1) * sign;
-      const nx2 = (dy2 / l2) * sign;
-      const ny2 = (-dx2 / l2) * sign;
+      const nx1 = dy1 / l1;
+      const ny1 = -dx1 / l1;
+      const nx2 = dy2 / l2;
+      const ny2 = -dx2 / l2;
       let nx = nx1 + nx2;
       let ny = ny1 + ny2;
       const nl = Math.hypot(nx, ny);
