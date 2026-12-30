@@ -1,5 +1,5 @@
 /** Glyphs and whole projects at a location between the masters. */
-import { masterKerning, resolvedKerning, verticalFields } from "@ductus/compiler";
+import { isDrawnElsewhereOnly, masterKerning, resolvedKerning, verticalFields } from "@ductus/compiler";
 import type { FontMaster, FontProject, FontVerticalMetrics, Gradient, GlyphData, GlyphLayer, KerningClasses, KerningPair } from "@ductus/shared";
 import { defaultLayer, defaultMasterId, masterLayer, normalizeLocation } from "./masters.js";
 import { conditionalEntries } from "../features/index.js";
@@ -290,10 +290,14 @@ function withConditionalForms(project: FontProject, location: Location, instance
 export function instantiateProject(project: FontProject, location: Location, styleName = project.styleName): FontProject {
   const metrics = interpolateMetrics(project, location);
   const master: FontMaster = { id: "static", name: styleName, location: { ...location }, metrics };
-  const glyphs = Object.entries(project.glyphs).map(([name, glyph]): [string, GlyphData] => {
-    const layer = interpolateGlyph(project, name, location) ?? glyph;
+  // A letter that the default master does not have is only where one that has it is
+  const isAt = (other: Location) => project.axes.every((axis) => (other[axis.tag] ?? axis.default) === (location[axis.tag] ?? axis.default));
+  const here = project.masters.find((own) => isAt(own.location));
+  const glyphs = Object.entries(project.glyphs).flatMap(([name, glyph]): [string, GlyphData][] => {
+    const layer = isDrawnElsewhereOnly(glyph) ? here && glyph.layers?.[here.id] : (interpolateGlyph(project, name, location) ?? glyph);
+    if (!layer) return [];
     const { advanceWidth, contours, anchors, components = [] } = layer;
-    return [name, { ...glyph, ...verticalFields(layer), advanceWidth: Math.round(advanceWidth), contours, anchors, components, layers: undefined }];
+    return [[name, { ...glyph, ...verticalFields(layer), advanceWidth: Math.round(advanceWidth), contours, anchors, components, layers: undefined }]];
   });
   const verticalKerning = interpolateVerticalKerning(project, location);
   return withConditionalForms(project, location, {

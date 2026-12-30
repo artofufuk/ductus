@@ -1,5 +1,5 @@
 /** UFO v3 directories, as maps from file path to text. */
-import { styleFlags, verticalFields, type StyleFlags } from "@ductus/compiler";
+import { styleFlags, verticalFields, type StyleFlags, isDrawnElsewhereOnly } from "@ductus/compiler";
 import type { FontMaster, FontProject, FontVerticalMetrics, GlyphData, KerningPair, MasterHinting, VariationSequence } from "@ductus/shared";
 import { generateFeatures } from "../features/index.js";
 import { parseFeatureCode } from "../features/parse.js";
@@ -226,7 +226,8 @@ function glyphFileNames(names: string[]): Map<string, string> {
 /** The UFO of one master, with paths relative to its directory. */
 export function serializeMasterUfo(project: FontProject, master: FontMaster, isDefault: boolean): Map<string, string> {
   const glyphOrder = allGlyphNames(project);
-  const fileNames = glyphFileNames(glyphOrder);
+  // A letter that the default master does not have stays out of its UFO, or it would be a blank one there
+  const fileNames = glyphFileNames(glyphOrder.filter((name) => !isDefault || !isDrawnElsewhereOnly(project.glyphs[name])));
   const files = new Map([
     ["metainfo.plist", serializePlist({ creator: "com.artofufuk.ductus", formatVersion: 3 })],
     ["fontinfo.plist", serializePlist(fontInfo(project, master, isDefault))],

@@ -1,5 +1,5 @@
 /** Designspace 5.0 documents, which tie the UFO of each master together. */
-import type { DesignAxis, FontInstance, FontMaster, FontProject, GlyphData } from "@ductus/shared";
+import type { DesignAxis, FontInstance, FontMaster, FontProject, GlyphData, KerningClasses, KerningPair } from "@ductus/shared";
 import { FOLDERS_UP, foldersUp, isNear } from "../import/near.js";
 import type { OpenedFont } from "../import/opened.js";
 import { defaultMasterId, instantiateProject } from "../interpolation/index.js";
@@ -181,6 +181,54 @@ function mergeGlyphs(sources: ParsedSource[], base: ParsedSource, warnings: stri
   return { glyphs: merged, addedOrder };
 }
 
+/**
+ * Kerning groups that hold in every source. Each has letters that are in one
+ * group in each of the sources, so a group that two of them fill differently
+ * comes apart, and the pairs that name it are said of each part.
+ */
+function commonGroups(sources: ParsedSource[]): { classes: KerningClasses; pairsOf: (source: ParsedSource) => KerningPair[]; split: string[] } {
+  const split: string[] = [];
+  /** The parts of each group of each source. */
+  const partsOf = { left: new Map<ParsedSource, Map<string, string[]>>(), right: new Map<ParsedSource, Map<string, string[]>>() };
+  const common = (side: "left" | "right"): Record<string, string[]> => {
+    const groupIn = sources.map((source) => new Map(Object.entries(source.project!.kerningClasses[side]).flatMap(([group, members]) => members.map((name) => [name, group] as const))));
+    const parts = new Map<string, { groups: (string | undefined)[]; members: string[] }>();
+    for (const name of new Set(groupIn.flatMap((groups) => [...groups.keys()]))) {
+      const known = groupIn.map((groups) => groups.get(name)).find((group) => group !== undefined);
+      // A letter that a source does not have is no reason to take it apart from the others
+      const groups = sources.map((source, i) => groupIn[i].get(name) ?? (source.glyphs[name] ? undefined : known));
+      const key = JSON.stringify(groups.map((group) => group ?? null));
+      const part = parts.get(key) ?? { groups, members: [] };
+      parts.set(key, part);
+      part.members.push(name);
+    }
+    const classes: Record<string, string[]> = {};
+    // Those that all sources agree on keep the name
+    for (const { groups, members } of [...parts.values()].sort((a, b) => new Set(a.groups).size - new Set(b.groups).size)) {
+      const wanted = groups.find((group) => group !== undefined)!;
+      let name = wanted;
+      for (let n = 2; classes[name] || (name !== wanted && groupIn.some((own) => [...own.values()].includes(name))); n++) name = `${wanted}_${n}`;
+      if (name !== wanted && !split.includes(wanted)) split.push(wanted);
+      classes[name] = members;
+      sources.forEach((source, i) => {
+        const group = groups[i];
+        if (group === undefined) return;
+        const own = partsOf[side].get(source) ?? new Map<string, string[]>();
+        partsOf[side].set(source, own.set(group, [...(own.get(group) ?? []), name]));
+      });
+    }
+    // One that is empty may still be named
+    for (const source of sources) for (const group of Object.keys(source.project!.kerningClasses[side])) if (!partsOf[side].get(source)?.has(group) && !classes[group]) classes[group] = [];
+    return classes;
+  };
+  const classes = { left: common("left"), right: common("right") };
+  const pairsOf = (source: ParsedSource) =>
+    source.project!.kerning.flatMap((pair) =>
+      (partsOf.left.get(source)?.get(pair.left) ?? [pair.left]).flatMap((left) => (partsOf.right.get(source)?.get(pair.right) ?? [pair.right]).map((right) => ({ ...pair, left, right })))
+    );
+  return { classes, pairsOf, split };
+}
+
 /** File names of the UFOs that a designspace document refers to. */
 export function designspaceSources(designspaceXml: string): string[] {
   const root = parseXml(designspaceXml);
@@ -308,16 +356,15 @@ export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<strin
   const atDefault = ({ location }: ParsedSource) => axes.every((axis) => (location[axis.tag] ?? axis.default) === axis.default);
   const fullSources = sources.filter((source) => !source.isLayerOnly && source.project);
   const copyBase = (part: string) => fullSources.find((source) => source.copyFlags.has(part));
-  const base = copyBase("info") ?? fullSources.find(atDefault) ?? fullSources[0] ?? sources[0];
+  // Where the axes are at their default is the font, whichever source says that others copy from it
+  const base = fullSources.find((source) => atDefault(source) && source.copyFlags.has("info")) ?? fullSources.find(atDefault) ?? copyBase("info") ?? fullSources[0] ?? sources[0];
   if (!base?.project) throw new Error("Designspace contains no resolvable UFO sources.");
 
   // Compare font-wide settings across full sources and merge compatible kerning groups.
   const groupsSource = copyBase("groups") ?? base;
   const featuresSource = copyBase("features") ?? base;
-  const mergedKerningClasses: FontProject["kerningClasses"] = {
-    left: { ...(groupsSource.project!.kerningClasses.left ?? {}) },
-    right: { ...(groupsSource.project!.kerningClasses.right ?? {}) },
-  };
+  const { classes: kerningClasses, pairsOf, split } = commonGroups([groupsSource, ...fullSources.filter((source) => source !== groupsSource)]);
+  if (split.length > 0) warnings.push(`Kerning groups with other letters in some masters were split into those that hold in all: ${split.join(", ")}`);
   for (const source of fullSources) {
     if (source === base) continue;
     const own = source.project!;
@@ -327,22 +374,10 @@ export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<strin
     if (source !== featuresSource && JSON.stringify(own.features) !== JSON.stringify(featuresSource.project!.features)) {
       warnings.push(`Source '${source.filename}' has different OpenType features than '${featuresSource.filename}'`);
     }
-    if (source !== groupsSource) {
-      for (const side of ["left", "right"] as const) {
-        const target = mergedKerningClasses[side];
-        for (const [groupName, members] of Object.entries(own.kerningClasses[side] ?? {})) {
-          if (!(groupName in target)) {
-            target[groupName] = [...members];
-          } else if (JSON.stringify([...target[groupName]].sort()) !== JSON.stringify([...members].sort())) {
-            warnings.push(`Source '${source.filename}' has differing ${side} kerning group '${groupName}'`);
-          }
-        }
-      }
-    }
   }
 
   // Where one full master differs, one that does not has to say so, or it would lie between them
-  const isKerningVaried = fullSources.some(({ project }) => JSON.stringify(project!.kerning) !== JSON.stringify(base.project!.kerning));
+  const isKerningVaried = fullSources.some((source) => JSON.stringify(pairsOf(source)) !== JSON.stringify(pairsOf(base)));
   const { glyphs: mergedGlyphs, addedOrder } = mergeGlyphs(sources, base, warnings);
   const addedRuleGlyphs: string[] = [];
 
@@ -407,14 +442,15 @@ export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<strin
     styleName: base.styleName,
     features: featuresSource.project!.features,
     ...(featuresSource.project!.rawFeaHeader !== undefined && { rawFeaHeader: featuresSource.project!.rawFeaHeader }),
-    kerningClasses: mergedKerningClasses,
+    kerningClasses,
+    kerning: pairsOf(base),
     glyphOrder,
     axes,
     masters: sources.map((source): FontMaster => {
       const { id, styleName, location, project: own, isLayerOnly } = source;
       if (isLayerOnly || !own) return { id, name: styleName, location, metrics: metricsAt(location) };
       const [{ hinting }] = own.masters;
-      return { id, name: styleName, location, metrics: own.metrics, ...(hinting && { hinting }), ...(isKerningVaried && source !== base && { kerning: own.kerning }) };
+      return { id, name: styleName, location, metrics: own.metrics, ...(hinting && { hinting }), ...(isKerningVaried && source !== base && { kerning: pairsOf(source) }) };
     }),
     activeMasterId: base.id,
     ...(instances.length > 0 && { instances }),

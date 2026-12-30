@@ -6,8 +6,8 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { compileTTF, readFont } from "@ductus/compiler";
 import type { FontProject } from "@ductus/shared";
-import { contourArea, generateFeatures, openFont, parseDesignspace, parseGlyphs, parseUfo, serializeGlyphs, serializeUfoSources, setUnitsPerEm } from "../index.js";
-import { compileAllFormats, openFontFile, readDesignspace, writeUfoSources } from "../node/index.js";
+import { contourArea, generateFeatures, getKerningValue, instantiateProject, openFont, parseDesignspace, parseGlyphs, parseUfo, serializeGlyphs, serializeUfoSources, setUnitsPerEm } from "../index.js";
+import { compileAllFormats, compileStaticFont, compileVariableFont, openFontFile, readDesignspace, writeUfoSources } from "../node/index.js";
 import { mayReadSource } from "../ufo/designspace.js";
 import { fileSegment, ufoGlyphFileName } from "../ufo/names.js";
 import { makeBaseProject, makeGlyph, needsFontTools, python, randomNumbers, rectCCW } from "./helpers.js";
@@ -256,7 +256,8 @@ describe("damaged UFO sources", () => {
 describe("external compilers", () => {
   it("get the default master, wherever it stands in the project", needsFontTools, async () => {
     const project = twoMasters();
-    project.features = [{ tag: "salt", title: "Alternates", enabled: true, autoGenerate: false, code: "sub b' a from [a];" }];
+    // Something that the compiler of Ductus leaves out, and feaLib does not
+    project.rawFeaHeader = "table hhea {\n  CaretOffset 10;\n} hhea;";
     await inTemporaryDirectory(async (directory) => {
       const results = await compileAllFormats(project, directory, ["ttf", "variable-ttf"], { externalForUnsupportedFeatures: true });
       assert.deepEqual(results.map(({ ok, compiler }) => [ok, compiler]), [[true, "fonttools"], [true, "fonttools"]], JSON.stringify(results));
@@ -632,5 +633,36 @@ describe("vertical text in sources", () => {
     const back = parseUfo(new Map(files), { warnings });
     assert.deepEqual(warnings, []);
     assert.deepEqual(back.variationSequences, project.variationSequences);
+  });
+
+  it("opens masters that differ in their letters and kerning groups, and exports what the default one has", () => {
+    const only = (name: string, letters: FontProject["glyphs"], left: Record<string, string[]>, kerning: [string, number][]) => {
+      const project = makeBaseProject(letters);
+      project.styleName = name;
+      project.kerningClasses = { left, right: {} };
+      project.kerning = kerning.map(([group, value]) => ({ left: group, right: "V", value }));
+      const files = [...serializeUfoSources(project)].filter(([file]) => file.includes(".ufo/"));
+      return new Map(files.map(([file, text]) => [file.slice(file.indexOf(".ufo/") + 5), text]));
+    };
+    const letters = (width: number, ...names: string[]) => Object.fromEntries(names.map((name) => [name, makeGlyph(name, name.codePointAt(0)!, width, [rectCCW(0, 0, width - 100, 700)])]));
+    const regular = only("Regular", letters(500, "A", "O", "V"), { "public.kern1.A": ["A", "O"] }, [["public.kern1.A", -10]]);
+    const bold = only("Bold", letters(600, "A", "B", "O", "V"), { "public.kern1.A": ["A", "B"], "public.kern1.O": ["O"] }, [["public.kern1.A", -40], ["public.kern1.O", -90]]);
+    const source = (file: string, wght: number, more = "") => `<source filename="${file}.ufo" name="${file}" stylename="${file}">${more}<location><dimension name="Weight" xvalue="${wght}"/></location></source>`;
+    const xml = `${HEADER}<designspace format="5.0"><axes><axis tag="wght" name="Weight" minimum="400" maximum="700" default="400"/></axes><sources>${source("Regular", 400)}${source("Bold", 700, '<info copy="1"/>')}</sources></designspace>`;
+    const { project, warnings } = parseDesignspace(xml, new Map([["Regular.ufo", regular], ["Bold.ufo", bold]]));
+    assert.equal(project.activeMasterId, "Regular", "the font is where its axis is at the default");
+    assert.ok(warnings.some((text) => text.includes("B") && text.includes("Bold.ufo")) && warnings.some((text) => /split/.test(text)));
+    const kerned = (wght: number) => ["A", "O"].map((name) => getKerningValue(instantiateProject(project, { wght }), name, "V").value);
+    assert.deepEqual([kerned(400), kerned(700)], [[-10, -10], [-40, -90]]);
+    const members = Object.values(project.kerningClasses.left).flat();
+    assert.equal(new Set(members).size, members.length, "no letter is in two groups");
+
+    // Bold has a letter that the font cannot have yet: it is left out, and not a blank with its code point
+    const variable = compileVariableFont(project);
+    assert.ok(!readFont(variable.bytes).project.glyphs.B && variable.report.warnings.some((text) => /default master does not have them: B/.test(text)));
+    const drawn = (wght: number) => readFont(compileStaticFont(instantiateProject(project, { wght }), "ttf").bytes).project.glyphs.B?.contours.length;
+    assert.deepEqual([drawn(400), drawn(550), drawn(700)], [undefined, undefined, 1]);
+    const again = serializeUfoSources(project);
+    assert.deepEqual([...again.keys()].filter((file) => /B_\.glif/.test(file)).map((file) => /Bold/.test(file)), [true]);
   });
 });

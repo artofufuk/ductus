@@ -25,6 +25,7 @@
  * points move with gvar, and the heights and strokes they refer to with cvar.
  * Fonts with PostScript outlines keep their cubic curves and blend them in CFF2.
  */
+import { withoutUndrawn } from "../undrawn.js";
 import type { FontProject, GlyphData } from "@ductus/shared";
 import { compileCffOutlines } from "../glyphs/cff.js";
 import { decomposedContours } from "../glyphs/components.js";
@@ -89,7 +90,7 @@ export function compileVariableOTF(source: FontProject, options: Omit<VariableCo
 function compileVariable(source: FontProject, options: VariableCompileOptions, isPostScript: boolean): CompileResult<VariableCompileReport> {
   const subset = requestedSubset(source, options);
   const inputWarnings: string[] = [];
-  const plain = withinLimits(withSmartParts(subset?.project ?? source), inputWarnings);
+  const plain = withinLimits(withSmartParts(withoutUndrawn(subset?.project ?? source, inputWarnings)), inputWarnings);
   const colors = options.includeColor === false ? null : colorLayers(plain);
   const project = colors?.project ?? plain;
   const space = resolveDesignSpace(project);

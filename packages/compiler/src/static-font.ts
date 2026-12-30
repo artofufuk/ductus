@@ -1,4 +1,5 @@
 /** What every compiled font shares: one master's outlines, layout and metadata as SFNT tables. */
+import { withoutUndrawn } from "./undrawn.js";
 import type { FontProject } from "@ductus/shared";
 import { colorLayers, colorTables, type ColorLayers } from "./color.js";
 import { compileFeaLayout, type FeaLayout, type LayoutAxis } from "./fea/index.js";
@@ -50,7 +51,7 @@ export function buildStaticFont<O extends CompiledOutlines>(
   const subset = options.subsetResult ?? requestedSubset(source, options);
   const features = subset ? subset.features : options.features;
   const warnings = [...(subset?.warnings ?? [])];
-  const plain = withinLimits(withSmartParts(subset?.project ?? source), warnings);
+  const plain = withinLimits(withSmartParts(withoutUndrawn(subset?.project ?? source, warnings)), warnings);
   const colors = options.colors !== undefined ? options.colors : options.includeColor === false ? null : colorLayers(plain);
   const project = options.colors ? plain : (colors?.project ?? plain);
 
