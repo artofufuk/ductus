@@ -103,12 +103,13 @@ export function encodeLayoutTable(
   const scriptRecords = [...scripts]
     .sort((a, b) => (a[0] < b[0] ? -1 : 1))
     .map(([tag, languages]) => ({ tag, table: encodeScript(languages) }));
+  const activeVariations = variations.filter(({ features }) => features.size > 0);
   return assembleLayoutTable(
     encodeTaggedList(scriptRecords, "Script"),
     encodeTaggedList(records, "Feature"),
     lookups,
     EXTENSION_TYPE[table],
-    variations.length > 0 ? encodeFeatureVariations(variations) : undefined
+    activeVariations.length > 0 ? encodeFeatureVariations(activeVariations) : undefined
   );
 }
 

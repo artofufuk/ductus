@@ -13,6 +13,7 @@
  */
 import type { FontProject, GlyphData, KerningClasses } from "@ductus/shared";
 import { compileFeaLayout } from "./fea/index.js";
+import { mapValue, normalizeValue } from "./variable/model.js";
 import { resolveOrderedGlyphs } from "./glyphs/order.js";
 import { codepointsOf } from "./tables/cmap.js";
 
@@ -176,7 +177,7 @@ export function subsetProject(project: FontProject, subset: SubsetOptions, featu
   const ordered = resolveOrderedGlyphs(project);
   const names = ordered.map((glyph) => glyph.name);
   const request = resolveRequest(ordered, subset);
-  const axes = project.axes.length > 0 ? project.axes.map(({ tag, min, max, default: initial }) => ({ tag, min, max, normalize: (v: number) => (v === initial ? 0 : v < initial ? (v - initial) / (initial - min || 1) : (v - initial) / (max - initial || 1)) })) : undefined;
+  const axes = project.axes.length > 0 ? project.axes.map(({ tag, min, max, default: initial, map }) => ({ tag, min, max, normalize: (v: number) => mapValue(map, normalizeValue(v, min, initial, max)) })) : undefined;
   const substitutions = source === undefined ? [] : compileFeaLayout(source, new Map(names.map((name, gid) => [name, gid])), axes ? { axes } : undefined).substitutions;
   const kept = closure(
     project.glyphs,

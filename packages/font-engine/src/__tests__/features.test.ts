@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { describe, it } from "node:test";
 import { promisify } from "node:util";
-import { generateFeatures } from "../index.js";
+import { generateFeatures, instantiateProject } from "../index.js";
 import { makeBaseProject, makeGlyph, needsFontTools, rectCCW } from "./helpers.js";
 
 const execFileAsync = promisify(execFile);
@@ -185,5 +185,39 @@ print("FEA_OK")
     // Verify OpenType shaping feature order: isol < fina < medi < init < rlig.
     const idx = (tag: string) => fea.indexOf(`feature ${tag} {`);
     assert.ok(idx("isol") > 0 && idx("isol") < idx("fina") && idx("fina") < idx("medi") && idx("medi") < idx("init") && idx("init") < idx("rlig"), fea);
+  });
+
+  it("generates multi-axis conditional forms and matches static instances", () => {
+    const project = makeBaseProject({
+      A: makeGlyph("A", 0x41, 600, [rectCCW(0, 0, 500, 700)]),
+      "A.wght600": makeGlyph("A.wght600", null, 650, [rectCCW(0, 0, 550, 700)]),
+      "A.wght600.wdth120": makeGlyph("A.wght600.wdth120", null, 720, [rectCCW(0, 0, 620, 700)]),
+      a: makeGlyph("a", 0x61, 500, [rectCCW(0, 0, 400, 500)]),
+      "a.wdth120": makeGlyph("a.wdth120", null, 600, [rectCCW(0, 0, 500, 500)]),
+    });
+    project.axes = [
+      { tag: "wght", name: "Weight", min: 400, default: 400, max: 800 },
+      { tag: "wdth", name: "Width", min: 100, default: 100, max: 150 },
+    ];
+    project.masters = [
+      { id: "r", name: "Regular", location: { wght: 400, wdth: 100 }, metrics: project.metrics },
+      { id: "b", name: "Bold", location: { wght: 800, wdth: 100 }, metrics: project.metrics },
+    ];
+    const fea = generateFeatures(project);
+    assert.ok(fea.includes("conditionset from_wdth_120_wght_600 {"), fea);
+    assert.ok(fea.includes("sub A by A.wght600.wdth120;"), fea);
+    assert.ok(fea.includes("sub A by A.wght600;"), fea);
+    assert.ok(fea.includes("sub a by a.wdth120;"), fea);
+
+    // Static instance parity across the 2-axis grid.
+    const inst = (wght: number, wdth: number) => instantiateProject(project, { wght, wdth });
+    assert.equal(inst(400, 100).glyphs.A.advanceWidth, 600);
+    assert.equal(inst(400, 100).glyphs.a.advanceWidth, 500);
+    assert.equal(inst(700, 100).glyphs.A.advanceWidth, 650);
+    assert.equal(inst(700, 100).glyphs.a.advanceWidth, 500);
+    assert.equal(inst(400, 150).glyphs.A.advanceWidth, 600);
+    assert.equal(inst(400, 150).glyphs.a.advanceWidth, 600);
+    assert.equal(inst(700, 150).glyphs.A.advanceWidth, 720);
+    assert.equal(inst(700, 150).glyphs.a.advanceWidth, 600);
   });
 });

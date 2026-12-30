@@ -105,12 +105,25 @@ type StatValue =
   | { format: 3; axis: number; value: number; linkedValue: number; nameID: number; flags: number }
   | { format: 4; coords: { axis: number; value: number }[]; nameID: number; flags: number };
 
-/** Segment maps, which need the ends and the middle of the scale in place. */
+/** Segment maps, which need the ends and the middle of the scale in place, deduplicated and monotonic. */
 function encodeAvar(axes: DesignAxis[]): Uint8Array | null {
   const maps = axes.map(({ map = [] }) => {
-    const inner = map.filter(([from]) => from > -1 && from < 1 && from !== 0);
-    const merged = ([[-1, -1], [0, 0], [1, 1], ...inner] as [number, number][]).sort(([a], [b]) => a - b);
-    return merged;
+    const byFrom = new Map<number, number>([
+      [-1, -1],
+      [0, 0],
+      [1, 1],
+    ]);
+    for (const [from, to] of map) {
+      if (from > -1 && from < 1 && from !== 0) byFrom.set(from, Math.max(-1, Math.min(1, to)));
+    }
+    const sorted = [...byFrom.entries()].sort(([a], [b]) => a - b);
+    // Ensure non-decreasing output coordinates across segments.
+    let prevTo = -1;
+    return sorted.map(([from, to]): [number, number] => {
+      const clamped = Math.max(prevTo, to);
+      prevTo = clamped;
+      return [from, clamped];
+    });
   });
   if (maps.every((map) => map.every(([from, to]) => from === to))) return null;
   const w = new BinaryWriter(8 + maps.length * 14);

@@ -745,4 +745,35 @@ print("FEA_OK", checked, skipped, changed)
     assert.deepEqual(out.unsupported, []);
     assert.equal(out.gsubLookups, 2);
   });
+
+  it("overlays multi-axis feature variations and avoids leaking rejected GPOS lookups", () => {
+    const ids = new Map([[".notdef", 0], ["A", 1], ["A.bold", 2], ["a", 3], ["a.wide", 4], ["b", 5], ["b.opt", 6]]);
+    const axes = [
+      { tag: "wght", min: 400, max: 800, normalize: (v: number) => (v - 400) / 400 },
+      { tag: "wdth", min: 100, max: 150, normalize: (v: number) => (v - 100) / 50 },
+      { tag: "opsz", min: 8, max: 72, normalize: (v: number) => (v - 8) / 64 },
+    ];
+    const fea = [
+      "conditionset c_w { wght 600 800; } c_w;",
+      "conditionset c_d { wdth 120 150; } c_d;",
+      "conditionset c_o { opsz 40 72; } c_o;",
+      "variation rvrn c_w { sub A by A.bold; } rvrn;",
+      "variation rvrn c_d { sub a by a.wide; } rvrn;",
+      "variation rvrn c_o { sub b by b.opt; } rvrn;",
+      "variation cpsp c_w { pos A a -20; } cpsp;",
+    ].join("\n");
+    const out = compileFeaLayout(fea, ids, { axes });
+    assert.equal(out.gposLookups, 0, "rejected GPOS variation must not leak lookups");
+    assert.ok(out.unsupported.some((u) => u.includes("variation cpsp c_w")));
+    assert.ok(out.gsub !== null);
+    const v = new DataView(out.gsub.buffer, out.gsub.byteOffset, out.gsub.byteLength);
+    const varAt = v.getUint32(10);
+    assert.ok(varAt > 0);
+    const recordCount = v.getUint32(varAt + 4);
+    // 3 single-axis + 3 two-axis + 1 three-axis = 7 overlaid condition records.
+    assert.equal(recordCount, 7);
+    // First record must be the 3-axis intersection so all three apply together.
+    const firstCondsAt = varAt + v.getUint32(varAt + 8);
+    assert.equal(v.getUint16(firstCondsAt), 3);
+  });
 });

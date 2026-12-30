@@ -51,6 +51,7 @@ import type { AxisRange } from "../otl/feature-variations.js";
 import type { LookupIndex } from "../otl/chain.js";
 import { encodeLayoutTable } from "../otl/features.js";
 import type { LayoutLookup } from "../otl/layout.js";
+import { overlayConditionalFeatures } from "../otl/overlay-variations.js";
 import { BlockCompiler } from "./blocks.js";
 import { LookupBuilder, tag4, type LangSysKey, type Registrations } from "./builder.js";
 import type { FeaContext } from "./context.js";
@@ -197,11 +198,12 @@ export function compileFeaLayout(fea: string, glyphIds: ReadonlyMap<string, numb
   }
   blocks.finish();
 
-  // In the order of the condition sets, of which the first that holds counts
-  const conditional = [...conditionSets].flatMap(([name, ranges]) => {
+  // Overlay multi-axis condition boxes so independent axes compose instead of shadowing each other.
+  const rawConditional = [...conditionSets].flatMap(([name, ranges]) => {
     const features = builder.conditional.get(name);
     return features ? [{ ranges, features }] : [];
   });
+  const conditional = overlayConditionalFeatures(rawConditional);
   const { GSUB, GPOS } = builder.lookups;
   const all = [...GSUB, ...GPOS];
   const { attachClasses: markAttachClasses, filterSets: markFilterSets } = blocks.markSets;
@@ -233,12 +235,17 @@ function conditionSet({ tokens, block, trailer }: Statement, axes: readonly Layo
   if (tokens.length !== 2 || trailer?.[0]?.text !== tokens[1].text) return null;
   if (axes.length === 0) return [];
   const ranges: AxisRange[] = [];
+  const seen = new Set<number>();
   for (const { tokens: t } of block ?? []) {
     const axis = axes.findIndex(({ tag }) => tag4(tag) === tag4(t[0]?.text ?? ""));
     const [min, max] = [Number(t[1]?.text), Number(t[2]?.text)];
-    if (axis < 0 || t.length !== 3 || !(min <= max)) return null;
+    if (axis < 0 || seen.has(axis) || t.length !== 3 || !(min <= max)) return null;
+    seen.add(axis);
     const { min: least, max: most, normalize } = axes[axis];
-    ranges.push({ axis, min: min <= least ? -1 : normalize(min), max: max >= most ? 1 : normalize(max) });
+    const normMin = min <= least ? -1 : normalize(min);
+    const normMax = max >= most ? 1 : normalize(max);
+    if (normMin > normMax) return null;
+    ranges.push({ axis, min: normMin, max: normMax });
   }
   return ranges.sort((a, b) => a.axis - b.axis);
 }

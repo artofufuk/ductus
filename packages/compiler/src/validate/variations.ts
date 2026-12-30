@@ -150,6 +150,43 @@ export function checkMvar(v: Validation): void {
   }
 }
 
+export function checkAvar(v: Validation): void {
+  const t = v.tables.get("avar");
+  if (!t) return;
+  const major = t.u16(0);
+  if (major !== 1 && major !== 2) v.error("avar", `unknown majorVersion ${major}`);
+  const axisCount = t.u16(6);
+  const fvar = v.tables.get("fvar");
+  if (fvar && fvar.has(8, 2) && axisCount !== fvar.u16(8)) {
+    v.error("avar", `axisCount ${axisCount} differs from fvar axisCount ${fvar.u16(8)}`);
+  }
+  let at = 8;
+  for (let i = 0; i < axisCount; i++) {
+    if (!t.has(at, 2)) {
+      v.error("avar", `axis ${i} segment map runs past the table`);
+      return;
+    }
+    const pairs = t.u16(at);
+    at += 2;
+    if (!t.has(at, pairs * 4)) {
+      v.error("avar", `axis ${i} value maps run past the table`);
+      return;
+    }
+    let prevFrom = -Infinity;
+    let prevTo = -Infinity;
+    for (let p = 0; p < pairs; p++) {
+      v.tick();
+      const from = t.i16(at + p * 4) / 16384;
+      const to = t.i16(at + p * 4 + 2) / 16384;
+      if (p > 0 && from <= prevFrom) v.error("avar", `axis ${i} fromCoord is not strictly increasing`);
+      if (p > 0 && to < prevTo) v.error("avar", `axis ${i} toCoord decreases`);
+      prevFrom = from;
+      prevTo = to;
+    }
+    at += pairs * 4;
+  }
+}
+
 export function checkStat(v: Validation): void {
   const t = v.tables.get("STAT");
   if (!t) return;

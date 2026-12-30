@@ -2,6 +2,7 @@
 import { masterKerning, resolvedKerning, verticalFields } from "@ductus/compiler";
 import type { FontMaster, FontProject, FontVerticalMetrics, Gradient, GlyphData, GlyphLayer, KerningPair } from "@ductus/shared";
 import { defaultLayer, defaultMasterId, masterLayer, normalizeLocation } from "./masters.js";
+import { parseConditionalForms } from "../features/variations.js";
 import { postscriptNameOf } from "../postscript-name.js";
 import { masterWeights } from "./weights.js";
 
@@ -211,6 +212,38 @@ export function instantiateProject(project: FontProject, location: Location, sty
     const { advanceWidth, contours, anchors, components = [] } = layer;
     return [name, { ...glyph, ...verticalFields(layer), advanceWidth: Math.round(advanceWidth), contours, anchors, components, layers: undefined }];
   });
+  const glyphMap = Object.fromEntries(glyphs);
+  // Apply active conditional alternate forms (e.g. A.wght600, A.wdth120, A.wght600.wdth120) so static instances match variable fonts.
+  if (project.axes.length > 0) {
+    const active = parseConditionalForms(new Set(Object.keys(glyphMap)), project.axes)
+      .filter(({ conditions }) => conditions.every(({ axis, from }) => (location[axis.tag] ?? axis.default) >= from))
+      .sort((a, b) => {
+        if (b.conditions.length !== a.conditions.length) return b.conditions.length - a.conditions.length;
+        for (let i = 0; i < Math.min(a.conditions.length, b.conditions.length); i++) {
+          const at = a.conditions[i].axis.tag;
+          const bt = b.conditions[i].axis.tag;
+          if (at !== bt) return at < bt ? -1 : 1;
+          if (b.conditions[i].from !== a.conditions[i].from) return b.conditions[i].from - a.conditions[i].from;
+        }
+        return 0;
+      });
+    const applied = new Set<string>();
+    for (const { base, target } of active) {
+      if (applied.has(base)) continue;
+      applied.add(base);
+      const src = glyphMap[target];
+      const dst = glyphMap[base];
+      if (!src || !dst) continue;
+      glyphMap[base] = {
+        ...dst,
+        ...verticalFields(src),
+        advanceWidth: src.advanceWidth,
+        contours: src.contours,
+        anchors: src.anchors,
+        components: src.components,
+      };
+    }
+  }
   return {
     ...project,
     styleName,
@@ -221,6 +254,6 @@ export function instantiateProject(project: FontProject, location: Location, sty
     activeMasterId: master.id,
     instances: undefined,
     kerning: interpolateKerning(project, location),
-    glyphs: Object.fromEntries(glyphs),
+    glyphs: glyphMap,
   };
 }

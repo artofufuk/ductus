@@ -65,8 +65,12 @@ export class BlockCompiler {
     const tag = tag4(tagToken.text);
     const [script, language] = [...this.languageSystems].sort()[0].split("/");
     const scope = newScope({ feature: tag, langsys: [...this.languageSystems], script, language });
+    const gposBefore = this.ctx.builder.lookups.GPOS.length;
     this.rules(scope, statement.block ?? []);
-    if ([...scope.registrations.GPOS.values()].some((lookups) => lookups.length > 0)) return "unsupported";
+    if ([...scope.registrations.GPOS.values()].some((lookups) => lookups.length > 0)) {
+      this.ctx.builder.lookups.GPOS.length = gposBefore;
+      return "unsupported";
+    }
     this.ctx.builder.endVariation(tag, conditions.text, scope);
     return "done";
   }
