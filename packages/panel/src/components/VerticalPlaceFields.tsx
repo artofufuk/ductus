@@ -1,7 +1,8 @@
 import { standardPlace, verticalPlace } from "@ductus/compiler";
 import type { FontProject } from "@ductus/shared";
 import { getActiveGlyphLayer, updateActiveGlyphLayer } from "../state/project-store";
-import { NumberInput } from "./NumberInput";
+import { FieldIcon } from "./Icons";
+import { StepperField } from "./StepperField";
 
 /** Where a letter stands in text from top to bottom. The value that all letters have is not kept. */
 export function VerticalPlaceFields({ project, glyphName, onChange }: { project: FontProject; glyphName: string; onChange: (project: FontProject, message: string) => void }) {
@@ -19,14 +20,23 @@ export function VerticalPlaceFields({ project, glyphName, onChange }: { project:
   return (
     <>
       <div className="ai-char-divider" />
-      <label className="ai-stem-row">
-        <span>Vertical Advance</span>
-        <NumberInput title="How far the next letter is below" value={height} onCommit={(value) => set("advanceHeight", Math.max(0, value), standard.height)} />
-      </label>
-      <label className="ai-stem-row">
-        <span>Vertical Origin</span>
-        <NumberInput title="The height at which the letter begins" value={origin} onCommit={(value) => set("verticalOrigin", value, standard.origin)} />
-      </label>
+      <div className="ai-char-grid">
+        <StepperField
+          icon={<FieldIcon name="boxHeight" />}
+          title="Vertical Advance (UPM) — distance to the next letter"
+          value={height}
+          min={0}
+          presets={[{ label: "Default", value: standard.height }]}
+          onChange={(value) => set("advanceHeight", Math.max(0, value), standard.height)}
+        />
+        <StepperField
+          icon={<FieldIcon name="shiftVertical" />}
+          title="Vertical Origin (UPM) — height at which the letter begins"
+          value={origin}
+          presets={[{ label: "Default", value: standard.origin }]}
+          onChange={(value) => set("verticalOrigin", value, standard.origin)}
+        />
+      </div>
     </>
   );
 }
