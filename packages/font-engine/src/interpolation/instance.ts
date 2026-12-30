@@ -198,6 +198,13 @@ function interpolateVerticalKerning(project: FontProject, location: Location): K
   }));
 }
 
+/** The same for its vertical kerning. */
+export function verticalKerningOfMaster(project: FontProject, masterId: string): KerningPair[] {
+  const master = project.masters.find(({ id }) => id === masterId);
+  if (!master || masterId === defaultMasterId(project)) return project.verticalKerning ?? [];
+  return master.verticalKerning ?? interpolateVerticalKerning(project, master.location) ?? [];
+}
+
 const masterKerningCache = new WeakMap<FontProject, Map<string, KerningPair[]>>();
 
 /**

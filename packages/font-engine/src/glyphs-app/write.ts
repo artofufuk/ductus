@@ -4,7 +4,7 @@ import type { FontMaster, FontProject, GlyphComponent, GlyphContour, GlyphData, 
 import { decomposeGlyph } from "../components.js";
 import { outlineOf } from "../packed-glyph.js";
 import { featureSources } from "../features/index.js";
-import { defaultMasterId, kerningOfMaster, masterLayer } from "../interpolation/index.js";
+import { defaultMasterId, kerningOfMaster, masterLayer, verticalKerningOfMaster, widthClassAt } from "../interpolation/index.js";
 import { isLeftClass, isRightClass } from "../kerning.js";
 import { denormalize, designValue } from "../ufo/axis-map.js";
 import { Tuple, writeOpenStep, type Writable } from "./plist.js";
@@ -226,7 +226,7 @@ export function serializeGlyphs(project: FontProject): string {
   const fontParams: Writable[] = [
     ...(axisMappings ? [{ name: "Axis Mappings", value: axisMappings }] : []),
     ...(project.panose && project.panose.length > 0 ? [{ name: "panose", value: project.panose }] : []),
-    ...(project.embedding !== undefined ? [{ name: "fsType", value: project.embedding }] : []),
+    ...(project.embedding !== undefined ? [{ name: "fsType", value: Array.from({ length: 16 }, (_, bit) => bit).filter((bit) => (project.embedding! >> bit) & 1) }] : []),
     ...(uvsLines.length > 0 ? [{ name: "Unicode Variation Sequences", value: uvsLines }] : []),
   ];
   const fontUserData: Record<string, Writable> = {
@@ -235,10 +235,17 @@ export function serializeGlyphs(project: FontProject): string {
     }),
     ...(project.weightClass !== undefined && { "com.artofufuk.ductus.weightClass": project.weightClass }),
     ...(project.widthClass !== undefined && { "com.artofufuk.ductus.widthClass": project.widthClass }),
+    // The groups of Glyphs for this belong to the glyphs, which cannot say which of two of the same name is meant
+    ...(project.verticalKerningClasses && {
+      "com.artofufuk.ductus.verticalKerningClasses": {
+        left: Object.fromEntries(Object.entries(project.verticalKerningClasses.left).map(([name, members]) => [`@MMK_L_${plainGroup(name)}`, members])),
+        right: Object.fromEntries(Object.entries(project.verticalKerningClasses.right).map(([name, members]) => [`@MMK_R_${plainGroup(name)}`, members])),
+      },
+    }),
   };
 
   const verticalKerningOf = (master: FontMaster): Record<string, Record<string, number>> => {
-    const pairs = master.id === defaultId ? (project.verticalKerning ?? []) : (master.verticalKerning ?? []);
+    const pairs = verticalKerningOfMaster(project, master.id);
     const out: Record<string, Record<string, number>> = {};
     for (const { left, right, value } of pairs) {
       const first = isLeftClass(left) ? `@MMK_L_${plainGroup(left)}` : left;
@@ -301,7 +308,7 @@ export function serializeGlyphs(project: FontProject): string {
           customParameters: [{ name: "Axis Location", value: axes.map((axis) => ({ Axis: axis.name, Location: round(location[axis.tag] ?? axis.default) })) }],
           name,
           ...(location.wght && { weightClass: Math.round(location.wght) }),
-          ...(location.wdth && { widthClass: Math.round(location.wdth) }),
+          ...(location.wdth && { widthClass: widthClassAt(location.wdth) }),
           ...(postscriptName && { properties: [{ key: "postscriptFontName", value: postscriptName }] }),
         })),
       }),

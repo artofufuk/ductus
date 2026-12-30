@@ -568,6 +568,8 @@ function readGlyphsFont(font: Dict): OpenedFont {
   const weightClassRaw = fontUserData["com.artofufuk.ductus.weightClass"];
   const widthClassRaw = fontUserData["com.artofufuk.ductus.widthClass"];
   const fontNote = textOf(font.note);
+  const verticalClasses = dictOf(fontUserData["com.artofufuk.ductus.verticalKerningClasses"]);
+  const membersOf = (side: "left" | "right") => Object.fromEntries(Object.entries(dictOf(verticalClasses[side])).map(([name, members]) => [name, listOf(members).flatMap((member) => textOf(member) ?? [])]));
   const familyName = textOf(font.familyName) ?? property(font, "familyNames") ?? "Untitled";
   const info = Object.fromEntries(
     INFO.flatMap(([field, key, old]) => {
@@ -611,6 +613,7 @@ function readGlyphsFont(font: Dict): OpenedFont {
     kerning,
     kerningClasses: { left: leftClass, right: rightClass },
     ...(verticalKerning.length > 0 && { verticalKerning }),
+    ...(Object.keys(verticalClasses).length > 0 && { verticalKerningClasses: { left: membersOf("left"), right: membersOf("right") } }),
     ...(variationSequences.length > 0 && { variationSequences }),
     features,
     ...(header && { rawFeaHeader: header }),

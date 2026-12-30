@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import type { FontProject } from "@ductus/shared";
-import { checkCompatibility, contoursBounds, decomposeGlyph, generateFeatures, instantiateProject, parseDesignspace, parseGlyphs, parseGlyphsPackage, serializeGlyphs, serializeUfoSources } from "../index.js";
+import { checkCompatibility, contoursBounds, decomposeGlyph, generateFeatures, instantiateProject, parseDesignspace, parseGlyphs, parseGlyphsPackage, serializeGlyphs, serializeUfoSources, verticalKerningOfMaster } from "../index.js";
 import { serializeMasterUfo } from "../ufo/font.js";
 import { packed } from "../packed-glyph.js";
 import { compileAllFormats, openFontFile } from "../node/index.js";
@@ -310,5 +310,28 @@ describe("fonts opened by their path", () => {
     p.verticalKerning = [{ left: "uni4E00", right: "uni4E8C", value: -60, exception: true }];
     const back = parseGlyphs(serializeGlyphs(p)).project;
     assert.deepEqual(back.verticalKerning, p.verticalKerning);
+  });
+
+  it("writes the kerning from top to bottom for every master, and the classes of the styles as Glyphs has them", () => {
+    const tall = (name: string, unicode: number) => makeGlyph(name, unicode, 1000, [rectCCW(100, 0, 900, 800)], { layers: { bold: { advanceWidth: 1000, contours: [rectCCW(80, 0, 920, 800)], anchors: [], components: [] } } });
+    const project = makeBaseProject({ one: tall("one", 0x4e00), two: tall("two", 0x4e8c) });
+    project.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }, { tag: "wdth", name: "Width", min: 75, default: 100, max: 100 }];
+    project.masters = [
+      { id: "regular", name: "Regular", location: { wght: 400, wdth: 100 }, metrics: project.metrics },
+      { id: "bold", name: "Bold", location: { wght: 700, wdth: 100 }, metrics: project.metrics },
+    ];
+    project.instances = [{ id: "i", name: "Condensed", location: { wght: 400, wdth: 75 } }] as unknown as typeof project.instances;
+    project.verticalKerning = [{ left: "@MMK_L_flat", right: "@MMK_R_flat", value: -80 }];
+    project.verticalKerningClasses = { left: { "@MMK_L_flat": ["one"] }, right: { "@MMK_R_flat": ["two"] } };
+    project.embedding = 8;
+    const source = serializeGlyphs(project);
+    // Glyphs has the bits of fsType as a list, and the nine widths of OS/2, not percent
+    assert.match(source, /name = fsType;\s*value = \(\s*3\s*\);/);
+    assert.match(source, /widthClass = 3;/);
+    const { project: back } = parseGlyphs(source);
+    assert.equal(back.embedding, 8);
+    assert.deepEqual(back.verticalKerningClasses, project.verticalKerningClasses);
+    // Bold has no kerning of its own, which does not mean that it has none
+    for (const { id } of back.masters) assert.deepEqual(verticalKerningOfMaster(back, id).map(({ left, right, value }) => ({ left, right, value })), project.verticalKerning);
   });
 });
