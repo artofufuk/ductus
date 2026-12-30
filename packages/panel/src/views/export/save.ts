@@ -175,7 +175,11 @@ export function saveFolder(system: NodeSystem, target: string, wanted: Export): 
   return notes;
 }
 
-/** Writes a folder in slices so the UI stays responsive and can cancel between steps. */
+/**
+ * Writes a folder in slices so the UI stays responsive. It can be cancelled
+ * until the first file is written: from there on it is finished, because a
+ * folder with files of two exports in it is worse than either.
+ */
 export async function saveFolderInSlices(system: NodeSystem, target: string, wanted: Export, control: ExportControl = {}): Promise<string[]> {
   const { signal, onProgress } = control;
   throwIfCancelled(signal);
@@ -207,11 +211,9 @@ export async function saveFolderInSlices(system: NodeSystem, target: string, wan
     const ownDirs = [...ufoDirs].filter((dir) => isDuctusUfo(fs, path.join(target, dir, "metainfo.plist")));
     const entries = [...ufoFiles.entries()];
     for (let i = 0; i < entries.length; i++) {
-      throwIfCancelled(signal);
       if (i > 0 && i % 64 === 0) {
         onProgress?.(i / entries.length, `Writing ${i}/${entries.length} files…`);
         await pause(0);
-        throwIfCancelled(signal);
       }
       const [name, content] = entries[i];
       write(name, content);
@@ -240,17 +242,14 @@ export async function saveFolderInSlices(system: NodeSystem, target: string, wan
     signal,
     onProgress: (fraction, label) => onProgress?.(fraction * 0.85, label),
   });
+  throwIfCancelled(signal);
   for (let i = 0; i < files.length; i++) {
-    throwIfCancelled(signal);
     const { name, bytes } = files[i];
     onProgress?.(0.85 + (0.1 * (i + 1)) / Math.max(1, files.length), `Writing ${name}…`);
     write(path.join("fonts", name), bytes);
   }
   const companions = [...companionsOf(first, files.map(({ name }) => name), isVariable(wanted.format))];
-  for (const [name, content] of companions) {
-    throwIfCancelled(signal);
-    write(name, content);
-  }
+  for (const [name, content] of companions) write(name, content);
   try {
     const writtenNames = new Set(files.map(({ name }) => name));
     const leftover = fs.readdirSync(path.join(target, "fonts")).filter((name) => !writtenNames.has(name) && !isOfSystem(name)).sort();

@@ -139,7 +139,7 @@ export function ExportView({ standalone = false }: { standalone?: boolean }) {
       return;
     }
     const saved = await save(system, snapshot, controller);
-    if (!saved || controller.signal.aborted) return;
+    if (!saved) return;
     const { target, notes } = saved;
     const written = system.path.basename(target);
     if (showsWhenDone) reveal(system, target);
@@ -163,7 +163,7 @@ export function ExportView({ standalone = false }: { standalone?: boolean }) {
     try {
       await exportFont(snapshot, controller);
     } catch (error) {
-      if (error instanceof ExportCancelledError || controller.signal.aborted) setStatus("Export cancelled");
+      if (error instanceof ExportCancelledError) setStatus("Export cancelled");
       else {
         setStatus("Not exported");
         await showAlert("The Font Could Not Be Exported", exportProblem(error));

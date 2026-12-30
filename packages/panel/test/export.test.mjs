@@ -473,4 +473,35 @@ describe("the export dialog", () => {
       window.setTimeout = realSetTimeout;
     }
   });
+
+  it("finishes a folder of sources that is cancelled while its files are written", async () => {
+    const letters = Array.from({ length: 200 }, (_, i) => `letter${i}`);
+    const font = (width) => ({ ...one, glyphs: { ...one.glyphs, ...Object.fromEntries(letters.map((name) => [name, { ...one.glyphs.A, name, unicode: null, unicodes: [], advanceWidth: width }])) } });
+    const widths = () => {
+      const [ufo] = readdirSync(join(folder, "Half")).filter((name) => name.endsWith(".ufo"));
+      const files = readdirSync(join(folder, "Half", ufo, "glyphs")).filter((name) => name.startsWith("letter"));
+      assert.equal(files.length, letters.length);
+      return new Set(files.map((name) => /<advance[^>]* width="(\d+)"/.exec(readFileSync(join(folder, "Half", ufo, "glyphs", name), "utf8"))[1]));
+    };
+    save.answer = "Half";
+    for (const [width, isCancelled] of [[500, false], [600, true]]) {
+      const view = await open(font(width));
+      await view.choose("OpenType (.otf)", "RoboFont, FontForge (.ufo)");
+      const wait = window.setTimeout;
+      let pauses = 0;
+      // The second pause is the first one between two files
+      if (isCancelled) window.setTimeout = (fn, ms, ...args) => wait(ms === 0 && ++pauses === 2 ? () => void view.press("Cancel").then(fn) : fn, ms, ...args);
+      try {
+        await view.press("Export…");
+        for (let i = 0; i < 40 && !/Exported|cancelled/.test(view.text()); i++) await view.settle(5);
+      } finally {
+        window.setTimeout = wait;
+      }
+      if (isCancelled) assert.ok(pauses > 1);
+      assert.deepEqual([...widths()], [String(width)]);
+      assert.match(view.text(), /Exported Half/);
+      await view.close();
+      shown = null;
+    }
+  });
 });
