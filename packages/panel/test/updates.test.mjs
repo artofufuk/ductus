@@ -1,6 +1,12 @@
-/** What the check for updates makes of GitHub's answers. */
+/** What the check for updates makes of GitHub's answers, and what the page of a release says. */
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import { loadModules } from "./load.mjs";
 
 const [{ installerOf, isNewer, refusalOf }, { BUILD, VERSION }] = await loadModules("/src/lib/updates.ts", "/src/lib/version.ts");
@@ -20,15 +26,44 @@ describe("updates", () => {
   it("offers the installer for the system, and none that is missing or from elsewhere", () => {
     const download = "https://github.com/artofufuk/ductus/releases/download/v0.3.0/";
     const windows = { name: "Ductus-Windows.exe", browser_download_url: `${download}Ductus-Windows.exe` };
-    assert.equal(installerOf({ assets: [windows] }, "win32"), windows.browser_download_url);
-    assert.equal(installerOf({ assets: [windows] }, "darwin"), null);
+    assert.equal(installerOf({ tag_name: "v0.3.0", assets: [windows] }, "win32"), windows.browser_download_url);
+    assert.equal(installerOf({ tag_name: "v0.3.0", assets: [windows] }, "darwin"), null);
     assert.equal(installerOf({}, "darwin"), null);
-    assert.equal(installerOf({ assets: [{ ...windows, browser_download_url: "https://example.com/Ductus-Windows.exe" }] }, "win32"), null);
+    for (const address of [
+      "https://example.com/Ductus-Windows.exe",
+      "https://github.com/artofufuk/ductus/releases/download/v0.2.0/Ductus-Windows.exe",
+      "https://github.com/artofufuk/ductus/raw/main/Ductus-Windows.exe",
+      "https://github.com/artofufuk/ductus/../../other/ductus/releases/download/v0.3.0/Ductus-Windows.exe",
+      "https://github.com/artofufuk/ductus/releases/download/v0.3.0/%2e%2e/%2e%2e/Ductus-Windows.exe",
+      "https://github.com:444/artofufuk/ductus/releases/download/v0.3.0/Ductus-Windows.exe",
+      "https://github.com@example.com/artofufuk/ductus/releases/download/v0.3.0/Ductus-Windows.exe",
+      "http://github.com/artofufuk/ductus/releases/download/v0.3.0/Ductus-Windows.exe",
+      `${windows.browser_download_url}?to=elsewhere`,
+      `${windows.browser_download_url}.zip`,
+      "Ductus-Windows.exe",
+    ]) assert.equal(installerOf({ tag_name: "v0.3.0", assets: [{ ...windows, browser_download_url: address }] }, "win32"), null, address);
   });
 
   it("does not blame the connection when GitHub has answered", () => {
     assert.match(refusalOf(403), /hour/);
     assert.match(refusalOf(404), /no release/);
     assert.match(refusalOf(500), /500/);
+  });
+});
+
+describe("the page of a release", () => {
+  const script = fileURLToPath(new URL("../../../scripts/release-notes.mjs", import.meta.url));
+  const work = mkdtempSync(join(tmpdir(), "ductus-release-"));
+  after(() => rmSync(work, { recursive: true }));
+
+  it("has the checksum of each installer", () => {
+    const files = ["Ductus-macOS.pkg", "Ductus-Windows.exe"].map((name) => join(work, name));
+    files.forEach((file, i) => writeFileSync(file, `installer ${i}`));
+    const text = execFileSync(process.execPath, [script, ...files], { encoding: "utf8" });
+    files.forEach((file, i) => assert.ok(text.includes(`${createHash("sha256").update(`installer ${i}`).digest("hex")}  ${["Ductus-macOS.pkg", "Ductus-Windows.exe"][i]}\n`), file));
+
+    const { status, stderr } = spawnSync(process.execPath, [script, join(work, "gone", "Ductus-macOS.pkg")], { encoding: "utf8" });
+    assert.equal(status, 1);
+    assert.match(stderr, /cannot be read \(ENOENT\)/);
   });
 });

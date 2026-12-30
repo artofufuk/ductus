@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Prints what the page of a release says: its installers and the section of
-// CHANGELOG.md. Usage: node scripts/release-notes.mjs <installer>...
+// Prints what the page of a release says: its installers with their checksums,
+// and the section of CHANGELOG.md. Usage: node scripts/release-notes.mjs <installer>...
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +15,8 @@ const OPENING = {
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-const installers = process.argv.slice(2).map((path) => basename(path));
+const paths = process.argv.slice(2);
+const installers = paths.map((path) => basename(path));
 const unknown = installers.filter((name) => !SYSTEMS[name]);
 if (installers.length === 0 || unknown.length > 0) {
   console.error(`release-notes: ${unknown.join(", ") || "no installer"}. Name ${Object.keys(SYSTEMS).join(" or ")}`);
@@ -27,10 +29,28 @@ if (!section) {
   process.exit(1);
 }
 
+/** Read from the files that are published, so that nobody copies a wrong one. */
+const checksums = paths.map((path) => {
+  try {
+    return `${createHash("sha256").update(readFileSync(path)).digest("hex")}  ${basename(path)}`;
+  } catch (error) {
+    console.error(`release-notes: ${path} cannot be read (${error.code}). The page has the checksums of the installers, so give their real paths`);
+    process.exit(1);
+  }
+});
+
 console.log(`${installers.length > 1 ? "Installers" : "Installer"} for Adobe Illustrator 2021 to 2027:
 
 ${installers.map((name) => `- ${SYSTEMS[name]}: \`${name}\`. ${OPENING[name]}`).join("\n")}
 
 Restart Illustrator after installing and open \`Window > Extensions > Ductus\`. A newer installer replaces an earlier one in place.
 
-${section.trim()}`);
+${section.trim()}
+
+### checksums
+
+SHA-256 of the installers, for whoever wants to compare a download. \`shasum -a 256 Ductus-macOS.pkg\` on a Mac and \`Get-FileHash Ductus-Windows.exe\` in PowerShell print that of a file. GitHub shows the same next to each file.
+
+\`\`\`
+${checksums.join("\n")}
+\`\`\``);

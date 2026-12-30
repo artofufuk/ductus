@@ -38,11 +38,21 @@ export function refusalOf(status: number): string {
   return `GitHub answered with an error (${status}). Try again later.`;
 }
 
+/** Whether an address is that of this file in this release, and of nothing else. */
+function isDownload(address: string, tag: string, file: string): boolean {
+  try {
+    // Written out by the browser, so that no other host, port, folder or account hides in it
+    return new URL(address).href === `${REPOSITORY}releases/download/${encodeURIComponent(tag)}/${file}`;
+  } catch {
+    return false;
+  }
+}
+
 /** The installer for this system. Null while the release does not have it yet. */
-export function installerOf({ assets = [] }: LatestRelease, platform: string | undefined): string | null {
+export function installerOf({ tag_name = "", assets = [] }: LatestRelease, platform: string | undefined): string | null {
   const wanted = platform === "darwin" ? "Ductus-macOS.pkg" : "Ductus-Windows.exe";
   const url = assets.find(({ name }) => name === wanted)?.browser_download_url;
-  return url?.startsWith(REPOSITORY) ? url : null;
+  return url && isDownload(url, tag_name, wanted) ? url : null;
 }
 
 function openInBrowser(url: string): void {
