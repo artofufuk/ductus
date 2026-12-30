@@ -39,12 +39,15 @@ function turningPoints(points: readonly Point[]): number[] {
   return turns;
 }
 
-/**
- * Splits cubic (and quadratic) segments at interior x/y extrema (t in (0.001, 0.999)).
- * Reports insertions by original segment so masters can be compared before accepting a change.
- */
-export function addExtremes(contours: GlyphContour[], onSplit?: (contour: number, segment: number, added: number) => void): GlyphContour[] {
-  return contours.map((contour, contourIndex) => {
+/** Splits cubic and quadratic segments at interior x/y extrema (t in (0.001, 0.999)). */
+export function addExtremes(contours: GlyphContour[]): GlyphContour[] {
+  return addExtremesWithSplits(contours).contours;
+}
+
+/** Reports insertions by original segment so masters can be compared before accepting a change. */
+export function addExtremesWithSplits(contours: GlyphContour[]) {
+  const splits: [contour: number, segment: number, added: number][] = [];
+  const result = contours.map((contour, contourIndex) => {
     const { closed, nodes } = cloneContour(contour);
     if (nodes.length < 2) return { closed, nodes, ...fillOf(contour) };
     const withExtremes = nodes.flatMap((node, i) => {
@@ -56,11 +59,12 @@ export function addExtremes(contours: GlyphContour[], onSplit?: (contour: number
         segment.push(insertNode(segment[segment.length - 1], next, (t - done) / (1 - done)));
         done = t;
       }
-      if (segment.length > 1) onSplit?.(contourIndex, i, segment.length - 1);
+      if (segment.length > 1) splits.push([contourIndex, i, segment.length - 1]);
       return segment;
     });
     return { closed, nodes: withExtremes, ...fillOf(contour) };
   });
+  return { contours: result, splits };
 }
 
 /** Splits the segment starting at nodeIndex at parameter t in (0, 1). */

@@ -1,5 +1,5 @@
 /** The findings about a font that the bar at the top counts. */
-import { addExtremes, checkCompatibility, contourArea, correctDirection, defaultMasterId, masterLayer, outlineOf, roundContours, withLayer } from "@ductus/font-engine";
+import { addExtremesWithSplits, checkCompatibility, contourArea, correctDirection, defaultMasterId, masterLayer, outlineOf, roundContours, withLayer } from "@ductus/font-engine";
 import type { FontProject, GlyphData, QADiagnostic } from "@ductus/shared";
 import type { StudioAction } from "../state/project-store";
 import { isEqual } from "./is-equal";
@@ -37,8 +37,8 @@ function repairedGlyph(project: FontProject, glyph: GlyphData): GlyphData | null
   for (const id of ids) {
     const layer = masterLayer(project, glyph.name, id)!;
     const before = outlineOf(layer);
-    const splits: number[][] = [];
-    const contours = roundContours(addExtremes(correctDirection(before), (...split) => splits.push(split)));
+    const { contours: withExtremes, splits } = addExtremesWithSplits(correctDirection(before));
+    const contours = roundContours(withExtremes);
     if (ids.length > 1) {
       const directions = contours.map((contour) => contour.closed ? Math.sign(contourArea(contour)) : 0);
       if (reference && (!isEqual(reference.splits, splits) || !isEqual(reference.directions, directions))) return null;

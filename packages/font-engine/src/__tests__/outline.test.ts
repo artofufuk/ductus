@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import type { GlyphContour } from "@ductus/shared";
 import {
   addExtremes,
+  addExtremesWithSplits,
   auditGlyph,
   contourArea,
   contourNestingDepths,
@@ -80,9 +81,9 @@ describe("outline geometry", () => {
     assert.ok(boundsBefore.yMax > 120, `expected yMax > 120, got ${boundsBefore.yMax}`);
     assert.ok(boundsBefore.xMax > 120, `expected xMax > 120, got ${boundsBefore.xMax}`);
 
-    const splits: number[][] = [];
-    const withExtrema = addExtremes([arch], (...split) => splits.push(split));
+    const { contours: withExtrema, splits } = addExtremesWithSplits([arch]);
     assert.deepEqual(splits, [[0, 0, 2]]);
+    assert.deepEqual([[arch]].map(addExtremes), [withExtrema]);
     assert.ok(withExtrema[0].nodes.length > arch.nodes.length, "should insert extremum nodes");
     const boundsAfter = contoursBounds(withExtrema);
     assert.ok(boundsAfter !== null);
