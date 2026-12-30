@@ -113,14 +113,14 @@ describe("automatic outline fixes", () => {
     return { ...one, glyphs };
   }
   const problems = (font) => open("Diagnostics", font, { props: { onSelectGlyph: nothing } });
-  const select = (view, code) => view.pressOn(view.rows().find((row) => row.textContent.includes(code)));
+  const select = (view, code) => view.pressOn(view.rows().find((row) => row.title.includes(code)));
   const areas = (font) => font.masters.map(({ id }) => engine.contourArea(engine.masterLayer(font, "V", id).contours[0]));
 
   it("identifies letters in the log by character, and in tooltips and the clipboard by name", async () => {
     const font = reversed("A", "V", "e", "zero");
     const view = await problems(font);
-    const rows = view.rows().filter((row) => row.textContent.includes("W101"));
-    assert.deepEqual(rows.map((row) => row.childNodes[3].textContent), ["A", "V", "e", "0"]);
+    const rows = view.rows().filter((row) => row.title.includes("W101"));
+    assert.deepEqual(rows.map((row) => row.childNodes[2].textContent), ["A", "V", "e", "0"]);
     assert.match(rows[3].title, /zero/);
     await view.press("Copy Log");
     const lines = clipboard.text.split("\n").filter((line) => line.includes("W101"));
@@ -147,11 +147,11 @@ describe("automatic outline fixes", () => {
     await view.run({ type: "LOAD_PROJECT", project: reversed("A") });
     clock.mock.restore();
     for (const name of ["Auto-Fix Selected", "Auto-Fix All", "Copy Log"]) assert.ok(view.button(name).disabled, name);
-    assert.ok(!view.rows().some((row) => row.textContent.includes("W101")));
+    assert.ok(!view.rows().some((row) => row.title.includes("W101")));
     await act(() => { t.mock.timers.tick(100); });
     assert.ok(!view.button("Auto-Fix All").disabled);
     assert.ok(!view.button("Copy Log").disabled);
-    assert.equal(view.rows().find((row) => row.textContent.includes("W101")).childNodes[3].textContent, "A");
+    assert.equal(view.rows().find((row) => row.title.includes("W101")).childNodes[2].textContent, "A");
   });
 
   it("requires a fresh selection for the same warning in another font", async () => {
@@ -265,7 +265,7 @@ describe("automatic outline fixes", () => {
     const areaOf = (own) => own.masters.map(({ id }) => engine.contourArea(engine.masterLayer(own, "O", id).contours[0]));
     assert.ok(areaOf(font).every((area) => area < 0));
     const view = await problems(font);
-    await view.pressOn(view.rows().find((row) => row.childNodes[3].textContent === "O" && row.textContent.includes("W101")));
+    await view.pressOn(view.rows().find((row) => row.childNodes[2].textContent === "O" && row.title.includes("W101")));
     await view.press("Auto-Fix Selected");
     assert.ok(areaOf(view.font()).every((area) => area > 0));
     assert.equal(view.font().glyphs.O.contours[0].nodes.length, 4);
@@ -298,7 +298,7 @@ describe("automatic outline fixes", () => {
 
   it("names a letter whose character belongs to another one", async () => {
     const view = await problems({ ...one, glyphs: { ...one.glyphs, V: { ...one.glyphs.V, unicode: 65, character: "A" } } });
-    assert.equal(view.rows().find((row) => row.textContent.includes("W301")).childNodes[3].textContent, "V");
+    assert.equal(view.rows().find((row) => row.title.includes("W301")).childNodes[2].textContent, "V");
   });
 
   it("keeps the list while the same font is checked again", async (t) => {
@@ -310,7 +310,7 @@ describe("automatic outline fixes", () => {
     const { glyphs } = view.font();
     await view.run({ type: "COMMIT_PROJECT", project: { ...view.font(), glyphs: Object.fromEntries(Object.entries(glyphs).map(([name, own]) => [name, { ...own }])) } });
     clock.mock.restore();
-    assert.equal(view.rows().filter((row) => row.textContent.includes("W101")).length, 2);
+    assert.equal(view.rows().filter((row) => row.title.includes("W101")).length, 2);
     assert.ok(view.button("Auto-Fix All").disabled);
     await act(() => { t.mock.timers.tick(100); });
     assert.ok(!view.button("Auto-Fix Selected").disabled);
@@ -982,7 +982,7 @@ describe("the main panel", () => {
     const dup = { ...one, glyphs: { ...one.glyphs, Zed: { ...one.glyphs.A, name: "Zed", unicode: 0x0041, character: "A" } } };
     shown = await show(views.Diagnostics, dup, { props: { onSelectGlyph: nothing } });
     await shown.settle(300);
-    const row = shown.rows().find((el) => el.textContent.includes("W301"));
+    const row = shown.rows().find((el) => el.title.includes("W301"));
     assert.ok(row, "expected W301 row in Problems view");
     assert.match(row.textContent, /Zed/);
     await shown.pressOn(row);
