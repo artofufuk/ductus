@@ -132,6 +132,25 @@ describe("optical spacing and auto-kerning", () => {
     for (const [left, right] of [["A", "V"], ["V", "A"], ["A", "Y"], ["Y", "A"], ["V", "period"]]) assert.ok(getKerningValue(project, left, right).value < -20, `${left} ${right} has no kerning`);
   });
 
+  it("uses only the heights shared by each pair, even after a taller pair", () => {
+    const letter = (name: string, top: number, left: number, right: number) =>
+      makeGlyph(name, name.charCodeAt(0), 600, [poly([[70, 0], [530, 0], [right, top], [left, top]])]);
+    const p = baseProject({
+      A: letter("A", 700, 280, 400), B: letter("B", 200, 245, 350),
+      C: letter("C", 40, 210, 300), D: letter("D", 400, 175, 250),
+    });
+    p.metrics.ascender = 910;
+    // The sample heights are -30, 10, 50, ... so C has only one and cannot form a pair.
+    const { project } = autoKernProject(p, { threshold: 0 });
+    assert.deepEqual(project.kerning.map(({ left, right, value }) => [left + right, value]), [
+      ["AA", -25], ["DA", -25], ["DD", -25], ["BB", -20], ["DB", -20],
+      ["AB", -15], ["AD", -15], ["BA", -15], ["BD", -15],
+    ]);
+    assert.equal(autoKernPair(p, "A", "C"), null);
+    const spaced = autoSpaceProject(p).project;
+    assert.deepEqual(["A", "B", "C", "D"].map((name) => spaced.glyphs[name].advanceWidth), [561, 563, 574, 560]);
+  });
+
   it("leaves room between open letters and does not take all of them to the limit", () => {
     const { project } = autoKernProject(baseProject({ A: triangle("A", 0x41), V: wedge("V", 0x56) }));
     const { value } = getKerningValue(project, "A", "V");

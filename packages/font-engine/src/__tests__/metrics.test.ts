@@ -54,6 +54,26 @@ describe("metrics and metrics keys", () => {
     );
   });
 
+  it("propagates width keys through empty glyphs and composites in just the chosen master", () => {
+    const layer = (base?: string) => ({ advanceWidth: 400, anchors: [], contours: [], components: base ? [{ baseGlyph: base, xOffset: 7, yOffset: 0 }] : [] });
+    const project = makeBaseProject({
+      B: makeGlyph("B", 66, 330, [], { layers: { bold: layer() }, widthMetricsKey: "=A+15" }),
+      Aacute: makeGlyph("Aacute", 193, 300, [], { layers: { bold: layer("A") } }),
+      A: makeGlyph("A", 65, 300, [], { layers: { bold: layer() }, widthMetricsKey: "=510" }),
+      missing: makeGlyph("missing", null, 200, [], { widthMetricsKey: "=550" }),
+    });
+    project.masters.push({ ...project.masters[0], id: "bold", location: { wght: 700 } });
+    const old = structuredClone(project);
+    const { project: next, changed, errors } = applyMetricsKeys(project, undefined, "bold");
+    assert.deepEqual(errors, []);
+    assert.deepEqual(changed, ["A", "B"]);
+    assert.deepEqual(["A", "Aacute", "B"].map((name) => next.glyphs[name].layers!.bold.advanceWidth), [510, 510, 525]);
+    assert.equal(next.glyphs.A.advanceWidth, 300);
+    assert.equal(next.glyphs.missing, project.glyphs.missing);
+    assert.equal(applyMetricsKeys(next, undefined, "bold").project, next);
+    assert.deepEqual(project, old);
+  });
+
   it("keeps accents on their letters when either is spaced", () => {
     const accented = (name: string, advanceWidth: number, parts: [string, number, number][]) => ({ ...makeGlyph(name, null, advanceWidth, []), anchors: [{ name: "top", x: 300, y: 900 }], components: parts.map(([baseGlyph, xOffset, yOffset]) => ({ baseGlyph, xOffset, yOffset })) });
     const project = makeBaseProject({

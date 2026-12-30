@@ -1,5 +1,5 @@
 /** What the tables of the spacing panel list. */
-import { codepointForGlyphName, contoursBounds, getKerningValue } from "@ductus/font-engine";
+import { codepointForGlyphName, contoursBounds, createKerningLookup } from "@ductus/font-engine";
 import type { FontProject, GlyphData, GlyphLayer, QADiagnostic } from "@ductus/shared";
 import { codepointText } from "../../lib/codepoints";
 import { diagnosticErrorCode } from "../../lib/diagnostic-codes";
@@ -74,8 +74,9 @@ export const lettersWith = (rows: LetterRow[], query: string): LetterRow[] => (q
 export const pairsWith = (rows: PairRow[], query: string): PairRow[] => (query ? rows.filter(({ left, right }) => includes(query, `${left} ${right}`)) : rows);
 
 /** The pairs that a letter has kerning in, then those that it could have, with every other letter on either side. */
-export function pairRows(glyphs: FontProject["glyphs"], view: Parameters<typeof getKerningValue>[0], name: string): PairRow[] {
+export function pairRows(glyphs: FontProject["glyphs"], view: FontProject, name: string): PairRow[] {
   const rows = new Map<string, PairRow>();
+  const lookup = createKerningLookup(view);
   const add = (row: PairRow) => {
     const key = `${row.left}/${row.right}`;
     if (!rows.has(key)) rows.set(key, row);
@@ -83,7 +84,7 @@ export function pairRows(glyphs: FontProject["glyphs"], view: Parameters<typeof 
   for (const { left, right, value } of view.kerning) if (left === name || right === name) add({ left, right, value, isExplicit: true });
   for (const other of Object.keys(glyphs)) {
     if (!isLetter(other)) continue;
-    for (const [left, right] of [[name, other], [other, name]]) add({ left, right, value: getKerningValue(view, left, right).value, isExplicit: false });
+    for (const [left, right] of [[name, other], [other, name]]) add({ left, right, value: lookup(left, right).value, isExplicit: false });
   }
   return [...rows.values()];
 }

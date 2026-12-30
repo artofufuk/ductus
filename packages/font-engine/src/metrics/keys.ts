@@ -1,7 +1,7 @@
 /** Metrics keys: sidebearings and widths that follow those of other glyphs. */
 import type { FontProject, GlyphData } from "@ductus/shared";
-import { defaultMasterId } from "../interpolation/index.js";
-import { getSidebearings, partsFirst, partUsers, setAdvanceWidth, setSidebearings } from "./sidebearings.js";
+import { defaultMasterId, masterDrawing } from "../interpolation/index.js";
+import { getSidebearings, partsFirst, SpacingEdit } from "./sidebearings.js";
 
 type Side = "left" | "right" | "width";
 
@@ -52,8 +52,9 @@ export function scaleMetricsKeys(glyph: GlyphData, factor: number): Partial<Glyp
 function evaluate(project: FontProject, key: MetricsKey, side: Side, masterId?: string): number | string {
   if ("literal" in key) return Math.round(key.literal);
   if (!project.glyphs[key.glyph]) return `Referenced glyph '${key.glyph}' does not exist.`;
-  const { lsb, rsb, advanceWidth } = getSidebearings(project, key.glyph, masterId);
-  const value = side === "width" ? advanceWidth : (side === "left") !== key.opposite ? lsb : rsb;
+  const value = side === "width"
+    ? masterDrawing(project, key.glyph, masterId ?? defaultMasterId(project))?.advanceWidth ?? 0
+    : getSidebearings(project, key.glyph, masterId)[(side === "left") !== key.opposite ? "lsb" : "rsb"];
   switch (key.operator) {
     case "+":
       return Math.round(value + key.operand);
@@ -135,21 +136,30 @@ export function applyMetricsKeys(
   const errors: MetricsKeyError[] = [];
   const parsed = parseKeys(project, partsFirst(project, glyphNames, masterId), errors);
   if (parsed.size === 0) return { project, changed: [], errors };
-  const users = partUsers(project, masterId);
+  const edit = new SpacingEdit(project, masterId);
   const changed: string[] = [];
-  let current = project;
   for (const name of dependencyOrder(parsed, errors)) {
     const values: Partial<Record<Side, number>> = {};
     for (const [side, key] of parsed.get(name)!) {
-      const value = evaluate(current, key, side, masterId);
+      const value = evaluate(edit.project, key, side, masterId);
       if (typeof value === "number") values[side] = value;
       else errors.push({ glyph: name, message: value });
     }
-    const before = getSidebearings(current, name, masterId);
-    current = setSidebearings(current, name, { lsb: values.left, rsb: values.right }, masterId, users);
-    if (values.width !== undefined) current = setAdvanceWidth(current, name, values.width, masterId, users);
-    const after = getSidebearings(current, name, masterId);
+    // A width alone leaves the ink in place, even for an empty glyph.
+    if (values.width !== undefined && values.left === undefined && values.right === undefined) {
+      const width = masterDrawing(edit.project, name, masterId)?.advanceWidth;
+      if (width === undefined) continue;
+      if (width >= 0) {
+        edit.place(name, { shift: 0, advanceWidth: values.width });
+        if (Math.abs(Math.max(0, values.width) - width) > 1e-6) changed.push(name);
+        continue;
+      }
+    }
+    const before = getSidebearings(edit.project, name, masterId);
+    edit.setSides(name, { lsb: values.left, rsb: values.right });
+    if (values.width !== undefined) edit.place(name, { shift: 0, advanceWidth: values.width });
+    const after = getSidebearings(edit.project, name, masterId);
     if ((["lsb", "rsb", "advanceWidth"] as const).some((field) => Math.abs(after[field] - before[field]) > 1e-6)) changed.push(name);
   }
-  return { project: current, changed, errors };
+  return { project: edit.project, changed, errors };
 }

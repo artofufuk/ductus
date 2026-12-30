@@ -1,7 +1,7 @@
 /** Kerning classes and which pair wins. */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { autoKernProject, classOfGlyph, flattenKerning, getKerningValue, hasFeature, instantiateProject, isLeftClass, isRightClass, kerningOfMaster, parseGlyphs, serializeGlyphs, setGlyphClass, setKerningPair, withoutKerningOf } from "../index.js";
+import { autoKernProject, classOfGlyph, createKerningLookup, flattenKerning, getKerningValue, hasFeature, instantiateProject, isLeftClass, isRightClass, kerningOfMaster, parseGlyphs, serializeGlyphs, setGlyphClass, setKerningPair, setKerningPairs, withoutKerningOf } from "../index.js";
 import { makeBaseProject, makeGlyph, rectCCW } from "./helpers.js";
 
 describe("kerning priority and flattening", () => {
@@ -58,6 +58,48 @@ describe("kerning of each master", () => {
       kerning: [{ left: "A", right: "V", value: -40 }],
     };
   }
+
+  it("indexes the first class and last pair, including a zero exception and explicit class names", () => {
+    const project = threeMasters();
+    const [first, other, right] = ["@MMK_L_first", "public.kern1.other", "public.kern2.V"];
+    project.kerningClasses = { left: { [first]: ["A", "T"], [other]: ["A"] }, right: { [right]: ["V"] } };
+    project.kerning = [
+      { left: first, right, value: -15 },
+      { left: other, right, value: -55 },
+      { left: first, right: "V", value: -30 },
+      { left: "A", right, value: -20 },
+      { left: "A", right: "V", value: -90 },
+      { left: "A", right: "V", value: 0 },
+    ];
+    const original = createKerningLookup(project);
+    assert.deepEqual(original("A", "V"), { value: 0, source: "glyph-glyph" });
+    assert.deepEqual(original("T", right), { value: -15, source: "class-class" });
+    const edited = setKerningPair(project, "A", "V", -100, "black");
+    for (const id of [undefined, "medium", "black"]) {
+      const lookup = createKerningLookup(edited, id);
+      for (const a of [first, other, "A", "T", "missing"]) for (const b of [right, "V", "missing"]) {
+        assert.deepEqual(lookup(a, b), getKerningValue(edited, a, b, id));
+      }
+    }
+    assert.equal(original("A", "V").value, 0);
+  });
+
+  it("batches edits in order for inherited and explicit masters without mutating the old project", () => {
+    const p = setKerningPair(threeMasters(), "A", "V", -80, "black");
+    const before = structuredClone(p);
+    const edits = [
+      { left: "T", right: "V", value: -10 },
+      { left: "A", right: "V", value: 0 },
+      { left: "@MMK_L_A", right: "@MMK_R_V", value: -15 },
+      { left: "T", right: "V", value: -20 },
+    ];
+    for (const id of [undefined, "medium", "black"]) for (const keep of [true, false]) {
+      const oneByOne = edits.reduce((project, { left, right, value }) => setKerningPair(project, left, right, value, id, keep), p);
+      assert.deepEqual(setKerningPairs(p, edits, id, keep), oneByOne);
+    }
+    assert.equal(setKerningPairs(p, [], "medium"), p);
+    assert.deepEqual(p, before);
+  });
 
   it("changes one master and leaves the others as they are in the font", () => {
     const before = threeMasters();

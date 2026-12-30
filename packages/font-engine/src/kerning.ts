@@ -18,24 +18,67 @@ export function classOfGlyph(project: FontProject, side: "left" | "right", glyph
 
 export type KerningSource = "glyph-glyph" | "glyph-class" | "class-glyph" | "class-class" | "none";
 
-export function getKerningValue(project: FontProject, left: string, right: string, masterId?: string): { value: number; source: KerningSource } {
-  const kerning = masterId === undefined ? project.kerning : kerningOfMaster(project, masterId);
-  const leftGlyph = isLeftClass(left) ? null : left;
-  const rightGlyph = isRightClass(right) ? null : right;
-  const leftClass = leftGlyph === null ? left : classOfGlyph(project, "left", left);
-  const rightClass = rightGlyph === null ? right : classOfGlyph(project, "right", right);
-  const lookups: [KerningSource, string | null, string | null][] = [
-    ["glyph-glyph", leftGlyph, rightGlyph],
-    ["glyph-class", leftGlyph, rightClass],
-    ["class-glyph", leftClass, rightGlyph],
-    ["class-class", leftClass, rightClass],
-  ];
-  for (const [source, first, second] of lookups) {
-    // Of two entries for the same pair, the later one counts.
-    const [pair] = kerning.filter((candidate) => candidate.left === first && candidate.right === second).slice(-1);
-    if (pair) return { value: pair.value, source };
+type KerningValue = { value: number; source: KerningSource };
+type PairLookup = (left: string, right: string) => number | undefined;
+
+function resolvePair(left: string, right: string, leftClass: string | null, rightClass: string | null, lookup: PairLookup): KerningValue {
+  const leftGlyph = !isLeftClass(left);
+  const rightGlyph = !isRightClass(right);
+  const direct = leftGlyph && rightGlyph ? lookup(left, right) : undefined;
+  if (direct !== undefined) return { value: direct, source: "glyph-glyph" };
+  const second = leftGlyph && rightClass !== null ? lookup(left, rightClass) : undefined;
+  if (second !== undefined) return { value: second, source: "glyph-class" };
+  const first = leftClass !== null && rightGlyph ? lookup(leftClass, right) : undefined;
+  if (first !== undefined) return { value: first, source: "class-glyph" };
+  const both = leftClass !== null && rightClass !== null ? lookup(leftClass, rightClass) : undefined;
+  return both !== undefined ? { value: both, source: "class-class" } : { value: 0, source: "none" };
+}
+
+/** The first class on this side that has each glyph, as in classOfGlyph. */
+export function classesByGlyph(groups: Record<string, string[]>): Map<string, string> {
+  const byGlyph = new Map<string, string>();
+  for (const [name, members] of Object.entries(groups)) {
+    for (const member of members) if (!byGlyph.has(member)) byGlyph.set(member, name);
   }
-  return { value: 0, source: "none" };
+  return byGlyph;
+}
+
+/** Look up many pairs in one snapshot. Do not retain indexes across edits or master changes. */
+export function createKerningLookup(project: FontProject, masterId?: string): (left: string, right: string) => KerningValue {
+  const pairs = masterId === undefined ? project.kerning : kerningOfMaster(project, masterId);
+  if (!pairs.length) return () => ({ value: 0, source: "none" });
+  const rows = new Map<string, Map<string, number>>();
+  for (const { left, right, value } of pairs) {
+    let row = rows.get(left);
+    if (!row) rows.set(left, (row = new Map()));
+    row.set(right, value);
+  }
+  const leftClasses = classesByGlyph(project.kerningClasses.left);
+  const rightClasses = classesByGlyph(project.kerningClasses.right);
+  const lookup: PairLookup = (left, right) => rows.get(left)?.get(right);
+  return (left, right) => resolvePair(left, right,
+    isLeftClass(left) ? left : leftClasses.get(left) ?? null,
+    isRightClass(right) ? right : rightClasses.get(right) ?? null,
+    lookup);
+}
+
+/** A single pair needs no index. Of two entries for the same pair, the later one counts. */
+function singlePair(project: FontProject, left: string, right: string, masterId?: string) {
+  const kerning = masterId === undefined ? project.kerning : kerningOfMaster(project, masterId);
+  const leftClass = isLeftClass(left) ? left : classOfGlyph(project, "left", left);
+  const rightClass = isRightClass(right) ? right : classOfGlyph(project, "right", right);
+  const result = resolvePair(left, right, leftClass, rightClass, (a, b) => {
+    for (let i = kerning.length - 1; i >= 0; i--) {
+      const pair = kerning[i];
+      if (pair.left === a && pair.right === b) return pair.value;
+    }
+    return undefined;
+  });
+  return { leftClass, rightClass, result };
+}
+
+export function getKerningValue(project: FontProject, left: string, right: string, masterId?: string): KerningValue {
+  return singlePair(project, left, right, masterId).result;
 }
 
 /**
@@ -44,21 +87,35 @@ export function getKerningValue(project: FontProject, left: string, right: strin
  * With `keepsZero` a value of 0 stays, as an exception to the classes needs it.
  */
 export function setKerningPair(project: FontProject, left: string, right: string, value: number, masterId?: string, keepsZero = false): FontProject {
-  const withPair = (kerning: readonly KerningPair[]) => {
-    const others = kerning.filter((pair) => pair.left !== left || pair.right !== right);
-    return value === 0 && !keepsZero ? others : [...others, { left, right, value, exception: !isLeftClass(left) || !isRightClass(right) }];
+  return setKerningPairs(project, [{ left, right, value }], masterId, keepsZero);
+}
+
+/** As successive setKerningPair calls, retaining the order of the last edits. */
+export function setKerningPairs(project: FontProject, edits: readonly KerningPair[], masterId?: string, keepsZero = false): FontProject {
+  if (edits.length === 0) return project;
+  const last = new Map<string, Map<string, number>>();
+  edits.forEach(({ left, right }, i) => {
+    let row = last.get(left);
+    if (!row) last.set(left, (row = new Map()));
+    row.set(right, i);
+  });
+  const withPairs = (kerning: readonly KerningPair[]) => {
+    const result = kerning.filter(({ left, right }) => !last.get(left)?.has(right));
+    edits.forEach(({ left, right, value }, i) => {
+      if (last.get(left)?.get(right) !== i || (value === 0 && !keepsZero)) return;
+      result.push({ left, right, value, exception: !isLeftClass(left) || !isRightClass(right) });
+    });
+    return result;
   };
-  if (masterId === undefined || masterId === defaultMasterId(project)) return { ...project, kerning: withPair(project.kerning) };
-  const masters = project.masters.map((master) => (master.id === masterId ? { ...master, kerning: withPair(master.kerning ?? kerningOfMaster(project, master.id)) } : master));
+  if (masterId === undefined || masterId === defaultMasterId(project)) return { ...project, kerning: withPairs(project.kerning) };
+  const masters = project.masters.map((master) => (master.id === masterId ? { ...master, kerning: withPairs(master.kerning ?? kerningOfMaster(project, master.id)) } : master));
   return { ...project, masters };
 }
 
 /** The pair that an edit of these two letters is meant for: that of their classes, unless they have one of their own. */
 export function kernedPair(project: FontProject, left: string, right: string, masterId?: string): { left: string; right: string; isException: boolean; hasClass: boolean } {
-  const leftClass = isLeftClass(left) ? left : classOfGlyph(project, "left", left);
-  const rightClass = isRightClass(right) ? right : classOfGlyph(project, "right", right);
+  const { leftClass, rightClass, result: { source } } = singlePair(project, left, right, masterId);
   const hasClass = (leftClass !== null && leftClass !== left) || (rightClass !== null && rightClass !== right);
-  const { source } = getKerningValue(project, left, right, masterId);
   const isException = hasClass && source === "glyph-glyph" && !isLeftClass(left) && !isRightClass(right);
   if (isException || !hasClass) return { left, right, isException, hasClass };
   return { left: leftClass ?? left, right: rightClass ?? right, isException, hasClass };

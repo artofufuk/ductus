@@ -28,6 +28,7 @@
 
 ### fonts
 
+- Spacing and Kerning list pairs faster in large fonts. Automatic spacing, metrics keys, kerning classes and optical kerning do less work for each letter.
 - The limit for WOFF and WOFF2 files is 512 MB when unpacked, and a file that holds more than it says is refused before it fills the memory.
 - PostScript names for exported styles transliterate letters such as `ı`, `ø`, `ł`, `ß`, `æ` and accented characters instead of dropping them, fall back to weight (such as `W500`, `W700`) for non-Latin style names, and add numeric suffixes when two generated names collide. Duplicate explicit instance PostScript names stop the export instead of overwriting a file.
 - Kerning by shape leaves pairs alone that have a value already, also from their classes, and writes pairs of classes. It starts with the plain letters of every script and keeps places for punctuation, does not touch marks or figures of one width, and comes close to the kerning that text fonts have. A font of 2300 glyphs takes a second.
@@ -62,6 +63,7 @@
 ### MCP
 
 - The panel finds the server by itself, on any free port and with a token of its own, so that several clients can run at once. The server needs a panel from the same version on: that of 0.3.1 has no token and cannot connect, while a new panel still finds an older server.
+- A failed connection to a local MCP server can no longer make the panel close the same connection recursively.
 - Fonts with many thousands of glyphs go through the bridge in parts.
 - `illustrator_pull_selection` keeps the width of a letter that is there, and takes a `masterId`. `studio_delete_glyphs` gives accented letters the outline of a part that is deleted.
 - The folder with the address and the token of the server is open to its user only, and a request with a broken address is refused ([#45](https://github.com/artofufuk/ductus/issues/45)).

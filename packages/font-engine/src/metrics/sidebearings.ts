@@ -1,7 +1,8 @@
 /** Sidebearings and advance widths. */
 import type { FontProject, FontVerticalMetrics, GlyphContour, GlyphLayer } from "@ductus/shared";
 import { decomposeGlyph } from "../components.js";
-import { defaultMasterId, masterLayer } from "../interpolation/index.js";
+import { defaultMasterId, masterDrawing, masterLayer } from "../interpolation/index.js";
+import { outlineOf } from "../packed-glyph.js";
 import { contoursBounds, slantContours, transformContours, type BoundingBox } from "../outline/index.js";
 
 /** Exact bounding box of a glyph (own contours + resolved components) for the given master. */
@@ -21,9 +22,17 @@ export function upright(contours: GlyphContour[], { italicAngle, xHeight, unitsP
   return italicAngle ? slantContours(contours, italicAngle, (xHeight || unitsPerEm / 2) / 2) : contours;
 }
 
+/** Read-only outlines for measurements. A simple glyph needs no component transforms. */
+export function spacingContours(project: FontProject, name: string, masterId: string): GlyphContour[] {
+  const drawing = masterDrawing(project, name, masterId);
+  if (!drawing) return [];
+  const contours = drawing.components?.length ? decomposeGlyph(project, name, masterId) : outlineOf(drawing);
+  return upright(contours, masterMetrics(project, masterId));
+}
+
 /** The box that sidebearings are measured from. */
 const spacingBounds = (project: FontProject, glyphName: string, masterId: string): BoundingBox | null =>
-  contoursBounds(upright(decomposeGlyph(project, glyphName, masterId), masterMetrics(project, masterId)));
+  contoursBounds(spacingContours(project, glyphName, masterId));
 
 export interface Sidebearings {
   lsb: number;
@@ -33,22 +42,9 @@ export interface Sidebearings {
 
 /** Returns left sidebearing, right sidebearing, and advance width for a glyph. */
 export function getSidebearings(project: FontProject, glyphName: string, masterId = defaultMasterId(project)): Sidebearings {
-  const advanceWidth = masterLayer(project, glyphName, masterId)?.advanceWidth ?? 0;
+  const advanceWidth = masterDrawing(project, glyphName, masterId)?.advanceWidth ?? 0;
   const bounds = spacingBounds(project, glyphName, masterId);
   return bounds ? { lsb: bounds.xMin, rsb: advanceWidth - bounds.xMax, advanceWidth } : { lsb: 0, rsb: 0, advanceWidth };
-}
-
-/** The project with the outline of one glyph in one master replaced; as it is when there is no such outline. */
-function withLayer(project: FontProject, glyphName: string, masterId: string, update: (layer: GlyphLayer) => GlyphLayer): FontProject {
-  const layer = masterLayer(project, glyphName, masterId);
-  if (!layer) return project;
-  const glyph = project.glyphs[glyphName];
-  const updated = update(layer);
-  const nextGlyph =
-    masterId === defaultMasterId(project)
-      ? { ...glyph, ...updated, components: updated.components ?? [] }
-      : { ...glyph, layers: { ...glyph.layers, [masterId]: updated } };
-  return { ...project, glyphs: { ...project.glyphs, [glyphName]: nextGlyph } };
 }
 
 /** The glyphs that each glyph is a part of in one master. */
@@ -57,8 +53,12 @@ export type PartUsers = ReadonlyMap<string, readonly string[]>;
 export function partUsers(project: FontProject, masterId: string): PartUsers {
   const users = new Map<string, string[]>();
   for (const name in project.glyphs) {
-    const parts = new Set(masterLayer(project, name, masterId)?.components?.map(({ baseGlyph }) => baseGlyph));
-    for (const part of parts) users.set(part, [...(users.get(part) ?? []), name]);
+    const parts = new Set(masterDrawing(project, name, masterId)?.components?.map(({ baseGlyph }) => baseGlyph));
+    for (const part of parts) {
+      const list = users.get(part);
+      if (list) list.push(name);
+      else users.set(part, [name]);
+    }
   }
   return users;
 }
@@ -71,7 +71,7 @@ export function partsFirst(project: FontProject, names: Iterable<string>, master
   const visit = (name: string) => {
     if (seen.has(name)) return;
     seen.add(name);
-    for (const { baseGlyph } of masterLayer(project, name, masterId)?.components ?? []) visit(baseGlyph);
+    for (const { baseGlyph } of masterDrawing(project, name, masterId)?.components ?? []) visit(baseGlyph);
     if (wanted.has(name)) order.add(name);
   };
   for (const name of wanted) visit(name);
@@ -87,16 +87,13 @@ export function partsFirst(project: FontProject, names: Iterable<string>, master
 export function placeGlyph(
   project: FontProject,
   glyphName: string,
-  { shift, advanceWidth }: { shift: number; advanceWidth: number },
+  placement: Placement,
   masterId = defaultMasterId(project),
-  users = partUsers(project, masterId)
+  users?: PartUsers
 ): FontProject {
-  const from = masterLayer(project, glyphName, masterId)?.advanceWidth;
-  // A font has no letters that are narrower than nothing
-  const to = Math.max(0, advanceWidth);
-  if (from === undefined || (shift === 0 && to === from)) return project;
-  const placed = withLayer(project, glyphName, masterId, (layer) => ({ ...moved(layer, shift, glyphName, 0), advanceWidth: to }));
-  return withUsersPlaced(placed, glyphName, { shift, from, to }, masterId, users, new Set([glyphName]));
+  const edit = new SpacingEdit(project, masterId, users);
+  edit.place(glyphName, placement);
+  return edit.project;
 }
 
 /** `part` has brought `partShift` along already. */
@@ -119,34 +116,86 @@ function moved(layer: GlyphLayer, shift: number, part: string, partShift: number
   };
 }
 
-function withUsersPlaced(project: FontProject, part: string, { shift, from, to }: { shift: number; from: number; to: number }, masterId: string, users: PartUsers, seen: ReadonlySet<string>): FontProject {
-  let next = project;
-  for (const name of users.get(part) ?? []) {
-    const layer = masterLayer(next, name, masterId);
-    const [first] = layer?.components ?? [];
-    if (!layer || !first || seen.has(name)) continue;
-    const follows = first.baseGlyph === part;
-    const own = follows ? shift * (first.xScale ?? 1) : 0;
-    const advanceWidth = follows && layer.advanceWidth === from ? to : layer.advanceWidth;
-    next = withLayer(next, name, masterId, (before) => ({ ...moved(before, own, part, shift), advanceWidth }));
-    if (follows) next = withUsersPlaced(next, name, { shift: own, from: layer.advanceWidth, to: advanceWidth }, masterId, users, new Set([...seen, name]));
+interface Placement {
+  shift: number;
+  advanceWidth: number;
+}
+
+type Sides = { lsb?: number | undefined; rsb?: number | undefined };
+
+/**
+ * One spacing operation, possibly on the whole font. Copy the glyph dictionary
+ * on the first change only. Each replacement is a new glyph, so the project
+ * kept for undo and all its layers stay intact. Read the evolving project for
+ * component positions and metrics keys, and publish it only when done.
+ */
+export class SpacingEdit {
+  private current: FontProject;
+  private users: PartUsers | undefined;
+
+  constructor(private readonly original: FontProject, private readonly masterId: string, users?: PartUsers) {
+    this.current = original;
+    this.users = users;
   }
-  return next;
+
+  get project(): FontProject {
+    return this.current;
+  }
+
+  private replace(name: string, layer: GlyphLayer): void {
+    if (this.current === this.original) this.current = { ...this.original, glyphs: { ...this.original.glyphs } };
+    const glyph = this.current.glyphs[name];
+    this.current.glyphs[name] = this.masterId === defaultMasterId(this.current)
+      ? { ...glyph, ...layer, components: layer.components ?? [] }
+      : { ...glyph, layers: { ...glyph.layers, [this.masterId]: layer } };
+  }
+
+  place(name: string, { shift, advanceWidth }: Placement): void {
+    const layer = masterLayer(this.current, name, this.masterId);
+    const to = Math.max(0, advanceWidth);
+    if (!layer || (shift === 0 && to === layer.advanceWidth)) return;
+    // Spacing changes offsets, never the graph of components.
+    this.users ??= partUsers(this.original, this.masterId);
+    this.replace(name, { ...moved(layer, shift, name, 0), advanceWidth: to });
+    if (this.users.has(name)) this.moveUsers(name, shift, layer.advanceWidth, to, new Set([name]));
+  }
+
+  private moveUsers(part: string, shift: number, from: number, to: number, path: Set<string>): void {
+    for (const name of this.users?.get(part) ?? []) {
+      const layer = masterLayer(this.current, name, this.masterId);
+      const first = layer?.components?.[0];
+      if (!layer || !first || path.has(name)) continue;
+      const follows = first.baseGlyph === part;
+      const own = follows ? shift * (first.xScale ?? 1) : 0;
+      const advanceWidth = follows && layer.advanceWidth === from ? to : layer.advanceWidth;
+      this.replace(name, { ...moved(layer, own, part, shift), advanceWidth });
+      if (follows) {
+        path.add(name);
+        this.moveUsers(name, own, layer.advanceWidth, advanceWidth, path);
+        path.delete(name);
+      }
+    }
+  }
+
+  setSides(name: string, { lsb, rsb }: Sides, bounds: Pick<BoundingBox, "xMin" | "xMax"> | null = spacingBounds(this.current, name, this.masterId)): void {
+    const layer = masterDrawing(this.current, name, this.masterId);
+    if (!bounds || !layer) return;
+    const shift = lsb === undefined ? 0 : lsb - bounds.xMin;
+    this.place(name, { shift, advanceWidth: rsb === undefined ? layer.advanceWidth + shift : bounds.xMax + shift + rsb });
+  }
 }
 
 /** Sets left and/or right sidebearings of a glyph immutably. */
 export function setSidebearings(
   project: FontProject,
   glyphName: string,
-  { lsb, rsb }: { lsb?: number | undefined; rsb?: number | undefined },
+  sides: Sides,
   masterId = defaultMasterId(project),
   users?: PartUsers
 ): FontProject {
-  const bounds = spacingBounds(project, glyphName, masterId);
-  const layer = masterLayer(project, glyphName, masterId);
-  if (!bounds || !layer) return project;
-  const shift = lsb === undefined ? 0 : lsb - bounds.xMin;
-  return placeGlyph(project, glyphName, { shift, advanceWidth: rsb === undefined ? layer.advanceWidth + shift : bounds.xMax + shift + rsb }, masterId, users);
+  const edit = new SpacingEdit(project, masterId, users);
+  edit.setSides(glyphName, sides);
+  return edit.project;
 }
 
 /** Sets advance width of a glyph immutably. */

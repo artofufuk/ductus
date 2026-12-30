@@ -1,5 +1,5 @@
 /** Where the letters of the kerning stage stand. */
-import { getKerningValue, rightToLeftGlyphs } from "@ductus/font-engine";
+import { createKerningLookup, getKerningValue, rightToLeftGlyphs } from "@ductus/font-engine";
 import type { FontProject } from "@ductus/shared";
 import { defaultAdvanceForGlyph } from "../../lib/glyph-metrics";
 import { glyphOutline } from "../../lib/outlines";
@@ -31,9 +31,10 @@ const MIN_WIDTH = 600;
 
 /** `context` is how many letters at each end are only there to compare with. */
 export function stageLayout(project: FontProject, names: readonly string[], { context, hasKerning }: { context: number; hasKerning: boolean }): StageLayout {
+  const lookup = hasKerning && names.length > 4 ? createKerningLookup(project) : (left: string, right: string) => getKerningValue(project, left, right);
   let x = 0;
   const items = names.map((name, index): StageLetter => {
-    const kernBefore = hasKerning && index > 0 ? getKerningValue(project, names[index - 1], name).value : 0;
+    const kernBefore = hasKerning && index > 0 ? lookup(names[index - 1], name).value : 0;
     const glyph = project.glyphs[name];
     const char = glyph?.character ?? name;
     const { path: pathD, bounds } = glyphOutline(project, name);

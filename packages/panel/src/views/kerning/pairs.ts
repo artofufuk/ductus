@@ -1,5 +1,5 @@
 /** The pairs that the kerning list shows. */
-import { glyphNameForChar, getKerningValue } from "@ductus/font-engine";
+import { createKerningLookup, glyphNameForChar, getKerningValue } from "@ductus/font-engine";
 import type { FontProject, GlyphData } from "@ductus/shared";
 
 export interface DisplayPair {
@@ -42,18 +42,23 @@ export function displayPairs(view: FontProject, letters: readonly GlyphData[], c
     pairs.set(key, { key, left, right, leftChar: shortLabel(view.glyphs, left), rightChar: shortLabel(view.glyphs, right), value, isExplicit });
   };
 
+  // A short selection is cheaper to scan than to index the whole font for.
+  const lookup = chosen.length >= 2 && chosen.length <= 4
+    ? (left: string, right: string) => getKerningValue(view, left, right)
+    : createKerningLookup(view);
   if (chosen.length >= 2) {
-    chosen.slice(1).forEach((right, i) => add(chosen[i], right, getKerningValue(view, chosen[i], right).value, true));
+    chosen.slice(1).forEach((right, i) => add(chosen[i], right, lookup(chosen[i], right).value, true));
     return [...pairs.values()];
   }
 
   for (const { left, right, value } of view.kerning) add(left, right, value, true);
   let offered = 0;
   for (const { name: left } of letters) {
+    if (offered === MOST_OFFERED) break;
     for (const { name: right } of letters) {
       if (offered === MOST_OFFERED) break;
       if (pairs.has(pairKey(left, right))) continue;
-      add(left, right, getKerningValue(view, left, right).value, false);
+      add(left, right, lookup(left, right).value, false);
       offered++;
     }
   }
