@@ -500,6 +500,16 @@ describe("the kerning panel", () => {
     assert.equal(view.state().past.newest, null);
   });
 
+  it("keeps a member that the font does not have, and never takes its name for letters", async () => {
+    const font = { ...classFont, kerningClasses: { ...classFont.kerningClasses, left: { "@MMK_L_punct": ["A", "AVe"] } } };
+    const view = await open("Kerning", font);
+    await view.press("Classes");
+    await view.pressOn(view.rows()[0]);
+    assert.equal(view.field("Letters of @punct").value, "A AVe");
+    await view.fill("Letters of @punct", "A AVe O");
+    assert.deepEqual(view.font().kerningClasses.left["@MMK_L_punct"], ["A", "AVe", "O"]);
+  });
+
   it("keeps both glyphs when an alternate maps to a single-letter glyph name", async () => {
     const font = {
       ...classFont,

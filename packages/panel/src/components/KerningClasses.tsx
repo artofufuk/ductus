@@ -24,11 +24,11 @@ export function KerningClasses({ masterId }: { masterId: string }) {
     if (!character || /[,\s]/.test(character) || hasGlyph(character)) return name;
     return glyphNameForChar(project, character) === name ? character : name;
   };
-  /** Exact names take precedence, even if another glyph encodes the same letter. */
-  const glyphsIn = (text: string) => {
+  /** Exact names take precedence, even if another glyph encodes the same letter. A class may have names from `before` that the font has lost. */
+  const glyphsIn = (text: string, before: readonly string[] = []) => {
     const members = new Set<string>();
     for (const word of text.split(/\s+/)) {
-      if (hasGlyph(word)) {
+      if (hasGlyph(word) || before.includes(word)) {
         members.add(word);
         continue;
       }
@@ -49,8 +49,8 @@ export function KerningClasses({ masterId }: { masterId: string }) {
   };
 
   const setMembers = (name: string, text: string) => {
-    const members = glyphsIn(text);
     const before = project.kerningClasses[side][name];
+    const members = glyphsIn(text, before);
     if (!members || (members.length === before.length && members.every((member, i) => member === before[i]))) return;
     onChange(setGlyphClass(project, side, name, members), shortName(name));
   };
