@@ -43,4 +43,10 @@ describe("convert and glyph names", () => {
     for (const [name, codepoint] of Object.entries(names)) assert.equal(codepointForGlyphName(name), codepoint, name);
     for (const name of ["", " ", "\u6c38\u5b57", "\u6c38.alt", "12", "f_i", ".notdef", "\ud800", "\u0000"]) assert.equal(codepointForGlyphName(name), null, JSON.stringify(name));
   });
+
+  it("never assigns surrogate code points from glyph names", () => {
+    for (const name of ["uniD800", "udfff", "U+DC00", "u00D800"]) assert.equal(codepointForGlyphName(name), null, name);
+    assert.equal(codepointForGlyphName("uniD7FF"), 0xd7ff);
+    assert.equal(codepointForGlyphName("uE000"), 0xe000);
+  });
 });

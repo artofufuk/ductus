@@ -1,4 +1,4 @@
-import { hexOf } from "../lib/codepoints";
+import { codepointText, commitUnicode } from "../lib/codepoints";
 import { highlightText } from "../lib/highlight";
 import { useMemo, useState } from "react";
 import { Windowed } from "../components/Windowed";
@@ -11,10 +11,6 @@ import { useStudio } from "../state/project-store";
 
 interface UnicodeViewProps {
   onOpenGlyph: (name: string, char: string, unicode: number | null) => void;
-}
-
-function formatHex(cp: number | null): string {
-  return cp === null ? "----" : hexOf(cp);
 }
 
 export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {
@@ -42,51 +38,15 @@ export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {
       })
       .filter((g) => {
         if (!q) return true;
-        const hex = formatHex(g.unicode).toLowerCase();
+        const hex = codepointText(g.unicode).toLowerCase();
         const ch = (g.character ?? "").toLowerCase();
         return g.name.toLowerCase().includes(q) || hex.includes(q) || ch.includes(q);
       });
   }, [project.glyphs, activeQuery, sortByName]);
 
-  const commitUnicode = (glyphName: string, raw: string) => {
+  const finishEdit = (glyphName: string) => {
     setEditingName(null);
-    const glyph = project.glyphs[glyphName];
-    if (!glyph) return;
-    const cleaned = raw.trim().replace(/^U\+/i, "").replace(/^0x/i, "");
-    if (!cleaned || cleaned === "----") {
-      if (glyph.unicode !== null) {
-        dispatch({
-          type: "COMMIT_PROJECT",
-          project: {
-            ...project,
-            glyphs: {
-              ...project.glyphs,
-              [glyphName]: { ...glyph, unicode: null }
-            }
-          }
-        });
-      }
-      return;
-    }
-    if (!/^[0-9a-fA-F]{1,6}$/.test(cleaned)) return;
-    const cp = parseInt(cleaned, 16);
-    if (Number.isNaN(cp) || cp < 0 || cp > 0x10ffff) return;
-    if (cp === glyph.unicode) return;
-    dispatch({
-      type: "COMMIT_PROJECT",
-      project: {
-        ...project,
-        glyphs: {
-          ...project.glyphs,
-          [glyphName]: {
-            ...glyph,
-            unicode: cp,
-            character: String.fromCodePoint(cp)
-          }
-        }
-      },
-      message: `${glyphName} → ${formatHex(cp)}`
-    });
+    commitUnicode(project, glyphName, draftHex, dispatch);
   };
 
   const handleAutoAssignAll = () => {
@@ -117,7 +77,7 @@ export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {
 
   const handleCopyTable = () => {
     const text = addedGlyphs
-      .map((g) => `${formatHex(g.unicode)}\t${g.name}`)
+      .map((g) => `${codepointText(g.unicode)}\t${g.name}`)
       .join("\n");
     void copyText(text, "Copied Unicode table").then((message) => dispatch({ type: "SET_STATUS", message }));
   };
@@ -168,7 +128,7 @@ export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {
             <Windowed items={addedGlyphs}>{(g, idx) => {
               const ch =
                 g.character ?? (g.unicode !== null ? String.fromCodePoint(g.unicode) : g.name);
-              const hex = formatHex(g.unicode);
+              const hex = codepointText(g.unicode);
               const isSelected = selectedGlyphName === g.name;
               const isEditing = editingName === g.name;
               return (
@@ -186,10 +146,10 @@ export function UnicodeView({ onOpenGlyph }: UnicodeViewProps) {
                       value={draftHex}
                       onClick={(e) => e.stopPropagation()}
                       onChange={(e) => setDraftHex(e.target.value)}
-                      onBlur={() => commitUnicode(g.name, draftHex)}
+                      onBlur={() => finishEdit(g.name)}
                       onKeyDown={(e) => {
                         e.stopPropagation();
-                        if (e.key === "Enter") commitUnicode(g.name, draftHex);
+                        if (e.key === "Enter") finishEdit(g.name);
                         if (e.key === "Escape") setEditingName(null);
                       }}
                     />
