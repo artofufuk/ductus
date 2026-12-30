@@ -70,28 +70,48 @@ export function readCmap(t: View | undefined): Map<number, number> {
     if (gid !== 0) map.set(best.rank === 1 && cp >= 0xf000 && cp <= 0xf0ff ? cp - 0xf000 : cp, gid);
   };
   const format = t.u16(at);
+  let mapped = 0;
+  const maxMapped = 0x110000;
   if (format === 0) for (let c = 0; c < 256; c++) add(c, t.u8(at + 6 + c));
-  else if (format === 6) for (let i = 0; i < t.u16(at + 8); i++) add(t.u16(at + 6) + i, t.u16(at + 10 + i * 2));
-  else if (format === 4) {
-    const segments = t.u16(at + 6) / 2;
+  else if (format === 6) {
+    const count = t.u16(at + 8);
+    t.checkCount(at + 10, count, 2);
+    for (let i = 0; i < count; i++) add(t.u16(at + 6) + i, t.u16(at + 10 + i * 2));
+  } else if (format === 4) {
+    const segCountX2 = t.u16(at + 6);
+    if (segCountX2 < 2 || (segCountX2 & 1) !== 0) return map;
+    const segments = segCountX2 / 2;
     const ends = at + 14;
     const starts = ends + 2 + segments * 2;
     const deltas = starts + segments * 2;
     const offsets = deltas + segments * 2;
+    t.checkCount(ends, segments, 2);
+    t.checkCount(starts, segments, 2);
+    t.checkCount(deltas, segments, 2);
+    t.checkCount(offsets, segments, 2);
     for (let s = 0; s < segments; s++) {
       const [start, end] = [t.u16(starts + s * 2), t.u16(ends + s * 2)];
       const [delta, offset] = [t.u16(deltas + s * 2), t.u16(offsets + s * 2)];
+      if (start > end) continue;
       for (let cp = start; cp <= end && cp < 0xffff; cp++) {
+        if (++mapped > maxMapped) return map;
         const place = offsets + s * 2 + offset + (cp - start) * 2;
         const gid = offset === 0 ? cp : t.has(place, 2) ? t.u16(place) : 0;
         add(cp, gid === 0 && offset !== 0 ? 0 : (gid + delta) & 0xffff);
       }
     }
   } else if (format === 12 || format === 13) {
-    for (let g = 0; g < t.u32(at + 12); g++) {
+    const groupCount = t.u32(at + 12);
+    t.checkCount(at + 16, groupCount, 12);
+    for (let g = 0; g < groupCount; g++) {
       const group = at + 16 + g * 12;
       const [start, end, gid] = [t.u32(group), t.u32(group + 4), t.u32(group + 8)];
-      for (let cp = start; cp <= Math.min(end, 0x10ffff); cp++) add(cp, format === 12 ? gid + cp - start : gid);
+      if (start > end || start > 0x10ffff) continue;
+      const last = Math.min(end, 0x10ffff);
+      for (let cp = start; cp <= last; cp++) {
+        if (++mapped > maxMapped) return map;
+        add(cp, format === 12 ? gid + cp - start : gid);
+      }
     }
   }
   return map;
@@ -104,6 +124,7 @@ export function readPostNames(t: View | undefined): (string | undefined)[] {
   if (version === 0x00010000) return [...MAC_STANDARD_NAMES];
   if (version !== 0x00020000) return [];
   const count = t.u16(32);
+  t.checkCount(34, count, 2);
   const own: string[] = [];
   for (let at = 34 + count * 2; t.has(at, 1); ) {
     const length = t.u8(at);

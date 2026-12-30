@@ -181,15 +181,42 @@ const onCurveBetween = (a: GlifPoint, b: GlifPoint): GlifPoint => ({ x: (a.x + b
  * of off-curve points alone has one between its last and its first.
  */
 function withImpliedPoints(points: GlifPoint[]): GlifPoint[] {
-  if (points.length === 0) return points;
+  const n = points.length;
+  if (n === 0) return points;
   const isOff = ({ type }: GlifPoint) => type === undefined;
-  if (points.every(isOff)) return withImpliedPoints([onCurveBetween(points[points.length - 1], points[0]), ...points]);
-  return points.flatMap((point, i) => {
-    const next = points[(i + 1) % points.length];
-    if (!isOff(point) || !isOff(next)) return [point];
-    const end = [...points.slice(i + 1), ...points].find((candidate) => !isOff(candidate));
-    return end?.type === "qcurve" ? [point, onCurveBetween(point, next)] : [point];
-  });
+  const nextOnType: (string | undefined)[] = new Array(n);
+  let lastOnType: string | undefined;
+  for (let i = n - 1; i >= 0; i--) {
+    if (!isOff(points[i])) {
+      lastOnType = points[i].type;
+      nextOnType[i] = lastOnType;
+    }
+  }
+  if (lastOnType === undefined) {
+    // All points are off-curve; insert an implied on-curve between last and first.
+    const implied = onCurveBetween(points[n - 1], points[0]);
+    const out: GlifPoint[] = [implied];
+    for (let i = 0; i < n; i++) {
+      out.push(points[i]);
+      if (i + 1 < n) out.push(onCurveBetween(points[i], points[i + 1]));
+    }
+    return out;
+  }
+  let wrapType: string | undefined = lastOnType;
+  for (let i = n - 1; i >= 0; i--) {
+    if (!isOff(points[i])) wrapType = points[i].type;
+    else nextOnType[i] = wrapType;
+  }
+  const out: GlifPoint[] = [];
+  for (let i = 0; i < n; i++) {
+    const point = points[i];
+    out.push(point);
+    const next = points[(i + 1) % n];
+    if (isOff(point) && isOff(next) && nextOnType[i] === "qcurve") {
+      out.push(onCurveBetween(point, next));
+    }
+  }
+  return out;
 }
 
 function parseContour(element: XmlNode): GlyphContour | null {

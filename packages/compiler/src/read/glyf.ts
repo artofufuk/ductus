@@ -1,6 +1,6 @@
 /** TrueType outlines, at any place of the design space. */
 import type { GlyphComponent, GlyphContour, GlyphNode } from "@ductus/shared";
-import type { View } from "../validate/context.js";
+import { OutOfBounds, type View } from "../validate/context.js";
 import { at as itemAt } from "./present.js";
 import { scalarAt, type Place, type Region } from "./variations.js";
 
@@ -64,10 +64,17 @@ class GlyphVariations {
 
   constructor(private readonly t: View) {
     this.axisCount = t.u16(4);
+    const sharedCount = t.u16(6);
     const sharedAt = t.u32(8);
-    this.shared = Array.from({ length: t.u16(6) }, (_, i) => this.tuple(sharedAt + i * this.axisCount * 2));
+    if (this.axisCount === 0 || sharedCount === 0) {
+      this.shared = [];
+    } else {
+      t.checkCount(sharedAt, sharedCount, this.axisCount * 2);
+      this.shared = Array.from({ length: sharedCount }, (_, i) => this.tuple(sharedAt + i * this.axisCount * 2));
+    }
     this.glyphCount = t.u16(12);
     this.longOffsets = (t.u16(14) & 1) !== 0;
+    t.checkCount(20, this.glyphCount + 1, this.longOffsets ? 4 : 2);
   }
 
   private tuple(at: number): number[] {
@@ -210,15 +217,20 @@ export function trueTypeOutlines(glyf: View, loca: View, longOffsets: boolean, g
   const offset = (i: number) => (longOffsets ? loca.u32(i * 4) : loca.u16(i * 2) * 2);
 
   const simple = (t: View, contourCount: number): { points: Point[]; ends: number[] } => {
+    t.checkCount(10, contourCount, 2);
     const ends = Array.from({ length: contourCount }, (_, i) => t.u16(10 + i * 2));
+    for (let i = 1; i < ends.length; i++) {
+      if (itemAt(ends, i) < itemAt(ends, i - 1)) throw new OutOfBounds();
+    }
     const count = contourCount > 0 ? itemAt(ends, contourCount - 1) + 1 : 0;
+    if (count > 65536) throw new OutOfBounds();
     let at = 10 + contourCount * 2;
     at += 2 + t.u16(at);
     const flags: number[] = [];
     while (flags.length < count) {
       const flag = t.u8(at++);
       const run = flag & FLAG.repeat ? t.u8(at++) : 0;
-      for (let i = 0; i <= run; i++) flags.push(flag);
+      for (let i = 0; i <= run && flags.length < count; i++) flags.push(flag);
     }
     const axis = (short: number, same: number) => {
       let value = 0;
@@ -239,6 +251,7 @@ export function trueTypeOutlines(glyf: View, loca: View, longOffsets: boolean, g
   const composite = (t: View): GlyphComponent[] => {
     const components: GlyphComponent[] = [];
     for (let at = 10, more = true; more; ) {
+      if (components.length >= 4096) throw new OutOfBounds();
       const flags = t.u16(at);
       const baseGlyph = nameOf(t.u16(at + 2));
       at += 4;

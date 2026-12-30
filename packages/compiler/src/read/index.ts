@@ -95,7 +95,14 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
   // Characters and names
   const cmap = readCmap(table("cmap"));
   const codepoints = new Map<number, number[]>();
-  for (const [cp, gid] of [...cmap].sort(([a], [b]) => a - b)) codepoints.set(gid, [...(codepoints.get(gid) ?? []), cp]);
+  for (const [cp, gid] of [...cmap].sort(([a], [b]) => a - b)) {
+    let list = codepoints.get(gid);
+    if (!list) {
+      list = [];
+      codepoints.set(gid, list);
+    }
+    list.push(cp);
+  }
   const postNames = readPostNames(table("post"));
   const outlines = cff || cff2 ? cffOutlines((cff2 ?? cff)!, cff2 !== undefined) : null;
   const glyphCount = Math.min(needed("maxp").u16(4), outlines?.glyphCount ?? Infinity);
@@ -138,8 +145,18 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
   };
 
   // Layout
-  const gpos = readLayout(table("GPOS"), "GPOS");
-  const anchors = readAnchors(gpos, (gid) => codepoints.get(gid)?.[0]);
+  let gpos = { lookups: [], uses: [], conditional: [] } as ReturnType<typeof readLayout>;
+  try {
+    gpos = readLayout(table("GPOS"), "GPOS");
+  } catch {
+    warnings.push("The font's positioning table (GPOS) is damaged and was skipped");
+  }
+  let anchors = new Map<number, ReadAnchor[]>();
+  try {
+    anchors = readAnchors(gpos, (gid) => codepoints.get(gid)?.[0]);
+  } catch {
+    warnings.push("The font's anchors are damaged and were skipped");
+  }
   const markClasses = gdef ? membersOf(readClasses(gdef, gdef.u16(10))) : new Map<number, number[]>();
   const setsAt = gdef && gdef.u32(0) >= 0x00010002 ? gdef.u16(12) : 0;
   const ruleNames: GlyphNames = {
@@ -149,8 +166,18 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
     markSet: (index) => (setsAt === 0 ? [] : readCoverage(gdef!.part(setsAt, gdef!.length - setsAt), gdef!.u32(setsAt + 4 + index * 4))),
   };
   const classNames = new ClassNames(nameOf);
-  const substitutions = readSubstitutions(readLayout(table("GSUB"), "GSUB"), ruleNames, classNames, space ? (axis, normalized) => ({ tag: itemAt(space.axes, axis).tag, value: plainValue(space.userValue(axis, normalized)) }) : undefined);
-  const positions = readPositionRules(gpos, ruleNames, classNames);
+  let substitutions: ReturnType<typeof readSubstitutions> = { header: "", features: [], warnings: [] };
+  try {
+    substitutions = readSubstitutions(readLayout(table("GSUB"), "GSUB"), ruleNames, classNames, space ? (axis, normalized) => ({ tag: itemAt(space.axes, axis).tag, value: plainValue(space.userValue(axis, normalized)) }) : undefined);
+  } catch {
+    warnings.push("The font's substitution table (GSUB) is damaged and was skipped");
+  }
+  let positions: ReturnType<typeof readPositionRules> = { header: "", features: [], warnings: [] };
+  try {
+    positions = readPositionRules(gpos, ruleNames, classNames);
+  } catch {
+    warnings.push("The font's positioning rules are damaged and were skipped");
+  }
   warnings.push(...substitutions.warnings, ...positions.warnings);
   let featureHeader = [substitutions.header, positions.header].filter(Boolean).join("\n\n");
   // Some tags are in both tables, and are one feature here
@@ -258,15 +285,25 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
   }
   if (damaged.length > 0) warnings.push(`Outlines that could not be read: ${[...new Set(damaged)].slice(0, 8).join(", ")}`);
 
-  const { kerning, kerningClasses } = readKerning(gpos, table("kern"), nameOf, isMark);
-  if (store && kerningVaries(gpos)) {
-    places.slice(1).forEach((place, i) => {
-      const own = readKerning(gpos, undefined, nameOf, isMark, (outer, inner) => store.delta(outer, inner, place));
-      itemAt(masters, i + 1).kerning = own.kerning;
-      // A class that this master alone kerns
-      Object.assign(kerningClasses.left, { ...own.kerningClasses.left, ...kerningClasses.left });
-      Object.assign(kerningClasses.right, { ...own.kerningClasses.right, ...kerningClasses.right });
-    });
+  let kerning: ReturnType<typeof readKerning>["kerning"] = [];
+  let kerningClasses: ReturnType<typeof readKerning>["kerningClasses"] = { left: {}, right: {} };
+  try {
+    const read = readKerning(gpos, table("kern"), nameOf, isMark);
+    kerning = read.kerning;
+    kerningClasses = read.kerningClasses;
+    if (store && kerningVaries(gpos)) {
+      places.slice(1).forEach((place, i) => {
+        const own = readKerning(gpos, undefined, nameOf, isMark, (outer, inner) => store.delta(outer, inner, place));
+        itemAt(masters, i + 1).kerning = own.kerning;
+        // A class that this master alone kerns
+        Object.assign(kerningClasses.left, { ...own.kerningClasses.left, ...kerningClasses.left });
+        Object.assign(kerningClasses.right, { ...own.kerningClasses.right, ...kerningClasses.right });
+      });
+    }
+  } catch {
+    warnings.push("The font's kerning is damaged and was skipped");
+    kerning = [];
+    kerningClasses = { left: {}, right: {} };
   }
 
   const revision = head.u32(4);
@@ -304,8 +341,12 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
 }
 
 function topOf(glyph: Pick<GlyphData, "contours"> | undefined): number | undefined {
-  const ys = glyph?.contours.flatMap(({ nodes }) => nodes.map(({ y }) => y)) ?? [];
-  return ys.length > 0 ? Math.round(Math.max(...ys)) : undefined;
+  if (!glyph) return undefined;
+  let max = -Infinity;
+  for (const contour of glyph.contours) {
+    for (const node of contour.nodes) if (node.y > max) max = node.y;
+  }
+  return max > -Infinity ? Math.round(max) : undefined;
 }
 
 /** One name per glyph: that of the font, one by the character, or a number. */

@@ -4,7 +4,10 @@ import { describe, it } from "node:test";
 import zlib from "node:zlib";
 import type { FontProject, GlyphContour } from "@ductus/shared";
 import { compileOTF, compileTTF, compileVariableOTF, compileVariableTTF, encodeWoff2, readFont, readSfntTables } from "../index.js";
+import { cffOutlines } from "../read/cff.js";
 import { fontTables } from "../read/container.js";
+import { isKerning } from "../read/positioning.js";
+import { OutOfBounds, View } from "../validate/context.js";
 import { ellipse, glyph, project, rect } from "./helpers.js";
 
 const decoders = {
@@ -423,5 +426,61 @@ describe("license fields", () => {
     };
     const { project: back } = readFont(compileTTF(font).bytes);
     assert.ok((back.metrics.lines?.win?.ascent ?? 0) >= 700);
+  });
+
+  it("handles malformed counts, zero-length kern subtables, and seeded byte mutations quickly", () => {
+    // Seeded mutation fuzz over TTF, OTF, variable TTF, and WOFF2.
+    const ttf = compileTTF(sample()).bytes;
+    const otf = compileOTF(sample()).bytes;
+    const vf = sample();
+    vf.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }];
+    vf.masters = [400, 700].map((wght) => ({ id: `w${wght}`, name: `W${wght}`, location: { wght }, metrics: vf.metrics }));
+    for (const g of Object.values(vf.glyphs)) g.layers = { w700: { advanceWidth: g.advanceWidth, contours: g.contours, anchors: g.anchors, components: g.components } };
+    const vttf = compileVariableTTF(vf).bytes;
+    const woff2 = encodeWoff2(ttf, (data) => new Uint8Array(zlib.brotliCompressSync(data)));
+    const bases = [ttf, otf, vttf, woff2];
+    let seed = 20260501;
+    const rand = (max: number) => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed % max;
+    };
+    const start = performance.now();
+    for (let i = 0; i < 300; i++) {
+      const base = bases[i % bases.length];
+      const copy = base.slice();
+      const mutations = 1 + rand(6);
+      const limit = Math.min(copy.length, i % 2 === 0 ? 3000 : copy.length);
+      for (let m = 0; m < mutations; m++) copy[rand(limit)] = rand(256);
+      try {
+        readFont(copy, decoders);
+      } catch {
+        // Damaged input is expected to throw cleanly.
+      }
+    }
+    assert.ok(performance.now() - start < 10_000, `fuzz took too long: ${performance.now() - start}ms`);
+
+    // Explicit CFF2 32-bit huge INDEX count bomb.
+    const badCff2 = new Uint8Array(16);
+    badCff2[0] = 2; // major
+    badCff2[2] = 5; // headerSize
+    new DataView(badCff2.buffer).setUint32(5, 0xffffffff);
+    badCff2[9] = 1; // valid offSize
+    assert.throws(() => cffOutlines(new View(new DataView(badCff2.buffer), 0, badCff2.length), true), OutOfBounds);
+
+    // Explicit isKerning 65535 x 65535 class pair bomb check.
+    const fakePair = new Uint8Array(16);
+    const pv = new DataView(fakePair.buffer);
+    pv.setUint16(0, 2); // format 2
+    pv.setUint16(4, 0x0005); // XPlacement | XAdvance
+    pv.setUint16(6, 0x0001);
+    pv.setUint16(12, 0xffff);
+    pv.setUint16(14, 0xffff);
+    const pairView = new View(pv, 0, fakePair.length);
+    assert.equal(isKerning({ type: 2, flag: 0, markSet: -1, subtables: [pairView] }), false);
+
+    // NaN / negative bounds checks in View.
+    assert.equal(pairView.has(0, -1), false);
+    assert.throws(() => pairView.part(NaN, 4), OutOfBounds);
+    assert.throws(() => pairView.checkCount(0, 100, 1), OutOfBounds);
   });
 });

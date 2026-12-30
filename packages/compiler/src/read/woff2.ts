@@ -15,7 +15,7 @@ class Stream {
   }
 
   bytes(length: number): Uint8Array {
-    if (length > this.rest) throw new Error("woff2: the file is cut short");
+    if (!Number.isInteger(length) || length < 0 || length > this.rest) throw new Error("woff2: the file is cut short");
     this.at += length;
     return this.data.subarray(this.at - length, this.at);
   }
@@ -93,10 +93,11 @@ function rebuildGlyf(data: Uint8Array): { glyf: Uint8Array; loca: Uint8Array; xM
   const [components, boxes, instructions] = [next(), next(), next()];
   const bitmap = boxes.bytes(((glyphCount + 31) >> 5) << 2);
 
-  const w = new BinaryWriter(data.length * 2);
+  const w = new BinaryWriter(Math.min(data.length * 2, MAX_UNPACKED));
   const loca = new BinaryWriter((glyphCount + 1) * 4);
   const xMins: number[] = [];
   for (let gid = 0; gid < glyphCount; gid++) {
+    if (w.length > MAX_UNPACKED) throw tooLargeError();
     loca.uint32(w.length);
     xMins.push(0);
     const contours = contourCounts.i16();
@@ -108,7 +109,9 @@ function rebuildGlyf(data: Uint8Array): { glyf: Uint8Array; loca: Uint8Array; xM
       w.int16(-1);
       for (const value of box) w.int16(value);
       let hasInstructions = false;
+      let parts = 0;
       for (let more = true; more; ) {
+        if (++parts > 4096) throw tooLargeError();
         const flag = components.u16();
         more = (flag & 0x20) !== 0;
         hasInstructions ||= (flag & 0x100) !== 0;
@@ -116,6 +119,7 @@ function rebuildGlyf(data: Uint8Array): { glyf: Uint8Array; loca: Uint8Array; xM
       }
       if (hasInstructions) {
         const length = glyphs.u255();
+        if (w.length + length > MAX_UNPACKED) throw tooLargeError();
         w.uint16(length).bytes(instructions.bytes(length));
       }
       w.pad4();
@@ -128,6 +132,7 @@ function rebuildGlyf(data: Uint8Array): { glyf: Uint8Array; loca: Uint8Array; xM
       if (end > 65535) throw new Error("woff2: a glyph has too many points");
       ends.push(end);
     }
+    if (w.length + (end + 1) * 5 > MAX_UNPACKED) throw tooLargeError();
     const points = Array.from({ length: end + 1 }, () => {
       const flag = flags.u8();
       const [dx, dy] = triplet(flag & 0x7f, glyphs);

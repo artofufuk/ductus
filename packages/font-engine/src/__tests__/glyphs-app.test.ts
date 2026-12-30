@@ -202,4 +202,11 @@ describe("fonts opened by their path", () => {
     assert.deepEqual(read.axes, project.axes);
     assert.deepEqual(read.masters.map(({ location }) => location.wght), [100, 400, 700, 900]);
   });
+
+  it("rejects deeply nested structures, malformed escapes, and unclosed comments quickly", () => {
+    const nested = `${"{ a = ".repeat(5000)}1${"; }".repeat(5000)}`;
+    assert.throws(() => parseGlyphs(nested), /nested too deep/);
+    assert.throws(() => parseGlyphs('{ a = "\\u12"; }'), /invalid unicode escape/);
+    assert.throws(() => parseGlyphs("/*/"), /expected|value|nested/i);
+  });
 });

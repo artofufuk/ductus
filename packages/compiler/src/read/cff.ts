@@ -1,7 +1,7 @@
 /** PostScript outlines: the CFF table, and CFF2 at any place of the design space. */
 import type { GlyphContour, GlyphNode } from "@ductus/shared";
 import { CFF_STANDARD_STRINGS } from "../tables/cff-strings.js";
-import type { View } from "../validate/context.js";
+import { OutOfBounds, type View } from "../validate/context.js";
 import type { Outline } from "./glyf.js";
 import { at as itemAt } from "./present.js";
 import { VariationStore, type Place } from "./variations.js";
@@ -24,14 +24,24 @@ function readIndex(t: View, at: number, wide: boolean): Index {
   const header = at + (wide ? 4 : 2);
   if (count === 0) return { items: [], end: header };
   const size = t.u8(header);
+  if (size < 1 || size > 4) throw new OutOfBounds();
+  t.checkCount(header + 1, count + 1, size);
   const offset = (i: number) => {
     let value = 0;
     for (let b = 0; b < size; b++) value = value * 256 + t.u8(header + 1 + i * size + b);
     return value;
   };
   const data = header + (count + 1) * size;
-  const items = Array.from({ length: count }, (_, i) => t.part(data + offset(i), offset(i + 1) - offset(i)));
-  return { items, end: data + offset(count) };
+  const items: View[] = [];
+  let prev = offset(0);
+  if (prev < 1) throw new OutOfBounds();
+  for (let i = 0; i < count; i++) {
+    const next = offset(i + 1);
+    if (next < prev || data + next > t.length) throw new OutOfBounds();
+    items.push(t.part(data + prev, next - prev));
+    prev = next;
+  }
+  return { items, end: data + prev };
 }
 
 type Dict = Map<number, number[]>;
@@ -186,12 +196,11 @@ export function cffOutlines(t: View, isCff2: boolean): CffOutlines {
     return item && Array.from({ length: item.length }, (_, i) => String.fromCharCode(item.u8(i))).join("");
   };
 
-  const run = (gid: number, place: Place, pen: Pen): void => {
+  const run = (gid: number, place: Place, pen: Pen, state = { steps: 0 }, startDepth = 0): void => {
     const { subrs, vsindex } = privates[fonts(gid)] ?? { subrs: [], vsindex: 0 };
     let scalars = store?.scalars(vsindex, place) ?? [];
     let stack: number[] = [];
     let stems = 0;
-    let steps = 0;
     /** A width may come before the arguments of the first operator that takes any; hmtx has it too. */
     let first = !isCff2;
     const args = (count: number | "even") => {
@@ -213,7 +222,7 @@ export function cffOutlines(t: View, isCff2: boolean): CffOutlines {
     };
     const execute = (code: View, depth: number): boolean => {
       for (let at = 0; at < code.length; ) {
-        if (++steps > MAX_STEPS) throw new Error(`Glyph ${gid} has a damaged outline`);
+        if (++state.steps > MAX_STEPS) throw new Error(`Glyph ${gid} has a damaged outline`);
         const b = code.u8(at++);
         if (b >= 32) {
           if (b <= 246) stack.push(b - 139);
@@ -302,13 +311,13 @@ export function cffOutlines(t: View, isCff2: boolean): CffOutlines {
           case 14: {
             const accent = args(stack.length >= 4 ? 4 : 0);
             pen.close();
-            if (accent.length === 4) {
+            if (accent.length === 4 && depth < 12) {
               const [dx, dy, base, mark] = take(accent, 0, 4);
               for (const [code, x, y] of [[base, 0, 0], [mark, dx, dy]] as const) {
                 const part = new Pen();
                 [part.x, part.y] = [x, y];
                 const gidOfPart = sids.indexOf(standardSid(code));
-                if (gidOfPart > 0 && gidOfPart !== gid) run(gidOfPart, place, part);
+                if (gidOfPart > 0 && gidOfPart !== gid) run(gidOfPart, place, part, state, depth + 1);
                 pen.contours.push(...part.contours);
               }
             }
@@ -357,7 +366,7 @@ export function cffOutlines(t: View, isCff2: boolean): CffOutlines {
       }
       return false;
     };
-    execute(itemAt(charStrings, gid), 0);
+    execute(itemAt(charStrings, gid), startDepth);
     pen.close();
   };
 
@@ -377,6 +386,7 @@ export function cffOutlines(t: View, isCff2: boolean): CffOutlines {
 function readCharset(t: View, at: number, glyphCount: number): number[] {
   if (at <= 2) return Array.from({ length: glyphCount }, (_, gid) => gid); // ISOAdobe
   const format = t.u8(at++);
+  if (format > 2) return [];
   const sids = [0];
   while (sids.length < glyphCount) {
     const first = t.u16(at);
@@ -393,14 +403,18 @@ function readCharset(t: View, at: number, glyphCount: number): number[] {
 function fontOfGlyph(t: View, at: number | undefined, glyphCount: number): (gid: number) => number {
   if (at === undefined) return () => 0;
   const format = t.u8(at);
-  if (format === 0) return (gid) => t.u8(at + 1 + gid);
+  if (format === 0) {
+    t.checkCount(at + 1, glyphCount, 1);
+    return (gid) => t.u8(at + 1 + gid);
+  }
   const wide = format === 4;
   const count = wide ? t.u32(at + 1) : t.u16(at + 1);
+  t.checkCount(at + (wide ? 5 : 3), count, wide ? 6 : 3);
   const fonts = new Uint16Array(glyphCount);
   for (let i = 0; i < count; i++) {
     const range = at + (wide ? 5 + i * 6 : 3 + i * 3);
     const [first, font, next] = wide ? [t.u32(range), t.u16(range + 4), t.u32(range + 6)] : [t.u16(range), t.u8(range + 2), t.u16(range + 3)];
-    fonts.fill(font, first, Math.min(next, glyphCount));
+    if (next > first) fonts.fill(font, first, Math.min(next, glyphCount));
   }
   return (gid) => fonts[gid] ?? 0;
 }

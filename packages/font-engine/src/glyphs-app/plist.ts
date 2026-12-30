@@ -35,7 +35,10 @@ export function parseOpenStep(source: string): Value {
     for (;;) {
       while (isSpace(source.charCodeAt(at))) at++;
       if (source.startsWith("//", at)) at = source.indexOf("\n", at) < 0 ? source.length : source.indexOf("\n", at);
-      else if (source.startsWith("/*", at)) at = source.indexOf("*/", at) < 0 ? source.length : source.indexOf("*/", at) + 2;
+      else if (source.startsWith("/*", at)) {
+        const end = source.indexOf("*/", at + 2);
+        at = end < 0 ? source.length : end + 2;
+      }
       else return;
     }
   };
@@ -61,7 +64,9 @@ export function parseOpenStep(source: string): Value {
         text += String.fromCharCode(parseInt(octal, 8));
         at += octal.length - 1;
       } else if (next === "U" || next === "u") {
-        text += String.fromCharCode(parseInt(source.slice(at, at + 4), 16) || 0);
+        const hex = source.slice(at, at + 4);
+        if (hex.length < 4 || !/^[0-9A-Fa-f]{4}$/.test(hex)) fail("invalid unicode escape");
+        text += String.fromCharCode(parseInt(hex, 16));
         at += 4;
       } else text += { n: "\n", t: "\t", r: "\r" }[next] ?? next;
     }

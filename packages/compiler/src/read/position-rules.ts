@@ -86,7 +86,12 @@ function singleRules(t: View, { group }: RuleWriter): string[] {
   const byValue = new Map<string, number[]>();
   covered.forEach((gid, i) => {
     const value = valueText(read(8 + i * size));
-    byValue.set(value, [...(byValue.get(value) ?? []), gid]);
+    let list = byValue.get(value);
+    if (!list) {
+      list = [];
+      byValue.set(value, list);
+    }
+    list.push(gid);
   });
   return [...byValue].map(([value, gids]) => `pos ${group(gids)} ${value};`);
 }
@@ -150,7 +155,14 @@ function markRules(type: number, subtables: View[], index: number, writer: RuleW
       if (!known.has(key)) {
         known.set(key, name);
         const byAnchor = new Map<string, number[]>();
-        for (const { gid, anchor } of own) byAnchor.set(anchor, [...(byAnchor.get(anchor) ?? []), gid]);
+        for (const { gid, anchor } of own) {
+          let list = byAnchor.get(anchor);
+          if (!list) {
+            list = [];
+            byAnchor.set(anchor, list);
+          }
+          list.push(gid);
+        }
         for (const [anchor, gids] of byAnchor) writer.define(`markClass ${writer.group(gids)} ${anchor} ${name};`);
       }
       return name;

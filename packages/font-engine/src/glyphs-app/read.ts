@@ -203,7 +203,13 @@ function parseAxes(font: Dict, masters: Dict[], isVersion3: boolean): ParsedAxes
   const originIndex = Math.max(0, masters.findIndex((master) => textOf(master.id) === origin));
   const found = all.flatMap(({ name, tag }, i) => {
     const own = places.map((values) => values[i] ?? MASTER_AXIS_DEFAULTS[i] ?? 0);
-    if (Math.min(...own) === Math.max(...own)) return [];
+    let min = own[0];
+    let max = own[0];
+    for (const v of own) {
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
+    if (min === max) return [];
     const mappings = dictOf(dictOf(fontParameters.get("Axis Mappings"))[tag]);
     const fromMasters = masters.flatMap((master, m): [number, number][] => {
       const place = dictsOf(parameters(master).get("Axis Location")).find((location) => location.Axis === name);
@@ -310,14 +316,15 @@ function propagateAnchors(glyphs: Record<string, GlyphData>, masterIds: (string 
   for (const masterId of masterIds) {
     const layerOf = (name: string): GlyphLayer | undefined => (masterId === null ? glyphs[name] : glyphs[name]?.layers?.[masterId]);
     const done = new Map<string, GlyphAnchor[]>();
-    const anchorsOf = (name: string): GlyphAnchor[] => {
+    const anchorsOf = (name: string, depth = 0): GlyphAnchor[] => {
       const known = done.get(name);
       if (known) return known;
+      if (depth > 64) return [];
       const layer = layerOf(name);
       if (!layer) return [];
       done.set(name, layer.anchors); // a glyph that leads back to itself ends here
       if (layer.contours.length > 0 || (layer.components ?? []).length === 0) return layer.anchors;
-      const own = new Map([...inheritedAnchors(layer, anchorsOf), ...layer.anchors].map((anchor) => [anchor.name, anchor]));
+      const own = new Map([...inheritedAnchors(layer, (child) => anchorsOf(child, depth + 1)), ...layer.anchors].map((anchor) => [anchor.name, anchor]));
       layer.anchors = [...own.values()];
       done.set(name, layer.anchors);
       return layer.anchors;

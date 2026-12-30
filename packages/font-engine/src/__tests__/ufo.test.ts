@@ -524,4 +524,16 @@ describe("vertical text in sources", () => {
     assert.equal(back.glyphs.con.advanceWidth, 500);
     assert.equal(back.glyphs["con.alt"].advanceWidth, 520);
   });
+
+  it("rejects deeply nested plists and unclosed XML constructs quickly", () => {
+    const deepPlist = `${"<array>".repeat(500)}<string>x</string>${"</array>".repeat(500)}`;
+    assert.throws(() => parseUfo(new Map([["fontinfo.plist", deepPlist]])));
+
+    const start = performance.now();
+    const unclosed = `<?xml ${"a".repeat(20_000)}`;
+    assert.equal(parseUfo(new Map([["fontinfo.plist", unclosed]])).familyName, "Untitled");
+    const unclosedComment = `<glyph name="A"><!--${"x".repeat(20_000)}`;
+    assert.doesNotThrow(() => parseUfo(new Map([["glyphs/contents.plist", `<plist><dict><key>A</key><string>A.glif</string></dict></plist>`], ["glyphs/A.glif", unclosedComment]])));
+    assert.ok(performance.now() - start < 2000);
+  });
 });

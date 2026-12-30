@@ -62,15 +62,45 @@ function parseAttributes(source: string): Record<string, string> {
   return attrs;
 }
 
+/** Strips XML processing instructions, DOCTYPE declarations, and comments without backtracking regexes. */
+function stripPreamble(xml: string): string {
+  let out = "";
+  let i = 0;
+  while (i < xml.length) {
+    const start = xml.indexOf("<", i);
+    if (start < 0) {
+      out += xml.slice(i);
+      break;
+    }
+    out += xml.slice(i, start);
+    if (xml.startsWith("<!--", start)) {
+      const end = xml.indexOf("-->", start + 4);
+      if (end < 0) break;
+      i = end + 3;
+    } else if (xml.startsWith("<?", start)) {
+      const end = xml.indexOf("?>", start + 2);
+      if (end < 0) break;
+      i = end + 2;
+    } else if (xml.slice(start, start + 9).toUpperCase() === "<!DOCTYPE") {
+      const end = xml.indexOf(">", start + 9);
+      if (end < 0) break;
+      i = end + 1;
+    } else {
+      out += "<";
+      i = start + 1;
+    }
+  }
+  return out;
+}
+
+const MAX_XML_DEPTH = 256;
+
 /** A tag with its attributes, whose values can hold `>`; or CDATA; or text. */
 const TOKEN = /<(\/?)([A-Za-z0-9_.:-]+)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>|<!\[CDATA\[([\s\S]*?)\]\]>|([^<]+)/g;
 
 /** The root element, or null when there is none. Declarations, doctypes and comments are skipped. */
 export function parseXml(xml: string): XmlNode | null {
-  const source = xml
-    .replace(/<\?[\s\S]*?\?>/g, "")
-    .replace(/<!DOCTYPE[\s\S]*?>/gi, "")
-    .replace(/<!--[\s\S]*?-->/g, "");
+  const source = stripPreamble(xml);
   const open: XmlNode[] = [];
   let root: XmlNode | null = null;
   for (const [, close, tag, attrs, selfClose, cdata, text] of source.matchAll(TOKEN)) {
@@ -83,7 +113,10 @@ export function parseXml(xml: string): XmlNode | null {
       const node: XmlNode = { tag, attrs: parseAttributes(attrs), children: [], text: "" };
       if (parent) parent.children.push(node);
       else root = node;
-      if (!selfClose) open.push(node);
+      if (!selfClose) {
+        if (open.length >= MAX_XML_DEPTH) throw new Error("XML nesting is too deep");
+        open.push(node);
+      }
     }
   }
   return root;

@@ -19,6 +19,7 @@ const ADVANCE_DEVICE = 0x0040;
 
 /** Lookup flags: glyphs that are not there for the lookup. */
 const [IGNORE_BASES, IGNORE_LIGATURES, IGNORE_MARKS] = [0x0002, 0x0004, 0x0008];
+const MAX_KERN_CHECKS = 250_000;
 
 const bits = (format: number) => {
   let count = 0;
@@ -33,12 +34,14 @@ const bits = (format: number) => {
 export function isKerning({ type, flag, subtables }: Lookup): boolean {
   // Kerning here is between neighbors, or letters with marks between them
   if (type !== LOOKUP.pair || (flag & (IGNORE_BASES | IGNORE_LIGATURES)) !== 0) return false;
+  let checked = 0;
   return subtables.every((t) => {
     const [first, second] = [t.u16(4), t.u16(6)];
     const [firstSize, secondSize] = [bits(first) * 2, bits(second) * 2];
     if ((second & 0xf) === 0 && (first & 0xf & ~ADVANCE) === 0) return true;
     const fields = [0, 1, 2, 3].filter((bit) => first & (1 << bit));
     const isPlain = (at: number) => {
+      if (++checked > MAX_KERN_CHECKS) return false;
       const value = [0, 0, 0, 0];
       fields.forEach((field, i) => (value[field] = t.i16(at + i * 2)));
       const own = bits(second & 0xf);
@@ -47,9 +50,24 @@ export function isKerning({ type, flag, subtables }: Lookup): boolean {
     };
     const size = firstSize + secondSize;
     if (t.u16(0) === 1) {
-      return list16(t, 10, t.u16(8)).every((set) => Array.from({ length: t.u16(set) }, (_, p) => set + 4 + p * (2 + size)).every(isPlain));
+      const sets = list16(t, 10, t.u16(8));
+      for (const set of sets) {
+        const pairCount = t.u16(set);
+        if (!t.has(set + 2, pairCount * (2 + size))) return false;
+        for (let p = 0; p < pairCount; p++) {
+          if (!isPlain(set + 4 + p * (2 + size))) return false;
+        }
+      }
+      return true;
     }
-    return Array.from({ length: t.u16(12) * t.u16(14) }, (_, i) => 16 + i * size).every(isPlain);
+    const [leftCount, rightCount] = [t.u16(12), t.u16(14)];
+    const total = leftCount * rightCount;
+    if (size === 0) return true;
+    if (total > MAX_KERN_CHECKS || !t.has(16, total * size)) return false;
+    for (let i = 0; i < total; i++) {
+      if (!isPlain(16 + i * size)) return false;
+    }
+    return true;
   });
 }
 
@@ -99,7 +117,7 @@ export function readKerning(gpos: LayoutTable, kern: View | undefined, nameOf: (
       const valueAt = (at: number, table: number) => {
         const value = first & ADVANCE ? t.i16(at + advanceAt) : 0;
         const device = deltaAt && first & ADVANCE_DEVICE ? t.u16(at + deviceAt) : 0;
-        if (device === 0 || t.u16(table + device + 4) !== 0x8000) return value;
+        if (device === 0 || !t.has(table + device, 6) || t.u16(table + device + 4) !== 0x8000) return value;
         return Math.round(value + deltaAt!(t.u16(table + device), t.u16(table + device + 2)));
       };
       const [firstSize, secondSize] = [bits(first) * 2, bits(second) * 2];
@@ -109,20 +127,24 @@ export function readKerning(gpos: LayoutTable, kern: View | undefined, nameOf: (
           // Nothing leads to a set without a glyph
           if (left === undefined || isUnseen(left)) return;
           const size = 2 + firstSize + secondSize;
-          for (let p = 0; p < t.u16(set); p++) {
+          const count = t.u16(set);
+          t.checkCount(set + 2, count, size);
+          for (let p = 0; p < count; p++) {
             const right = t.u16(set + 2 + p * size);
             if (!isUnseen(right)) addPair(left, right, valueAt(set + 4 + p * size, set), lookup);
           }
         });
       } else if (t.u16(0) === 2) {
+        const leftCount = t.u16(12);
         const rightCount = t.u16(14);
         const size = firstSize + secondSize;
+        if (leftCount * rightCount > MAX_KERN_CHECKS || (size > 0 && !t.has(16, leftCount * rightCount * size))) continue;
         matrices.push({
           lookup,
           covered: new Set(coverage.filter((gid) => !isUnseen(gid))),
           left: readClasses(t, t.u16(8)),
           right: new Map([...readClasses(t, t.u16(10))].filter(([gid]) => !isUnseen(gid))),
-          value: (left, right) => valueAt(16 + (left * rightCount + right) * size, 0),
+          value: (left, right) => (left < leftCount && right < rightCount ? valueAt(16 + (left * rightCount + right) * size, 0) : 0),
         });
       }
     }
@@ -214,8 +236,11 @@ function classKerning(matrices: Matrix[], nameOf: (gid: number) => string): { pa
 
 /** Horizontal pairs of a kern table, in Microsoft's format 0. */
 function readKernTable(t: View, add: (left: number, right: number, value: number) => void): void {
-  if (t.u16(0) !== 0) return;
-  for (let i = 0, at = 4; i < t.u16(2) && t.has(at, 14); i++) {
+  if (!t.has(0, 4) || t.u16(0) !== 0) return;
+  const tables = t.u16(2);
+  for (let i = 0, at = 4; i < tables && t.has(at, 14); i++) {
+    const length = t.u16(at + 2);
+    if (length < 14) break;
     const coverage = t.u16(at + 4);
     if (coverage >> 8 === 0 && (coverage & 7) === 1) {
       const count = t.u16(at + 6);
@@ -224,7 +249,7 @@ function readKernTable(t: View, add: (left: number, right: number, value: number
         add(t.u16(pair), t.u16(pair + 2), t.i16(pair + 4));
       }
     }
-    at += t.u16(at + 2);
+    at += length;
   }
 }
 
@@ -238,7 +263,13 @@ export function readAnchors(gpos: LayoutTable, codepointOf: (gid: number) => num
   const anchors = new Map<number, ReadAnchor[]>();
   const place = (gid: number, name: string) => anchors.get(gid)?.find((anchor) => anchor.name === name);
   const add = (gid: number, name: string, [x, y, vary]: Place) => {
-    if (!place(gid, name)) anchors.set(gid, [...(anchors.get(gid) ?? []), { name, x, y, ...(vary && { vary }) }]);
+    if (place(gid, name)) return;
+    let list = anchors.get(gid);
+    if (!list) {
+      list = [];
+      anchors.set(gid, list);
+    }
+    list.push({ name, x, y, ...(vary && { vary }) });
   };
   /** Marks by the name of their class. */
   const classes = new Map<string, Set<number>>();

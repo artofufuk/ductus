@@ -24,7 +24,10 @@ export function serializePlist(root: PlistValue): string {
   return `${HEADER}${serializeValue(root)}\n</plist>\n`;
 }
 
-function parseValue(node: XmlNode): PlistValue {
+const MAX_PLIST_DEPTH = 100;
+
+function parseValue(node: XmlNode, depth = 0): PlistValue {
+  if (depth > MAX_PLIST_DEPTH) throw new Error("Property list is nested too deep");
   switch (node.tag) {
     case "integer":
       return parseInt(node.text.trim(), 10);
@@ -35,13 +38,13 @@ function parseValue(node: XmlNode): PlistValue {
     case "false":
       return false;
     case "array":
-      return node.children.map(parseValue);
+      return node.children.map((child) => parseValue(child, depth + 1));
     case "dict": {
       const dict: PlistDict = {};
       for (let i = 0; i + 1 < node.children.length; i++) {
         if (node.children[i].tag !== "key") continue;
         Object.defineProperty(dict, node.children[i].text, {
-          value: parseValue(node.children[i + 1]),
+          value: parseValue(node.children[i + 1], depth + 1),
           enumerable: true,
           writable: true,
           configurable: true,

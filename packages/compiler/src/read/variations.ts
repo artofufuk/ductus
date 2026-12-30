@@ -1,6 +1,6 @@
 /** Where the masters of a variable font are, and what its tables add at a place of the design space. */
 import type { DesignAxis, FontInstance } from "@ductus/shared";
-import type { View } from "../validate/context.js";
+import { OutOfBounds, type View } from "../validate/context.js";
 import { at as itemAt } from "./present.js";
 
 /** A place in the design space: a value from -1 to 1 for every axis, in fvar order. */
@@ -41,6 +41,7 @@ function segmentMaps(avar: View | undefined, count: number): [number, number][][
   for (let i = 0, at = 8; i < count; i++) {
     const pairs = avar.u16(at);
     at += 2;
+    avar.checkCount(at, pairs, 4);
     maps.push(Array.from({ length: pairs }, (_, p) => [f2dot14(avar, at + p * 4), f2dot14(avar, at + p * 4 + 2)]));
     at += pairs * 4;
   }
@@ -62,14 +63,19 @@ export function readAxes(fvar: View, avar: View | undefined, nameOf: (id: number
   const start = fvar.u16(4);
   const count = fvar.u16(8);
   const axisSize = fvar.u16(10);
+  if (axisSize < 20) throw new OutOfBounds();
+  fvar.checkCount(start, count, axisSize);
   const axes = Array.from({ length: count }, (_, i): DesignAxis => {
     const at = start + i * axisSize;
     const tag = String.fromCharCode(fvar.u8(at), fvar.u8(at + 1), fvar.u8(at + 2), fvar.u8(at + 3));
     return { tag, name: nameOf(fvar.u16(at + 18)) ?? tag, min: fixed(fvar, at + 4), default: fixed(fvar, at + 8), max: fixed(fvar, at + 12) };
   });
   const instancesAt = start + count * axisSize;
+  const instanceCount = fvar.u16(12);
   const instanceSize = fvar.u16(14);
-  const instances = Array.from({ length: fvar.u16(12) }, (_, i): FontInstance => {
+  if (instanceCount > 0 && instanceSize < 4 + count * 4) throw new OutOfBounds();
+  fvar.checkCount(instancesAt, instanceCount, instanceSize);
+  const instances = Array.from({ length: instanceCount }, (_, i): FontInstance => {
     const at = instancesAt + i * instanceSize;
     const postscriptName = instanceSize >= count * 4 + 6 ? nameOf(fvar.u16(at + 4 + count * 4)) : undefined;
     return {
@@ -102,20 +108,26 @@ export class VariationStore {
   constructor(private readonly t: View) {
     const list = t.u32(2);
     const axisCount = t.u16(list);
-    this.regions = Array.from({ length: t.u16(list + 2) }, (_, r) =>
+    const regionCount = t.u16(list + 2);
+    t.checkCount(list + 4, regionCount * axisCount, 6);
+    this.regions = Array.from({ length: regionCount }, (_, r) =>
       Array.from({ length: axisCount }, (_, a) => {
         const at = list + 4 + (r * axisCount + a) * 6;
         return [f2dot14(t, at), f2dot14(t, at + 2), f2dot14(t, at + 4)] as const;
       })
     );
-    this.data = Array.from({ length: t.u16(6) }, (_, i) => t.u32(8 + i * 4));
+    const dataCount = t.u16(6);
+    t.checkCount(8, dataCount, 4);
+    this.data = Array.from({ length: dataCount }, (_, i) => t.u32(8 + i * 4));
   }
 
   /** How much each region of VarData `outer` counts at `place`. */
   scalars(outer: number, place: Place): number[] {
     const at = this.data[outer];
     if (at === undefined || at === 0) return [];
-    return Array.from({ length: this.t.u16(at + 4) }, (_, i) => scalarAt(this.regions[this.t.u16(at + 6 + i * 2)] ?? [], place));
+    const count = this.t.u16(at + 4);
+    this.t.checkCount(at + 6, count, 2);
+    return Array.from({ length: count }, (_, i) => scalarAt(this.regions[this.t.u16(at + 6 + i * 2)] ?? [], place));
   }
 
   delta(outer: number, inner: number, place: Place): number {
@@ -124,6 +136,7 @@ export class VariationStore {
     const wordCount = this.t.u16(at + 2) & 0x7fff;
     const isLong = (this.t.u16(at + 2) & 0x8000) !== 0;
     const scalars = this.scalars(outer, place);
+    if (wordCount > scalars.length) return 0;
     const [wide, narrow] = isLong ? [4, 2] : [2, 1];
     const row = at + 6 + scalars.length * 2 + inner * (wordCount * wide + (scalars.length - wordCount) * narrow);
     return scalars.reduce((sum, scalar, i) => {

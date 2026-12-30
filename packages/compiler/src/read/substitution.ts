@@ -68,10 +68,12 @@ function rulesOf(type: number, t: View, writer: RuleWriter): string[] {
     case 4:
       return covered.flatMap((gid, i) => {
         const set = t.u16(6 + i * 2);
-        return list16(t, set + 2, t.u16(set)).map((offset) => {
+        return list16(t, set + 2, t.u16(set)).flatMap((offset) => {
           const at = set + offset;
-          const rest = list16(t, at + 4, t.u16(at + 2) - 1);
-          return `sub ${[gid, ...rest].map(nameOf).join(" ")} by ${nameOf(t.u16(at))};`;
+          const componentCount = t.u16(at + 2);
+          if (componentCount < 1) return [];
+          const rest = list16(t, at + 4, componentCount - 1);
+          return [`sub ${[gid, ...rest].map(nameOf).join(" ")} by ${nameOf(t.u16(at))};`];
         });
       });
     case 8: {
