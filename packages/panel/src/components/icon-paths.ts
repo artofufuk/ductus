@@ -97,6 +97,8 @@ export const TOOL_ICONS = {
   open: { line: "M1.5 11.5V2q0-.5.5-.5h3l1.5 2H10q.5 0 .5.5v1.5M1.5 11.5h8l2-6h-8z" },
   export: { line: "M7.5 4V2q0-.5-.5-.5H2q-.5 0-.5.5v9q0 .5.5.5h5q.5 0 .5-.5V9M4 6.5h5", fill: "M12 6.5L8.5 4v5z" },
   info: { line: "M11.5 6.5a5 5 0 1 1-10 0 5 5 0 0 1 10 0zM5 5.5h2M5 9.5h3M6.5 6v3", fill: "M5.9 3h1.3v1.3H5.9z" },
+  // a remark
+  notes: { line: "M1.5 1.5h10v8h-4l-2 2h-1v-2h-3z", fill: "M4 4h5v1H4zM4 6h4v1H4z" },
   problems: { fill: "M5.8 1.55q.7-1.1 1.4 0l5.4 9.25q.5 1.2-.7 1.2H1.1q-1.2 0-.7-1.2zM5.7 4v4h1.6V4zM5.7 9v1.5h1.6V9z" },
 
   // glyphs

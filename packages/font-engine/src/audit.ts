@@ -12,9 +12,25 @@ type Finding = Omit<QADiagnostic, "glyphName">;
 
 const SEGMENT_KIND = { 1: "line", 2: "quadratic", 3: "cubic" } as const;
 
-/** The names and code points of glyphs that are meant to be empty. */
+const EMPTY_NAMES = new Set(["space", "nbspace", ".null", "null", "NULL", "CR", "nonmarkingreturn"]);
+
+/** Whether a glyph is meant to be empty: a space of some width, a control character, or one that only tells a program what to do. */
 function isWhitespace({ name, unicode }: GlyphData): boolean {
-  return unicode === 0x20 || unicode === 0xa0 || name === "space" || name === "nbspace";
+  return EMPTY_NAMES.has(name) || (typeof unicode === "number" && unicode >= 0 && unicode <= 0x10ffff && /[\p{Z}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u.test(String.fromCodePoint(unicode)));
+}
+
+/** The one handle of a quadratic curve, also of one that was written as a cubic one when its font was opened. Null for other segments. */
+function quadraticHandle(a: GlyphNode, b: GlyphNode): Point | null {
+  if (a.degree === 2) return [a.outX, a.outY];
+  const [x, y] = [(3 * a.outX - a.x) / 2, (3 * a.outY - a.y) / 2];
+  const isQuadratic = a.degree === 3 && Math.abs((3 * b.inX - b.x) / 2 - x) <= 1e-3 && Math.abs((3 * b.inY - b.y) / 2 - y) <= 1e-3;
+  return isQuadratic ? [x, y] : null;
+}
+
+/** A point halfway between the handles of two quadratic curves. TrueType stores only the handles, so it may lie on half a unit. */
+function isImplied(before: GlyphNode, node: GlyphNode, after: GlyphNode): boolean {
+  const [a, b] = [quadraticHandle(before, node), quadraticHandle(node, after)];
+  return a !== null && b !== null && Math.abs((a[0] + b[0]) / 2 - node.x) <= 1e-3 && Math.abs((a[1] + b[1]) / 2 - node.y) <= 1e-3;
 }
 
 function glyphFindings(glyph: GlyphData): Finding[] {
@@ -145,7 +161,8 @@ function nodeFindings({ closed, nodes }: GlyphContour, contourIndex: number): Fi
   return nodes.flatMap((node, nodeIndex): Finding[] => {
     const findings: Finding[] = [];
     const at = { contourIndex, nodeIndex };
-    if (Math.abs(node.x - Math.round(node.x)) > 1e-3 || Math.abs(node.y - Math.round(node.y)) > 1e-3) {
+    const isOffGrid = Math.abs(node.x - Math.round(node.x)) > 1e-3 || Math.abs(node.y - Math.round(node.y)) > 1e-3;
+    if (isOffGrid && !(closed && isImplied(nodes[(nodeIndex + nodes.length - 1) % nodes.length], node, nodes[(nodeIndex + 1) % nodes.length]))) {
       const message = `Contour #${contourIndex} node #${nodeIndex} (${node.x}, ${node.y}) is off the integer UPM grid.`;
       findings.push({ code: "OFF_GRID", severity: "info", ...at, message });
     }

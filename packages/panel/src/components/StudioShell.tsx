@@ -18,6 +18,7 @@ import { SIDES, useDrawers } from "../lib/use-drawers";
 import { useIllustratorTheme } from "../lib/use-illustrator-theme";
 import { useStableCallback } from "../lib/use-stable-callback";
 import { useStageSequence } from "../lib/use-stage-sequence";
+import { lettersWithNotes } from "../lib/reviews";
 import { warningsOf } from "../lib/warnings";
 import { isPanelView, loadPanels, panelOf, type PanelActions } from "../panels";
 import { openFontFile } from "../session/open-font";
@@ -73,6 +74,7 @@ export function StudioShell() {
 
   const { findings } = useFindings(project, state.openedFonts);
   const warnings = useMemo(() => findings ? warningsOf(findings) : [], [findings]);
+  const openNotes = useMemo(() => lettersWithNotes(project).reduce((sum, { open }) => sum + open, 0), [project.glyphs]);
   const hasLetters = useMemo(() => Object.keys(project.glyphs).some((name) => name !== ".notdef" && name !== "space"), [project.glyphs]);
 
   // Drawers that say nothing about a font without letters close
@@ -149,6 +151,7 @@ export function StudioShell() {
     ["stageType", isTypingInStage],
     ["languages", drawers.sideOf("languages") !== null],
     ["problems", drawers.sideOf("problems") !== null],
+    ["notes", drawers.sideOf("notes") !== null],
     ["info", drawers.sideOf("info") !== null]
   ];
   useShellMenu(
@@ -170,6 +173,7 @@ export function StudioShell() {
       stageType: toggleTyping,
       languages: () => drawers.toggle("languages"),
       problems: () => drawers.toggle("problems"),
+      notes: () => drawers.toggle("notes"),
       info: () => drawers.toggle("info"),
       removeLiveFonts: () => {
         void (async () => {
@@ -286,6 +290,7 @@ export function StudioShell() {
             drawers={drawers}
             hasLetters={hasLetters}
             warnings={warnings}
+            openNotes={openNotes}
             isAdding={isAdding}
             isExporting={isExporting}
             isStageOpen={stage.isOpen}

@@ -4,7 +4,7 @@ import { onPanelMenu, setPanelMenu, type MenuItem } from "./panel-menu";
 import { useStableCallback } from "./use-stable-callback";
 import { BUILD } from "./version";
 
-export type ShellCommand = "open" | "openProject" | "saveProject" | "saveProjectAs" | "openVersion" | "recoverProject" | "export" | "add" | "sync" | "nextLetters" | "arrange" | "autofit" | "spacing" | "stageType" | "languages" | "problems" | "info" | "removeLiveFonts" | "updates";
+export type ShellCommand = "open" | "openProject" | "saveProject" | "saveProjectAs" | "openVersion" | "recoverProject" | "export" | "add" | "sync" | "nextLetters" | "arrange" | "autofit" | "spacing" | "stageType" | "languages" | "problems" | "notes" | "info" | "removeLiveFonts" | "updates";
 
 export interface ShellMenuState {
   hasLetters: boolean;
@@ -14,7 +14,7 @@ export interface ShellMenuState {
   checked: readonly ShellCommand[];
 }
 
-const NEEDS_LETTERS = new Set<ShellCommand>(["saveProject", "saveProjectAs", "export", "sync", "arrange", "spacing", "stageType"]);
+const NEEDS_LETTERS = new Set<ShellCommand>(["saveProject", "saveProjectAs", "export", "sync", "arrange", "spacing", "stageType", "notes"]);
 
 const MENU: readonly ({ id: ShellCommand; label: string } | null)[] = [
   { id: "openProject", label: "Open Project…" },
@@ -36,13 +36,14 @@ const MENU: readonly ({ id: ShellCommand; label: string } | null)[] = [
   { id: "stageType", label: "Type in the Kerning Stage" },
   { id: "languages", label: "Languages" },
   { id: "problems", label: "Problems" },
+  { id: "notes", label: "Notes" },
   { id: "info", label: "Font Info" },
   null,
   { id: "removeLiveFonts", label: "Remove Live Fonts…" },
   { id: "updates", label: "Check for Updates…" }
 ];
 
-const CHECKABLE = new Set<ShellCommand>(["autofit", "stageType", "languages", "problems", "info"]);
+const CHECKABLE = new Set<ShellCommand>(["autofit", "stageType", "languages", "problems", "notes", "info"]);
 
 export function useShellMenu({ hasLetters, hasMoreLetters, checked }: ShellMenuState, commands: Record<ShellCommand, () => void>): void {
   const run = useStableCallback((id: string) => commands[id as ShellCommand]?.());

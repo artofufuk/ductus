@@ -267,8 +267,9 @@
 }
 
 .ai-glyph-tile.selected .ai-glyph-tile-stage {
-  border-color: #b4b4b4;
-  box-shadow: inset 0 0 0 1px #c6c6c6;
+  /* A frame all around, which no label has */
+  border-color: #1f1f1f;
+  box-shadow: inset 0 0 0 1px #1f1f1f;
 }
 
 .ai-glyph-tile.multi-selected .ai-glyph-tile-stage {

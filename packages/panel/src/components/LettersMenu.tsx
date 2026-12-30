@@ -44,7 +44,7 @@ export function LettersMenu({ names, onDeleted }: { names: readonly string[]; on
       </button>
       {isOpen && (
         <div className="ai-flyout-popover" role="menu">
-          {LABELS.map(({ id, name, color }) => (
+          {LABELS.map(({ id, name, color, mark }) => (
             <button
               key={id}
               type="button"
@@ -54,7 +54,7 @@ export function LettersMenu({ names, onDeleted }: { names: readonly string[]; on
               style={{ display: "flex", alignItems: "center", gap: 8 }}
               onClick={() => run(() => commit(labelLetters(project, letters, id), `${count}: ${name}`))}
             >
-              <span className="ai-label-dot" aria-hidden="true" style={{ background: color }} />
+              <span className="ai-label-dot" aria-hidden="true" style={{ background: color }}>{mark}</span>
               {name}
               {label === id && <Icon name="check" style={{ marginLeft: "auto" }} />}
             </button>

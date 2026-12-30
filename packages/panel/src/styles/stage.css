@@ -445,6 +445,11 @@
   padding: 0;
   border: 1px solid var(--line-24);
   border-radius: 2px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 13px;
+  text-align: center;
+  color: #141414;
 }
 
 .ai-label-dot.is-selected {
@@ -456,14 +461,33 @@
   opacity: 0.4;
 }
 
-.ai-glyph-label {
+/* In a corner, with a mark as well as a color */
+.ai-glyph-label,
+.ai-glyph-notes {
   position: absolute;
   z-index: 1;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 5px;
+  min-width: 13px;
+  height: 13px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 13px;
+  text-align: center;
+  color: #141414;
   pointer-events: none;
+}
+
+.ai-glyph-label {
+  left: 2px;
+  bottom: 2px;
+}
+
+.ai-glyph-notes {
+  top: 2px;
+  left: 2px;
+  border-radius: 3px 3px 3px 0;
+  background: #3c3c3c;
+  color: #ffffff;
+  font-size: 8.5px;
 }
 
 .ai-glyph-tile.is-left-out .ai-glyph-tile-stage > svg {
@@ -938,4 +962,104 @@
   vertical-align: middle;
   max-width: 100%;
   fill: currentColor;
+}
+
+/* Notes of the team */
+.ai-note-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  font-size: 11px;
+  color: var(--ink-dc);
+}
+
+.ai-note {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 8px;
+  border: 1px solid var(--ai-border);
+  border-radius: 3px;
+  background: var(--ai-bg-well);
+  color: var(--ink-dc);
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+}
+
+button.ai-note {
+  display: flex;
+  gap: 6px;
+}
+
+.ai-note.is-resolved {
+  color: var(--ink-a4);
+}
+
+.ai-note-state {
+  flex: none;
+  color: var(--ink-c4);
+}
+
+.ai-note-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-note-by {
+  margin: 0 0 2px;
+  font-size: 10.5px;
+  color: var(--ink-a4);
+}
+
+.ai-note-by strong {
+  font-weight: 600;
+  color: var(--ink-dc);
+}
+
+.ai-note-text {
+  margin: 0;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+}
+
+.ai-note-answer {
+  margin-top: 7px;
+  padding-left: 8px;
+  border-left: 2px solid var(--line-5e);
+}
+
+.ai-note-tools {
+  display: flex;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.ai-note-write {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+  margin-top: 5px;
+}
+
+.ai-note-write textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+}
+
+.ai-note-author {
+  text-align: left;
+  padding: 0 6px;
+}
+
+.ai-note-letters {
+  margin: 0 -10px;
+  max-height: 180px;
+  overflow-y: auto;
 }

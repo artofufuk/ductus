@@ -1,4 +1,7 @@
-import { showAlert } from "../lib/alert";
+import { askUser, showAlert } from "../lib/alert";
+import { isRunningInIllustrator } from "../lib/cep";
+import { MOST_ARTBOARDS } from "../lib/letters";
+import { explainProblem, problemText } from "../lib/problem-texts";
 import { highlightText } from "../lib/highlight";
 import { useEffect, useMemo, useState } from "react";
 import type { QADiagnostic } from "@ductus/shared";
@@ -12,49 +15,35 @@ import { copyText } from "../lib/clipboard";
 import { useStudio } from "../state/project-store";
 
 interface DiagnosticsViewProps {
+  /** Selects a letter and goes to its artboard. */
   onSelectGlyph: (name: string) => void;
+  /** The same for one that has no artboard: it gets one. */
+  onOpenGlyph: (name: string, character: string, unicode: number | null) => void;
 }
 
-const advice: Record<QADiagnostic["code"], string> = {
-  OPEN_CONTOUR: "The path has two loose ends. Check their positions before joining them.",
-  WRONG_WINDING: "The path direction can affect filled areas and holes. Check the fill and reverse the affected contour if needed.",
-  MISSING_EXTREMA: "A curve reaches an outermost point between nodes. Consider adding a node there while preserving the curve.",
-  ZERO_LENGTH_SEGMENT: "Two points may overlap. Check the handles before removing a duplicate.",
-  NEGATIVE_ADVANCE: "The next glyph starts behind this one. Check the advance width in Metrics.",
-  MASTER_CONTOUR_MISMATCH: "Compare the number and order of paths across masters before interpolating.",
-  MASTER_NODE_MISMATCH: "Corresponding paths need matching point counts. Compare the same contour across masters.",
-  MASTER_SEGMENT_MISMATCH: "Compare straight and curved segments and the starting point across masters.",
-  MASTER_ANCHOR_MISMATCH: "Compare the anchor names across masters and add any missing anchors.",
-  MISSING_COMPONENT_BASE: "A linked part is unavailable. Restore its source glyph or update the component reference.",
-  SELF_INTERSECTION: "The outline crosses itself. Zoom in and check whether the overlap is intentional.",
-  OFF_GRID: "A coordinate falls between grid positions. Check the intended shape before rounding.",
-  EMPTY_GLYPH: "Check whether this glyph should have a drawing. Spaces may be empty.",
-  KINK: "Check the handles on both sides of the point. Align them if the curve should be smooth.",
-  LONG_HANDLE: "A long curve handle can cause a bulge. Inspect the curve before shortening it.",
-  MASTER_KINK: "Preview intermediate styles and compare corresponding handle directions across masters.",
-  SMART_MISMATCH: "Check the smart component sources and their compatibility across variations.",
-  DUPLICATE_UNICODE: "Multiple glyphs share a character code. Check which glyph should own it before changing the mapping."
-};
+/** Problems of one kind in one letter, which are one row. The first stands for all of them. */
+interface Problem extends QADiagnostic {
+  places: QADiagnostic[];
+}
 
-function explainIssue(issue: QADiagnostic) {
-  const location = [
-    issue.glyphName,
-    issue.contourIndex != null && issue.contourIndex >= 0 ? `Contour ${issue.contourIndex + 1}` : "",
-    issue.nodeIndex != null && issue.nodeIndex >= 0 ? `Node ${issue.nodeIndex + 1}` : ""
-  ].filter(Boolean).join(" · ");
-  const level = issue.severity === "error" ? "Error" : issue.severity === "warning" ? "Warning" : "Info";
-  return showAlert(
-    [level, location].filter(Boolean).join(" — "),
-    [issue.message, advice[issue.code], diagnosticErrorCode(issue.code, issue.severity)].join("\n\n"),
-    issue.severity === "error"
-  );
+const isSameProblem = (a: QADiagnostic, b: QADiagnostic) => a.glyphName === b.glyphName && a.code === b.code;
+
+function groupedProblems(findings: readonly QADiagnostic[]): Problem[] {
+  const byKind = new Map<string, Problem>();
+  for (const finding of findings) {
+    const key = `${finding.glyphName ?? ""} ${finding.code}`;
+    const known = byKind.get(key);
+    if (known) known.places.push(finding);
+    else byKind.set(key, { ...finding, places: [finding] });
+  }
+  return [...byKind.values()];
 }
 
 const MIN_IDE_LINES = 26;
 
 const SEVERITY_RANK: Record<string, number> = { error: 0, warning: 1, info: 2 };
 
-export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
+export function DiagnosticsView({ onSelectGlyph, onOpenGlyph }: DiagnosticsViewProps) {
   const { state, dispatch } = useStudio();
   const { project } = state;
 
@@ -67,9 +56,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
   const issues = useMemo(() => {
     if (!findings) return [];
     const raw = findings.filter((i) => i.code !== "EMPTY_GLYPH");
-    return raw.sort(
-      (a, b) => (SEVERITY_RANK[a.severity] ?? 3) - (SEVERITY_RANK[b.severity] ?? 3)
-    );
+    return groupedProblems(raw).sort((a, b) => (SEVERITY_RANK[a.severity] ?? 3) - (SEVERITY_RANK[b.severity] ?? 3));
   }, [findings]);
 
   const activeQuery = showFilter ? filter.trim() : "";
@@ -84,25 +71,35 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
         (i.glyphName ?? "").toLowerCase().includes(q) ||
         warningLetter(project, i).toLowerCase().includes(q) ||
         i.code.toLowerCase().includes(q) ||
-        i.message.toLowerCase().includes(q) ||
+        i.places.some(({ message }) => message.toLowerCase().includes(q)) ||
+        problemText(i).toLowerCase().includes(q) ||
         i.severity.toLowerCase().includes(q)
       );
     });
   }, [issues, activeQuery, project]);
 
-  const selected = chosen && items.find((item) =>
-    item.glyphName === chosen.glyphName && item.code === chosen.code &&
-    item.contourIndex === chosen.contourIndex && item.nodeIndex === chosen.nodeIndex
-  );
+  const selected = chosen && items.find((item) => isSameProblem(item, chosen));
   useEffect(() => {
     if (chosen && !selected) setChosen(null);
   }, [chosen, selected]);
+
+  /** Goes to the letter, says what is wrong with it and changes nothing. */
+  const show = async (problem: Problem) => {
+    setChosen(problem);
+    const glyph = problem.glyphName ? project.glyphs[problem.glyphName] : undefined;
+    if (glyph) onSelectGlyph(glyph.name);
+    const { title, text } = explainProblem(problem, problem.places, warningLetter(project, problem));
+    if (!glyph || glyph.sourceDrawing || !isRunningInIllustrator()) return showAlert(title, text, problem.severity === "error");
+    const isFull = Object.values(project.glyphs).filter(({ sourceDrawing }) => sourceDrawing).length >= MOST_ARTBOARDS;
+    const room = isFull ? ` The document has ${MOST_ARTBOARDS} artboards, so a letter that nobody has worked on makes room for it and stays in the font.` : "";
+    if (await askUser(title, `${text}\n\n${glyph.name} has no artboard in this document. Open one to look at it?${room}`)) onOpenGlyph(glyph.name, glyph.character ?? glyph.name, glyph.unicode);
+  };
 
   const handleCopyLog = () => {
     const lines =
       items.length === 0
         ? ["[OK] 0 problems detected"]
-        : items.map(
+        : items.flatMap(({ places }) => places).map(
             (i, idx) =>
               `${idx + 1}\t${diagnosticErrorCode(i.code, i.severity)}\t${i.glyphName ?? ""}\t${i.message}`
           );
@@ -170,14 +167,8 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
                     gridTemplateColumns: "25px 20px 38px 34px minmax(0, 1fr)",
                     paddingRight: 8
                   }}
-                  onClick={() => {
-                    setChosen(issue);
-                    void explainIssue(issue);
-                    if (issue.glyphName && project.glyphs[issue.glyphName]) {
-                      onSelectGlyph(issue.glyphName);
-                    }
-                  }}
-                  title={`[${errCode}] ${issue.glyphName ? issue.glyphName + " · " : ""}${issue.message}`}
+                  onClick={() => void show(issue)}
+                  title={`${issue.glyphName ? `${issue.glyphName}: ` : ""}${problemText(issue)}`}
                 >
                   <span className="ai-term-ln">{idx + 1}</span>
                   <span
@@ -213,7 +204,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
                       color: isSelected ? "var(--ink-ff)" : "var(--ink-d0)"
                     }}
                   >
-                    {highlightText(issue.message, activeQuery)}
+                    {highlightText(problemText(issue), activeQuery)}
                   </span>
                 </div>
               );

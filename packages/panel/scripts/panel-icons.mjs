@@ -9,7 +9,7 @@ const MARGIN = 5;
 const LOOKS = 16;
 const COLORS = { dark: 220, light: 70 };
 const DRAWINGS = { ductus: "outline", features: "openType", stage: "kernStageOpen" };
-const NAMES = ["accents", "alternates", "anchors", "ductus", "features", "info", "kerning", "languages", "masters", "metrics", "outline", "problems", "proof", "spacing", "stage", "unicode"];
+const NAMES = ["accents", "alternates", "anchors", "ductus", "features", "info", "kerning", "languages", "masters", "metrics", "notes", "outline", "problems", "proof", "spacing", "stage", "unicode"];
 
 /** The outline of a line of 1 px, a rectangle for each part and a wedge for each corner. */
 function strokeOf({ points, isClosed }) {

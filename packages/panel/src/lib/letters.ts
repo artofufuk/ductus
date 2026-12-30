@@ -2,6 +2,7 @@
 import { deleteLetters, isPart } from "@ductus/font-engine";
 import type { FontProject, GlyphData } from "@ductus/shared";
 import { isDrawn } from "../state/project-store";
+import { openThreads } from "./reviews";
 
 export { deleteLetters };
 
@@ -15,14 +16,19 @@ const LEGACY_LABELS: readonly { id: number; name: string; color: string }[] = [
   { id: 6, name: "Gray", color: "#8c8c8c" }
 ];
 
+/** Each has a mark of its own, for those who do not tell the colors apart. */
 export const LABELS = [
-  { id: 8, name: "Approved", color: "#57ba76" },
-  { id: 7, name: "Rejected", color: "#ed6262" },
-  { id: 9, name: "Warning", color: "#e8c34a" }
+  { id: 8, name: "Approved", color: "#57ba76", mark: "\u2713" },
+  { id: 7, name: "Rejected", color: "#ed6262", mark: "\u00d7" },
+  { id: 9, name: "Warning", color: "#e8c34a", mark: "!" }
 ] as const;
 
 const allLabels = [...LABELS, ...LEGACY_LABELS.filter((old) => !LABELS.some(({ id }) => id === old.id))];
-export const labelColor = (label: number | undefined) => allLabels.find(({ id }) => id === label)?.color;
+/** How a label looks on the tile of its letter. One of an earlier version has the first letter of its color. */
+export function labelOf(label: number | undefined): { name: string; color: string; mark: string } | undefined {
+  const own = allLabels.find(({ id }) => id === label);
+  return own && { mark: own.name[0], ...own };
+}
 
 /** Illustrator allows this many in a document. */
 export const MOST_ARTBOARDS = 1000;
@@ -82,5 +88,6 @@ export function filtersInUse(glyphs: FontProject["glyphs"]): typeof SHEET_FILTER
 export const SHEET_FILTERS: readonly { id: string; label: string; has: (glyph: GlyphData) => boolean }[] = [
   ...allLabels.map(({ id, name }) => ({ id: `label:${id}`, label: `Label: ${name}`, has: (glyph: GlyphData) => glyph.label === id })),
   { id: "parts", label: "Parts", has: ({ name }) => isPart(name) },
+  { id: "notes", label: "Open Notes", has: (glyph) => openThreads(glyph).length > 0 },
   { id: "unexported", label: "Not Exported", has: (glyph) => glyph.export === false }
 ];

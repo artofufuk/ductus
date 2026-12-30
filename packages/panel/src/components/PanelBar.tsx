@@ -17,6 +17,8 @@ interface PanelBarProps {
   /** Whether the font has letters; most panels are of no use before. */
   hasLetters: boolean;
   warnings: readonly QADiagnostic[];
+  /** Notes of the team that nobody has settled. */
+  openNotes: number;
   isAdding: boolean;
   isExporting: boolean;
   isStageOpen: boolean;
@@ -32,7 +34,7 @@ interface PanelBarProps {
 
 /** The bar at the bottom, with a button for every panel. */
 export function PanelBar({
-  drawers, hasLetters, warnings, isAdding, isExporting, isStageOpen, isTypingInStage,
+  drawers, hasLetters, warnings, openNotes, isAdding, isExporting, isStageOpen, isTypingInStage,
   onToggleAdding, onToggleStage, onToggleTyping, onTypeOnArtboard, onSync, onOpenFont, onExport
 }: PanelBarProps) {
   /** A button of the bar at the bottom that opens a panel. */
@@ -108,6 +110,7 @@ export function PanelBar({
       {panelButton("masters", "masters", "Masters and Variable Font", "Masters", { isGroupStart: true })}
       {panelButton("features", "openType", "OpenType Features", "OpenType")}
       {panelButton("info", "info", "Metadata: Names, Credits and License", "Metadata")}
+      {panelButton("notes", "notes", openNotes > 0 ? `Notes of the Team (${openNotes} Open)` : "Notes of the Team about Letters", "Notes")}
       {panelButton("problems", "problems", warnings.length > 0 ? `Problems Log (${warnings.length})` : "Problems & Warnings Log", "Problems Log", {
         isGroupStart: true,
         style: { marginLeft: "auto", ...(warnings.length > 0 && { color: warnings.some(({ severity }) => severity === "error") ? "var(--ink-ff)" : "var(--ai-warning-text)" }) }

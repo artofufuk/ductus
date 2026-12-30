@@ -12,6 +12,7 @@ const KerningView = lazyView(() => import("./views/KerningView"), "KerningView")
 const MastersView = lazyView(() => import("./views/MastersView"), "MastersView");
 const FeaturesView = lazyView(() => import("./views/FeaturesView"), "FeaturesView");
 const OpenTypeView = lazyView(() => import("./views/OpenTypeView"), "OpenTypeView");
+const NotesView = lazyView(() => import("./views/NotesView"), "NotesView");
 const ProofView = lazyView(() => import("./views/ProofView"), "ProofView");
 const AccentsView = lazyView(() => import("./views/AccentsView"), "AccentsView");
 const AlternatesView = lazyView(() => import("./views/AlternatesView"), "AlternatesView");
@@ -56,7 +57,8 @@ export const PANELS = {
   masters: { title: "Masters", render: ({ master, openHinting }) => <MastersView onMaster={master} onOpenHinting={openHinting} />, worksWithoutGlyphs: true },
   features: { title: "OpenType Features", render: () => <OpenTypeView />, worksWithoutGlyphs: true },
   info: { title: "Metadata", render: () => <FeaturesView />, worksWithoutGlyphs: true },
-  problems: { title: "Problems", render: ({ showGlyph }) => <DiagnosticsView onSelectGlyph={showGlyph} />, worksWithoutGlyphs: true }
+  problems: { title: "Problems", render: ({ showGlyph, openGlyph }) => <DiagnosticsView onSelectGlyph={showGlyph} onOpenGlyph={openGlyph} />, worksWithoutGlyphs: true },
+  notes: { title: "Notes", render: ({ showGlyph }) => <NotesView onSelectGlyph={showGlyph} /> }
 } satisfies Record<string, Panel>;
 
 export type PanelView = keyof typeof PANELS;

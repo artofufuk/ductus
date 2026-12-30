@@ -3,6 +3,7 @@ import type { QADiagnostic } from "@ductus/shared";
 import { focusExistingGlyphArtboardInIllustrator } from "../lib/illustrator";
 import { diagnosticErrorCode } from "../lib/diagnostic-codes";
 import { canFix, fixWarnings, warningLetter } from "../lib/warnings";
+import { problemText } from "../lib/problem-texts";
 import { useStudio } from "../state/project-store";
 import { SeverityIcon } from "./Icons";
 
@@ -71,7 +72,7 @@ export function WarningsMenu({ warnings, onShowProblems }: WarningsMenuProps) {
                   {diagnosticErrorCode(warning.code, warning.severity)}
                 </span>
                 <span className="ai-warning-letter ai-mono" title={warning.glyphName}>{warningLetter(project, warning)}</span>
-                <span className="ai-warning-msg">{warning.message}</span>
+                <span className="ai-warning-msg" title={warning.message}>{problemText(warning)}</span>
               </button>
             ))}
           </div>

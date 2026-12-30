@@ -2,7 +2,8 @@ import type { FontProject, GlyphData } from "@ductus/shared";
 import { hexOf } from "../lib/codepoints";
 import { withGlyphFor } from "../lib/new-glyph";
 import { withSpacing } from "../lib/spacing";
-import { labelColor, SHEET_FILTERS } from "../lib/letters";
+import { labelOf, SHEET_FILTERS } from "../lib/letters";
+import { openThreads } from "../lib/reviews";
 import { memo, useMemo } from "react";
 import { Windowed } from "../components/Windowed";
 import { applyMetricsKeys, glyphMapByCodepoint, glyphNameForCodepoint } from "@ductus/font-engine";
@@ -67,7 +68,8 @@ interface GlyphTileProps {
   adv: number;
   upm: number;
   asc: number;
-  label: string | undefined;
+  labelId: number | undefined;
+  openNotes: number;
   isExported: boolean;
   onActivate: (slot: GlyphSlot) => void;
   onMultiSelect: (slot: GlyphSlot, mode: "toggle" | "range") => void;
@@ -93,7 +95,8 @@ const GlyphTile = memo(function GlyphTile({
   adv,
   upm,
   asc,
-  label: labelTone,
+  labelId,
+  openNotes,
   isExported,
   onActivate,
   onMultiSelect,
@@ -119,6 +122,7 @@ const GlyphTile = memo(function GlyphTile({
   const rsb = bounds ? Math.round(adv - bounds.maxX) : defSb.rsb;
 
   const label = char === " " ? "sp" : char;
+  const tag = labelOf(labelId);
 
   return (
     <div
@@ -141,10 +145,19 @@ const GlyphTile = memo(function GlyphTile({
         slot.unicode !== null
           ? ` (${hexOf(slot.unicode)})`
           : ""
-      } — LSB: ${lsb}, RSB: ${rsb}, W: ${adv} · ⌘/⇧+Click to kern`}
+      }${tag ? `, ${tag.name}` : ""}${openNotes > 0 ? `, ${openNotes} open ${openNotes === 1 ? "note" : "notes"}` : ""}: LSB ${lsb}, RSB ${rsb}, W ${adv} · ⌘/⇧+Click to kern`}
     >
       <div className="ai-glyph-tile-stage">
-        {labelTone && <span className="ai-glyph-label" style={{ background: labelTone }} />}
+        {tag && (
+          <span className="ai-glyph-label" style={{ background: tag.color }} aria-label={`Label: ${tag.name}`}>
+            {tag.mark}
+          </span>
+        )}
+        {openNotes > 0 && (
+          <span className="ai-glyph-notes" aria-label={`${openNotes} open ${openNotes === 1 ? "note" : "notes"}`}>
+            {openNotes}
+          </span>
+        )}
         {isMultiSelected && (
           <span className="ai-glyph-multi-badge ai-mono">{multiIdx + 1}</span>
         )}
@@ -303,7 +316,8 @@ export const GlyphsView = memo(function GlyphsView({
               )}
               upm={upm}
               asc={asc}
-              label={labelColor(project.glyphs[slot.name]?.label)}
+              labelId={existing?.label}
+              openNotes={existing ? openThreads(existing).length : 0}
               isExported={project.glyphs[slot.name]?.export !== false}
               onActivate={onActivateSlot}
               onMultiSelect={onMultiSelectSlot}
