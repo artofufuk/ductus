@@ -6,11 +6,17 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { WebSocket, WebSocketServer } from "ws";
-import type { BridgeRequest, BridgeResponse } from "@ductus/shared";
+import { BRIDGE_PROTOCOL, bridgeProtocols, type BridgeRequest, type BridgeResponse } from "@ductus/shared";
 
 const TIMEOUT_MS = 10_000;
 /** The panel looks for a server every ten seconds at most. */
 const CONNECT_MS = 12_000;
+/** For a panel to say that it is there, when a second one wants its place. */
+const ANSWER_MS = 3_000;
+/** What there is instead of an answer when nobody is behind the panel. */
+const NO_ANSWER = /timed out calling|Illustrator is busy/i;
+/** One part of a font with very detailed letters. */
+const MOST_BYTES = 100 * 1024 * 1024;
 
 interface PendingCall {
   resolve: (result: unknown) => void;
@@ -48,12 +54,18 @@ function removeStaleFiles(directory: string): void {
   }
 }
 
-function tokensMatch(provided: string | null, expected: string): boolean {
-  if (provided === null) return false;
+function tokensMatch(provided: string, expected: string): boolean {
   const a = Buffer.from(provided, "utf8");
   const b = Buffer.from(expected, "utf8");
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
+
+/**
+ * A panel is a file on the disk. How browsers name such a place differs, and
+ * "null" is what a page in a frame says as well, so this only keeps out what is
+ * certainly no panel. The token decides.
+ */
+const isOfPanel = (origin: string | undefined): boolean => origin === undefined || origin === "null" || /^file:\/\//i.test(origin);
 
 export class IllustratorBridge {
   private server: WebSocketServer | null = null;
@@ -63,20 +75,28 @@ export class IllustratorBridge {
   private listenError: string | null = null;
   private discoveryFile: string | null = null;
   private exitHandler: (() => void) | null = null;
-  private readonly token: string | undefined;
+  /** A panel from before there were tokens, or from when they were in the address. */
+  private sawOldPanel = false;
+  /** What a panel has to know. It reads it from the discovery file. */
+  readonly token: string;
 
   constructor(
     private readonly requestedPort: number,
     private readonly connectMs = CONNECT_MS,
     token?: string,
-    private readonly discoveryDir: string | null = defaultBridgeDir()
+    private readonly discoveryDir: string | null = defaultBridgeDir(),
+    private readonly answerMs = ANSWER_MS
   ) {
     this.actualPort = requestedPort;
-    this.token = token ?? process.env.DUCTUS_WS_TOKEN ?? (discoveryDir !== null ? crypto.randomBytes(24).toString("hex") : undefined);
+    this.token = token || process.env.DUCTUS_WS_TOKEN || crypto.randomBytes(24).toString("hex");
   }
 
   get port(): number {
     return this.actualPort;
+  }
+
+  get isConnected(): boolean {
+    return this.socket?.readyState === WebSocket.OPEN;
   }
 
   private removeDiscoveryFile(): void {
@@ -121,8 +141,46 @@ export class IllustratorBridge {
     if (this.listenError) throw new Error(`MCP bridge could not listen on ws://127.0.0.1:${this.requestedPort}: ${this.listenError}`);
     for (const deadline = Date.now() + this.connectMs; ; await new Promise((resolve) => setTimeout(resolve, 100))) {
       if (this.socket?.readyState === WebSocket.OPEN) return this.socket;
+      if (Date.now() >= deadline && this.sawOldPanel) throw new Error("The Ductus panel in Illustrator is from another version than this MCP server and cannot connect. Install the panel and the server from the same version.");
       if (Date.now() >= deadline) throw new Error(`Adobe Illustrator CEP panel is not connected on ws://127.0.0.1:${this.actualPort}. Open a document and Window > Extensions > Ductus in Illustrator.`);
     }
+  }
+
+  private isAllowed({ headers }: IncomingMessage): boolean {
+    if (!isOfPanel(headers.origin)) return false;
+    const offered = headers["sec-websocket-protocol"];
+    if (offered === undefined) this.sawOldPanel = true;
+    const [, expected] = bridgeProtocols(this.token);
+    return offered?.split(",").some((own) => tokensMatch(own.trim(), expected)) ?? false;
+  }
+
+  /** Lets go of a panel, and tells who waits for its answers. */
+  private drop(socket: WebSocket, reason: string): void {
+    if (this.socket !== socket) return;
+    this.socket = null;
+    socket.terminate();
+    this.rejectPending(reason);
+  }
+
+  /**
+   * Whether the place of the panel is free. The one that has it keeps it, or two
+   * Illustrators would take it from each other for ever. But one that is left over
+   * from an Illustrator that crashed no longer answers.
+   */
+  private async isFree(): Promise<boolean> {
+    const { socket } = this;
+    if (!socket) return true;
+    if (socket.readyState === WebSocket.OPEN) {
+      if (this.pending.size > 0) return false;
+      const isThere = await this.ask(socket, "illustrator.status", undefined, this.answerMs).then(
+        () => true,
+        // Without a document it answers with an error, too
+        (error: Error) => !NO_ANSWER.test(error.message)
+      );
+      if (isThere) return false;
+    }
+    this.drop(socket, "Another Ductus panel took the place of one that did not answer.");
+    return !this.socket;
   }
 
   /**
@@ -133,25 +191,18 @@ export class IllustratorBridge {
     const server = new WebSocketServer({
       host: "127.0.0.1",
       port: this.requestedPort,
-      verifyClient: ({ req }: { origin: string; req: IncomingMessage }) => {
-        const origin = req.headers.origin;
-        if (origin && /^https?:/i.test(origin)) return false;
-        if (this.token) {
-          let provided: string | null;
-          try {
-            provided = new URL(req.url ?? "/", "http://127.0.0.1").searchParams.get("token");
-          } catch {
-            return false;
-          }
-          if (!tokensMatch(provided, this.token)) return false;
-        }
-        return true;
+      maxPayload: MOST_BYTES,
+      handleProtocols: () => BRIDGE_PROTOCOL,
+      verifyClient: ({ req }: { req: IncomingMessage }, answer: (isAllowed: boolean, status?: number) => void) => {
+        if (!this.isAllowed(req)) return answer(false, 401);
+        void this.isFree().then((isFree) => answer(isFree, 409));
       },
     });
     this.server = server;
     server.on("connection", (socket) => {
-      this.socket = socket;
-      socket.on("message", (raw) => this.receive(raw.toString()));
+      socket.on("message", (raw) => {
+        if (this.socket === socket) this.receive(raw.toString());
+      });
       // Without a listener an error ends the server, and with it the font that it holds
       socket.on("error", (error) => {
         if (this.socket === socket) this.rejectPending(`What the panel sent could not be read: ${error.message}`);
@@ -162,6 +213,10 @@ export class IllustratorBridge {
           this.rejectPending("Adobe Illustrator CEP panel disconnected.");
         }
       });
+      // Two may have asked at once
+      if (this.socket) return socket.terminate();
+      this.socket = socket;
+      this.sawOldPanel = false;
     });
     return new Promise((resolve) => {
       server.on("listening", () => {
@@ -192,7 +247,10 @@ export class IllustratorBridge {
 
   /** Runs `method` in the panel and gives its result. */
   async call(method: BridgeRequest["method"], params?: Record<string, unknown>, timeoutMs = TIMEOUT_MS): Promise<unknown> {
-    const socket = await this.connected();
+    return this.ask(await this.connected(), method, params, timeoutMs);
+  }
+
+  private ask(socket: WebSocket, method: BridgeRequest["method"], params: Record<string, unknown> | undefined, timeoutMs: number): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const id = crypto.randomUUID();
       const timer = setTimeout(() => {

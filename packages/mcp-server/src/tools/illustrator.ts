@@ -2,7 +2,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { auditGlyph, defaultMasterId, illustratorDrawingToContours, packProject, unpackProject } from "@ductus/font-engine";
-import type { FontProject, GlyphData, GlyphLayer, IllustratorDrawing } from "@ductus/shared";
+import { FontTransfer, type FontProject, type GlyphData, type GlyphLayer, type IllustratorDrawing } from "@ductus/shared";
 import type { IllustratorBridge } from "../bridge.js";
 import type { Workspace } from "../project.js";
 import { json } from "./result.js";
@@ -141,12 +141,12 @@ export function registerIllustratorTools(server: McpServer, workspace: Workspace
       let project: FontProject;
       try {
         const { id, partCount } = (await bridge.call("panel.getProjectStart", undefined, 60_000)) as { id: string; partCount: number };
-        const parts: string[] = [];
+        const font = new FontTransfer();
         for (let index = 0; index < partCount; index++) {
           const { part } = (await bridge.call("panel.getProjectPart", { id, index }, 30_000)) as { part: string };
-          parts.push(part);
+          font.add(part);
         }
-        const unpacked = unpackProject(parts);
+        const unpacked = unpackProject(font.parts);
         if (!unpacked) throw new Error("The project sent by the panel could not be read.");
         project = unpacked;
       } catch (error) {

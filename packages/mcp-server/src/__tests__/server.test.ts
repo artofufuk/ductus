@@ -10,8 +10,8 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { packProject, unpackProject } from "@ductus/font-engine";
-import type { FontProject, IllustratorDrawing, IllustratorPathPoint } from "@ductus/shared";
-import { WebSocket } from "ws";
+import { bridgeProtocols, FontTransfer, type FontProject, type IllustratorDrawing, type IllustratorPathPoint } from "@ductus/shared";
+import { WebSocket, type ClientOptions } from "ws";
 import { IllustratorBridge } from "../bridge.js";
 import { createServer } from "../server.js";
 
@@ -34,6 +34,15 @@ const drawing: IllustratorDrawing = {
     },
   ],
 };
+
+/** A panel that knows the token. */
+const connect = (bridge: IllustratorBridge, options: ClientOptions = {}) => new WebSocket(`ws://127.0.0.1:${bridge.port}`, bridgeProtocols(bridge.token), options);
+const refusalOf = async (socket: WebSocket) => String((await once(socket, "error"))[0]);
+async function until(isSo: () => boolean): Promise<void> {
+  while (!isSo()) await new Promise((resolve) => setTimeout(resolve, 5));
+}
+/** Answers every call of the server with this. */
+const answerWith = (socket: WebSocket, answer: object) => socket.on("message", (raw) => socket.send(JSON.stringify({ id: JSON.parse(raw.toString()).id, ...answer })));
 
 describe("MCP server", () => {
   const client = new Client({ name: "test", version: "1" });
@@ -83,7 +92,7 @@ describe("MCP server", () => {
 
   it("pulls a drawing from the panel into a glyph", async () => {
     await bridge.listen();
-    panel = new WebSocket(`ws://127.0.0.1:${PORT}`);
+    panel = connect(bridge);
     panel.on("message", (raw) => {
       const { id, method } = JSON.parse(raw.toString());
       panel?.send("not a response");
@@ -166,13 +175,27 @@ describe("MCP server", () => {
     assert.deepEqual(await once(server, "exit", { signal: AbortSignal.timeout(15000) }), [0, null]);
   });
 
-  it("rejects browser http origins on the bridge", async () => {
-    const guarded = new IllustratorBridge(47897, 0, undefined, null);
+  it("lets in who has the token and may be a panel, whatever it is told by the environment", async () => {
+    const before = process.env.DUCTUS_WS_TOKEN;
+    process.env.DUCTUS_WS_TOKEN = "";
+    const guarded = new IllustratorBridge(0, 0, undefined, null);
+    if (before === undefined) delete process.env.DUCTUS_WS_TOKEN;
+    else process.env.DUCTUS_WS_TOKEN = before;
     await guarded.listen();
     try {
-      const rejected = new WebSocket("ws://127.0.0.1:47897", { headers: { Origin: "https://evil.example" } });
-      const [error] = await once(rejected, "error");
-      assert.match(String(error), /401/);
+      assert.match(guarded.token, /^[0-9a-f]{48}$/);
+      for (const Origin of ["https://evil.example", "http://127.0.0.1", "chrome-extension://abc", "app://other", ""]) {
+        assert.match(await refusalOf(connect(guarded, { headers: { Origin } })), /401/, Origin);
+      }
+      for (const Origin of ["null", "file://", "file:///C:/"]) {
+        assert.match(await refusalOf(new WebSocket(`ws://127.0.0.1:${guarded.port}`, { headers: { Origin } })), /401/, `${Origin} without the token`);
+        const panel = connect(guarded, { headers: { Origin } });
+        await once(panel, "open");
+        assert.equal(panel.protocol, "ductus", "the token is not in the answer");
+        panel.close();
+        await once(panel, "close");
+        await until(() => !guarded.isConnected);
+      }
     } finally {
       await guarded.close();
     }
@@ -197,10 +220,14 @@ describe("MCP server", () => {
       const noToken = new WebSocket(`ws://127.0.0.1:${first.port}`);
       assert.match(String((await once(noToken, "error"))[0]), /401/);
 
-      const wrongToken = new WebSocket(`ws://127.0.0.1:${first.port}?token=${rec2.token}`);
+      const wrongToken = new WebSocket(`ws://127.0.0.1:${first.port}`, bridgeProtocols(rec2.token));
       assert.match(String((await once(wrongToken, "error"))[0]), /401/);
 
-      const authed = new WebSocket(`ws://127.0.0.1:${first.port}?token=${rec1.token}`);
+      // An address ends up in logs, so the token does not count there
+      const inAddress = new WebSocket(`ws://127.0.0.1:${first.port}?token=${rec1.token}`);
+      assert.match(String((await once(inAddress, "error"))[0]), /401/);
+
+      const authed = new WebSocket(`ws://127.0.0.1:${first.port}`, bridgeProtocols(rec1.token));
       await once(authed, "open");
       authed.close();
     } finally {
@@ -212,10 +239,96 @@ describe("MCP server", () => {
     }
   });
 
+  it("leaves the place to the panel that has it, as long as that one answers", async () => {
+    const own = new IllustratorBridge(0, 1000, undefined, null, 100);
+    await own.listen();
+    try {
+      const first = connect(own);
+      answerWith(first, { ok: true, result: "first" });
+      await once(first, "open");
+      assert.match(await refusalOf(connect(own)), /409/);
+      assert.equal(await own.call("illustrator.status"), "first");
+
+      // Without a document it answers as well
+      first.removeAllListeners("message");
+      answerWith(first, { ok: false, error: "no document" });
+      assert.match(await refusalOf(connect(own)), /409/);
+
+      // Once it is closed the next one gets in
+      first.close();
+      await until(() => !own.isConnected);
+      const second = connect(own);
+      await once(second, "open");
+
+      // This one is silent, as the panel of an Illustrator that crashed
+      const gone = once(second, "close");
+      const third = connect(own);
+      answerWith(third, { ok: true, result: "third" });
+      await Promise.all([once(third, "open"), gone]);
+      assert.equal(await own.call("illustrator.status"), "third");
+
+      // So is a panel whose Illustrator no longer answers it. Of two that ask at once one gets in
+      third.removeAllListeners("message");
+      answerWith(third, { ok: false, error: "Illustrator is busy or did not answer" });
+      const both = [connect(own), connect(own)];
+      const open = new Set(both);
+      for (const socket of both) {
+        answerWith(socket, { ok: true, result: "last" });
+        for (const event of ["error", "close"]) socket.on(event, () => open.delete(socket));
+      }
+      await until(() => open.size === 1 && own.isConnected);
+      assert.equal(await own.call("illustrator.status"), "last");
+    } finally {
+      await own.close();
+    }
+  });
+
+  it("does not take the place from a panel that is at work", async () => {
+    const own = new IllustratorBridge(0, 1000, undefined, null, 20);
+    await own.listen();
+    try {
+      const first = connect(own);
+      await once(first, "open");
+      const asked = once(first, "message");
+      const result = own.call("panel.getProject");
+      const [raw] = await asked;
+      assert.match(await refusalOf(connect(own)), /409/);
+      first.send(JSON.stringify({ id: JSON.parse(raw.toString()).id, ok: true, result: "done" }));
+      assert.equal(await result, "done");
+    } finally {
+      await own.close();
+    }
+  });
+
+  it("says that a panel is from another version", async () => {
+    const own = new IllustratorBridge(0, 50, undefined, null);
+    await own.listen();
+    try {
+      await assert.rejects(own.call("illustrator.status"), /is not connected/);
+      await refusalOf(new WebSocket(`ws://127.0.0.1:${own.port}`, { headers: { Origin: "https://evil.example" } }));
+      await assert.rejects(own.call("illustrator.status"), /is not connected/);
+      await refusalOf(new WebSocket(`ws://127.0.0.1:${own.port}`, { headers: { Origin: "file://" } }));
+      await assert.rejects(own.call("illustrator.status"), /from another version/);
+    } finally {
+      await own.close();
+    }
+  });
+
+  it("takes a font in as many parts as one can have", () => {
+    const font = new FontTransfer();
+    for (let i = 0; i < 4096; i++) font.add("[]");
+    assert.throws(() => font.add("[]"), /too large/);
+    const long = new FontTransfer();
+    const part = "x".repeat(2 ** 28);
+    for (let i = 0; i < 4; i++) long.add(part);
+    assert.throws(() => long.add("x"), /too large/);
+    assert.equal(long.parts.length, 4);
+  });
+
   it("hardens discovery directory mode, checks token byte length, and rejects malformed URLs", async () => {
     const bridgeDir = await fs.mkdtemp(path.join(os.tmpdir(), "ductus-bridge-sec-"));
     if (process.platform !== "win32") await fs.chmod(bridgeDir, 0o755);
-    const token = "secret-token-123";
+    const token = "secret (token), 123 ü";
     const guarded = new IllustratorBridge(0, 1000, token, bridgeDir);
     try {
       await guarded.listen();
@@ -226,7 +339,7 @@ describe("MCP server", () => {
 
       // Same UTF-16 code unit length as token, different UTF-8 byte length.
       const multiByte = "é".repeat(token.length);
-      const wrongLen = new WebSocket(`ws://127.0.0.1:${guarded.port}?token=${encodeURIComponent(multiByte)}`);
+      const wrongLen = new WebSocket(`ws://127.0.0.1:${guarded.port}`, bridgeProtocols(multiByte));
       assert.match(String((await once(wrongLen, "error"))[0]), /401/);
 
       // Malformed upgrade URL must not crash the bridge.
@@ -246,7 +359,7 @@ describe("MCP server", () => {
       });
       assert.match(status, /^HTTP\/1\.1 (400|401)\b/);
 
-      const authed = new WebSocket(`ws://127.0.0.1:${guarded.port}?token=${token}`);
+      const authed = connect(guarded);
       await once(authed, "open");
       authed.close();
     } finally {
@@ -289,7 +402,7 @@ describe("MCP server", () => {
   it("goes on after something that is no message, and says so", async () => {
     const own = new IllustratorBridge(PORT + 2, 2000, undefined, null);
     await own.listen();
-    const socket = new WebSocket(`ws://127.0.0.1:${PORT + 2}`);
+    const socket = connect(own);
     // The answer to the first call is a frame that no WebSocket sends
     socket.on("message", () => (socket as unknown as { _socket: { write: (data: Buffer) => void } })._socket.write(Buffer.from([0xff, 0xff, 0xff])));
     socket.on("error", () => {});
@@ -411,7 +524,7 @@ describe("MCP server", () => {
     const readParts = [...packProject(huge)];
     let sentParts: string[] = [];
     let legacyFallback = false;
-    const socket = new WebSocket(`ws://127.0.0.1:${bigBridge.port}`);
+    const socket = connect(bigBridge);
     socket.on("message", (raw) => {
       const { id, method, params = {} } = JSON.parse(raw.toString()) as { id: string; method: string; params?: Record<string, unknown> };
       let answer: Record<string, unknown>;

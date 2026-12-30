@@ -1,5 +1,5 @@
 import { packProject, unpackProject } from "@ductus/font-engine";
-import type { BridgeRequest, BridgeResponse, FontProject } from "@ductus/shared";
+import { bridgeProtocols, FontTransfer, type BridgeRequest, type BridgeResponse, type FontProject } from "@ductus/shared";
 import { appDataBase } from "./backup";
 import {
   createGlyphArtboardsInIllustrator,
@@ -121,7 +121,7 @@ export function connectMcpBridge(
   let queue: BridgeTarget[] = [];
   let sessionSeq = 0;
   let readSession: { id: string; parts: string[] } | null = null;
-  let drawSession: { id: string; parts: string[] } | null = null;
+  let drawSession: { id: string; font: FontTransfer } | null = null;
 
   async function dispatch(req: BridgeRequest): Promise<unknown> {
     const p = req.params ?? {};
@@ -189,7 +189,7 @@ export function connectMcpBridge(
         throw new Error("Invalid project payload.");
       case "panel.drawFontStart": {
         const id = `w${++sessionSeq}`;
-        drawSession = { id, parts: [] };
+        drawSession = { id, font: new FontTransfer() };
         return { id };
       }
       case "panel.drawFontPart": {
@@ -197,13 +197,18 @@ export function connectMcpBridge(
         if (!drawSession || drawSession.id !== id || typeof p.part !== "string") {
           throw new Error("Invalid font part payload.");
         }
-        drawSession.parts.push(p.part);
+        try {
+          drawSession.font.add(p.part);
+        } catch (error) {
+          drawSession = null;
+          throw error;
+        }
         return { ok: true };
       }
       case "panel.drawFontFinish": {
         const id = typeof p.id === "string" ? p.id : "";
         if (!drawSession || drawSession.id !== id) throw new Error("Invalid font finish request.");
-        const { parts } = drawSession;
+        const { parts } = drawSession.font;
         drawSession = null;
         const project = unpackProject(parts);
         if (!isProject(project)) throw new Error("Invalid project payload.");
@@ -226,11 +231,11 @@ export function connectMcpBridge(
       return;
     }
     const target = queue.shift()!;
-    const url = `ws://127.0.0.1:${target.port}${target.token ? `?token=${encodeURIComponent(target.token)}` : ""}`;
+    const url = `ws://127.0.0.1:${target.port}`;
     let socket: WebSocket;
     let opened = false;
     try {
-      socket = new WebSocket(url);
+      socket = target.token ? new WebSocket(url, bridgeProtocols(target.token)) : new WebSocket(url);
       ws = socket;
     } catch {
       tryNext();
