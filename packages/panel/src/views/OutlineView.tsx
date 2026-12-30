@@ -394,7 +394,7 @@ export function OutlineView({ chosenNames = NOBODY }: { chosenNames?: readonly s
 
         <div className="ai-char-divider" />
 
-        <MeasuredFields project={project} glyphName={scope === "selected" && activeLayer && activeGlyph ? activeGlyph.name : null} names={targetNames} isWholeFont={scope === "all"} onChange={commitDrawn} />
+        <MeasuredFields project={project} glyphName={scope === "selected" && activeLayer && activeGlyph ? activeGlyph.name : null} names={targetNames} isWholeFont={scope !== "chosen"} onChange={commitDrawn} />
         <GradientKind project={project} glyphName={selectedGlyphName ?? ""} onChange={commitParts} />
       </div>
 
