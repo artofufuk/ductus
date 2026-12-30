@@ -4,8 +4,8 @@ import type { FontProject, GlyphData } from "@ductus/shared";
 
 export { deleteLetters };
 
-/** Colors to keep track of the work, whatever they mean to somebody. */
-export const LABELS: readonly { id: number; name: string; color: string }[] = [
+/** Keep old color IDs readable and filterable without offering them as new labels. */
+const LEGACY_LABELS: readonly { id: number; name: string; color: string }[] = [
   { id: 1, name: "Orange", color: "#d6893a" },
   { id: 2, name: "Yellow", color: "#c9b13c" },
   { id: 3, name: "Green", color: "#5c9e63" },
@@ -14,7 +14,14 @@ export const LABELS: readonly { id: number; name: string; color: string }[] = [
   { id: 6, name: "Gray", color: "#8c8c8c" }
 ];
 
-export const labelColor = (label: number | undefined) => LABELS.find(({ id }) => id === label)?.color;
+export const LABELS = [
+  { id: 8, name: "Approved", color: "#57ba76" },
+  { id: 7, name: "Rejected", color: "#ed6262" },
+  { id: 9, name: "Warning", color: "#e8c34a" }
+] as const;
+
+const allLabels = [...LABELS, ...LEGACY_LABELS.filter((old) => !LABELS.some(({ id }) => id === old.id))];
+export const labelColor = (label: number | undefined) => allLabels.find(({ id }) => id === label)?.color;
 
 /** Illustrator allows this many in a document. */
 export const MOST_ARTBOARDS = 1000;
@@ -59,7 +66,7 @@ export function filtersInUse(glyphs: FontProject["glyphs"]): typeof SHEET_FILTER
 
 /** Lists of the sheet beside the blocks of Unicode. */
 export const SHEET_FILTERS: readonly { id: string; label: string; has: (glyph: GlyphData) => boolean }[] = [
-  ...LABELS.map(({ id, name }) => ({ id: `label:${id}`, label: `Label: ${name}`, has: (glyph: GlyphData) => glyph.label === id })),
+  ...allLabels.map(({ id, name }) => ({ id: `label:${id}`, label: `Label: ${name}`, has: (glyph: GlyphData) => glyph.label === id })),
   { id: "parts", label: "Parts", has: ({ name }) => isPart(name) },
   { id: "unexported", label: "Not Exported", has: (glyph) => glyph.export === false }
 ];
