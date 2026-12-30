@@ -1,5 +1,6 @@
 /* Root Vertical Column: Main Split Shell + Optional Bottom-Expanding Kerning Stage */
 .ai-root-col {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;

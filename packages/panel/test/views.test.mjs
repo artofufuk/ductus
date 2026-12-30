@@ -83,6 +83,15 @@ it("keeps the dock, full notices and both kinds of drawers accessible at narrow 
   }
 });
 
+it("the drawer on the left stays open beside the export in a wide panel", async () => {
+  shown = await show(StudioShell, one);
+  await shown.press("Unicode List");
+  await shown.settle(300);
+  await shown.press("Export");
+  await shown.settle(30);
+  assert.equal(shown.all(".ai-side-drawer").length, 2);
+});
+
 it("the letter that the sheet marks at first is the chosen one, also when a font comes into an empty document", async () => {
   shown = await show(StudioShell, createBlankProject(), {});
   assert.equal(shown.state().selectedGlyphName, "A");

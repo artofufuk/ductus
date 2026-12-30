@@ -16,11 +16,15 @@
   align-items: baseline;
 }
 
+/* Over the panel and not above it: nothing moves away under the pointer, and a click goes through */
 .ai-status-notice {
-  flex: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1200;
+  pointer-events: none;
   padding: 4px 8px;
-  max-height: 25%;
-  overflow-y: auto;
   overflow-wrap: break-word;
   background: var(--ai-bg-well);
   color: var(--ai-text);

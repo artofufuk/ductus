@@ -218,7 +218,7 @@ export function StudioShell() {
     <div className="ai-root-col">
       <StatusNotice />
       <div className={`ai-split-shell ${drawers.resizing ? "is-dragging" : ""} ${drawerOnly ? "is-drawer-only" : ""}`}>
-        {!isExporting && <SideDrawer side="left" drawers={drawers} actions={actions} />}
+        {!(isExporting && drawers.compact) && <SideDrawer side="left" drawers={drawers} actions={actions} />}
 
         <div className="ai-main-col">
           <TopBar
