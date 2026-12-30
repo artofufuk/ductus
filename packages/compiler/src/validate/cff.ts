@@ -15,6 +15,8 @@ export function checkCff(v: Validation): void {
   const topDicts = readIndex(v, t, names.end);
   if (topDicts.items.length !== 1) v.error("CFF ", `Top DICT INDEX has ${topDicts.items.length} entries, expected 1`);
   if (topDicts.items.length === 0) return;
+  const strings = readIndex(v, t, topDicts.end);
+  readIndex(v, t, strings.end); // Global Subrs INDEX
   const charStrings = charStringsOffset(v, t, ...topDicts.items[0]);
   if (charStrings <= 0 || charStrings >= t.length) return v.error("CFF ", "Top DICT has no valid CharStrings offset");
   const count = readIndex(v, t, charStrings).items.length;
@@ -26,6 +28,7 @@ function checkCff2(v: Validation, t: View): void {
   const start = t.u8(2);
   const end = start + t.u16(3);
   if (end > t.length) throw new OutOfBounds();
+  readIndex(v, t, end, true); // Global Subrs INDEX
   const charStrings = charStringsOffset(v, t, start, end, true);
   if (charStrings <= 0 || charStrings >= t.length) return v.error("CFF2", "Top DICT has no valid CharStrings offset");
   const count = readIndex(v, t, charStrings, true).items.length;

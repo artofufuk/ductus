@@ -25,6 +25,8 @@ export interface CffFontInfo {
   glyphNames: string[];
   /** Type 2 charstrings in glyph ID order. */
   charstrings: Uint8Array[];
+  /** Global subroutines shared by the charstrings. */
+  globalSubrs?: Uint8Array[];
   /** Zones and stems for the hints in the charstrings. */
   hints?: PrivateHints | null;
 }
@@ -181,7 +183,7 @@ export function buildCffTable(info: CffFontInfo): Uint8Array {
   // so lay out once with zeros, then write the real offsets.
   const topLength = encodeIndex([topDict(0, 0, 0, 0)]).length;
   const stringIndex = encodeIndex(strings.map((s) => Uint8Array.from(s, (c) => c.charCodeAt(0))));
-  const globalSubrs = encodeIndex([]);
+  const globalSubrs = encodeIndex(info.globalSubrs ?? []);
   const charsetOffset = header.length + nameIndex.length + topLength + stringIndex.length + globalSubrs.length;
   const charStringsOffset = charsetOffset + charsetData.length;
   const privateOffset = charStringsOffset + charStringsIndex.length;
@@ -198,6 +200,8 @@ export interface Cff2FontInfo {
   unitsPerEm: number;
   /** In glyph ID order. */
   charstrings: Uint8Array[];
+  /** Global subroutines shared by the charstrings. */
+  globalSubrs?: Uint8Array[];
   /** An ItemVariationStore with the regions that the charstrings blend. */
   regions: Uint8Array;
   /** The zones and stems by master, and how to blend them: into the values of the default one and what each region adds. */
@@ -229,8 +233,8 @@ function blendedHints({ masters, defaultIndex = 0, blend }: NonNullable<Cff2Font
   ];
 }
 
-/** Builds the CFF2 table of a variable font: one Font DICT, no subroutines. */
-export function buildCff2Table({ unitsPerEm, charstrings, regions, hints }: Cff2FontInfo): Uint8Array {
+/** Builds the CFF2 table of a variable font: one Font DICT, with optional global subroutines. */
+export function buildCff2Table({ unitsPerEm, charstrings, globalSubrs: subrs = [], regions, hints }: Cff2FontInfo): Uint8Array {
   const privateDict = Uint8Array.from(hints ? blendedHints(hints) : []);
   const topDict = (charStrings: number, fonts: number, store: number) => {
     const scale = 1 / unitsPerEm;
@@ -239,7 +243,7 @@ export function buildCff2Table({ unitsPerEm, charstrings, regions, hints }: Cff2
   };
   const fontDict = (offset: number) => encodeIndex([Uint8Array.from([...dictInt32(privateDict.length), ...dictInt32(offset), ...op(18)])], true);
   const topLength = topDict(0, 0, 0).length;
-  const globalSubrs = encodeIndex([], true);
+  const globalSubrs = encodeIndex(subrs, true);
   const charStringsIndex = encodeIndex(charstrings, true);
   const storeOffset = 5 + topLength + globalSubrs.length;
   const charStringsOffset = storeOffset + 2 + regions.length;

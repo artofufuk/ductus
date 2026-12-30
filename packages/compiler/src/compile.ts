@@ -20,6 +20,8 @@ export function compileTTF(project: FontProject, options: CompileOptions = {}): 
  * kept as they are, and coordinates are rounded to integers.
  */
 export function compileOTF(project: FontProject, options: CompileOTFOptions = {}): CompileResult {
-  const { tables, report } = buildStaticFont(project, options, compileCffOutlines);
+  const { tables, report } = buildStaticFont(project, options, (p, warnings, hinting, unhinted) =>
+    compileCffOutlines(p, warnings, hinting, unhinted, options.subroutinize ?? true)
+  );
   return compileResult(assembleSfnt(tables, SFNT_VERSION.cff), report, options.validate);
 }

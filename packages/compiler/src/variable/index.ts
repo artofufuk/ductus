@@ -130,7 +130,7 @@ function compileVariable(source: FontProject, options: VariableCompileOptions, i
     },
     (own, warnings, _, layers) => {
       unhinted = layers;
-      if (isPostScript) return compileCffOutlines(own, warnings);
+      if (isPostScript) return compileCffOutlines(own, warnings, null, new Set(), false);
       const otherMaps = hinting ? mastered.projects.flatMap(({ glyphs }, i) => (i === defaultIndex ? [] : [new Map(Object.entries(glyphs))])) : [];
       const others = hinting && {
         zones: hinting.filter((__, i) => i !== defaultIndex).map(({ zones }) => zones),
@@ -151,7 +151,7 @@ function compileVariable(source: FontProject, options: VariableCompileOptions, i
   const compiled = mastered.projects.map((project, i) => {
     if (i === defaultIndex) return { project, outlines: base.outlines };
     const own: string[] = [];
-    const outlines = isPostScript ? compileCffOutlines(project, own) : compileTrueTypeOutlines(project, tolerance, own, keepAll);
+    const outlines = isPostScript ? compileCffOutlines(project, own, null, new Set(), false) : compileTrueTypeOutlines(project, tolerance, own, keepAll);
     // What holds for the default master too has been said already.
     const isNew = (warning: string) => !baseWarnings.has(warning);
     const inMaster = (warning: string) => `master '${masters[i].name}': ${warning}`;
@@ -163,7 +163,11 @@ function compileVariable(source: FontProject, options: VariableCompileOptions, i
   const { axisOrder } = model;
   const drawnOnly = <T>(name: string, items: T[]) => items.map((item, i) => (mastered.present.get(name)?.[i] === false ? null : item));
   if (isPostScript) {
-    const { table, varied } = buildVariableCff({ projects: mastered.projects, defaultIndex, model, present: mastered.present, outlines: base.outlines, glyphIn: (master, gid) => compiled[master].outlines.glyphs[gid].glyph, hinting, unhinted }, problems);
+    const { table, varied } = buildVariableCff(
+      { projects: mastered.projects, defaultIndex, model, present: mastered.present, outlines: base.outlines, glyphIn: (master, gid) => compiled[master].outlines.glyphs[gid].glyph, hinting, unhinted },
+      problems,
+      options.subroutinize ?? true
+    );
     throwIfAny(problems);
     const advances = base.outlines.glyphs.map(({ gid, name }) => {
       const { model: sub, items } = model.subModel(drawnOnly(name, compiled.map(({ outlines }) => outlines.glyphs[gid].advanceWidth)));
