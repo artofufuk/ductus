@@ -246,8 +246,23 @@ describe("a project", () => {
     assert.equal(`${real.readFileSync(target)}`, theirs);
     assert.ok(await files.save());
     assert.notEqual(`${real.readFileSync(target)}`, theirs);
-    const versions = versionsFolder({ path: require("node:path"), os: { homedir: () => home, platform: () => "darwin" } }, target);
+    const versions = versionsFolder({ fs: real, path: require("node:path"), os: { homedir: () => home, platform: () => "darwin" } }, target);
     assert.equal(`${real.readFileSync(join(versions, real.readdirSync(versions)[0]))}`, theirs);
+  });
+
+  it("stays behind a link that leads to it, with its earlier versions", async () => {
+    await files.save();
+    const link = join(folder, "Kısayol.ductus");
+    real.symlinkSync(target, link);
+    picked = link;
+    await files.save(true);
+    await files.save();
+    assert.ok(real.lstatSync(link).isSymbolicLink());
+    asked.length = 0;
+    picked = null;
+    await files.openVersion();
+    assert.equal(asked[0]?.[0], "Open Earlier Version");
+    assert.ok(real.readdirSync(asked[0][1]).length > 0);
   });
 
   it("keeps its ten last files, and opens one without taking its place", async () => {
@@ -256,7 +271,7 @@ describe("a project", () => {
       real.utimesSync(target, new Date(2026, 0, i + 1), new Date(2026, 0, i + 1));
       await files.save();
     }
-    const versions = versionsFolder({ path: require("node:path"), os: { homedir: () => home, platform: () => "darwin" } }, target);
+    const versions = versionsFolder({ fs: real, path: require("node:path"), os: { homedir: () => home, platform: () => "darwin" } }, target);
     const names = real.readdirSync(versions);
     assert.equal(names.length, 10);
     assert.match(names[0], /^2026-01-03 00\.00\.00 Kesit Şık\.ductus$/);

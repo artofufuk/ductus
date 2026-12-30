@@ -35,9 +35,20 @@ export function stampOf({ fs }: Pick<NodeSystem, "fs">, file: string): FileStamp
 /** The name of a file without its folder and extension. */
 export const projectNameOf = ({ path }: Pick<NodeSystem, "path">, file: string): string => path.basename(file).replace(new RegExp(`\\.${PROJECT_EXTENSION}$`, "i"), "");
 
+/** The file itself, where `file` is a link to it. */
+function realFile({ fs }: Pick<NodeSystem, "fs">, file: string): string {
+  try {
+    return fs.realpathSync(file);
+  } catch {
+    // There is none yet
+    return file;
+  }
+}
+
 /** Where the earlier files of a project are. Two projects of the same name in different folders have a folder each. */
-export function versionsFolder(system: Pick<NodeSystem, "path" | "os">, file: string): string {
+export function versionsFolder(system: Pick<NodeSystem, "fs" | "path" | "os">, wanted: string): string {
   const { path, os } = system;
+  const file = realFile(system, wanted);
   let hash = 5381;
   for (let i = 0; i < file.length; i++) hash = ((hash * 33) ^ file.charCodeAt(i)) >>> 0;
   const name = projectNameOf(system, file).replace(/[^\p{L}\p{N}.-]+/gu, "_").slice(0, 60);
@@ -99,13 +110,8 @@ function* readBack(bytes: Uint8Array): Generator<number, OpenedFont> {
 /** Saves the project, and says how the file is known from now on. After an error the last file is as it was. */
 export async function saveProjectFile(system: NodeSystem, wanted: string, project: FontProject, rest: Rest): Promise<FileStamp> {
   const { fs, path } = system;
-  let file = wanted;
-  try {
-    // A link stays one, and what it leads to is replaced
-    file = fs.realpathSync(wanted);
-  } catch {
-    // There is none yet
-  }
+  // A link stays one, and what it leads to is replaced
+  const file = realFile(system, wanted);
   // In the same folder, so that taking the place of the last file is one step. Short, for folders with a long path
   const draft = path.join(path.dirname(file), `.ductus-${Math.random().toString(36).slice(2)}.new`);
   try {

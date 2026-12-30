@@ -40,9 +40,9 @@ const ExportView = lazy(() => import("../views/ExportView").then((m) => ({ defau
 const BottomStage = lazy(() => import("./BottomStage").then((m) => ({ default: m.BottomStage })));
 
 const FIRST_SLOT: GlyphSlot = { name: "A", unicode: 0x0041, char: "A", drawn: true };
-/** After the panel has come up. */
 /** So long the export window may take to open. While it is open this panel stands still, and looks after that. */
 const EXPORT_OPENS_MS = 8000;
+/** After the panel has come up. */
 const LOAD_PANELS_AFTER_MS = 1000;
 /** For an edit in another panel to arrive before the masters change. */
 const EDIT_ARRIVES_MS = 60;
