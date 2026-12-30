@@ -402,7 +402,7 @@ describe("vertical text in sources", () => {
         "Data of other tools",
         "Groups besides kerning classes: uppercase",
         "Guidelines",
-        "Included feature files (include(...))",
+        "Included feature files: common.fea",
         "Layers besides the default one: background",
       ]
     );
@@ -613,8 +613,23 @@ describe("vertical text in sources", () => {
     const escaping: Files = new Map([...files, ["features.fea", "include(../secret.fea);\n"], ["secret.fea", "@bad = [A];\n"]]);
     const escapeWarnings: string[] = [];
     const bad = parseUfo(escaping, { warnings: escapeWarnings });
-    assert.ok(escapeWarnings.includes("Included feature files (include(...))"));
+    assert.ok(escapeWarnings.includes("Included feature files: ../secret.fea"));
     assert.doesNotMatch(bad.rawFeaHeader ?? "", /@bad/);
+  });
+
+  it("includes a file wherever the statement stands, not from a comment, and does not grow without end", () => {
+    const base = ufoOf({ A: glif("A", '<advance width="500"/>') });
+    const files: Files = new Map([...base, ["features.fea", "# include(gone.fea);\nfeature liga { include(rules.fea) } liga;\n"], ["rules.fea", "sub A by A;"]]);
+    const warnings: string[] = [];
+    const { rawFeaHeader, features } = parseUfo(files, { warnings });
+    assert.deepEqual(warnings, []);
+    assert.match(`${rawFeaHeader} ${features.map(({ code }) => code).join(" ")}`, /sub A by A;/);
+
+    // Each file names the next one twice: 2 to the power of 40 lines
+    const growing: Files = new Map([...base, ["features.fea", "include(0.fea);"], ...Array.from({ length: 40 }, (_, i) => [`${i}.fea`, `include(${i + 1}.fea);\ninclude(${i + 1}.fea);\n`] as const)]);
+    const more: string[] = [];
+    parseUfo(growing, { warnings: more });
+    assert.ok(more.some((text) => text.startsWith("Included feature files: ")), more.join());
   });
 
   it("round-trips public.unicodeVariationSequences in lib.plist", () => {

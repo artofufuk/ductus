@@ -403,9 +403,9 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
   const rawFeaCode = files.get("features.fea");
   let feaCode = rawFeaCode;
   if (rawFeaCode && /\binclude\s*\([^)]+\)/i.test(rawFeaCode)) {
-    const { text, missing } = expandIncludes(rawFeaCode, "features.fea", files, 0, new Set(["features.fea"]));
+    const { text, missing } = expandIncludes(rawFeaCode, files);
     feaCode = text;
-    if (missing) skipped.add("Included feature files (include(...))");
+    if (missing.length > 0) skipped.add(`Included feature files: ${missing.slice(0, 5).join(", ")}${missing.length > 5 ? ` and ${missing.length - 5} more` : ""}`);
   }
   const masterId = fileSegment(styleName);
   const hinting = readHinting(info);
@@ -471,36 +471,27 @@ function resolveIncludePath(fromPath: string, target: string): string | null {
   return resolved.length > 0 ? resolved.join("/") : null;
 }
 
-function expandIncludes(
-  code: string,
-  fromPath: string,
-  files: ReadonlyMap<string, string>,
-  depth: number,
-  stack: ReadonlySet<string>
-): { text: string; missing: boolean } {
-  let missing = false;
-  const text = code.replace(/(^|\r?\n)([ \t]*)include\s*\(\s*([^)]+?)\s*\)\s*;/g, (match, lead: string, indent: string, rawTarget: string) => {
-    if (depth >= MAX_INCLUDE_DEPTH) {
-      missing = true;
-      return match;
-    }
-    const target = resolveIncludePath(fromPath, rawTarget);
-    if (!target || stack.has(target)) {
-      missing = true;
-      return match;
-    }
-    const content = files.get(target);
-    if (content === undefined) {
-      missing = true;
-      return match;
-    }
-    const nextStack = new Set(stack);
-    nextStack.add(target);
-    const expanded = expandIncludes(content, target, files, depth + 1, nextStack);
-    if (expanded.missing) missing = true;
-    return `${lead}${indent}${expanded.text}`;
-  });
-  return { text, missing };
+/** More than any font includes: a file that names another twice, which does the same, would fill the memory. */
+const MOST_INCLUDES = 2000;
+const MOST_INCLUDED_CHARACTERS = 20_000_000;
+
+/** The code with the files that it includes, and the names of those that are not there, or not in the UFO. */
+function expandIncludes(code: string, files: ReadonlyMap<string, string>): { text: string; missing: string[] } {
+  const missing = new Set<string>();
+  let includes = 0;
+  let characters = 0;
+  const expand = (text: string, from: string, stack: readonly string[]): string =>
+    text.replace(/#[^\r\n]*|"[^"]*"|\binclude\s*\(\s*([^)]*?)\s*\)\s*;?/g, (match, name: string | undefined) => {
+      if (name === undefined) return match;
+      const target = resolveIncludePath(from, name);
+      const content = target === null || stack.includes(target) || stack.length > MAX_INCLUDE_DEPTH ? undefined : files.get(target);
+      if (target === null || content === undefined || ++includes > MOST_INCLUDES || (characters += content.length) > MOST_INCLUDED_CHARACTERS) {
+        missing.add(name);
+        return match;
+      }
+      return expand(content, target, [...stack, target]);
+    });
+  return { text: expand(code, "features.fea", ["features.fea"]), missing: [...missing] };
 }
 
 /**
