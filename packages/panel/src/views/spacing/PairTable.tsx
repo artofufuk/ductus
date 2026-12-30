@@ -58,6 +58,7 @@ export function PairTable({ activeGlyphName, rows, activeQuery, dispatch, labelO
                 <input
                   type="number"
                   className="ai-inline-plain ai-mono"
+                  aria-label={`${pair.left} ${pair.right}`}
                   style={{
                     width: "100%",
                     fontSize: 10,

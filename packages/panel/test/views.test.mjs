@@ -1227,3 +1227,29 @@ describe("every view", () => {
     shown = null;
   });
 });
+
+describe("the proof", () => {
+  it("shows which sample is in it, and none once somebody has changed the text", async () => {
+    const view = await open("Proof");
+    const isOn = (name) => view.button(name).getAttribute("aria-pressed");
+    for (const name of ["Türkçe", "Figures and Currency", "Spacing (HHOHOO nnonoo)", "Spacing of Figures and Turkish Letters", "Hamburgefonstiv"]) {
+      await view.press(name);
+      assert.equal(isOn(name), "true", name);
+      assert.equal(view.all(".ai-native-footer")[0].querySelectorAll(".is-active").length, 1);
+    }
+    await view.typeIn(view.field("Preview Text"), "Kendi metnim");
+    assert.equal(isOn("Hamburgefonstiv"), "false");
+    await view.press("Waterfall: All Sizes");
+    assert.equal(isOn("Waterfall: All Sizes"), "true");
+    assert.equal(view.all(".ai-waterfall-row").length, 17);
+  });
+
+  it("switches features of the font, each with its state", async () => {
+    const view = await open("Proof");
+    const button = view.button("Kerning");
+    assert.deepEqual([button.getAttribute("aria-pressed"), button.title], ["true", "Kerning (On)"]);
+    await view.press("Kerning");
+    assert.deepEqual([view.button("Kerning").getAttribute("aria-pressed"), view.button("Kerning").title], ["false", "Kerning (Off)"]);
+    assert.match(view.elements().find(({ style }) => style.fontFeatureSettings).style.fontFeatureSettings, /"kern" 0/);
+  });
+});

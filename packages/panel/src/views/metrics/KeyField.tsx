@@ -22,6 +22,7 @@ export function KeyField({ icon, title, value, isDisabled, onCommit }: KeyFieldP
       <div className="ai-char-combo">
         <input
           className="ai-char-input ai-mono"
+          aria-label={title}
           disabled={isDisabled}
           placeholder="=H"
           value={draft}

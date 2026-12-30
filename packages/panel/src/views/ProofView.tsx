@@ -11,12 +11,11 @@ import { StepperField, type StepperPreset } from "../components/StepperField";
 const PRESETS: { id: string; icon: React.ComponentProps<typeof Icon>["name"]; label: string; text: string }[] = [
   { id: "ham", icon: "proof", label: "Hamburgefonstiv", text: "Hamburgefonstiv\nAVO To Wa Ta Ya" },
   { id: "tr", icon: "languages", label: "Türkçe", text: "Pijamalı hasta yağız şoföre çabucak güvendi.\nÇĞİÖŞÜ çğıöşü" },
-  { id: "num", icon: "grid", label: "0–9", text: "0123456789\n€$£₺ %&@# 2026" },
+  { id: "num", icon: "figures", label: "Figures and Currency", text: "0123456789\n€$£₺ %&@# 2026" },
   { id: "sp", icon: "spacing", label: "Spacing (HHOHOO nnonoo)", text: "HHAHHOHH OOAOOHOO\nnnanonn ooaoonoo" },
   { id: "spn", icon: "metrics", label: "Spacing of Figures and Turkish Letters", text: "00100 00200 00300 00400 00500 00600 00700 00800 00900\nnçnğnınönşnün HÇHĞHİHÖHŞHÜH" },
-  { id: "wf", icon: "textLeft", label: "Waterfall: All Sizes", text: "Hamburgefonstiv AVO" }
+  { id: "wf", icon: "waterfall", label: "Waterfall: All Sizes", text: "Hamburgefonstiv AVO" }
 ];
-
 
 /** What shaping needs, and what no program lets people switch off. */
 const ALWAYS_ON = new Set(["ccmp", "locl", "mark", "mkmk", "rlig", "rvrn", "init", "medi", "fina", "isol"]);
@@ -251,6 +250,7 @@ export function ProofView() {
               </div>
               <textarea
                 value={text}
+                aria-label="Preview Text"
                 onChange={(e) => setText(e.target.value)}
                 spellCheck={false}
                 style={{
@@ -277,13 +277,16 @@ export function ProofView() {
 
       {/* Exact 26px Native Footer (Presets + Invert) */}
       <ToolbarFooter>
-        {PRESETS.map((p) => (
+        {PRESETS.map((p) => {
+          // A text that somebody has changed is no sample any more. The sizes are shown for any text
+          const isShown = presetId === p.id && (p.id === "wf" || text === p.text);
+          return (
           <button
             key={p.id}
             type="button"
-            className={`ai-flat-icon-btn ${presetId === p.id ? "is-active" : ""}`}
+            className={`ai-flat-icon-btn ${isShown ? "is-active" : ""}`}
             aria-label={p.label}
-            aria-pressed={presetId === p.id}
+            aria-pressed={isShown}
             title={p.label}
             onClick={() => {
               setPresetId(p.id);
@@ -292,7 +295,8 @@ export function ProofView() {
           >
             <Icon name={p.icon} />
           </button>
-        ))}
+          );
+        })}
         {project.verticalText && (
           <button type="button" className={`ai-flat-icon-btn ${runsDown ? "is-active" : ""}`} disabled={isWaterfall} title="Text from Top to Bottom" aria-label="Vertical Text" aria-pressed={runsDown} onClick={() => setVertical((own) => !own)}>
             <Icon name="textDown" />
@@ -302,6 +306,8 @@ export function ProofView() {
           type="button"
           className={`ai-flat-icon-btn ${inverted ? "is-active" : ""}`}
           title="Invert Preview Background (Light / Dark)"
+          aria-label="Invert Preview Background"
+          aria-pressed={inverted}
           onClick={() => setInverted((v) => !v)}
         >
           <Icon name="invert" width={13} />
