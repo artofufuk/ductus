@@ -480,6 +480,8 @@ function newtonPolish(a: Cubic, b: Cubic, u0: number, v0: number): [number, numb
   return null;
 }
 
+const isInBox = (box: BBox, x: number, y: number, margin: number) => x >= box.xMin - margin && x <= box.xMax + margin && y >= box.yMin - margin && y <= box.yMax + margin;
+
 function cubicCubicIntersections(a: Cubic, b: Cubic): [number, number][] {
   const hits: [number, number][] = [];
   const push = (u: number, v: number) => {
@@ -493,11 +495,13 @@ function cubicCubicIntersections(a: Cubic, b: Cubic): [number, number][] {
   // Detect endpoint-on-curve touches and coincident overlaps cleanly.
   for (const u of [0, 1]) {
     const [px, py] = pointOnCubic(a, u);
+    if (!isInBox(b.bbox, px, py, 5e-4)) continue;
     const hit = closestParamOnCubic(b, px, py);
     if (hit.dist < 5e-4) push(u, hit.t);
   }
   for (const v of [0, 1]) {
     const [px, py] = pointOnCubic(b, v);
+    if (!isInBox(a.bbox, px, py, 5e-4)) continue;
     const hit = closestParamOnCubic(a, px, py);
     if (hit.dist < 5e-4) push(hit.t, v);
   }
@@ -720,10 +724,13 @@ function layerNeedsBoolean(contours: readonly Cubic[][]): boolean {
   return false;
 }
 
+/** One number for both: a font has no place that is farther than a few million cells from the origin. */
+const cellKey = (cx: number, cy: number) => cx * 2 ** 27 + cy;
+
 class VertexPool {
   readonly xs: number[] = [];
   readonly ys: number[] = [];
-  private readonly grid = new Map<string, number[]>();
+  private readonly grid = new Map<number, number[]>();
   private readonly cellSize = EPS_PT * 2;
 
   intern(x: number, y: number): number {
@@ -731,7 +738,7 @@ class VertexPool {
     const cy = Math.floor(y / this.cellSize);
     for (let dx = -1; dx <= 1; dx++) {
       for (let dy = -1; dy <= 1; dy++) {
-        const list = this.grid.get(`${cx + dx},${cy + dy}`);
+        const list = this.grid.get(cellKey(cx + dx, cy + dy));
         if (!list) continue;
         for (const id of list) {
           if (Math.hypot(this.xs[id] - x, this.ys[id] - y) <= EPS_PT) return id;
@@ -741,7 +748,7 @@ class VertexPool {
     const id = this.xs.length;
     this.xs.push(x);
     this.ys.push(y);
-    const key = `${cx},${cy}`;
+    const key = cellKey(cx, cy);
     let list = this.grid.get(key);
     if (!list) {
       list = [];
@@ -768,12 +775,15 @@ function sameCurveSampled(a: Cubic, b: Cubic): boolean {
   return true;
 }
 
+/** Five times the longest step to the side of an edge. */
+const NEAR = 0.05;
+
 function distPointToCubicApprox(px: number, py: number, c: Cubic): number {
   const b = c.bbox;
   const dx = Math.max(b.xMin - px, 0, px - b.xMax);
   const dy = Math.max(b.yMin - py, 0, py - b.yMax);
-  const boxDist = Math.hypot(dx, dy);
-  if (boxDist > 1) return boxDist;
+  // Only what is nearer than that counts, and most edges of a letter are not
+  if (dx > NEAR || dy > NEAR) return NEAR;
   return closestParamOnCubic(c, px, py).dist;
 }
 
