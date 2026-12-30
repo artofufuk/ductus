@@ -66,6 +66,8 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
         project: res.project,
         message: `Built ${res.built.length} composite(s)`
       });
+    } else {
+      dispatch({ type: "SET_STATUS", message: "No new letters built. Check for existing drawings or missing base letters and marks." });
     }
   };
 
