@@ -33,7 +33,8 @@ export function decomposeGlyph(project: FontProject, glyphName: string, masterId
 export interface DiacriticRecipe { name: string; unicode: number; base: string; marks: { glyph: string; anchor: string }[] }
 export const DIACRITIC_RECIPES: DiacriticRecipe[]; // Latin-1 Supplement + Latin Extended-A, including Turkish
 export function buildComposite(project: FontProject, recipe: DiacriticRecipe): GlyphData | null;   // anchor based placement
-export function buildAllComposites(project: FontProject, opts?: { overwrite?: boolean }): { project: FontProject; built: string[]; skipped: string[] };
+export function buildAllComposites(project: FontProject, opts?: { overwrite?: boolean }): { project: FontProject; built: string[]; skipped: string[]; drawn: string[]; incomplete: { name: string; needs: string[] }[] };
+export function mastersWithParts(project: FontProject, glyphName: string): string[]; // masters that would lose the parts by drawOutComponents
 
 // metrics/
 export function glyphBounds(project: FontProject, glyphName: string, masterId?: string): { xMin: number; yMin: number; xMax: number; yMax: number } | null;

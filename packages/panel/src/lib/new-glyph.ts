@@ -23,7 +23,17 @@ export function slotOf(text: string, project?: FontProject): Omit<GlyphSlot, "dr
   return { name: text, unicode, char: unicode === null ? text : String.fromCodePoint(unicode) };
 }
 
-const usualAdvance = ({ char, unicode }: GlyphSlot, project: FontProject) => defaultAdvanceForGlyph(char, unicode, project.metrics.unitsPerEm);
+/** The width that a new letter begins with. A ligature is as wide as its letters. */
+function usualAdvance({ name, char, unicode }: GlyphSlot, project: FontProject): number {
+  const parts = name.includes("_") && !/[._]$|^_|\./.test(name) ? name.split("_") : unicode !== null && unicode >= 0xfb00 && unicode <= 0xfb06 ? [...char.normalize("NFKC")] : [];
+  const { unitsPerEm } = project.metrics;
+  if (parts.length < 2) return defaultAdvanceForGlyph(char, unicode, unitsPerEm);
+  return parts.reduce((sum, part) => {
+    const glyph = project.glyphs[part];
+    const cp = codepointForGlyphName(part);
+    return sum + (glyph ? getActiveGlyphLayer(project, glyph).advanceWidth : defaultAdvanceForGlyph(cp === null ? part : String.fromCodePoint(cp), cp, unitsPerEm));
+  }, 0);
+}
 
 /** The font with an empty glyph for `slot`. */
 export function withGlyphFor(slot: GlyphSlot, project: FontProject, advanceWidth = usualAdvance(slot, project)): FontProject {

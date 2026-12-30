@@ -1,8 +1,9 @@
 import { highlightText } from "../lib/highlight";
 import { useMemo, useState } from "react";
+import { GlyphPicture } from "../components/GlyphPicture";
 import { Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
-import { codepointForGlyphName, hasFeatureRule, setFeatureRule } from "@ductus/font-engine";
+import { codepointForGlyphName, glyphNameForCharacter, hasFeatureRule, setFeatureRule } from "@ductus/font-engine";
 import { copyText } from "../lib/clipboard";
 import { useStudio } from "../state/project-store";
 
@@ -39,7 +40,7 @@ function featureTagForSuffix(base: string, ext: string): string | null {
   return isKnownFeatureTag(ext) ? ext : null;
 }
 
-// Keep the input sequence searchable, but show the encoded ligature as one glyph.
+/** What a letter without a drawing is shown by: its character, or the letters it is for. The font need not have either. */
 const previewOf = (row: FeatureRow) =>
   (row.tag === "liga" || row.tag === "dlig") && row.unicode != null && !row.target.includes(".")
     ? String.fromCodePoint(row.unicode)
@@ -90,7 +91,12 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
 
   const rows = useMemo<FeatureRow[]>(() => {
     const map = new Map<string, FeatureRow>();
-    for (const r of DEFAULT_LIGATURES) map.set(r.target, r);
+    for (const row of DEFAULT_LIGATURES) {
+      // A font may have it under the name of its character, such as "fi" or "uniFB01"
+      const own = project.glyphs[row.target] || row.unicode === null ? undefined : glyphNameForCharacter(project, row.unicode);
+      const target = own ?? row.target;
+      map.set(target, own ? { ...row, target } : row);
+    }
     for (const g of Object.values(project.glyphs)) {
       if (g.name.startsWith(".")) continue;
       if ((g.name.includes(".") || g.name.includes("_")) && !map.has(g.name)) {
@@ -123,6 +129,8 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
         !q ||
         (r.tag ?? "").toLowerCase().includes(q) ||
         r.input.toLowerCase().includes(q) ||
+        // "fi" and "f i" are the same to somebody who searches
+        r.input.toLowerCase().replace(/ /g, "").includes(q) ||
         r.target.toLowerCase().includes(q) ||
         r.label.toLowerCase().includes(q)
     );
@@ -261,20 +269,21 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
           {rows.map((row, idx) => {
             const active = isRuleActive(row);
             const isSelected = selectedGlyphName === row.target;
+            const picture = GlyphPicture({ project, glyphName: row.target, height: 18 });
             return (
               <div
                 key={row.target}
                 className={`ai-term-row ${isSelected ? "is-selected" : ""}`}
                 style={{ gridTemplateColumns: "25px minmax(0, 1fr) 62px 32px" }}
                 onClick={() => handleOpenRow(row)}
-                title={`${row.target}${row.tag ? ` (${row.tag})` : ""} — click to open its artboard`}
+                title={`${row.target}${row.tag ? ` (${row.tag})` : ""} ${picture ? "opens its artboard" : "has no drawing yet: a click opens an artboard for it"}`}
               >
                 <span className="ai-term-ln">{idx + 1}</span>
                 <span className="ai-term-label" style={{ color: active || isSelected ? "var(--ink-ff)" : "var(--ink-d0)" }}>
                   {highlightText(row.input.split(" ").map(charOf).join("  "), activeQuery)}
                 </span>
                 <span className="ai-term-result" style={{ color: active || isSelected ? "var(--ink-ff)" : "var(--ink-88)" }}>
-                  {row.target.includes(".") ? row.target.slice(row.target.indexOf(".", 1) + 1) : previewOf(row)}
+                  {picture ?? (row.target.includes(".") ? row.target.slice(row.target.indexOf(".", 1) + 1) : previewOf(row))}
                 </span>
                 {row.tag ? (
                   <button

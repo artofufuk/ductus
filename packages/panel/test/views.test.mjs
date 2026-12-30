@@ -1122,11 +1122,13 @@ describe("the main panel", () => {
     assert.deepEqual(view.font().glyphs.V.anchors.map(({ name }) => name), ["cedilla"]);
   });
 
-  it("deletes the anchor whose field somebody went into with the Tab key", async () => {
+  it("deletes the anchor that somebody went to with the arrow keys", async () => {
     const anchors = ["top", "bottom"].map((name) => ({ name, x: 300, y: 0 }));
     const view = (shown = await show(views.Anchors, { ...one, glyphs: { ...one.glyphs, A: { ...one.glyphs.A, anchors } } }, { selected: "A" }));
-    const fields = view.elements().filter((element) => element.title === "Y (UPM)");
-    await act(async () => fields[1].focus());
+    view.rows()[0].focus();
+    await view.key("ArrowDown");
+    await view.key("Enter");
+    assert.equal(view.field("Anchor Name").value, "bottom");
     await view.press("Delete Selected Anchor");
     assert.deepEqual(view.font().glyphs.A.anchors.map(({ name }) => name), ["top"]);
   });

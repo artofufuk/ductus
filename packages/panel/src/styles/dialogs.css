@@ -406,6 +406,29 @@
   cursor: pointer;
 }
 
+/* A dot in the corner, and a broken line: not told by color alone */
+.ai-language-letters button.is-missing {
+  position: relative;
+  border-style: dashed;
+  background: transparent;
+  color: var(--ink-96);
+}
+
+.ai-language-letters button.is-missing::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--ink-c4);
+}
+
+.ai-language-letters button.is-from-parts {
+  border-style: dotted;
+}
+
 .ai-language-letters button:hover {
   background: var(--face-5c);
 }

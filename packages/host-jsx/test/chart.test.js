@@ -209,3 +209,32 @@ describe("artboards that make room", () => {
     assert.match(answer.reason, /1000 artboards/);
   });
 });
+
+describe("the faint letter to draw over", () => {
+  const ghostOn = (width, glyphChar) => {
+    const { ai, board, open } = begin();
+    open("X", width, { contours: [], glyphChar });
+    const [ghost] = ai.layer("Ductus_Ghost").list;
+    const baseline = ai.layer("Ductus_Metrics").list.find(({ name }) => /baseline/i.test(name)).geometricBounds[1];
+    return { rect: board("X").artboardRect, box: ghost.geometricBounds, baseline, scale: (board("X").artboardRect[2] - board("X").artboardRect[0]) / width };
+  };
+  const isInside = ([left, top, right, bottom], rect) => left >= rect[0] - 0.01 && top <= rect[1] + 0.01 && right <= rect[2] + 0.01 && bottom >= rect[3] - 0.01;
+
+  it("keeps its usual size where it fits, and stands on the baseline", () => {
+    const { rect, box, baseline, scale } = ghostOn(900, "H");
+    assert.ok(isInside(box, rect));
+    assert.ok(Math.abs(box[3] - baseline) < 0.01);
+    assert.ok(Math.abs(box[1] - box[3] - 720 * 1.38 * 0.7 * scale) < 1);
+  });
+
+  it("becomes smaller where its letters are wider than the artboard, which stays as wide as the letter", () => {
+    for (const text of ["ffi", "Th", "fip"]) {
+      const { rect, box, baseline, scale } = ghostOn(500, text);
+      assert.ok(isInside(box, rect), `${text}: ${box} on ${rect}`);
+      assert.ok(Math.abs(rect[2] - rect[0] - 500 * scale) < 0.01);
+      // A letter that goes below the baseline still does
+      if (text === "fip") assert.ok(box[3] < baseline - 1 && box[1] > baseline + 1);
+      else assert.ok(Math.abs(box[3] - baseline) < 0.01);
+    }
+  });
+});

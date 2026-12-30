@@ -858,3 +858,84 @@
   gap: 6px;
   flex-shrink: 0;
 }
+
+/* A letter with its anchors */
+.ai-anchor-picture {
+  background: #ffffff;
+}
+
+.ai-anchor-picture .is-letter {
+  fill: #c9c9c9;
+}
+
+.ai-anchor-picture .is-line {
+  fill: none;
+  stroke: #dedede;
+}
+
+.ai-anchor-point {
+  cursor: move;
+  fill: #ffffff;
+  stroke: #1473e6;
+}
+
+.ai-anchor-point.is-selected {
+  fill: #1473e6;
+}
+
+.ai-anchor-point text {
+  stroke: none;
+  fill: #1f1f1f;
+}
+
+.ai-anchor-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+}
+
+.ai-anchor-fields > .ai-kern-val {
+  grid-column: 1 / -1;
+  text-align: left;
+  padding: 0 6px;
+}
+
+.ai-anchor-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.ai-anchor-place {
+  color: var(--ink-a4);
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-parts-head {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--ink-a4);
+}
+
+.ai-part-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ai-part-row .ai-axis-name {
+  flex: none;
+  width: 34px;
+}
+
+.ai-part-row .ai-char-field {
+  flex: 1;
+}
+
+.ai-glyph-picture {
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  fill: currentColor;
+}

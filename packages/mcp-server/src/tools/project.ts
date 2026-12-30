@@ -153,9 +153,9 @@ export function registerProjectTools(server: McpServer, workspace: Workspace): v
       inputSchema: { overwrite: z.boolean().default(false) },
     },
     async ({ overwrite }) => {
-      const { project, built, skipped } = buildAllComposites(workspace.project, { overwrite });
+      const { project, built, skipped, drawn, incomplete } = buildAllComposites(workspace.project, { overwrite });
       workspace.project = project;
-      return json({ built, skipped });
+      return json({ built, skipped, drawn, incomplete });
     }
   );
 

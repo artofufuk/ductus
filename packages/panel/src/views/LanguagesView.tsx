@@ -1,23 +1,65 @@
 import { hexOf } from "../lib/codepoints";
+import type { FontProject } from "@ductus/shared";
 import React, { useMemo, useState } from "react";
-import { buildAllComposites, generateFeatures, glyphNameForCodepoint } from "@ductus/font-engine";
-import { countryName, projectLanguages, sampleText, type LanguageCoverage } from "@ductus/font-engine/languages";
+import { generateFeatures, glyphNameForCharacter, glyphNameForCodepoint } from "@ductus/font-engine";
+import { countryName, projectLanguages, type LanguageCoverage } from "@ductus/font-engine/languages";
+import { GlyphPicture } from "../components/GlyphPicture";
 import { Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
+import { buildAccents } from "../lib/build-accents";
 import { useStudio } from "../state/project-store";
 
 interface LanguagesViewProps {
   onOpenGlyph: (name: string, character: string, unicode: number | null) => void;
 }
 
-/** Of a script with thousands of letters only the first are shown. */
-const MAX_SHOWN = 240;
+/** Of a script with thousands of letters so many are shown at a time. */
+const LETTERS_AT_ONCE = 240;
 const SHOWS = ["all", "partly", "complete"] as const;
 const SHOW_TITLES = { all: "All Languages", partly: "Languages with Letters Missing", complete: "Supported Languages" };
 
 const percent = ({ share, missing }: LanguageCoverage) => (missing.length === 0 ? "100%" : `${Math.min(99, Math.floor(share * 100))}%`);
 /** A combining mark needs a letter to stand on. */
 const shown = (cp: number) => (/\p{M}/u.test(String.fromCodePoint(cp)) ? `\u25cc${String.fromCodePoint(cp)}` : String.fromCodePoint(cp));
+
+/** All letters of a language in the order of its alphabet, as the font has them. Those that it lacks are marked. */
+function LanguageLetters({ coverage: { language, missing }, project, onOpenGlyph }: { coverage: LanguageCoverage; project: FontProject } & LanguagesViewProps) {
+  const [count, setCount] = useState(LETTERS_AT_ONCE);
+  const [hidesPresent, setHidesPresent] = useState(false);
+  const lacking = useMemo(() => new Set(missing), [missing]);
+  const letters = hidesPresent ? missing : language.letters;
+  const total = language.letters.length;
+  return (
+    <>
+      <p>
+        {missing.length === 0 ? `All ${total} letters are in the font.` : `${missing.length} of ${total} ${missing.length === 1 ? "letters is" : "letters are"} missing.`}
+        {missing.length > 0 && missing.length < total && (
+          <button type="button" className="ai-warning-link" onClick={() => setHidesPresent(!hidesPresent)}>
+            {hidesPresent ? "Show All" : "Show Missing Only"}
+          </button>
+        )}
+      </p>
+      <div className="ai-language-letters">
+        {letters.slice(0, count).map((cp) => {
+          const name = glyphNameForCharacter(project, cp) ?? glyphNameForCodepoint(cp);
+          const isMissing = lacking.has(cp);
+          const picture = GlyphPicture({ project, glyphName: name, height: 20 });
+          const what = isMissing ? "is missing: a click opens an artboard for it" : picture ? "opens its artboard" : "is put together from its parts: a click opens an artboard for a drawing of its own";
+          return (
+            <button key={cp} type="button" className={isMissing ? "is-missing" : picture ? "" : "is-from-parts"} aria-label={`${String.fromCodePoint(cp)} ${name}${isMissing ? ", missing" : ""}`} title={`${hexOf(cp)} ${name} ${what}`} onClick={() => onOpenGlyph(name, String.fromCodePoint(cp), cp)}>
+              {picture ?? shown(cp)}
+            </button>
+          );
+        })}
+      </div>
+      {letters.length > count && (
+        <button type="button" className="ai-warning-link" onClick={() => setCount(count + LETTERS_AT_ONCE)}>
+          {`Show ${Math.min(LETTERS_AT_ONCE, letters.length - count)} More of ${letters.length - count}`}
+        </button>
+      )}
+    </>
+  );
+}
 
 export function LanguagesView({ onOpenGlyph }: LanguagesViewProps) {
   const { state, dispatch } = useStudio();
@@ -38,12 +80,6 @@ export function LanguagesView({ onOpenGlyph }: LanguagesViewProps) {
       return words.some((word) => word.toLowerCase().includes(wanted));
     });
   }, [languages, query, show]);
-
-  const buildAccents = () => {
-    const { project: next, built } = buildAllComposites(project);
-    if (built.length > 0) dispatch({ type: "COMMIT_PROJECT", project: next, message: `Built ${built.length} composite(s)` });
-    else dispatch({ type: "SET_STATUS", message: "No accented letter can be built: letters or anchors are missing" });
-  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", minWidth: 0 }}>
@@ -74,7 +110,7 @@ export function LanguagesView({ onOpenGlyph }: LanguagesViewProps) {
                 <div
                   className={`ai-term-row ${isOpen ? "is-selected" : ""}`}
                   style={{ gridTemplateColumns: "25px minmax(0, 1fr) 44px" }}
-                  title={[language.name, language.countries.map(countryName).join(", ")].filter(Boolean).join(" — ")}
+                  title={[language.name, language.countries.map(countryName).join(", ")].filter(Boolean).join(": ")}
                   onClick={() => setOpenTag(isOpen ? null : language.tag)}
                 >
                   <span className="ai-term-ln">{i + 1}</span>
@@ -85,26 +121,7 @@ export function LanguagesView({ onOpenGlyph }: LanguagesViewProps) {
                 </div>
                 {isOpen && (
                   <div className="ai-language-detail">
-                    {missing.length === 0 ? (
-                      <p>{sampleText(language)}</p>
-                    ) : (
-                      <>
-                        <p>{missing.length === 1 ? "1 letter is missing:" : `${missing.length} letters are missing:`}</p>
-                        <div className="ai-language-letters">
-                          {missing.slice(0, MAX_SHOWN).map((cp) => (
-                            <button
-                              key={cp}
-                              type="button"
-                              title={`${hexOf(cp)} ${glyphNameForCodepoint(cp)} — opens an artboard for it`}
-                              onClick={() => onOpenGlyph(glyphNameForCodepoint(cp), String.fromCodePoint(cp), cp)}
-                            >
-                              {shown(cp)}
-                            </button>
-                          ))}
-                        </div>
-                        {missing.length > MAX_SHOWN && <p>and {missing.length - MAX_SHOWN} more</p>}
-                      </>
-                    )}
+                    <LanguageLetters coverage={row} project={project} onOpenGlyph={onOpenGlyph} />
                     {missingFeatures.length > 0 && <p>Its letters join only with the features {missingFeatures.join(", ")}.</p>}
                   </div>
                 )}
@@ -135,7 +152,7 @@ export function LanguagesView({ onOpenGlyph }: LanguagesViewProps) {
         >
           <Icon name="checkAll" />
         </button>
-        <button type="button" className="ai-flat-icon-btn" title="Build All Accented Letters" aria-label="Build Accented Letters" onClick={buildAccents}>
+        <button type="button" className="ai-flat-icon-btn" title="Build All Accented Letters" aria-label="Build Accented Letters" onClick={() => buildAccents(project, dispatch)}>
           <Icon name="accents" />
         </button>
       </ToolbarFooter>

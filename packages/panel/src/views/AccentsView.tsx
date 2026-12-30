@@ -1,10 +1,12 @@
 import { highlightText } from "../lib/highlight";
 import { useMemo, useState } from "react";
 import { Icon } from "../components/Icons";
+import { GlyphPicture } from "../components/GlyphPicture";
 import { ListRow } from "../components/ListRow";
 import { ComponentParts } from "../components/ComponentParts";
 import { ToolbarFooter } from "../components/ToolbarFooter";
-import { buildAllComposites, DIACRITIC_RECIPES, hasOutline } from "@ductus/font-engine";
+import { DIACRITIC_RECIPES, hasOutline } from "@ductus/font-engine";
+import { buildAccents } from "../lib/build-accents";
 import { copyText } from "../lib/clipboard";
 import { useStudio } from "../state/project-store";
 
@@ -58,18 +60,7 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
     );
   }, [activeQuery]);
 
-  const handleBuildAll = () => {
-    const res = buildAllComposites(project);
-    if (res.built.length > 0) {
-      dispatch({
-        type: "COMMIT_PROJECT",
-        project: res.project,
-        message: `Built ${res.built.length} composite(s)`
-      });
-    } else {
-      dispatch({ type: "SET_STATUS", message: "No new letters built. Check for existing drawings or missing base letters and marks." });
-    }
-  };
+  const handleBuildAll = () => buildAccents(project, dispatch);
 
   const handleCopyRecipes = () => {
     const text = DIACRITIC_ROWS.map((r) => `${r.name}\t${r.parts}`).join("\n");
@@ -134,7 +125,7 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
                     {highlightText(row.parts, activeQuery)}
                   </span>
                   <span className="ai-term-result" style={{ color: drawn || isSelected ? "var(--ink-ff)" : "var(--ink-88)" }}>
-                    {row.char}
+                    {drawn ? <GlyphPicture project={project} glyphName={row.name} height={18} /> : row.char}
                   </span>
                 </ListRow>
               );
@@ -190,7 +181,7 @@ export function AccentsView({ onOpenGlyph }: AccentsViewProps) {
         <button
           type="button"
           className="ai-flat-icon-btn"
-          title="Build All Accented Composites"
+          title="Build All Accented Letters That Have No Drawing Yet"
           aria-label="Build All"
           onClick={handleBuildAll}
         >

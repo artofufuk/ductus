@@ -175,28 +175,55 @@ export function buildComposite(project: FontProject, { name, unicode, base, mark
   };
 }
 
+export interface BuiltComposites {
+  project: FontProject;
+  built: string[];
+  /** Those that were left alone: with a drawing already, or with parts missing. */
+  skipped: string[];
+  /** Those with a drawing of their own, or made of parts already. */
+  drawn: string[];
+  /** Those that lack a letter or a mark, and which. */
+  incomplete: { name: string; needs: string[] }[];
+}
+
+/** The glyphs that a recipe needs and the font does not have. */
+const missingParts = (project: FontProject, { base, marks }: DiacriticRecipe): string[] =>
+  [...(project.glyphs[base] ? [] : [base]), ...marks.flatMap(({ glyph }) => (resolveMarkName(project, glyph) ? [] : [glyph]))];
+
 /**
- * Builds all available composites from DIACRITIC_RECIPES for the project.
+ * Builds all available composites from DIACRITIC_RECIPES for the project. One
+ * that has a drawing stays as it is, unless `overwrite` says otherwise.
  */
 export function buildAllComposites(
   project: FontProject,
   { overwrite = false }: { overwrite?: boolean } = {}
-): { project: FontProject; built: string[]; skipped: string[] } {
+): BuiltComposites {
   const glyphs = { ...project.glyphs };
-  const built: string[] = [];
-  const skipped: string[] = [];
+  const [built, skipped, drawn]: string[][] = [[], [], []];
+  const incomplete: BuiltComposites["incomplete"] = [];
   for (const recipe of DIACRITIC_RECIPES) {
     // One that was only opened, and has nothing on its artboard yet, is built like one that is missing
     const existing = glyphs[recipe.name];
-    const composite = existing && !overwrite && hasDrawing(existing) ? null : buildComposite(project, recipe);
+    const isDrawn = existing !== undefined && !overwrite && hasDrawing(existing);
+    const composite = isDrawn ? null : buildComposite(project, recipe);
     if (composite) glyphs[recipe.name] = { ...existing, ...composite };
     (composite ? built : skipped).push(recipe.name);
+    if (isDrawn) drawn.push(recipe.name);
+    else if (!composite) incomplete.push({ name: recipe.name, needs: missingParts(project, recipe) });
   }
-  return { project: { ...project, glyphs }, built, skipped };
+  return { project: { ...project, glyphs }, built, skipped, drawn, incomplete };
 }
 
 const hasDrawing = (glyph: GlyphData): boolean =>
   [glyph, ...Object.values(glyph.layers ?? {})].some((layer) => hasOutline(layer) || (layer.components?.length ?? 0) > 0);
+
+/** The masters in which a glyph is made of parts, and would lose them by `drawOutComponents`. */
+export function mastersWithParts(project: FontProject, glyphName: string): string[] {
+  const glyph = project.glyphs[glyphName];
+  if (!glyph) return [];
+  const base = defaultMasterId(project);
+  return project.masters.map(({ id }) => id).filter((id) => ((id === base ? glyph : glyph.layers?.[id])?.components?.length ?? 0) > 0);
+}
 
 /** Draws the parts of a glyph out in every master, so that it can be changed by itself. */
 export function drawOutComponents(project: FontProject, glyphName: string): FontProject {

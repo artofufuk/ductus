@@ -513,3 +513,6 @@ export async function show(View, project, { props = {}, selected } = {}) {
     },
   };
 }
+
+/** The mouse over an element or the window, at a place of the screen. */
+export const pointer = (type, target, clientX, clientY) => act(async () => void target.dispatchEvent(new PageEvent(type, { button: 0, clientX, clientY })));

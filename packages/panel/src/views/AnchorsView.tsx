@@ -1,8 +1,11 @@
 import { highlightText } from "../lib/highlight";
 import { useMemo, useRef, useState } from "react";
-import { Icon } from "../components/Icons";
+import { AnchorPicture } from "../components/AnchorPicture";
+import { FieldIcon, Icon } from "../components/Icons";
+import { ListRow } from "../components/ListRow";
 import { ToolbarFooter } from "../components/ToolbarFooter";
-import { stepNumber, ValueField } from "../components/ValueField";
+import { StepperField } from "../components/StepperField";
+import { ValueField } from "../components/ValueField";
 import { contoursBounds } from "@ductus/font-engine";
 import { getActiveGlyphLayer, updateActiveGlyphLayer, useStudio } from "../state/project-store";
 
@@ -42,7 +45,10 @@ export function AnchorsView() {
 
   const safeSelectedIdx = Math.min(selectedIdx, Math.max(0, visibleAnchors.length - 1));
 
-  const commitAnchors = (nextAnchors: typeof anchors, msg?: string) => {
+  const target = visibleAnchors[safeSelectedIdx];
+
+  /** With `isSameStep` it goes into the step to undo that is there: one for a whole drag. */
+  const commitAnchors = (nextAnchors: typeof anchors, msg?: string, isSameStep = false) => {
     if (!activeGlyph) return;
     const nextProject = updateActiveGlyphLayer(projectRef.current, activeGlyph.name, (layer) => ({
       ...layer,
@@ -50,11 +56,7 @@ export function AnchorsView() {
     }));
     projectRef.current = nextProject;
     anchorsRef.current = nextAnchors;
-    dispatch({
-      type: "COMMIT_PROJECT",
-      project: nextProject,
-      message: msg
-    });
+    dispatch(isSameStep ? { type: "REPLACE_PROJECT_TRANSIENT", project: nextProject } : { type: "COMMIT_PROJECT", project: nextProject, message: msg });
   };
 
   const handleUpdateAnchor = (index: number, patch: Partial<{ name: string; x: number; y: number }>) => {
@@ -62,8 +64,14 @@ export function AnchorsView() {
     commitAnchors(next);
   };
 
+  const rename = (index: number, text: string) => {
+    const name = text.trim();
+    if (!name || name === anchorsRef.current[index]?.name) return;
+    if (anchorsRef.current.some((other, i) => i !== index && other.name === name)) return void dispatch({ type: "SET_STATUS", message: `Anchor '${name}' already exists` });
+    handleUpdateAnchor(index, { name });
+  };
+
   const handleDeleteSelected = () => {
-    const target = visibleAnchors[safeSelectedIdx];
     if (!target) return;
     const currentAnchors = anchorsRef.current;
     const removed = currentAnchors[target.origIdx] ?? target.anchor;
@@ -88,6 +96,7 @@ export function AnchorsView() {
       : [...anchors, { name, x: cx, y }];
     commitAnchors(next, `Anchor '${name}' set`);
     setShowAddRow(false);
+    setSelectedIdx(exists >= 0 ? exists : anchors.length);
   };
 
   const handleAutoPlace = () => {
@@ -168,145 +177,49 @@ export function AnchorsView() {
         </div>
       )}
 
-      {/* Full-Bleed IDE / Terminal Anchor List */}
-      <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
-        <div
-          className="ai-term-box ai-term-box--right-gutter ai-mono"
-          style={{ ["--rg-w" as string]: "82px" }}
-        >
-          {!activeGlyph ? (
-            <div
-              className="ai-term-row"
-              style={{ gridTemplateColumns: "25px minmax(0, 1fr) 83px", paddingRight: 0, cursor: "default" }}
-            >
-              <span className="ai-term-ln">1</span>
-              <span className="ai-term-label" style={{ color: "var(--ink-80)" }}>
-                select glyph
-              </span>
-              <span className="ai-term-rg" />
-            </div>
-          ) : visibleAnchors.length === 0 ? (
-            <div
-              className="ai-term-row"
-              style={{ gridTemplateColumns: "25px minmax(0, 1fr) 83px", paddingRight: 0, cursor: "default" }}
-            >
-              <span className="ai-term-ln">1</span>
-              <span className="ai-term-label" style={{ color: "var(--ink-80)" }}>
-                no anchors on {activeGlyph.name}
-              </span>
-              <span className="ai-term-rg" />
-            </div>
-          ) : (
-            visibleAnchors.map(({ anchor, origIdx }, idx) => {
-              const isSelected = safeSelectedIdx === idx;
-              return (
-                <div
-                  key={`${activeGlyph?.name}:${origIdx}`}
-                  className={`ai-term-row ${isSelected ? "is-selected" : ""}`}
-                  style={{ gridTemplateColumns: "25px minmax(0, 1fr) 83px", paddingRight: 0 }}
-                  onClick={() => setSelectedIdx(idx)}
-                  onFocus={() => setSelectedIdx(idx)}
-                >
-                  <span className="ai-term-ln">{idx + 1}</span>
-                  <span className="ai-term-label" style={{ paddingLeft: 7 }}>
-                    {activeQuery ? (
-                      highlightText(anchor.name, activeQuery)
-                    ) : (
-                      <ValueField
-                        className="ai-inline-plain ai-mono"
-                        aria-label="Anchor Name"
-                        style={{
-                          width: "100%",
-                          fontSize: 11,
-                          color: isSelected ? "var(--ink-ff)" : "var(--ink-dc)"
-                        }}
-                        value={anchor.name}
-                        onCommit={(text) => {
-                          const trimmed = text.trim();
-                          if (!trimmed || trimmed === anchor.name) return;
-                          if (anchorsRef.current.some((other, i) => i !== origIdx && other.name === trimmed)) {
-                            dispatch({ type: "SET_STATUS", message: `Anchor '${trimmed}' already exists` });
-                            return;
-                          }
-                          handleUpdateAnchor(origIdx, { name: trimmed });
-                        }}
-                      />
-                    )}
-                  </span>
-                  <span
-                    className="ai-term-rg"
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "1fr 6px 1fr",
-                      padding: "0 5px",
-                      alignItems: "baseline"
-                    }}
-                  >
-                    <ValueField
-                      className="ai-inline-plain ai-mono"
-                      style={{
-                        width: "100%",
-                        fontSize: 10,
-                        textAlign: "right",
-                        color: isSelected ? "var(--ink-ff)" : "var(--ink-c8)"
-                      }}
-                      title="X (UPM)"
-                      value={String(Math.round(anchor.x))}
-                      step={stepNumber}
-                      onCommit={(text) => {
-                        const next = Math.round(Number(text));
-                        if (text.trim() !== "" && Number.isFinite(next) && next !== Math.round(anchor.x)) {
-                          handleUpdateAnchor(origIdx, { x: next });
-                        }
-                      }}
-                    />
-                    <span style={{ fontSize: 10.5, color: "var(--ink-68)", textAlign: "center" }}>,</span>
-                    <ValueField
-                      className="ai-inline-plain ai-mono"
-                      style={{
-                        width: "100%",
-                        fontSize: 10,
-                        textAlign: "right",
-                        color: isSelected ? "var(--ink-ff)" : "var(--ink-c8)"
-                      }}
-                      title="Y (UPM)"
-                      value={String(Math.round(anchor.y))}
-                      step={stepNumber}
-                      onCommit={(text) => {
-                        const next = Math.round(Number(text));
-                        if (text.trim() !== "" && Number.isFinite(next) && next !== Math.round(anchor.y)) {
-                          handleUpdateAnchor(origIdx, { y: next });
-                        }
-                      }}
-                    />
-                  </span>
-                </div>
-              );
-            })
-          )}
-
-          {/* Continuous IDE empty numbered rows */}
-          {Array.from(
-            { length: Math.max(0, 26 - Math.max(1, visibleAnchors.length)) },
-            (_, i) => (
-              <div
-                key={`empty-${i}`}
-                className="ai-term-row"
-                style={{
-                  gridTemplateColumns: "25px minmax(0, 1fr) 83px",
-                  paddingRight: 0,
-                  cursor: "default",
-                  pointerEvents: "none"
-                }}
-              >
-                <span className="ai-term-ln">{Math.max(1, visibleAnchors.length) + i + 1}</span>
-                <span className="ai-term-label" />
-                <span className="ai-term-rg" />
+      {!activeGlyph ? (
+        <p className="ai-empty-note">Select a letter to see its anchors.</p>
+      ) : (
+        <>
+          <div className="ai-pair-head">
+            <AnchorPicture
+              project={project}
+              glyphName={activeGlyph.name}
+              anchors={anchors}
+              selected={target?.origIdx ?? -1}
+              onSelect={(index) => {
+                const at = visibleAnchors.findIndex(({ origIdx }) => origIdx === index);
+                if (at >= 0) return setSelectedIdx(at);
+                // The filter hides it
+                setFilter("");
+                setShowFilter(false);
+                setSelectedIdx(index);
+              }}
+              onMove={(index, x, y, isFirst) => {
+                const next = anchorsRef.current.map((anchor, i) => (i === index ? { ...anchor, x, y } : anchor));
+                commitAnchors(next, `${next[index].name}: ${x}, ${y}`, !isFirst);
+              }}
+            />
+            {target ? (
+              <div key={`${activeGlyph.name}:${target.origIdx}`} className="ai-anchor-fields">
+                <ValueField className="ai-kern-val" title="Name of the Anchor" aria-label="Anchor Name" value={target.anchor.name} onCommit={(text) => rename(target.origIdx, text)} />
+                <StepperField icon={<FieldIcon name="markHorizontal" />} title="X (UPM)" value={target.anchor.x} onChange={(x) => handleUpdateAnchor(target.origIdx, { x })} />
+                <StepperField icon={<FieldIcon name="markVertical" />} title="Y (UPM)" value={target.anchor.y} onChange={(y) => handleUpdateAnchor(target.origIdx, { y })} />
               </div>
-            )
-          )}
-        </div>
-      </div>
+            ) : (
+              <p className="ai-empty-note">{activeQuery ? "No anchor has this name." : `${activeGlyph.name} has no anchors. Marks go by its shape until it has some.`}</p>
+            )}
+          </div>
+          <div role="listbox" aria-label={`Anchors of ${activeGlyph.name}`} className="ai-anchor-list">
+            {visibleAnchors.map(({ anchor, origIdx }, idx) => (
+              <ListRow key={`${activeGlyph.name}:${origIdx}`} selected={safeSelectedIdx === idx} focusable={safeSelectedIdx === idx} style={{ gridTemplateColumns: "minmax(0, 1fr) auto", padding: "0 10px" }} onClick={() => setSelectedIdx(idx)}>
+                <span className="ai-term-label">{highlightText(anchor.name, activeQuery)}</span>
+                <span className="ai-anchor-place">{Math.round(anchor.x)}, {Math.round(anchor.y)}</span>
+              </ListRow>
+            ))}
+          </div>
+        </>
+      )}
 
       {/* Uniform 26px Native Footer (Filter, Add, Auto-Place, Delete Selected) */}
       <ToolbarFooter>

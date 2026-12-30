@@ -274,6 +274,15 @@ function addGhost(doc, character, rect, frame, metrics) {
     var baseline = text.anchor[1];
     var outlines = text.createOutline();
     var bounds = outlines.geometricBounds;
+    // Only the guide becomes smaller where it would reach into the next artboard. The letter has its width from the font
+    var room = Math.min(1, (rect[2] - rect[0]) / Math.max(1, bounds[2] - bounds[0]), (rect[1] - frame.y) / Math.max(1, bounds[1] - baseline), (frame.y - rect[3]) / Math.max(1, baseline - bounds[3]));
+    if (room > 0 && room < 1) {
+      outlines.resize(room * 100, room * 100);
+      var smaller = outlines.geometricBounds;
+      // It was made smaller around its middle: the baseline is as far from its top as before, in the new size
+      baseline = smaller[1] - (bounds[1] - baseline) * room;
+      bounds = smaller;
+    }
     outlines.translate((rect[0] + rect[2] - bounds[0] - bounds[2]) / 2, frame.y - baseline);
   } catch (_withoutGhost) {
   } finally {

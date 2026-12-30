@@ -76,6 +76,36 @@ class GroupItem extends Item {
   }
 }
 
+/** Text with letters 0.62 of its size wide and 0.7 high, some of which go below the baseline. Its outlines are a box. */
+class TextFrame extends Item {
+  anchor = [100, 100];
+  contents = "";
+  textRange = { characterAttributes: { size: 12 } };
+  constructor(layer, ids) {
+    super("TextFrame", layer, layer, ids);
+    this.pathPoints = [];
+  }
+  anchors() {
+    return [this.anchor];
+  }
+  createOutline() {
+    const { size } = this.textRange.characterAttributes;
+    const [[x, y], width] = [this.anchor, [...this.contents].length * size * 0.62];
+    const [top, bottom] = [y + size * 0.7, /[pqgy]/.test(this.contents) ? y - size * 0.2 : y];
+    this.remove();
+    const outlines = new GroupItem(this.layer, this.layer, this.uuid ? { next: 900000 } : null);
+    outlines.contents = this.contents;
+    outlines.resize = (across, up) => {
+      const [left, high, right, low] = outlines.geometricBounds;
+      const middle = [(left + right) / 2, (high + low) / 2];
+      outlines.change(([px, py]) => [middle[0] + ((px - middle[0]) * across) / 100, middle[1] + ((py - middle[1]) * up) / 100]);
+    };
+    outlines.pathItems.add().setEntirePath([[x, bottom], [x + width, bottom], [x + width, top], [x, top]]);
+    this.layer.list.unshift(outlines);
+    return outlines;
+  }
+}
+
 /** What a script gets of `document` when every question to Illustrator takes `callMs` on `clock`. A place or a box comes in one answer. */
 function slowed(object, clock, callMs) {
   const known = new WeakMap();
@@ -124,6 +154,7 @@ export function illustrator(source, { hasIds = true, callMs = 0 } = {}) {
       Object.defineProperty(layer, "pathItems", { get: () => Object.assign(layer.list.filter(({ typename }) => typename === "PathItem"), { add: () => added(new PathItem("PathItem", layer, layer, ids)) }) });
       layer.compoundPathItems = { add: () => added(new CompoundPathItem(layer, layer, ids)) };
       layer.groupItems = { add: () => added(new GroupItem(layer, layer, ids)) };
+      layer.textFrames = { add: () => added(new TextFrame(layer, ids)) };
       return layer;
     };
     const canvas = [-CANVAS / 2, CANVAS / 2, CANVAS / 2, -CANVAS / 2];
