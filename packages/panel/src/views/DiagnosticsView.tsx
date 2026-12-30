@@ -5,7 +5,7 @@ import { Windowed } from "../components/Windowed";
 import { Icon, SeverityIcon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import { diagnosticErrorCode } from "../lib/diagnostic-codes";
-import { useCurrentAudit } from "../lib/outlines";
+import { useFindings } from "../lib/outlines";
 import { canFix, fixWarnings, warningLetter } from "../lib/warnings";
 import { copyText } from "../lib/clipboard";
 import { useStudio } from "../state/project-store";
@@ -27,7 +27,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
   const [chosen, setChosen] = useState<QADiagnostic | null>(null);
   useEffect(() => setChosen(null), [state.openedFonts]);
 
-  const findings = useCurrentAudit(project);
+  const { findings, isCurrent } = useFindings(project, state.openedFonts);
   const issues = useMemo(() => {
     if (!findings) return [];
     const raw = findings.filter((i) => i.code !== "EMPTY_GLYPH");
@@ -222,7 +222,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
           className="ai-flat-icon-btn"
           title="Auto-Fix Selected Glyph (Winding, Extrema, Grid)"
           aria-label="Auto-Fix Selected"
-          disabled={!selected || !canFix(selected) || !project.glyphs[selected.glyphName]}
+          disabled={!isCurrent || !selected || !canFix(selected) || !project.glyphs[selected.glyphName]}
           onClick={() => selected && fixWarnings(project, [selected], dispatch)}
         >
           <Icon name="check" />
@@ -232,7 +232,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
           className="ai-flat-icon-btn"
           title="Auto-Fix All Glyphs (Winding, Extrema, Grid)"
           aria-label="Auto-Fix All"
-          disabled={!issues.some(canFix)}
+          disabled={!isCurrent || !issues.some(canFix)}
           onClick={() => fixWarnings(project, issues, dispatch)}
         >
           <Icon name="checkAll" />
@@ -242,7 +242,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
           className="ai-flat-icon-btn"
           title="Copy Diagnostics Log"
           aria-label="Copy Log"
-          disabled={!findings}
+          disabled={!isCurrent}
           onClick={handleCopyLog}
         >
           <Icon name="copy" />

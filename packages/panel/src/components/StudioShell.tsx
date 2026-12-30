@@ -6,7 +6,7 @@ import { focusExistingGlyphArtboardInIllustrator, setAutoFitInIllustrator } from
 import { handOver } from "../lib/handover";
 import { tellKernMaster } from "../lib/kern-master";
 import { openArtboardOf, slotOf, withGlyphFor } from "../lib/new-glyph";
-import { useCurrentAudit } from "../lib/outlines";
+import { useFindings } from "../lib/outlines";
 import { onPanelMessage, tellPanels, type PanelMessage } from "../lib/panel-messages";
 import { openPanel, watchOpenedPanels } from "../lib/panel-window";
 import { useShellMenu, type ShellCommand } from "../lib/shell-menu";
@@ -63,7 +63,7 @@ export function StudioShell() {
   const stage = useBottomStage(drawers, () => setChosenNames([]));
   const isTypingInStage = stage.isOpen && sequence.isTyping;
 
-  const findings = useCurrentAudit(project);
+  const { findings } = useFindings(project, state.openedFonts);
   const warnings = useMemo(() => findings ? warningsOf(findings) : [], [findings]);
   const hasLetters = useMemo(() => Object.keys(project.glyphs).some((name) => name !== ".notdef" && name !== "space"), [project.glyphs]);
 

@@ -287,6 +287,26 @@ describe("automatic outline fixes", () => {
     assert.equal(view.state().statusMessage, "Fixed 2 letters");
   });
 
+  it("names a letter whose character belongs to another one", async () => {
+    const view = await problems({ ...one, glyphs: { ...one.glyphs, V: { ...one.glyphs.V, unicode: 65, character: "A" } } });
+    assert.equal(view.rows().find((row) => row.textContent.includes("W301")).childNodes[3].textContent, "V");
+  });
+
+  it("keeps the list while the same font is checked again", async (t) => {
+    const view = await problems(reversed("A", "V"));
+    await select(view, "W101");
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    let now = performance.now();
+    const clock = t.mock.method(performance, "now", () => (now += 100));
+    const { glyphs } = view.font();
+    await view.run({ type: "COMMIT_PROJECT", project: { ...view.font(), glyphs: Object.fromEntries(Object.entries(glyphs).map(([name, own]) => [name, { ...own }])) } });
+    clock.mock.restore();
+    assert.equal(view.rows().filter((row) => row.textContent.includes("W101")).length, 2);
+    assert.ok(view.button("Auto-Fix All").disabled);
+    await act(() => { t.mock.timers.tick(100); });
+    assert.ok(!view.button("Auto-Fix Selected").disabled);
+  });
+
   it("fixes a single master and leaves no further winding warning", async () => {
     const view = await problems(reversed("V"));
     await view.press("Auto-Fix All");

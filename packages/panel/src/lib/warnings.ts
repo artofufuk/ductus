@@ -1,5 +1,5 @@
 /** The findings about a font that the bar at the top counts. */
-import { addExtremesWithSplits, checkCompatibility, contourArea, correctDirection, defaultMasterId, masterLayer, outlineOf, roundContours, withLayer } from "@ductus/font-engine";
+import { addExtremesWithSplits, checkCompatibility, contourArea, correctDirection, defaultMasterId, glyphNameForChar, masterLayer, outlineOf, roundContours, withLayer } from "@ductus/font-engine";
 import type { FontProject, GlyphContour, GlyphData, QADiagnostic } from "@ductus/shared";
 import type { StudioAction } from "../state/project-store";
 import { isEqual } from "./is-equal";
@@ -11,9 +11,11 @@ export function canFix(issue: QADiagnostic): issue is QADiagnostic & { glyphName
   return Boolean(issue.glyphName) && FIXABLE.has(issue.code);
 }
 
-/** Spaces, unencoded letters and missing glyphs are identified by name. */
+/** The character, or the name where there is none to see or where it belongs to another letter. */
 export function warningLetter(project: FontProject, { glyphName }: QADiagnostic): string {
-  return glyphName ? project.glyphs[glyphName]?.character?.trim() || glyphName : "";
+  if (!glyphName) return "";
+  const character = project.glyphs[glyphName]?.character?.trim();
+  return character && (glyphNameForChar(project, character) ?? glyphName) === glyphName ? character : glyphName;
 }
 
 /** Errors and warnings, of which each contour has one of a kind however many of its points are concerned. */

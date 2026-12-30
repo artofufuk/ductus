@@ -11,15 +11,27 @@ const audit = createProjectAuditor();
 /** So long a change of the font may wait for its audit; the rest is done in between. */
 const AT_ONCE_MS = 24;
 
-/** Actions on the findings must wait for the current project to finish its audit. */
-export function useCurrentAudit(project: FontProject): readonly QADiagnostic[] | null {
+/** The findings of `project`, null until all of it is checked. */
+function useCurrentAudit(project: FontProject): readonly QADiagnostic[] | null {
   const [, showFindings] = useReducer((count: number) => count + 1, 0);
   const isDone = useMemo(() => audit.advance(project, timeFor(AT_ONCE_MS)), [project]);
   useEffect(() => (isDone ? undefined : inSlices((hasTime) => audit.advance(project, hasTime), showFindings)), [project, isDone]);
   return audit.advance(project, () => false) ? audit(project) : null;
 }
 
-/** Read-only summaries keep their last findings while a large font is being checked. */
+/**
+ * The findings to show. The last ones stay while a large font is checked again,
+ * and must not be acted on then. Those of another font, which has another
+ * number in `openedFonts`, go at once: `findings` is null until there are new ones.
+ */
+export function useFindings(project: FontProject, openedFonts: number): { findings: readonly QADiagnostic[] | null; isCurrent: boolean } {
+  const current = useCurrentAudit(project);
+  const last = useRef<{ openedFonts: number; findings: readonly QADiagnostic[] | null }>({ openedFonts, findings: null });
+  if (current || last.current.openedFonts !== openedFonts) last.current = { openedFonts, findings: current };
+  return { findings: last.current.findings, isCurrent: current !== null };
+}
+
+/** The findings of `project`. Those of a large font come later, and until then the last ones stay. */
 export function useAudit(project: FontProject): readonly QADiagnostic[] {
   const last = useRef<readonly QADiagnostic[]>([]);
   const findings = useCurrentAudit(project);
