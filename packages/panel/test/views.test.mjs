@@ -249,6 +249,44 @@ describe("automatic outline fixes", () => {
     });
   }
 
+  it("turns a letter in every master where points at the extremes cannot be added", async () => {
+    const font = curved("neither");
+    const turned = (layer) => ({ ...layer, contours: layer.contours.map(engine.reverseContour) });
+    font.glyphs.O = { ...turned(font.glyphs.O), layers: Object.fromEntries(Object.entries(font.glyphs.O.layers).map(([id, layer]) => [id, turned(layer)])) };
+    const areaOf = (own) => own.masters.map(({ id }) => engine.contourArea(engine.masterLayer(own, "O", id).contours[0]));
+    assert.ok(areaOf(font).every((area) => area < 0));
+    const view = await problems(font);
+    await view.pressOn(view.rows().find((row) => row.childNodes[3].textContent === "O" && row.textContent.includes("W101")));
+    await view.press("Auto-Fix Selected");
+    assert.ok(areaOf(view.font()).every((area) => area > 0));
+    assert.equal(view.font().glyphs.O.contours[0].nodes.length, 4);
+    assert.deepEqual(engine.checkCompatibility(view.font(), "O"), []);
+    assert.equal(view.state().statusMessage, "Fixed 1 letter");
+  });
+
+  it("corrects a negative width also where the points of the letter have to stay", async () => {
+    const font = curved("neither");
+    font.glyphs.O = { ...font.glyphs.O, advanceWidth: -5 };
+    const view = await problems(font);
+    await view.press("Auto-Fix All");
+    assert.equal(view.font().glyphs.O.advanceWidth, 0);
+    assert.equal(view.font().glyphs.O.contours[0].nodes.length, 4);
+  });
+
+  it("fixes a letter that another master does not have yet", async () => {
+    const font = curved("bottom");
+    font.glyphs.O.layers[font.masters[1].id].contours = [];
+    font.glyphs.V.layers[font.masters[1].id].contours = [];
+    const view = await problems(font);
+    await view.press("Auto-Fix All");
+    const [regular, , italic] = font.masters;
+    for (const { id } of [regular, italic]) {
+      assert.ok(engine.contourArea(engine.masterLayer(view.font(), "V", id).contours[0]) > 0);
+      assert.equal(engine.masterLayer(view.font(), "O", id).contours[0].nodes.length, 5);
+    }
+    assert.equal(view.state().statusMessage, "Fixed 2 letters");
+  });
+
   it("fixes a single master and leaves no further winding warning", async () => {
     const view = await problems(reversed("V"));
     await view.press("Auto-Fix All");
