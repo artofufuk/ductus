@@ -256,4 +256,12 @@ print("FEA_OK")
     assert.match(generateFeatures(small), /sub a\.sc by a\.sc\.wght600;/);
     assert.equal(instantiateProject(small, { wght: 700 }).glyphs["a.sc"].advanceWidth, 450);
   });
+
+  it("writes the kerning from top to bottom with its classes, exceptions first", () => {
+    const tall = (name: string, unicode: number) => makeGlyph(name, unicode, 1000, [rectCCW(100, 0, 900, 800)]);
+    const project = makeBaseProject({ one: tall("one", 0x4e00), two: tall("two", 0x4e8c), three: tall("three", 0x4e09) });
+    project.verticalKerning = [{ left: "@MMK_L_flat", right: "two", value: -50 }, { left: "one", right: "two", value: -10, exception: true }];
+    project.verticalKerningClasses = { left: { "@MMK_L_flat": ["one", "three"] }, right: {} };
+    assert.match(generateFeatures(project), /@V_MMK_L_flat = \[one three\];[\s\S]*feature vkrn \{\n {2}pos one two <0 0 0 -10>;\n {2}enum pos @V_MMK_L_flat two <0 0 0 -50>;\n\} vkrn;/);
+  });
 });

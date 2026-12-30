@@ -116,7 +116,11 @@ export function withoutKerningOf(project: FontProject, glyphNames: Iterable<stri
   return {
     ...project,
     kerning: remaining(project.kerning),
-    masters: project.masters.map((master) => (master.kerning ? { ...master, kerning: remaining(master.kerning) } : master)),
+    ...(project.verticalKerning && { verticalKerning: remaining(project.verticalKerning) }),
+    masters: project.masters.map((master) => {
+      if (!master.kerning && !master.verticalKerning) return master;
+      return { ...master, ...(master.kerning && { kerning: remaining(master.kerning) }), ...(master.verticalKerning && { verticalKerning: remaining(master.verticalKerning) }) };
+    }),
   };
 }
 

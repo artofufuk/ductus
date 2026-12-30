@@ -222,7 +222,8 @@ export function deleteLetters(project: FontProject, names: readonly string[]): F
   const gone = new Set(names);
   const whole = dependentGlyphs(project, gone).reduce((font, name) => drawOutComponents(font, name), project);
   const kept = withoutKerningOf(whole, gone);
-  return { ...kept, glyphs: Object.fromEntries(Object.entries(whole.glyphs).filter(([name]) => !gone.has(name))) };
+  const sequences = kept.variationSequences?.filter(({ glyph }) => !glyph || !gone.has(glyph));
+  return { ...kept, ...(sequences && { variationSequences: sequences }), glyphs: Object.fromEntries(Object.entries(whole.glyphs).filter(([name]) => !gone.has(name))) };
 }
 
 /** Moves one part of a glyph in one master, or changes its settings if it is a smart one. */
