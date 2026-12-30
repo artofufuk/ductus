@@ -1,25 +1,91 @@
 /** The fvar, avar and STAT tables: axes, named instances, and their names. */
 import type { DesignAxis, FontInstance } from "@ductus/shared";
 import { BinaryWriter } from "../binary.js";
-import type { NameRecord } from "../tables/name.js";
+import { sanitizePostScriptName, type NameRecord } from "../tables/name.js";
 
 const FIRST_OWN_NAME_ID = 256;
-const NO_NAME = 0xffff;
+const VARIATION_PS_PREFIX_ID = 25;
 const ELIDABLE_AXIS_VALUE_NAME = 0x0002;
+const OLDER_SIBLING_FONT_ATTRIBUTE = 0x0001;
 
-/** Name IDs for strings that the standard ones do not cover; equal strings share one. */
+const STANDARD_VALUES: Readonly<Record<string, readonly [value: number, name: string][]>> = {
+  wght: [
+    [100, "Thin"],
+    [200, "ExtraLight"],
+    [300, "Light"],
+    [400, "Regular"],
+    [500, "Medium"],
+    [600, "SemiBold"],
+    [700, "Bold"],
+    [800, "ExtraBold"],
+    [900, "Black"],
+  ],
+  wdth: [
+    [50, "UltraCondensed"],
+    [62.5, "ExtraCondensed"],
+    [75, "Condensed"],
+    [87.5, "SemiCondensed"],
+    [100, "Normal"],
+    [112.5, "SemiExpanded"],
+    [125, "Expanded"],
+    [150, "ExtraExpanded"],
+    [200, "UltraExpanded"],
+  ],
+  ital: [
+    [0, "Roman"],
+    [1, "Italic"],
+  ],
+  slnt: [[0, "Upright"]],
+};
+
+const standardValueName = (tag: string, value: number): string | undefined =>
+  STANDARD_VALUES[tag]?.find(([at]) => Math.abs(at - value) < 1e-3)?.[1];
+
+/** Name IDs for strings that the standard ones do not cover; equal strings share one and reuse existing standard IDs. */
 class NameIds {
   private readonly ids = new Map<string, number>();
+  private readonly standard = new Map<string, number>();
+  private readonly fixed = new Map<number, string>();
+  private nextId = FIRST_OWN_NAME_ID;
+
+  constructor(existing: readonly NameRecord[] = []) {
+    for (const { nameID, value } of existing) {
+      if (nameID >= 1 && nameID <= 255 && !this.standard.has(value)) this.standard.set(value, nameID);
+    }
+  }
 
   id(value: string): number {
-    const id = this.ids.get(value) ?? FIRST_OWN_NAME_ID + this.ids.size;
-    this.ids.set(value, id);
+    const std = this.standard.get(value);
+    if (std !== undefined) return std;
+    return this.ownId(value);
+  }
+
+  /** Always returns a font-specific name ID (>= 256), required by fvar postScriptNameID. */
+  ownId(value: string): number {
+    let id = this.ids.get(value);
+    if (id === undefined) {
+      id = this.nextId++;
+      this.ids.set(value, id);
+    }
     return id;
   }
 
-  get records(): NameRecord[] {
-    return [...this.ids].map(([value, nameID]) => ({ nameID, value }));
+  setFixed(nameID: number, value: string): void {
+    if (!this.fixed.has(nameID)) this.fixed.set(nameID, value);
   }
+
+  get records(): NameRecord[] {
+    return [
+      ...[...this.fixed].map(([nameID, value]) => ({ nameID, value })),
+      ...[...this.ids].map(([value, nameID]) => ({ nameID, value })),
+    ];
+  }
+}
+
+interface StatAxis {
+  tag: string;
+  nameID: number;
+  ordering: number;
 }
 
 interface NamedAxis extends DesignAxis {
@@ -33,20 +99,18 @@ interface NamedInstance {
   coords: number[];
 }
 
-/** A name for a position on one axis. */
-interface AxisValue {
-  axis: number;
-  value: number;
-  nameID: number;
-  /** The axis default, whose name font menus leave out. */
-  elidable: boolean;
-}
+/** A STAT axis value entry (format 1, format 3 linked, or format 4 multi-axis). */
+type StatValue =
+  | { format: 1; axis: number; value: number; nameID: number; flags: number }
+  | { format: 3; axis: number; value: number; linkedValue: number; nameID: number; flags: number }
+  | { format: 4; coords: { axis: number; value: number }[]; nameID: number; flags: number };
 
 /** Segment maps, which need the ends and the middle of the scale in place. */
 function encodeAvar(axes: DesignAxis[]): Uint8Array | null {
   const maps = axes.map(({ map = [] }) => {
     const inner = map.filter(([from]) => from > -1 && from < 1 && from !== 0);
-    return ([[-1, -1], [0, 0], [1, 1], ...inner] as [number, number][]).sort(([a], [b]) => a - b);
+    const merged = ([[-1, -1], [0, 0], [1, 1], ...inner] as [number, number][]).sort(([a], [b]) => a - b);
+    return merged;
   });
   if (maps.every((map) => map.every(([from, to]) => from === to))) return null;
   const w = new BinaryWriter(8 + maps.length * 14);
@@ -74,25 +138,57 @@ function encodeFvar(axes: NamedAxis[], instances: NamedInstance[]): Uint8Array {
   return w.toUint8Array();
 }
 
-function encodeStat(axes: NamedAxis[], values: AxisValue[]): Uint8Array {
+function statValueSize(entry: StatValue): number {
+  if (entry.format === 1) return 12;
+  if (entry.format === 3) return 16;
+  return 8 + entry.coords.length * 6;
+}
+
+/** STAT version 1.2 with Format 1, Format 3 (style linking), and Format 4 (multi-axis combinations). */
+function encodeStat(axes: StatAxis[], values: StatValue[], elidedFallbackNameID: number): Uint8Array {
   const axesAt = 20;
   const valueOffsetsAt = axesAt + axes.length * 8;
-  const w = new BinaryWriter(valueOffsetsAt + values.length * 14);
-  w.uint16(1).uint16(1).uint16(8).uint16(axes.length).uint32(axesAt);
-  w.uint16(values.length).uint32(values.length > 0 ? valueOffsetsAt : 0).uint16(2); // elided fallback: the style name
-  axes.forEach(({ tag, nameID }, i) => w.tag(tag).uint16(nameID).uint16(i));
-  values.forEach((_, i) => w.uint16(values.length * 2 + i * 12));
-  for (const { axis, value, nameID, elidable } of values) {
-    w.uint16(1).uint16(axis).uint16(elidable ? ELIDABLE_AXIS_VALUE_NAME : 0).uint16(nameID).fixed1616(value);
+  const recordsBytes = values.reduce((sum, v) => sum + statValueSize(v), 0);
+  const w = new BinaryWriter(valueOffsetsAt + values.length * 2 + recordsBytes);
+  w.uint16(1).uint16(2).uint16(8).uint16(axes.length).uint32(axesAt);
+  w.uint16(values.length).uint32(values.length > 0 ? valueOffsetsAt : 0).uint16(elidedFallbackNameID);
+  for (const { tag, nameID, ordering } of axes) w.tag(tag).uint16(nameID).uint16(ordering);
+  let cursor = values.length * 2;
+  for (const entry of values) {
+    w.uint16(cursor);
+    cursor += statValueSize(entry);
+  }
+  for (const entry of values) {
+    if (entry.format === 1) {
+      w.uint16(1).uint16(entry.axis).uint16(entry.flags).uint16(entry.nameID).fixed1616(entry.value);
+    } else if (entry.format === 3) {
+      w.uint16(3).uint16(entry.axis).uint16(entry.flags).uint16(entry.nameID).fixed1616(entry.value).fixed1616(entry.linkedValue);
+    } else {
+      w.uint16(4).uint16(entry.coords.length).uint16(entry.flags).uint16(entry.nameID);
+      for (const { axis, value } of entry.coords) w.uint16(axis).fixed1616(value);
+    }
   }
   return w.toUint8Array();
 }
 
-/** The axis an instance's name describes: the only one off its default, or the only one there is. */
-function describedAxis(coords: number[], axes: DesignAxis[]): number | null {
-  const moved = [...axes.keys()].filter((i) => coords[i] !== axes[i].default);
-  if (moved.length === 1) return moved[0];
-  return moved.length === 0 && axes.length === 1 ? 0 : null;
+function uniquePsName(base: string, used: Set<string>): string {
+  const clean = sanitizePostScriptName(base, "Instance");
+  if (!used.has(clean)) {
+    used.add(clean);
+    return clean;
+  }
+  for (let n = 2; ; n++) {
+    const suffix = String(n);
+    const candidate = `${clean.slice(0, Math.max(1, 63 - suffix.length))}${suffix}`;
+    if (!used.has(candidate)) {
+      used.add(candidate);
+      return candidate;
+    }
+  }
+}
+
+function normalizeStyleWords(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, "");
 }
 
 export interface AxisTables {
@@ -105,29 +201,137 @@ export interface AxisTables {
   instanceCount: number;
 }
 
-export function buildAxisTables(designAxes: DesignAxis[], designInstances: FontInstance[], warnings: string[]): AxisTables {
-  const names = new NameIds();
+export interface AxisTableMeta {
+  familyName?: string;
+  styleName?: string;
+  isItalic?: boolean;
+  existingNames?: readonly NameRecord[];
+}
+
+export function buildAxisTables(
+  designAxes: DesignAxis[],
+  designInstances: FontInstance[],
+  warnings: string[],
+  meta: AxisTableMeta = {}
+): AxisTables {
+  const existing = meta.existingNames ?? [];
+  const names = new NameIds(existing);
+  const psPrefix = (meta.familyName || "Font").replace(/[^A-Za-z0-9]/g, "").slice(0, 63) || "Font";
+  names.setFixed(VARIATION_PS_PREFIX_ID, psPrefix);
+
   const axes = designAxes.map((axis): NamedAxis => ({ ...axis, nameID: names.id(axis.name || axis.tag) }));
+  const statAxes: StatAxis[] = axes.map(({ tag, nameID }, ordering) => ({ tag, nameID, ordering }));
+  const hasItalAxis = axes.some(({ tag }) => tag === "ital");
+  const extraItalAxis = !hasItalAxis && Boolean(meta.isItalic);
+  if (extraItalAxis) {
+    statAxes.push({ tag: "ital", nameID: names.id("Italic"), ordering: statAxes.length });
+  }
+
+  const singleAxisNames = new Map<string, string>(); // `${axis}:${value}` -> label
+  const defaultElidable = new Map<number, boolean>();
   const instances: NamedInstance[] = [];
-  const values = new Map<string, AxisValue>();
+  const usedPsNames = new Set<string>();
+  const keptInstances: { name: string; nameID: number; coords: number[]; moved: number[] }[] = [];
+
   for (const { name, postscriptName, location } of designInstances) {
     const coords = axes.map(({ tag, default: def }) => location[tag] ?? def);
     if (coords.some((v, i) => v < axes[i].min || v > axes[i].max)) {
       warnings.push(`instance '${name}' lies outside the axes and was left out of fvar`);
       continue;
     }
-    const psNameID = postscriptName ? names.id(postscriptName) : NO_NAME;
+    const rawPs = postscriptName ? postscriptName : `${psPrefix}-${name.replace(/[^A-Za-z0-9_]/g, "") || "Instance"}`;
+    const psName = uniquePsName(rawPs, usedPsNames);
+    const psNameID = names.ownId(psName);
     const nameID = names.id(name);
     instances.push({ nameID, psNameID, coords });
-    const axis = describedAxis(coords, axes);
-    if (axis === null) continue;
-    const value = coords[axis];
-    const key = `${axis}:${value}`;
-    if (!values.has(key)) values.set(key, { axis, value, nameID, elidable: value === axes[axis].default });
+    const moved = [...axes.keys()].filter((i) => coords[i] !== axes[i].default);
+    keptInstances.push({ name, nameID, coords, moved });
+    if (moved.length === 1) {
+      const axis = moved[0];
+      const key = `${axis}:${coords[axis]}`;
+      if (!singleAxisNames.has(key)) singleAxisNames.set(key, name);
+    } else if (moved.length === 0 && axes.length === 1) {
+      const key = `0:${coords[0]}`;
+      if (!singleAxisNames.has(key)) singleAxisNames.set(key, name);
+    }
   }
+
+  // Ensure every axis has an entry for its default value.
+  for (let i = 0; i < axes.length; i++) {
+    const axis = axes[i];
+    const key = `${i}:${axis.default}`;
+    if (!singleAxisNames.has(key)) {
+      const fallback = standardValueName(axis.tag, axis.default) ?? (axis.tag === "wght" ? "Regular" : axis.tag === "wdth" ? "Normal" : axis.tag === "ital" ? "Roman" : axis.name || axis.tag);
+      singleAxisNames.set(key, fallback);
+    }
+    defaultElidable.set(i, true);
+  }
+
+  // Build single-axis STAT entries (Format 1, or Format 3 for style-linked defaults).
+  const statValues: StatValue[] = [];
+  const addedSingle = new Set<string>();
+  const addSingle = (axisIndex: number, value: number, label: string, elidable: boolean) => {
+    const key = `${axisIndex}:${value}`;
+    if (addedSingle.has(key)) return;
+    addedSingle.add(key);
+    const axis = axes[axisIndex];
+    const nameID = names.id(label);
+    const flags = elidable ? ELIDABLE_AXIS_VALUE_NAME : 0;
+    if (axis.tag === "wght" && Math.abs(value - 400) < 1e-3 && axis.min <= 400 && axis.max >= 700) {
+      statValues.push({ format: 3, axis: axisIndex, value, linkedValue: 700, nameID, flags });
+    } else if (axis.tag === "ital" && Math.abs(value) < 1e-3 && axis.min <= 0 && axis.max >= 1) {
+      statValues.push({ format: 3, axis: axisIndex, value, linkedValue: 1, nameID, flags });
+    } else {
+      statValues.push({ format: 1, axis: axisIndex, value, nameID, flags });
+    }
+  };
+
+  for (const [key, label] of singleAxisNames) {
+    const [axisStr, valStr] = key.split(":");
+    const axisIndex = Number(axisStr);
+    const value = Number(valStr);
+    const isDefault = Math.abs(value - axes[axisIndex].default) < 1e-3;
+    addSingle(axisIndex, value, label, isDefault && Boolean(defaultElidable.get(axisIndex)));
+  }
+
+  // Handle multi-axis instances: decompose when parts are known, otherwise emit Format 4.
+  for (const { name, nameID, coords, moved } of keptInstances) {
+    if (moved.length < 2) continue;
+    const partLabels = moved.map((axisIndex) => singleAxisNames.get(`${axisIndex}:${coords[axisIndex]}`) ?? standardValueName(axes[axisIndex].tag, coords[axisIndex]));
+    const canDecompose =
+      partLabels.every((label) => label !== undefined) &&
+      partLabels.every((label) => normalizeStyleWords(name).includes(normalizeStyleWords(label!))) &&
+      normalizeStyleWords(name).length === partLabels.reduce((sum, label) => sum + normalizeStyleWords(label!).length, 0);
+    if (canDecompose) {
+      moved.forEach((axisIndex, idx) => {
+        addSingle(axisIndex, coords[axisIndex], partLabels[idx]!, false);
+      });
+    } else {
+      statValues.push({
+        format: 4,
+        coords: moved.map((axis) => ({ axis, value: coords[axis] })),
+        nameID,
+        flags: 0,
+      });
+    }
+  }
+
+  if (extraItalAxis) {
+    statValues.push({
+      format: 1,
+      axis: statAxes.length - 1,
+      value: 1,
+      nameID: names.id("Italic"),
+      flags: OLDER_SIBLING_FONT_ATTRIBUTE,
+    });
+  }
+
+  const regularRec = existing.find(({ nameID }) => nameID === 2);
+  const elidedFallbackNameID = regularRec && regularRec.value === "Regular" ? 2 : names.id("Regular");
+
   return {
     fvar: encodeFvar(axes, instances),
-    stat: encodeStat(axes, [...values.values()]),
+    stat: encodeStat(statAxes, statValues, elidedFallbackNameID),
     avar: encodeAvar(axes),
     names: names.records,
     instanceCount: instances.length,

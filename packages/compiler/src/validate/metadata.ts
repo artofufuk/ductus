@@ -62,12 +62,15 @@ export function checkName(v: Validation): void {
     const record = 6 + i * 12;
     const key = [0, 2, 4, 6].map((field) => t.u16(record + field));
     if (previous) {
+      let same = true;
       for (let j = 0; j < 4; j++) {
         if (key[j] !== previous[j]) {
           if (key[j] < previous[j]) sorted = false;
+          same = false;
           break;
         }
       }
+      if (same) v.warn("name", `duplicate name record for nameID ${key[3]}`);
     }
     previous = key;
     const length = t.u16(record + 8);

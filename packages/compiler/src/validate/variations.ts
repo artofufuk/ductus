@@ -87,6 +87,15 @@ export function checkFvar(v: Validation): void {
   const instancesAt = axesAt + axisCount * axisSize;
   if (instanceCount > 0 && !t.has(instancesAt, instanceCount * instanceSize)) {
     v.error("fvar", "instance records run past the table");
+    return;
+  }
+  if (instanceSize >= 4 + axisCount * 4 + 2) {
+    for (let i = 0; i < instanceCount; i++) {
+      const psId = t.u16(instancesAt + i * instanceSize + 4 + axisCount * 4);
+      if (psId !== 0xffff && (psId < 256 || psId > 32767)) {
+        v.error("fvar", `instance ${i} postScriptNameID ${psId} is out of range`);
+      }
+    }
   }
 }
 
@@ -165,6 +174,16 @@ export function checkStat(v: Validation): void {
       continue;
     }
     const format = t.u16(at);
-    if (format < 1 || format > 4) v.error("STAT", `axis value ${i} has unknown format ${format}`);
+    if (format < 1 || format > 4) {
+      v.error("STAT", `axis value ${i} has unknown format ${format}`);
+      continue;
+    }
+    if (format === 1 && !t.has(at, 12)) v.error("STAT", `axis value ${i} format 1 runs past the table`);
+    else if (format === 2 && !t.has(at, 20)) v.error("STAT", `axis value ${i} format 2 runs past the table`);
+    else if (format === 3 && !t.has(at, 16)) v.error("STAT", `axis value ${i} format 3 runs past the table`);
+    else if (format === 4) {
+      if (!t.has(at, 8)) v.error("STAT", `axis value ${i} format 4 header runs past the table`);
+      else if (!t.has(at, 8 + t.u16(at + 2) * 6)) v.error("STAT", `axis value ${i} format 4 records run past the table`);
+    }
   }
 }

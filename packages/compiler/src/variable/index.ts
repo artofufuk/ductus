@@ -42,7 +42,8 @@ import { withinLimits } from "../limits.js";
 import { compileResult, curveTolerance, exportNotesOf, type CompileOptions, type CompileReport, type CompileResult } from "../options.js";
 import { assembleSfnt, SFNT_VERSION, type TableEntry } from "../sfnt.js";
 import { buildStaticFont, requestedSubset } from "../static-font.js";
-import { buildNameTable } from "../tables/name.js";
+import { buildNameTable, projectNames } from "../tables/name.js";
+import { styleFlags } from "../tables/style.js";
 import { verticalPlace, type VerticalPlace } from "../tables/vertical.js";
 import { anchorVariations } from "./anchors.js";
 import { varyingKerning } from "./kerning.js";
@@ -191,7 +192,12 @@ function compileVariable(source: FontProject, options: VariableCompileOptions, i
   function finish(outlineTables: TableEntry[], advances: RegionDelta[][], variedGlyphs: number): CompileResult<VariableCompileReport> {
     const metrics = metricVariations(compiled, model);
     const nameWarnings: string[] = [];
-    const axes = buildAxisTables(space.axes, defaultProject.instances ?? [], nameWarnings);
+    const axes = buildAxisTables(space.axes, defaultProject.instances ?? [], nameWarnings, {
+      familyName: defaultProject.familyName,
+      styleName: defaultProject.styleName,
+      isItalic: styleFlags(defaultProject).isItalic,
+      existingNames: projectNames(defaultProject),
+    });
     const tables = [
       ...base.tables.filter(({ tag }) => tag !== "name" && tag !== "CFF "),
       ...outlineTables,
