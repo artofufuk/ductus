@@ -15,7 +15,7 @@ done
 
 echo "Installing Ductus CEP bundle into $EXT_DIR..."
 rm -rf "$EXT_DIR"
-rm -rf "$HOME/Library/Caches/CSXS/cep_cache/"*ductus* 2>/dev/null || true
+rm -rf "$HOME/Library/Caches/CSXS/cep_cache/"*_com.artofufuk.ductus "$HOME/Library/Caches/CSXS/cep_cache/"*_com.artofufuk.ductus.*
 mkdir -p "$EXT_DIR/CSXS" "$EXT_DIR/client" "$EXT_DIR/host"
 cp "$REPO_ROOT/cep/CSXS/manifest.xml" "$EXT_DIR/CSXS/manifest.xml"
 if [ "${1:-}" = "--debug" ]; then cp "$REPO_ROOT/cep/.debug" "$EXT_DIR/.debug"; fi

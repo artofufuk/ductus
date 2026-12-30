@@ -31,7 +31,7 @@ UninstallDisplayName=Ductus
 
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\*"
-Type: filesandordirs; Name: "{localappdata}\Temp\cep_cache\*ductus*"
+Type: filesandordirs; Name: "{localappdata}\Temp\cep_cache\*_com.artofufuk.ductus.*"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

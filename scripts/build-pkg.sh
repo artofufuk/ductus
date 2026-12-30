@@ -34,6 +34,20 @@ is_regular_user() {
   esac
 }
 
+# As the user and not as root: everything in there can be changed by the user,
+# also into links to places that only root may touch. rm deletes a link itself
+# and never what it leads to. A copy that was put there with sudo stays.
+remove_old_copy() {
+  sudo -n -u "$1" /bin/sh -c '
+    cd / || exit
+    rm -rf "$1/Library/Application Support/Adobe/CEP/extensions/com.artofufuk.ductus"
+    rm -rf "$1/Library/Caches/CSXS/cep_cache/"*_com.artofufuk.ductus "$1/Library/Caches/CSXS/cep_cache/"*_com.artofufuk.ductus.*
+  ' sh "$2" >/dev/null 2>&1
+  if [ -e "$2/Library/Application Support/Adobe/CEP/extensions/com.artofufuk.ductus" ]; then
+    echo "Ductus: an older copy in the folder of $1 could not be removed. Illustrator may show that one: $2/Library/Application Support/Adobe/CEP/extensions/com.artofufuk.ductus"
+  fi
+}
+
 configure_user() {
   TARGET_USER="$1"
   USER_HOME="$(dscl . -read "/Users/$TARGET_USER" NFSHomeDirectory 2>/dev/null | sed -e 's/^NFSHomeDirectory://' -e 's/^ *//' | tr -d '\n')"
@@ -42,8 +56,7 @@ configure_user() {
   fi
   USER_UID="$(id -u "$TARGET_USER" 2>/dev/null || true)"
   if [ -n "$USER_HOME" ] && [ -d "$USER_HOME" ]; then
-    rm -rf "$USER_HOME/Library/Application Support/Adobe/CEP/extensions/com.artofufuk.ductus"
-    rm -rf "$USER_HOME/Library/Caches/CSXS/cep_cache/"*ductus* 2>/dev/null || true
+    remove_old_copy "$TARGET_USER" "$USER_HOME"
   fi
   if [ -n "$USER_UID" ]; then
     for v in 10 11 12 13 14 15 16 17; do
