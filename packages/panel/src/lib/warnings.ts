@@ -7,8 +7,13 @@ import { writeChangesBack } from "./write-back";
 
 const FIXABLE = new Set(["WRONG_WINDING", "MISSING_EXTREMA", "NEGATIVE_ADVANCE"]);
 
-export function canFix({ glyphName, code }: QADiagnostic): boolean {
-  return Boolean(glyphName) && FIXABLE.has(code);
+export function canFix(issue: QADiagnostic): issue is QADiagnostic & { glyphName: string } {
+  return Boolean(issue.glyphName) && FIXABLE.has(issue.code);
+}
+
+/** Spaces, unencoded letters and missing glyphs are identified by name. */
+export function warningLetter(project: FontProject, { glyphName }: QADiagnostic): string {
+  return glyphName ? project.glyphs[glyphName]?.character?.trim() || glyphName : "";
 }
 
 /** Errors and warnings, of which each contour has one of a kind however many of its points are concerned. */
@@ -49,7 +54,7 @@ function repairedGlyph(project: FontProject, glyph: GlyphData): GlyphData | null
 
 /** Try each letter as a whole. A rejected edit never reaches the project or its undo history. */
 export function withoutWarnings(project: FontProject, warnings: readonly QADiagnostic[]) {
-  const names = new Set(warnings.filter(canFix).map(({ glyphName }) => glyphName!));
+  const names = new Set(warnings.filter(canFix).map(({ glyphName }) => glyphName));
   const trial = { ...project, glyphs: { ...project.glyphs } };
   let count = 0;
   let skipped = 0;

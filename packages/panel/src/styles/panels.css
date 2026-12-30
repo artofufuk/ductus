@@ -409,13 +409,25 @@
   flex-shrink: 0;
 }
 
+.ai-warning-letter {
+  flex: 0 0 30px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ink-e2);
+  font-weight: 600;
+}
+
 .ai-warning-msg {
+  min-width: 0;
+  overflow-wrap: break-word;
   font-size: 10.5px;
   color: var(--ink-d0);
   line-height: 1.3;
 }
 
 .ai-warning-item:hover .ai-warning-glyph,
+.ai-warning-item:hover .ai-warning-letter,
 .ai-warning-item:hover .ai-warning-msg {
   color: #ffffff;
 }
@@ -437,7 +449,12 @@
   padding: 2px 0;
 }
 
-.ai-warning-link:hover {
+.ai-warning-link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ai-warning-link:enabled:hover {
   color: var(--ink-ff);
   text-decoration: underline;
 }

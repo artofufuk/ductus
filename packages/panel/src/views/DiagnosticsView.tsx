@@ -1,11 +1,12 @@
 import { highlightText } from "../lib/highlight";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import type { QADiagnostic } from "@ductus/shared";
 import { Windowed } from "../components/Windowed";
 import { Icon, SeverityIcon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import { diagnosticErrorCode } from "../lib/diagnostic-codes";
 import { useAudit } from "../lib/outlines";
-import { canFix, fixWarnings } from "../lib/warnings";
+import { canFix, fixWarnings, warningLetter } from "../lib/warnings";
 import { copyText } from "../lib/clipboard";
 import { useStudio } from "../state/project-store";
 
@@ -23,7 +24,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
 
   const [showFilter, setShowFilter] = useState(false);
   const [filter, setFilter] = useState("");
-  const [selectedIdx, setSelectedIdx] = useState<number>(0);
+  const [chosen, setChosen] = useState<QADiagnostic | null>(null);
 
   const findings = useAudit(project);
   const issues = useMemo(() => {
@@ -43,14 +44,21 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
       return (
         errCode.includes(q) ||
         (i.glyphName ?? "").toLowerCase().includes(q) ||
+        warningLetter(project, i).toLowerCase().includes(q) ||
         i.code.toLowerCase().includes(q) ||
         i.message.toLowerCase().includes(q) ||
         i.severity.toLowerCase().includes(q)
       );
     });
-  }, [issues, activeQuery]);
+  }, [issues, activeQuery, project]);
 
-  const selected = items[selectedIdx];
+  const selected = chosen && items.find((item) =>
+    item.glyphName === chosen.glyphName && item.code === chosen.code &&
+    item.contourIndex === chosen.contourIndex && item.nodeIndex === chosen.nodeIndex
+  );
+  useEffect(() => {
+    if (chosen && !selected) setChosen(null);
+  }, [chosen, selected]);
 
   const handleCopyLog = () => {
     const lines =
@@ -58,7 +66,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
         ? ["[OK] 0 problems detected"]
         : items.map(
             (i, idx) =>
-              `${idx + 1}\t${diagnosticErrorCode(i.code, i.severity)}\t${i.message}`
+              `${idx + 1}\t${diagnosticErrorCode(i.code, i.severity)}\t${i.glyphName ?? ""}\t${i.message}`
           );
     void copyText(lines.join("\n"), "Copied diagnostics log").then((message) => dispatch({ type: "SET_STATUS", message }));
   };
@@ -115,22 +123,22 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
           ) : (
             <Windowed items={items}>{(issue, idx) => {
               const errCode = diagnosticErrorCode(issue.code, issue.severity);
-              const isSelected = selectedIdx === idx;
+              const isSelected = selected === issue;
               return (
                 <div
                   key={`${issue.code}-${issue.glyphName ?? idx}-${idx}`}
                   className={`ai-term-row ${isSelected ? "is-selected" : ""}`}
                   style={{
-                    gridTemplateColumns: "25px 20px 38px minmax(0, 1fr)",
+                    gridTemplateColumns: "25px 20px 38px 34px minmax(0, 1fr)",
                     paddingRight: 8
                   }}
                   onClick={() => {
-                    setSelectedIdx(idx);
+                    setChosen(issue);
                     if (issue.glyphName && project.glyphs[issue.glyphName]) {
                       onSelectGlyph(issue.glyphName);
                     }
                   }}
-                  title={`[${errCode}] ${issue.message}`}
+                  title={`[${errCode}] ${issue.glyphName ? issue.glyphName + " · " : ""}${issue.message}`}
                 >
                   <span className="ai-term-ln">{idx + 1}</span>
                   <span
@@ -155,6 +163,9 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
                     }}
                   >
                     {highlightText(errCode, activeQuery)}
+                  </span>
+                  <span className="ai-term-label" title={issue.glyphName} style={{ padding: "0 2px", fontWeight: 600 }}>
+                    {highlightText(warningLetter(project, issue), activeQuery)}
                   </span>
                   <span
                     className="ai-term-label"
@@ -209,7 +220,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
           className="ai-flat-icon-btn"
           title="Auto-Fix Selected Glyph (Winding, Extrema, Grid)"
           aria-label="Auto-Fix Selected"
-          disabled={!selected || !canFix(selected)}
+          disabled={!selected || !canFix(selected) || !project.glyphs[selected.glyphName]}
           onClick={() => selected && fixWarnings(project, [selected], dispatch)}
         >
           <Icon name="check" />

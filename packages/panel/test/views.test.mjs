@@ -46,6 +46,48 @@ describe("automatic outline fixes", () => {
   const select = (view, code) => view.pressOn(view.rows().find((row) => row.textContent.includes(code)));
   const areas = (font) => font.masters.map(({ id }) => engine.contourArea(engine.masterLayer(font, "V", id).contours[0]));
 
+  it("identifies letters in the log by character, and in tooltips and the clipboard by name", async () => {
+    const font = reversed("A", "V", "e", "zero");
+    const view = await problems(font);
+    const rows = view.rows().filter((row) => row.textContent.includes("W101"));
+    assert.deepEqual(rows.map((row) => row.childNodes[3].textContent), ["A", "V", "e", "0"]);
+    assert.match(rows[3].title, /zero/);
+    await view.press("Copy Log");
+    const lines = clipboard.text.split("\n").filter((line) => line.includes("W101"));
+    assert.deepEqual(lines.map((line) => line.split("\t")[2]), ["A", "V", "e", "zero"]);
+  });
+
+  it("shows the letter in the warnings menu and falls back to the glyph name", async () => {
+    const font = reversed("V", "zero");
+    font.glyphs.V = { ...font.glyphs.V, character: undefined, unicode: null };
+    shown = await show(StudioShell, font);
+    await shown.press(/\d Warnings?$/);
+    const letters = shown.all(".ai-warning-letter");
+    assert.deepEqual(letters.map((el) => el.textContent), ["V", "0"]);
+    assert.equal(letters[1].title, "zero");
+  });
+
+  it("drops a hidden selection and never fixes the next row or the letter on the sheet", async () => {
+    const view = await problems(reversed("A", "V", "e"));
+    const fix = () => view.button("Auto-Fix Selected");
+    assert.ok(fix().disabled);
+    await view.pressOn(view.rows()[2]);
+    assert.ok(!fix().disabled);
+    await view.press("Filter");
+    await view.fill("Code (W101) or words…", "V", null);
+    assert.ok(fix().disabled);
+    await view.key("Escape");
+    assert.ok(fix().disabled);
+    await view.pressOn(view.rows()[0]);
+    await view.press("Auto-Fix Selected");
+    assert.ok(fix().disabled);
+    assert.ok(areas(view.font())[0] < 0);
+    await view.pressOn(view.rows()[0]);
+    await view.press("Auto-Fix Selected");
+    assert.ok(areas(view.font())[0] > 0);
+    assert.ok(fix().disabled);
+  });
+
   // Two cubic sides. Either can bulge, without changing the number or kind of nodes.
   const arch = (side) => {
     const contour = structuredClone(one.glyphs.O.contours[0]);
@@ -662,11 +704,15 @@ describe("the main panel", () => {
 
   it("shows W301 for duplicate Unicode code points in the Problems panel", async () => {
     const dup = { ...one, glyphs: { ...one.glyphs, Zed: { ...one.glyphs.A, name: "Zed", unicode: 0x0041, character: "A" } } };
-    shown = await show(views.Diagnostics, dup);
+    shown = await show(views.Diagnostics, dup, { props: { onSelectGlyph: nothing } });
     await shown.settle(300);
     const row = shown.rows().find((el) => el.textContent.includes("W301"));
     assert.ok(row, "expected W301 row in Problems view");
     assert.match(row.textContent, /Zed/);
+    await shown.pressOn(row);
+    assert.ok(shown.button("Auto-Fix Selected").disabled);
+    assert.ok(shown.button("Auto-Fix All").disabled);
+    assert.equal(shown.state().past.newest, null);
   });
 
   it("finds a Cyrillic glyph with a custom name in the sheet without creating a duplicate", async () => {
