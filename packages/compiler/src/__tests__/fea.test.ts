@@ -870,6 +870,14 @@ print("FEA_OK", checked, skipped, changed)
     assert.equal(v.getUint32(v.getUint32(10) + 4), 342);
   });
 
+  it("reads code with spaces of any kind, as it comes from a web page or another editor", () => {
+    const ids = new Map([[".notdef", 0], ["a", 1], ["b", 2]]);
+    for (const space of ["\u00a0", "\u3000", "\u2003", "\f", "\v", "\ufeff"]) {
+      const out = compileFeaLayout(`${space}feature${space}liga {${space}sub a by${space}b; } liga;${space}`, ids);
+      assert.deepEqual([out.unsupported, out.gsubLookups], [[], 1]);
+    }
+  });
+
   it("supports contextual alternates, class deletion, class-to-sequence, required languages, and GDEF Attach", () => {
     const ids = new Map([[".notdef", 0], ["a", 1], ["b", 2], ["c", 3], ["d", 4], ["x", 5], ["y", 6]]);
     const fea = [

@@ -429,6 +429,21 @@ describe("license fields", () => {
     assert.ok((back.metrics.lines?.win?.ascent ?? 0) >= 700);
   });
 
+  it("keeps the colors and the kerning of fonts that are large, and not damaged", () => {
+    const layers = ["#ff0000", "#00ff00", "#0000ff"].map((fill, k) => ({ ...rect(k * 20, 0, 300 + k * 20, 300), fill }));
+    const colored = readFont(compileTTF(project(Array.from({ length: 7000 }, (_, i) => glyph(`e${i}`, 0x20000 + i, layers)))).bytes);
+    assert.deepEqual(colored.warnings, []);
+    assert.ok(Object.values(colored.project.glyphs).every(({ unicode, contours }) => (unicode ?? 0) < 0x20000 || new Set(contours.map(({ fill }) => fill)).size === 3));
+
+    // From right to left a pair has two numbers, which are looked at one by one
+    const count = 520;
+    const letters = project(Array.from({ length: count }, (_, i) => glyph(`a${i}`, 0x620 + i, [rect(0, 0, 100, 100)])));
+    const classes = (side: string) => Object.fromEntries(Array.from({ length: count }, (_, i) => [`@MMK_${side}_${i}`, [`a${i}`]]));
+    letters.kerningClasses = { left: classes("L"), right: classes("R") };
+    letters.kerning = Array.from({ length: count * count }, (_, i) => ({ left: `@MMK_L_${Math.floor(i / count)}`, right: `@MMK_R_${i % count}`, value: -10 - (i % 50) }));
+    assert.equal(readFont(compileTTF(letters).bytes).project.kerning.length, count * count);
+  });
+
   it("handles malformed counts, zero-length kern subtables, and seeded byte mutations quickly", () => {
     // Seeded mutation fuzz over TTF, OTF, variable TTF, and WOFF2.
     const ttf = compileTTF(sample()).bytes;
@@ -582,7 +597,7 @@ describe("license fields", () => {
     assert.equal(validateFont(corrupt).ok, false);
 
     // 10,000 sequences compile and read back quickly.
-    const manyGlyphs = [base, alt];
+    const manyGlyphs = [alt, ...Array.from({ length: 500 }, (_, i) => glyph(`han${i}`, 0x4e00 + i, base.contours))];
     const many = project(manyGlyphs);
     many.variationSequences = Array.from({ length: 10_000 }, (_, i) => ({
       base: 0x4e00 + (i % 500),

@@ -22,7 +22,10 @@ const Y_ADVANCE_DEVICE = 0x0080;
 
 /** Lookup flags: glyphs that are not there for the lookup. */
 const [IGNORE_BASES, IGNORE_LIGATURES, IGNORE_MARKS] = [0x0002, 0x0004, 0x0008];
+/** Class pairs of one subtable, which has room for 32,768: more only fit where they are said to have no size. */
 const MAX_KERN_CHECKS = 250_000;
+/** Pairs of one lookup, over all of its subtables. */
+const MAX_LOOKUP_CHECKS = 4_000_000;
 
 const bits = (format: number) => {
   let count = 0;
@@ -44,7 +47,7 @@ export function isKerning({ type, flag, subtables }: Lookup): boolean {
     if ((second & 0xf) === 0 && (first & 0xf & ~ADVANCE) === 0) return true;
     const fields = [0, 1, 2, 3].filter((bit) => first & (1 << bit));
     const isPlain = (at: number) => {
-      if (++checked > MAX_KERN_CHECKS) return false;
+      if (++checked > MAX_LOOKUP_CHECKS) return false;
       const value = [0, 0, 0, 0];
       fields.forEach((field, i) => (value[field] = t.i16(at + i * 2)));
       const own = bits(second & 0xf);
