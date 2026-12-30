@@ -75,30 +75,43 @@ const shared = (a: Edge, b: Edge) => Math.min(a.to, b.to) - Math.max(a.from, b.f
 
 /** Pairs of edges with ink between them, each with the nearest one across from it. */
 export function findStems(edges: readonly Edge[], widest: number): Stem[] {
-  const across = (edge: Edge): Edge | null => {
-    let nearest: Edge | null = null;
-    for (const other of edges) {
-      if (other.isLower === edge.isLower) continue;
+  const n = edges.length;
+  if (n < 2) return [];
+  const sorted = edges.map((edge, index) => ({ edge, index })).sort((a, b) => a.edge.at - b.edge.at);
+  const posOf = new Array<number>(n);
+  for (let p = 0; p < n; p++) posOf[sorted[p].index] = p;
+  const across = new Array<number>(n).fill(-1);
+  for (let p = 0; p < n; p++) {
+    const { edge, index } = sorted[p];
+    let nearest = -1;
+    let bestDist = Infinity;
+    const step = edge.isLower ? 1 : -1;
+    for (let q = p + step; q >= 0 && q < n; q += step) {
+      const other = sorted[q].edge;
       const width = edge.isLower ? other.at - edge.at : edge.at - other.at;
-      if (width <= 0 || width > widest) continue;
+      if (width > widest) break;
+      if (width <= 0 || other.isLower === edge.isLower) continue;
+      if (width >= bestDist) break;
       if (shared(edge, other) < 0.25 * Math.min(edge.to - edge.from, other.to - other.from)) continue;
-      if (!nearest || Math.abs(other.at - edge.at) < Math.abs(nearest.at - edge.at)) nearest = other;
+      bestDist = width;
+      nearest = sorted[q].index;
     }
-    return nearest;
-  };
-  const stems = new Set<string>();
+    across[index] = nearest;
+  }
+  const stems = new Set<number>();
   const found: Stem[] = [];
-  for (const edge of edges) {
-    const other = across(edge);
-    if (!other) continue;
-    const [lower, upper] = edge.isLower ? [edge, other] : [other, edge];
+  for (let i = 0; i < n; i++) {
+    const j = across[i];
+    if (j < 0) continue;
+    const edge = edges[i];
+    const back = across[j];
     // The counter of an E is no stroke of its serif: both have to choose each other, or nearly
-    const back = across(other);
-    if (!back || Math.abs(back.at - edge.at) > 2) continue;
-    const key = `${edges.indexOf(lower)} ${edges.indexOf(upper)}`;
+    if (back < 0 || Math.abs(edges[back].at - edge.at) > 2) continue;
+    const [li, ui] = edge.isLower ? [i, j] : [j, i];
+    const key = li * n + ui;
     if (stems.has(key)) continue;
     stems.add(key);
-    found.push({ lower, upper, width: upper.at - lower.at });
+    found.push({ lower: edges[li], upper: edges[ui], width: edges[ui].at - edges[li].at });
   }
   return found;
 }

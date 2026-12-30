@@ -218,7 +218,10 @@ export function compileTrueTypeOutlines(
 ): TrueTypeOutlines {
   const order = orderGlyphs(project, warnings);
   const hinter = hinting && trueTypeHinter(hinting, { unitsPerEm: unitsPerEmOf(project.metrics), xHeight: project.metrics.xHeight }, others?.zones);
-  const instructFor = (name: string): Instruct | null => (!hinter || unhinted.has(name) ? null : (rings) => hinter.instruct(rings, others?.rings(name).map((own) => own ?? rings), project.glyphs[name]?.nudges));
+  const instructFor = (name: string): Instruct | null =>
+    !hinter || unhinted.has(name)
+      ? null
+      : (rings) => hinter.instruct(rings, others ? () => others.rings(name).map((own) => own ?? rings) : undefined, project.glyphs[name]?.nudges);
   const records = order.glyphs.map((glyph) => glyphRecord(glyph, order, tolerance, warnings, keepAll.has(glyph.name), instructFor(glyph.name)));
   const stats = resolveStats(records);
 

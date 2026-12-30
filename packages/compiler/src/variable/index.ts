@@ -125,14 +125,20 @@ function compileVariable(source: FontProject, options: VariableCompileOptions, i
     (own, warnings, _, layers) => {
       unhinted = layers;
       if (isPostScript) return compileCffOutlines(own, warnings);
+      const otherMaps = hinting ? mastered.projects.flatMap(({ glyphs }, i) => (i === defaultIndex ? [] : [new Map(Object.entries(glyphs))])) : [];
       const others = hinting && {
         zones: hinting.filter((__, i) => i !== defaultIndex).map(({ zones }) => zones),
-        rings: (name: string) => mastered.projects.flatMap(({ glyphs }, i) => (i === defaultIndex ? [] : [glyphs[name] ? pointsOf(glyphs[name], new Map(Object.entries(glyphs)), tolerance) : null])),
+        rings: (name: string) =>
+          otherMaps.map((byName) => {
+            const glyph = byName.get(name);
+            return glyph ? pointsOf(glyph, byName, tolerance) : null;
+          }),
       };
       return compileTrueTypeOutlines(own, tolerance, warnings, keepAll, hinting?.[defaultIndex] ?? null, layers, others);
     }
   );
   const { warnings } = base.report;
+  const baseWarnings = new Set(warnings);
   /** What the person who draws can do something about. The list of the default master holds that already. */
   const notes = [...(base.report.exportNotes ?? []), ...exportNotesOf(inputWarnings), ...anchorWarnings];
   warnings.push(...inputWarnings, ...anchorWarnings);
@@ -141,7 +147,7 @@ function compileVariable(source: FontProject, options: VariableCompileOptions, i
     const own: string[] = [];
     const outlines = isPostScript ? compileCffOutlines(project, own) : compileTrueTypeOutlines(project, tolerance, own, keepAll);
     // What holds for the default master too has been said already.
-    const isNew = (warning: string) => !base.report.warnings.includes(warning);
+    const isNew = (warning: string) => !baseWarnings.has(warning);
     const inMaster = (warning: string) => `master '${masters[i].name}': ${warning}`;
     notes.push(...exportNotesOf(own).filter(isNew).map(inMaster));
     warnings.push(...own.filter(isNew).map(inMaster));

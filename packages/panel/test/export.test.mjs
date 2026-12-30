@@ -42,10 +42,16 @@ afterEach(async () => {
   save.answer = undefined;
 });
 
+const waitExport = async (view) => {
+  await view.settle(5);
+  await view.settle(5);
+};
+
 describe("the export dialog", () => {
   it("writes one font, which has the letters and the kerning, and shows it", async () => {
     const view = await open(one);
     await view.press("Export…");
+    await waitExport(view);
     assert.deepEqual(save.asked, [["MyFont-Regular.otf", "otf"]]);
     const written = fontIn("MyFont-Regular.otf");
     assert.deepEqual([written.glyphs.A.advanceWidth, engine.getKerningValue(written, "A", "V").value], [600, -60]);
@@ -58,11 +64,13 @@ describe("the export dialog", () => {
     await view.choose("OpenType (.otf)", "TrueType (.ttf)");
     save.answer = null;
     await view.press("Export…");
+    await waitExport(view);
     assert.ok(!readdirSync(folder).includes("MyFont-Regular.ttf"));
     save.answer = "Mine";
     await view.pressOn(view.field("Include Kerning and Marks"));
     assert.equal(view.field("Include Kerning and Marks").checked, false);
     await view.press("Export…");
+    await waitExport(view);
     assert.equal(engine.getKerningValue(fontIn("Mine.ttf"), "A", "V").value, 0);
   });
 
@@ -71,6 +79,7 @@ describe("the export dialog", () => {
     await view.choose("Regular", `All ${three.instances.length} Styles`);
     save.answer = "All";
     await view.press("Export…");
+    await waitExport(view);
     assert.deepEqual(save.asked, [["MyFont-Styles-0.1"]]);
     assert.deepEqual(readdirSync(join(folder, "All")).sort(), ["LICENSE.txt", "features.fea", "fonts", "metadata.json", "specimen.html"]);
     const fonts = readdirSync(join(folder, "All", "fonts"));
@@ -90,6 +99,7 @@ describe("the export dialog", () => {
     await view.choose("Regular", "All 4 Styles");
     save.answer = "Named";
     await view.press("Export…");
+    await waitExport(view);
     const files = readdirSync(join(folder, "Named", "fonts")).sort();
     assert.deepEqual(files, ["Test-Kalin.otf", "Test-Kalin2.otf", "Test-W500.otf", "Test-W700.otf"]);
     const names = files.map((file) => fontIn("Named", "fonts", file).postscriptName);
@@ -100,13 +110,16 @@ describe("the export dialog", () => {
     const view = await open(three);
     await view.choose("OpenType (.otf)", "Variable TrueType (.ttf)");
     await view.press("Export…");
+    await waitExport(view);
     assert.equal(fontIn("MyFont-VF.ttf").axes.length, 2);
     await view.choose("Variable TrueType (.ttf)", "Web Font (.woff2)");
     await view.press("Export…");
+    await waitExport(view);
     assert.equal(String.fromCharCode(...readFileSync(join(folder, "MyFont-Regular.woff2")).subarray(0, 4)), "wOF2");
     await view.choose("Web Font (.woff2)", "RoboFont, FontForge (.ufo)");
     save.answer = "Sources";
     await view.press("Export…");
+    await waitExport(view);
     assert.ok(readdirSync(join(folder, "Sources")).some((name) => name.endsWith(".designspace")));
   });
 
@@ -117,6 +130,7 @@ describe("the export dialog", () => {
     await view.fill("Characters to Keep", "AO", null);
     save.answer = "Two.otf";
     await view.press("Export…");
+    await waitExport(view);
     const { glyphs } = fontIn("Two.otf");
     assert.deepEqual([Boolean(glyphs.A), Boolean(glyphs.O), Boolean(glyphs.V)], [true, true, false]);
   });
@@ -127,6 +141,7 @@ describe("the export dialog", () => {
     await view.key("Enter");
     assert.equal(save.asked.length, 0);
     await view.fill("Characters to Keep", "A");
+    await waitExport(view);
     assert.equal(save.asked.length, 1);
     view.button("Cancel").focus();
     await view.key("Enter");
@@ -138,10 +153,12 @@ describe("the export dialog", () => {
     const view = await open({ ...one, glyphs: { ...one.glyphs, V: { ...one.glyphs.V, contours: [contour] } } });
     dialogs.answers.push(false);
     await view.press("Export…");
+    await waitExport(view);
     assert.match(dialogs.shown[0], /^The Font Has 1 Error\n/);
     assert.equal(save.asked.length, 0);
     save.answer = join("missing", "Font.otf");
     await view.press("Export…");
+    await waitExport(view);
     assert.match(dialogs.shown.at(-1), /^The Font Could Not Be Exported\n\nThe folder is gone/);
     assert.match(view.text(), /Not exported/);
   });
@@ -159,6 +176,7 @@ describe("the export dialog", () => {
       const winView = await open(one);
       assert.ok(winView.field("Show in Explorer When Done"));
       await winView.press("Export…");
+      await waitExport(winView);
       assert.equal(revealed.length, 1);
       assert.equal(revealed[0][0], "explorer.exe");
       assert.match(revealed[0][1][0], /^\/select,".*MyFont-Regular\.otf"$/);
@@ -179,6 +197,7 @@ describe("the export dialog", () => {
     const cleanView = await open(one);
     save.answer = "Clean.otf";
     await cleanView.press("Export…");
+    await waitExport(cleanView);
     assert.equal(dialogs.shown.length, 0);
     await cleanView.close();
     shown = null;
@@ -194,6 +213,7 @@ describe("the export dialog", () => {
     const issueView = await open(withIssues);
     save.answer = "Issues.otf";
     await issueView.press("Export…");
+    await waitExport(issueView);
     assert.equal(dialogs.shown.length, 1);
     assert.match(dialogs.shown[0], /^"Issues\.otf" Was Exported with Notes\n/);
     assert.match(dialogs.shown[0], /A\.missing/);
@@ -208,6 +228,7 @@ describe("the export dialog", () => {
     await noKernView.pressOn(noKernView.field("Include Kerning and Marks"));
     save.answer = "NoKern.otf";
     await noKernView.press("Export…");
+    await waitExport(noKernView);
     assert.equal(dialogs.shown.length, 1);
     assert.ok(!/line \d+:/.test(dialogs.shown[0]), `unexpected line number: ${dialogs.shown[0]}`);
   });
@@ -239,6 +260,7 @@ describe("the export dialog", () => {
       save.answer = "Atomic.glyphs";
       dialogs.shown.length = 0;
       await fullView.press("Export…");
+      await waitExport(fullView);
       assert.equal(readFileSync(target, "utf8"), original);
       assert.ok(!readdirSync(folder).some((name) => name.endsWith(".new")));
       assert.match(dialogs.shown[0], /The disk is full/);
@@ -264,6 +286,7 @@ describe("the export dialog", () => {
       save.answer = "Atomic.glyphs";
       dialogs.shown.length = 0;
       await busyView.press("Export…");
+      await waitExport(busyView);
       assert.equal(readFileSync(target, "utf8"), original);
       assert.ok(!readdirSync(folder).some((name) => name.endsWith(".new")));
       assert.match(dialogs.shown[0], /open in another program/);
@@ -283,6 +306,7 @@ describe("the export dialog", () => {
     await ufoView.choose("OpenType (.otf)", "RoboFont, FontForge (.ufo)");
     save.answer = "CleanUfo";
     await ufoView.press("Export…");
+    await waitExport(ufoView);
     assert.ok(!existsSync(staleGlif), "expected stale Ductus UFO glif to be removed");
     await ufoView.close();
     shown = null;
@@ -297,6 +321,7 @@ describe("the export dialog", () => {
     await foreignView.choose("OpenType (.otf)", "RoboFont, FontForge (.ufo)");
     save.answer = "ForeignUfo";
     await foreignView.press("Export…");
+    await waitExport(foreignView);
     assert.ok(existsSync(foreignStale), "expected foreign UFO glif to be kept");
     await foreignView.close();
     shown = null;
@@ -309,6 +334,7 @@ describe("the export dialog", () => {
     await bundleView.choose("OpenType (.otf)", "OpenType, TrueType and Web Font");
     save.answer = "LeftoverBundle";
     await bundleView.press("Export…");
+    await waitExport(bundleView);
     assert.ok(dialogs.shown.some((msg) => msg.includes("Old-Regular.ttf")));
   });
 
@@ -356,6 +382,7 @@ describe("the export dialog", () => {
       await view.choose("OpenType (.otf)", "RoboFont, FontForge (.ufo)");
       save.answer = name;
       await view.press("Export…");
+      await waitExport(view);
       assert.ok(existsSync(drawn), name);
       await view.close();
       shown = null;
@@ -369,6 +396,7 @@ describe("the export dialog", () => {
     await view.choose("OpenType (.otf)", "OpenType, TrueType and Web Font");
     save.answer = "Shown";
     await view.press("Export…");
+    await waitExport(view);
     assert.deepEqual(dialogs.shown, []);
   });
 
@@ -377,7 +405,7 @@ describe("the export dialog", () => {
     await view.choose("OpenType (.otf)", "TrueType (.ttf)");
     save.answer = "Return.ttf";
     await view.key("Enter");
-    await view.settle();
+    await waitExport(view);
     assert.ok(existsSync(join(folder, "Return.ttf")));
   });
 
@@ -388,6 +416,61 @@ describe("the export dialog", () => {
     await view.choose("OpenType (.otf)", "Variable TrueType (.ttf)");
     save.answer = "Notes.ttf";
     await view.press("Export…");
+    await waitExport(view);
     assert.match(dialogs.shown.join("\n"), /anchor 'top' has no position/);
+  });
+
+  it("cancels an export in progress and leaves existing files intact", async () => {
+    const realSetTimeout = window.setTimeout;
+    const queued = [];
+    const flushTimers = async () => {
+      while (queued.length > 0) {
+        const fn = queued.shift();
+        await actFlush(() => fn());
+      }
+    };
+    const actFlush = async (fn) => {
+      fn();
+      await Promise.resolve();
+    };
+    window.setTimeout = (fn, ms, ...args) => {
+      if (ms === 0) {
+        queued.push(() => fn(...args));
+        return queued.length;
+      }
+      return realSetTimeout(fn, ms, ...args);
+    };
+    try {
+      const keepFile = join(folder, "KeepMe.otf");
+      writeFileSync(keepFile, "existing-font");
+      save.answer = "KeepMe.otf";
+      const view = await open(one);
+      await view.press("Export…");
+      assert.ok(view.button("Cancel"));
+      await view.press("Cancel");
+      await flushTimers();
+      await waitExport(view);
+      assert.equal(readFileSync(keepFile, "utf8"), "existing-font");
+      assert.match(view.text(), /Export cancelled/);
+      await view.close();
+      shown = null;
+
+      const keepDir = join(folder, "KeepDir");
+      mkdirSync(join(keepDir, "fonts"), { recursive: true });
+      const keepInside = join(keepDir, "fonts", "Existing.otf");
+      writeFileSync(keepInside, "keep-folder");
+      save.answer = "KeepDir";
+      const folderView = await open({ ...three, license: "OFL-1.1" });
+      await folderView.choose("Regular", `All ${three.instances.length} Styles`);
+      await folderView.press("Export…");
+      assert.ok(folderView.button("Cancel"));
+      await folderView.press("Cancel");
+      await flushTimers();
+      await waitExport(folderView);
+      assert.equal(readFileSync(keepInside, "utf8"), "keep-folder");
+      assert.match(folderView.text(), /Export cancelled/);
+    } finally {
+      window.setTimeout = realSetTimeout;
+    }
   });
 });
