@@ -5,7 +5,7 @@ import type { MenuOption } from "../../components/MenuSelect";
 import { sideBounds } from "../../lib/outlines";
 import { activeDrawing } from "../../state/project-store";
 
-export type Scope = "all" | "upper" | "lower" | "figures" | "selected";
+export type Scope = "all" | "upper" | "lower" | "figures" | "chosen" | "selected";
 
 export const SCOPES: MenuOption[] = [
   { value: "all", label: "All Drawn Glyphs" },
@@ -42,12 +42,17 @@ const ROUND_RIGHT = new Set("ODPBRQSobpes03689");
 const DIAGONAL_LEFT = new Set("AVWYXTZvwyxz47");
 const DIAGONAL_RIGHT = new Set("AVWYXKTLZvwyxkz7");
 
+/** With the letters that are chosen in the sheet, where there are several. */
+export const scopesWith = (chosen: readonly string[]): MenuOption[] =>
+  chosen.length < 2 ? SCOPES : [...SCOPES.slice(0, -1), { value: "chosen", label: `Chosen Letters (${new Set(chosen).size})` }, ...SCOPES.slice(-1)];
+
 /** Names of the drawn letters that `scope` means. */
-export function lettersIn(project: FontProject, scope: Scope, selected: string): string[] {
+export function lettersIn(project: FontProject, scope: Scope, selected: string, chosen: readonly string[] = []): string[] {
+  const isChosen = new Set(chosen);
   const characters = CHARACTERS[scope];
   return Object.values(project.glyphs)
     .filter((glyph) => glyph.name !== ".notdef" && glyph.name !== "space")
-    .filter(({ name, character }) => (scope === "selected" ? name === selected : !characters || characters.test(character ?? "")))
+    .filter(({ name, character }) => (scope === "selected" ? name === selected : scope === "chosen" ? isChosen.has(name) : !characters || characters.test(character ?? "")))
     .filter((glyph) => hasOutline(activeDrawing(project, glyph)))
     .map(({ name }) => name);
 }

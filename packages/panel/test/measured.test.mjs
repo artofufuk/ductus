@@ -110,7 +110,7 @@ describe("the measures in the Outline panel", () => {
 
   it("ask before the median of the font is changed, and say how many letters", async () => {
     const view = await open();
-    await view.choose("Selected Glyph", "All Drawn Glyphs");
+    await view.choose("Selected Glyph", /^All Drawn Glyphs \(\d+\)$/);
     const before = view.font();
     const field = "Vertical stem of the font (median) (UPM)";
     const was = Number(view.field(field).value);

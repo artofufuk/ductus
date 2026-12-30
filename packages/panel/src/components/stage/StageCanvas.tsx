@@ -1,6 +1,7 @@
+import { returnStageKeys, takeStageKeys } from "../../lib/stage-keys";
 import type { StageLayout } from "./layout";
 import { Icon } from "../Icons";
-import React from "react";
+import React, { useEffect } from "react";
 
 interface StageCanvasProps {
   activeDisplayPairIdx: number;
@@ -32,6 +33,11 @@ interface StageCanvasProps {
 
 /** The letters, with a band between them to drag. */
 export function StageCanvas({ activeDisplayPairIdx, asc, cap, clampedGlyphIdx, darkStage, desc, handleKeyDown, layout, onClose, onDetach, onSelectPairIndex, opticalBlur, preserveAspect, setSelectedGlyphPos, showGuides, showSidebearings, stageRef, startDragPair, typeMode, upsideDown, vbH, vbW, vbX, vbY, xh }: StageCanvasProps) {
+  // Another set of keys while somebody types, and none when the stage goes away with the keyboard in it
+  useEffect(() => {
+    if (document.activeElement === stageRef.current) takeStageKeys(typeMode);
+  }, [typeMode, stageRef]);
+  useEffect(() => returnStageKeys, []);
   return (
     <div
       ref={stageRef}
@@ -42,6 +48,8 @@ export function StageCanvas({ activeDisplayPairIdx, asc, cap, clampedGlyphIdx, d
         if (typeMode) stageRef.current?.focus();
       }}
       onKeyDown={handleKeyDown}
+      onFocus={() => takeStageKeys(typeMode)}
+      onBlur={returnStageKeys}
       title={
         typeMode
           ? "Type directly on canvas · Backspace deletes · ←/→ kerns"

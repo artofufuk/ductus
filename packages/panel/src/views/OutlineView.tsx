@@ -15,18 +15,16 @@ import { GradientKind } from "../components/GradientKind";
 import { MenuSelect, type MenuOption } from "../components/MenuSelect";
 import { StepperField } from "../components/StepperField";
 
-type OutlineScope = "selected" | "all";
+type OutlineScope = "selected" | "chosen" | "all";
+const NOBODY: readonly string[] = [];
 
-const SCOPE_OPTIONS: MenuOption[] = [
-  { value: "selected", label: "Selected Glyph" },
-  { value: "all", label: "All Drawn Glyphs" }
-];
-
-export function OutlineView() {
+export function OutlineView({ chosenNames = NOBODY }: { chosenNames?: readonly string[] }) {
   const { state, dispatch } = useStudio();
   const { project, selectedGlyphName } = state;
 
-  const [scope, setScope] = useState<OutlineScope>("selected");
+  const [wantedScope, setScope] = useState<OutlineScope>("selected");
+  // They may not be chosen any more
+  const scope = wantedScope === "chosen" && chosenNames.length < 2 ? "selected" : wantedScope;
   const [weightH, setWeightH] = useState(0);
   const [weightV, setWeightV] = useState(0);
   const [scaleX, setScaleX] = useState(100);
@@ -40,8 +38,8 @@ export function OutlineView() {
 
   /** The font as it was when the transform fields left 100% and 0, and as they have left it. */
   const sessionRef = useRef<{ from: FontProject; made: FontProject; letter: string | null } | null>(null);
-  /** The letter that the fields are about; null when it is all of them. */
-  const letter = scope === "all" ? null : selectedGlyphName;
+  /** What the fields are about: one letter, the chosen ones, or null when it is all of them. */
+  const letter = scope === "all" ? null : scope === "chosen" ? `chosen ${chosenNames.join(" ")}` : selectedGlyphName;
   const activeGlyph = selectedGlyphName ? project.glyphs[selectedGlyphName] : undefined;
   const activeLayer = activeGlyph ? getActiveGlyphLayer(project, activeGlyph) : null;
 
@@ -57,10 +55,18 @@ export function OutlineView() {
     if (scope === "selected") {
       return activeLayer && activeLayer.contours.length > 0 && activeGlyph ? [activeGlyph.name] : [];
     }
+    const isChosen = new Set(chosenNames);
     return Object.values(project.glyphs)
-      .filter((g) => g.name !== ".notdef" && g.name !== "space" && isDrawn(project, g))
+      .filter((g) => (scope === "all" || isChosen.has(g.name)) && g.name !== ".notdef" && g.name !== "space" && isDrawn(project, g))
       .map((g) => g.name);
-  }, [scope, project, activeGlyph, activeLayer]);
+  }, [scope, project, activeGlyph, activeLayer, chosenNames]);
+  const drawnCount = useMemo(() => Object.values(project.glyphs).filter((g) => g.name !== ".notdef" && g.name !== "space" && isDrawn(project, g)).length, [project]);
+  /** With how many letters each means, before anything is changed. */
+  const scopes: MenuOption[] = [
+    { value: "selected", label: "Selected Glyph" },
+    ...(chosenNames.length >= 2 ? [{ value: "chosen", label: `Chosen Letters (${new Set(chosenNames).size})` }] : []),
+    { value: "all", label: `All Drawn Glyphs (${drawnCount})` }
+  ];
 
   // The fields say how the letters differ from how they were. That holds for these
   // letters only, and until somebody edits them elsewhere or takes the change back
@@ -153,7 +159,7 @@ export function OutlineView() {
       <div className="ai-char-panel" style={{ flex: 1, overflowY: "auto" }}>
         <MenuSelect
           value={scope}
-          options={SCOPE_OPTIONS}
+          options={scopes}
           onChange={(v) => {
             resetInputs();
             setScope(v as OutlineScope);
@@ -388,7 +394,7 @@ export function OutlineView() {
 
         <div className="ai-char-divider" />
 
-        <MeasuredFields project={project} glyphName={letter && activeLayer && activeGlyph ? activeGlyph.name : null} names={targetNames} onChange={commitDrawn} />
+        <MeasuredFields project={project} glyphName={scope === "selected" && activeLayer && activeGlyph ? activeGlyph.name : null} names={targetNames} isWholeFont={scope === "all"} onChange={commitDrawn} />
         <GradientKind project={project} glyphName={selectedGlyphName ?? ""} onChange={commitParts} />
       </div>
 

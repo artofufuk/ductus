@@ -100,6 +100,8 @@ export interface AutoSpaceOptions {
   /** Minimum sidebearing floor in UPM (defaults to ~1.5% of UPM). */
   minSidebearing?: number;
   masterId?: string;
+  /** Only these letters, all of them unless said otherwise. Figures that share a width change together or not at all. */
+  names?: readonly string[];
 }
 
 export interface AutoSpaceResult {
@@ -171,12 +173,16 @@ export function autoSpaceProject(
   // Before any width changes
   const tabularGroups = tabularFigures(project, ys, masterId);
 
+  const wanted = options.names && new Set(options.names);
+  const together = [...tabularGroups.values()].filter(({ names }) => !wanted || names.every((name) => wanted.has(name)));
+  const isKept = new Set(wanted ? [...tabularGroups.values()].filter((group) => !together.includes(group)).flatMap(({ names }) => names) : []);
+
   let current = project;
   const spaced: string[] = [];
   let keptMarks = 0;
 
   for (const name of partsFirst(project, Object.keys(project.glyphs), masterId)) {
-    if (name === ".notdef" || name === "space") continue;
+    if (name === ".notdef" || name === "space" || (wanted && !wanted.has(name)) || isKept.has(name)) continue;
     const glyph = current.glyphs[name];
     const layer = masterLayer(current, name, masterId);
     if (!glyph || !layer) continue;
@@ -199,7 +205,7 @@ export function autoSpaceProject(
 
   let keptTabular = false;
   const mm = masterMetrics(current, masterId);
-  for (const { names, oldWidth } of tabularGroups.values()) {
+  for (const { names, oldWidth } of together) {
     const newWidths = names.map((name) => masterLayer(current, name, masterId)?.advanceWidth ?? 0);
     // Whole, since the bounds of italics are not, and figures of nearly one width are no tabular ones the next time
     const tabularWidth = Math.round(Math.max(oldWidth, ...newWidths));
