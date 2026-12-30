@@ -18,6 +18,7 @@ class Item {
     this.change(([x, y]) => [x + dx, y + dy]);
   }
   remove() {
+    if (this.layer && (this.layer.locked || !this.layer.visible)) throw new Error("Target layer cannot be modified");
     const list = this.parent.list;
     list.splice(list.indexOf(this), 1);
   }
@@ -144,7 +145,7 @@ export function illustrator(source, { hasIds = true, callMs = 0 } = {}) {
   const documentOf = (name, xmp) => {
     const layers = [];
     const newLayer = (name) => {
-      const layer = { name, visible: true, locked: false, list: [], zOrder() {}, remove: () => layers.splice(layers.indexOf(layer), 1) };
+      const layer = { name, visible: true, locked: false, printable: true, zOrders: 0, list: [], zOrder() { layer.zOrders++; }, remove: () => layers.splice(layers.indexOf(layer), 1) };
       const added = (item) => {
         if (layer.locked || !layer.visible) throw new Error("Target layer cannot be modified");
         layer.list.unshift(item);

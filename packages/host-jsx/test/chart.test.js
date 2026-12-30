@@ -208,6 +208,42 @@ describe("artboards that make room", () => {
     assert.equal(answer.action, "full");
     assert.match(answer.reason, /1000 artboards/);
   });
+
+  it("removes duplicate names once, deletes in descending order, and clears hidden master layers", () => {
+    const { ai, open, board } = begin();
+    for (const name of ["A", "B", "C", "D"]) open(name);
+    const bold = ai.document.layers.add();
+    bold.name = "Master_Bold";
+    const [left, top, right, bottom] = board("A").artboardRect;
+    bold.pathItems.add().setEntirePath([[left + 10, top - 10], [right - 10, bottom + 10]]);
+    bold.visible = false;
+    assert.deepEqual(ai.document.artboards.map((own) => own.name), ["A", "B", "C", "D"]);
+    assert.deepEqual(ai.call("putAwayArtboards", { ...units, names: ["A", "A", "B"], count: 3, layers: ["Master_Regular", "Master_Bold"] }).gone, ["A", "B"]);
+    assert.deepEqual(ai.document.artboards.map((own) => own.name), ["C", "D"]);
+    assert.equal(bold.list.length, 0);
+    assert.equal(bold.visible, false);
+
+    // clearBoard also removes items on hidden and locked layers and restores both flags
+    const [cLeft, cTop, cRight, cBottom] = board("C").artboardRect;
+    bold.visible = true;
+    bold.pathItems.add().setEntirePath([[cLeft + 10, cTop - 10], [cRight - 10, cBottom + 10]]);
+    bold.visible = false;
+    bold.locked = true;
+    ai.call("deleteGlyphArtboard", { glyphName: "C" });
+    assert.equal(bold.list.length, 0);
+    assert.equal(bold.visible, false);
+    assert.equal(bold.locked, true);
+  });
+
+  it("sends a newly created behind layer to back and marks it non-printable even when isFirst is false", () => {
+    const { ai, open } = begin();
+    open("A");
+    ai.call("showBehind", { glyphs: [{ glyphName: "A", contours: stroke(40, 400) }], ...units, isFirst: false });
+    const behind = ai.layer("Ductus_Behind");
+    assert.equal(behind.zOrders, 1);
+    assert.equal(behind.printable, false);
+    assert.equal(behind.locked, true);
+  });
 });
 
 describe("the faint letter to draw over", () => {

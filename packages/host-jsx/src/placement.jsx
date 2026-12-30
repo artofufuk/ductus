@@ -297,7 +297,9 @@ function clearBoard(doc, rect) {
   for (var i = 0; i < doc.layers.length; i++) {
     var layer = doc.layers[i];
     var wasLocked = layer.locked;
+    var wasVisible = layer.visible;
     try {
+      layer.visible = true;
       layer.locked = false;
       for (var j = layer.pageItems.length - 1; j >= 0; j--) {
         var bounds = layer.pageItems[j].geometricBounds;
@@ -309,6 +311,7 @@ function clearBoard(doc, rect) {
       }
     } catch (_hiddenLayer) {}
     try {
+      layer.visible = wasVisible;
       layer.locked = wasLocked;
     } catch (_goneLayer) {}
   }
@@ -325,7 +328,9 @@ function clearBoards(doc, boards) {
   for (var i = 0; i < doc.layers.length; i++) {
     var layer = doc.layers[i];
     var wasLocked = layer.locked;
+    var wasVisible = layer.visible;
     try {
+      layer.visible = true;
       layer.locked = false;
       var items = [];
       var middles = [];
@@ -345,6 +350,7 @@ function clearBoards(doc, boards) {
       }
     } catch (_hiddenLayer) {}
     try {
+      layer.visible = wasVisible;
       layer.locked = wasLocked;
     } catch (_goneLayer) {}
   }
@@ -446,14 +452,19 @@ expose({
       for (var k = 0; k < art.leaves.length; k++) if (!art.leaves[k].isPath) isKept[art.leaves[k].owner] = true;
       var gone = [];
       var boards = [];
+      var seen = {};
       for (var i = 0; i < opts.names.length && gone.length < opts.count; i++) {
         var index = indexes["_" + opts.names[i]];
-        if (index === undefined || isKept[index] || isUnread(art.ids[index]) || doc.artboards.length - gone.length < 2) continue;
-        boards.push({ board: doc.artboards[index], rect: art.rects[index] });
+        if (index === undefined || seen["_" + index] || isKept[index] || isUnread(art.ids[index]) || doc.artboards.length - gone.length < 2) continue;
+        seen["_" + index] = true;
+        boards.push({ index: index, rect: art.rects[index] });
         gone.push(String(opts.names[i]));
       }
       clearBoards(doc, boards);
-      for (var b = 0; b < boards.length; b++) boards[b].board.remove();
+      boards.sort(function (a, b) {
+        return b.index - a.index;
+      });
+      for (var b = 0; b < boards.length; b++) doc.artboards[boards[b].index].remove();
       if (gone.length > 0) {
         forgetGuides();
         measuresInUse.last = null;

@@ -92,15 +92,18 @@ expose({
       if (!doc) return ok({ shown: 0 });
       var glyphs = opts.glyphs || [];
       var layer = findLayerByName(doc, "Ductus_Behind");
-      if (!layer && glyphs.length === 0) return ok({ shown: 0 });
+      var isNew = !layer;
+      if (isNew && glyphs.length === 0) return ok({ shown: 0 });
       var active = doc.activeLayer;
       layer = layer || getOrCreateLayer(doc, "Ductus_Behind");
       layer.visible = true;
       layer.locked = false;
-      if (opts.isFirst) {
-        while (layer.pageItems.length > 0) layer.pageItems[0].remove();
+      if (isNew || opts.isFirst) {
         layer.zOrder(ZOrderMethod.SENDTOBACK);
         layer.printable = false;
+      }
+      if (opts.isFirst) {
+        while (layer.pageItems.length > 0) layer.pageItems[0].remove();
       } else {
         var isAnew = {};
         for (var a = 0; a < glyphs.length; a++) isAnew["_" + glyphs[a].glyphName] = true;
