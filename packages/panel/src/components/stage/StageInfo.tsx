@@ -30,6 +30,18 @@ const SPACES = [
 
 /** The letter that is looked at with its metrics, and the value of the pair. */
 export function StageInfo({ activeKern, activeKernVal, activeLeft, activeRight, commitInspectedSpacing, commitInspectedUnicode, dispatch, inspectedInfo, masterId, project, stepSize, updateKern }: StageInfoProps) {
+  // Blur and the step button's click can arrive before React renders the new value.
+  const pairValue = React.useRef(activeKernVal);
+  React.useLayoutEffect(() => {
+    pairValue.current = activeKernVal;
+  });
+  const setPairValue = (value: number) => {
+    const next = Math.round(value);
+    if (!Number.isFinite(next) || next === pairValue.current) return;
+    pairValue.current = next;
+    updateKern(activeLeft, activeRight, next);
+  };
+
   return (
     <div className="ai-glyph-infobox ai-mono">
       <div className="ai-infobox-side">
@@ -67,25 +79,29 @@ export function StageInfo({ activeKern, activeKernVal, activeLeft, activeRight, 
           <button
             type="button"
             className="ai-bottom-kern-step-btn"
-            onClick={() => updateKern(activeLeft, activeRight, activeKernVal - stepSize)}
+            onClick={() => setPairValue(pairValue.current - stepSize)}
             title={`Tighten (-${stepSize})`}
           >
             −
           </button>
-          <input
-            type="number"
+          <ValueField
+            key={JSON.stringify([masterId, activeLeft, activeRight])}
             className="ai-bottom-kern-input ai-mono"
-            style={{ width: 38 }}
-            value={activeKernVal}
-            onChange={(e) => {
-              const v = Number(e.target.value);
-              if (!Number.isNaN(v)) updateKern(activeLeft, activeRight, v);
+            aria-label="Pair Kerning"
+            value={String(activeKernVal)}
+            step={stepNumber}
+            onCommit={(text) => {
+              if (text.trim()) setPairValue(Number(text));
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === "Escape" || e.key.startsWith("Arrow")) e.stopPropagation();
+              if (e.key === "Enter") e.preventDefault();
             }}
           />
           <button
             type="button"
             className="ai-bottom-kern-step-btn"
-            onClick={() => updateKern(activeLeft, activeRight, activeKernVal + stepSize)}
+            onClick={() => setPairValue(pairValue.current + stepSize)}
             title={`Loosen (+${stepSize})`}
           >
             +

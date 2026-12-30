@@ -6,8 +6,8 @@ import { clipboard, dialogs, loadViews, show } from "./dom.mjs";
 import { smallFont, withMasters } from "./letters-for-tests.mjs";
 
 const NAMES = ["Accents", "Alternates", "Anchors", "Diagnostics", "Features", "Glyphs", "Kerning", "Languages", "Masters", "Metrics", "OpenType", "Outline", "Proof", "Spacing", "Unicode", "Export"];
-const { act, createElement } = createRequire(import.meta.url)("react");
-const [{ createBlankProject }, engine, { StudioShell }, { placeOfList, widestList }, { MenuSelect }, ...modules] = await loadViews("@ductus/font-engine", "/src/components/StudioShell.tsx", "/src/lib/menu-place.ts", "/src/components/MenuSelect.tsx", ...NAMES.map((name) => `/src/views/${name}View.tsx`));
+const { act, createElement, useState } = createRequire(import.meta.url)("react");
+const [{ createBlankProject }, engine, { StudioShell }, { placeOfList, widestList }, { MenuSelect }, { KerningStage }, ...modules] = await loadViews("@ductus/font-engine", "/src/components/StudioShell.tsx", "/src/lib/menu-place.ts", "/src/components/MenuSelect.tsx", "/src/components/KerningStage.tsx", ...NAMES.map((name) => `/src/views/${name}View.tsx`));
 const views = Object.fromEntries(NAMES.map((name, i) => [name, modules[i][`${name}View`]]));
 const { contoursBounds, decomposeGlyph, generateFeatures, getKerningValue, getSidebearings, transformContours } = engine;
 const one = smallFont(createBlankProject());
@@ -33,6 +33,69 @@ it("the letter that the sheet marks at first is the chosen one, also when a font
   await shown.run({ type: "SELECT_GLYPH", name: "A" });
   await shown.run({ type: "LOAD_PROJECT", project: { ...one, glyphs: { space, ...others } } });
   assert.equal(shown.state().selectedGlyphName, Object.keys(others)[0]);
+});
+
+describe("the kerning value on the stage", () => {
+  const field = "Pair Kerning";
+  const stage = async () => (shown = await show(KerningStage, one, { props: { sequence: ["A", "V"], activePairIndex: 0, onSelectPairIndex: nothing } }));
+  const value = () => getKerningValue(shown.font(), "A", "V").value;
+
+  it("keeps the minus and commits a whole value as one undo step", async () => {
+    const view = await stage();
+    for (const text of ["", "-", "-1", "-12", "-125"]) {
+      await view.typeIn(view.field(field), text);
+      assert.equal(view.field(field).value, text);
+      assert.equal(value(), -60);
+      assert.equal(view.state().past.newest, null);
+    }
+    await view.key("Enter");
+    assert.equal(value(), -125);
+    await view.run({ type: "UNDO" });
+    assert.equal(value(), -60);
+    assert.equal(view.state().past.newest, null);
+  });
+
+  it("discards empty, invalid and cancelled values, and steps immediately", async () => {
+    const view = await stage();
+    for (const text of ["", "-", "NaN", "Infinity"]) {
+      await view.fill(field, text);
+      assert.equal(view.field(field).value, "-60");
+    }
+    await view.fill(field, "30", "Escape");
+    assert.equal(view.field(field).value, "-60");
+    assert.equal(view.state().past.newest, null);
+    await view.key("ArrowUp");
+    assert.equal(value(), -59);
+    await view.key("ArrowDown", { shiftKey: true });
+    assert.equal(value(), -69);
+    await view.leave();
+    await view.run({ type: "UNDO" });
+    assert.equal(value(), -59);
+  });
+
+  it("steps from the value committed on blur even when the click follows at once", async () => {
+    const view = await stage();
+    await view.fill(field, "-125.4", null);
+    await view.press("Loosen (+10)");
+    assert.equal(value(), -115);
+    await view.press("Tighten (-10)");
+    assert.equal(value(), -125);
+  });
+
+  it("does not apply an open draft to the next pair", async () => {
+    let choose;
+    function Stage() {
+      const [index, select] = useState(0);
+      choose = select;
+      return createElement(KerningStage, { sequence: ["A", "V", "O"], activePairIndex: index, onSelectPairIndex: select });
+    }
+    shown = await show(Stage, one);
+    await shown.fill(field, "-125", null);
+    await act(() => choose(1));
+    assert.equal(shown.field(field).value, "0");
+    await shown.leave();
+    assert.equal(getKerningValue(shown.font(), "V", "O").value, 0);
+  });
 });
 
 describe("the kerning panel", () => {
