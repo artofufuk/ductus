@@ -71,7 +71,24 @@ function openInBrowser(url: string): void {
   window.open(url, "_blank", "noopener");
 }
 
-export async function checkForUpdates(): Promise<void> {
+const noticeKey = "ductus.releaseNotice.v1";
+const day = 24 * 60 * 60 * 1000;
+
+export function dismissUpdate(version: string) {
+  try {
+    localStorage.setItem(noticeKey + ".dismissed", version);
+  } catch { /* Private storage may be unavailable. */ }
+}
+
+export async function checkForUpdates(notify?: (version: string) => void): Promise<void> {
+  if (notify) {
+    try {
+      const last = Number(localStorage.getItem(noticeKey));
+      const elapsed = Date.now() - last;
+      if (last && elapsed >= 0 && elapsed < day) return;
+      localStorage.setItem(noticeKey, String(Date.now()));
+    } catch { return; }
+  }
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 10_000);
   let release: LatestRelease;
@@ -81,18 +98,24 @@ export async function checkForUpdates(): Promise<void> {
       signal: controller.signal
     });
     if (!response.ok) {
-      await showAlert("Cannot Check for Updates", refusalOf(response.status));
+      if (!notify) await showAlert("Cannot Check for Updates", refusalOf(response.status));
       return;
     }
     release = (await response.json()) as LatestRelease;
   } catch {
-    await showAlert("Cannot Check for Updates", "GitHub could not be reached. Check your connection and try again.");
+    if (!notify) await showAlert("Cannot Check for Updates", "GitHub could not be reached. Check your connection and try again.");
     return;
   } finally {
     window.clearTimeout(timer);
   }
 
-  const latest = (release.tag_name ?? "").replace(/^v/, "").trim();
+  const latest = typeof release?.tag_name === "string" ? release.tag_name.replace(/^v/, "").trim() : "";
+  if (notify) {
+    try {
+      if (/^\d+\.\d+\.\d+$/.test(latest) && isNewer(latest, VERSION) && localStorage.getItem(noticeKey + ".dismissed") !== latest) notify(latest);
+    } catch { /* Background checks never interrupt drawing. */ }
+    return;
+  }
   if (!latest || !isNewer(latest, VERSION)) {
     await showAlert("Up to Date", `Ductus ${BUILD} is the latest version.`, false);
     return;
