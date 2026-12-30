@@ -5,7 +5,7 @@
  */
 import { styleFlags } from "../tables/style.js";
 import { standardPlace } from "../tables/vertical.js";
-import type { FontMaster, FontProject, FontVerticalMetrics, GlyphComponent, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
+import type { FontMaster, FontProject, FontVerticalMetrics, GlyphComponent, GlyphContour, GlyphData, GlyphLayer, VariationSequence } from "@ductus/shared";
 import { OutOfBounds, View } from "../validate/context.js";
 import { decomposedContours, transformContour } from "../glyphs/components.js";
 import { cffOutlines } from "./cff.js";
@@ -13,7 +13,7 @@ import { readColorLayers } from "./color.js";
 import { fontTables, type FontDecoders } from "./container.js";
 import { trueTypeOutlines, type OutlineReader } from "./glyf.js";
 import { list16, membersOf, readClasses, readCoverage, readLayout } from "./layout.js";
-import { nameFields, readCmap, readNames, readPostNames } from "./names.js";
+import { nameFields, readCmap, readNames, readPostNames, readVariationSequences } from "./names.js";
 import { at as itemAt } from "./present.js";
 import { anchorAt, kerningVaries, readAnchors, readKerning, type ReadAnchor } from "./positioning.js";
 import { GLYPH_CLASS } from "../otl/gdef.js";
@@ -93,7 +93,9 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
   for (const what of lost) warnings.push(`The font's ${what} were not read`);
 
   // Characters and names
-  const cmap = readCmap(table("cmap"));
+  const cmapTable = table("cmap");
+  const cmap = readCmap(cmapTable);
+  const rawVariationSequences = readVariationSequences(cmapTable);
   const codepoints = new Map<number, number[]>();
   for (const [cp, gid] of [...cmap].sort(([a], [b]) => a - b)) {
     let list = codepoints.get(gid);
@@ -310,6 +312,12 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
   const os2 = table("OS/2");
   // Letters that stand where they would anyway say nothing
   if (vertical) withoutStandardPlaces(glyphs, metrics);
+  const variationSequences: VariationSequence[] = rawVariationSequences.flatMap(({ base, selector, gid }) => {
+    if (gid === null) return [{ base, selector }];
+    if (gid >= glyphCount) return [];
+    const target = nameOf(gid);
+    return glyphs[target] ? [{ base, selector, glyph: target }] : [];
+  });
   const project: FontProject = {
     schemaVersion: "1.0",
     id: `${familyName}-${styleName}`.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
@@ -333,6 +341,7 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
     kerning,
     kerningClasses,
     features,
+    ...(variationSequences.length > 0 && { variationSequences }),
     ...(featureHeader && { rawFeaHeader: featureHeader }),
   };
   if (project.metrics.capHeight === 0) project.metrics.capHeight = topOf(glyphs.H) ?? 700;

@@ -288,4 +288,17 @@ describe("fonts opened by their path", () => {
     // Zero-value kerning exception preserved.
     assert.ok(back.kerning.some((pair) => pair.left === "A" && pair.right === "B" && pair.value === 0));
   });
+
+  it("round-trips Unicode Variation Sequences custom parameter", () => {
+    const p = makeBaseProject({
+      uni845B: makeGlyph("uni845B", 0x845b, 500, [rectCCW(0, 0, 500, 700)]),
+      "uni845B.v1": makeGlyph("uni845B.v1", null, 520, [rectCCW(0, 0, 520, 720)]),
+    });
+    p.variationSequences = [
+      { base: 0x845b, selector: 0xe0100 },
+      { base: 0x845b, selector: 0xe0101, glyph: "uni845B.v1" },
+    ];
+    const back = parseGlyphs(serializeGlyphs(p)).project;
+    assert.deepEqual(back.variationSequences, p.variationSequences);
+  });
 });

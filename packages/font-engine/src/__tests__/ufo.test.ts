@@ -615,4 +615,22 @@ describe("vertical text in sources", () => {
     assert.ok(escapeWarnings.includes("Included feature files (include(...))"));
     assert.doesNotMatch(bad.rawFeaHeader ?? "", /@bad/);
   });
+
+  it("round-trips public.unicodeVariationSequences in lib.plist", () => {
+    const project = makeBaseProject({
+      uni845B: makeGlyph("uni845B", 0x845b, 500, [rectCCW(0, 0, 500, 700)]),
+      "uni845B.v1": makeGlyph("uni845B.v1", null, 520, [rectCCW(0, 0, 520, 720)]),
+    });
+    project.variationSequences = [
+      { base: 0x845b, selector: 0xe0100 },
+      { base: 0x845b, selector: 0xe0101, glyph: "uni845B.v1" },
+    ];
+    const files = [...serializeUfoSources(project)]
+      .filter(([name]) => name.includes(".ufo/"))
+      .map(([name, text]) => [name.slice(name.indexOf(".ufo/") + 5), text] as const);
+    const warnings: string[] = [];
+    const back = parseUfo(new Map(files), { warnings });
+    assert.deepEqual(warnings, []);
+    assert.deepEqual(back.variationSequences, project.variationSequences);
+  });
 });

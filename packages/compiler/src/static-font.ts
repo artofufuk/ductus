@@ -10,7 +10,7 @@ import { exportNotesOf, type CompileOTFOptions, type CompileReport } from "./opt
 import { buildPositioning, type LayoutVariations, type PositioningSources } from "./positioning/index.js";
 import type { TableEntry } from "./sfnt.js";
 import { subsetProject, type SubsetResult } from "./subset.js";
-import { buildCmapTable, collectCodepointMap } from "./tables/cmap.js";
+import { buildCmapTable, collectCodepointMap, collectVariationSequences } from "./tables/cmap.js";
 import { buildHeadTable, buildHheaTable } from "./tables/metrics.js";
 import { buildNameTable } from "./tables/name.js";
 import { buildOS2Table } from "./tables/os2.js";
@@ -64,6 +64,7 @@ export function buildStaticFont<O extends CompiledOutlines>(
   const isCff = outlines.tables.some(({ tag }) => tag === "CFF ");
   const isHinted = outlines.tables.some(({ tag }) => tag === "cvt ");
   const codepoints = collectCodepointMap(outlines.glyphs, warnings);
+  const variationSequences = collectVariationSequences(project, outlines.glyphs, outlines.glyphIds, warnings);
   const maxContext = Math.max(gpos ? 2 : 0, layout?.maxContext ?? 0);
   const layoutTables = { GDEF: gdef, GPOS: gpos, GSUB: layout?.gsub ?? null };
   return {
@@ -75,7 +76,7 @@ export function buildStaticFont<O extends CompiledOutlines>(
       { tag: "hmtx", data: outlines.hmtx },
       ...(project.verticalText ? verticalTables(project, outlines.glyphs, isCff) : []),
       { tag: "OS/2", data: buildOS2Table(project, outlines, codepoints, maxContext) },
-      { tag: "cmap", data: buildCmapTable(codepoints, warnings) },
+      { tag: "cmap", data: buildCmapTable(codepoints, warnings, variationSequences) },
       { tag: "name", data: buildNameTable(project, warnings) },
       { tag: "post", data: buildPostTable(project, outlines.glyphs, isCff && !options.keepPostNames) },
       // Clip boxes have the size of the default master, and would cut off the bolder ones of a variable font

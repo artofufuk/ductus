@@ -321,4 +321,25 @@ feature test { lookupflag UseMarkFilteringSet [grave]; sub a by b; } test;
     const woff2 = dump(encodeWoff2(bytes, brotli), "woff2");
     assert.deepEqual(woff2.order, d.order);
   });
+
+  it("keeps variation sequence targets when their base character is kept", () => {
+    const p = project([
+      glyph("uni845B", 0x845b, [rect(0, 0, 500, 700)]),
+      glyph("uni845B.v1", null, [rect(0, 0, 520, 720)]),
+      glyph("other", 0x4e00, [rect(0, 0, 500, 700)]),
+      glyph("other.v1", null, [rect(0, 0, 500, 700)]),
+    ]);
+    p.variationSequences = [
+      { base: 0x845b, selector: 0xe0100 },
+      { base: 0x845b, selector: 0xe0101, glyph: "uni845B.v1" },
+      { base: 0x4e00, selector: 0xe0101, glyph: "other.v1" },
+    ];
+    const sub = subsetProject(p, { codepoints: [0x845b] });
+    assert.ok(sub.project.glyphs["uni845B.v1"]);
+    assert.equal(sub.project.glyphs["other.v1"], undefined);
+    assert.deepEqual(sub.project.variationSequences, [
+      { base: 0x845b, selector: 0xe0100 },
+      { base: 0x845b, selector: 0xe0101, glyph: "uni845B.v1" },
+    ]);
+  });
 });

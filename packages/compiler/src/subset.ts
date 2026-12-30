@@ -116,8 +116,14 @@ interface NamedSubstitution {
   output: string[];
 }
 
-/** `start` with the components and substitutes of its glyphs, and of theirs. */
-function closure(glyphs: FontProject["glyphs"], start: Set<string>, substitutions: NamedSubstitution[]): Set<string> {
+/** `start` with the components, UVS targets and substitutes of its glyphs, and of theirs. */
+function closure(
+  glyphs: FontProject["glyphs"],
+  start: Set<string>,
+  substitutions: NamedSubstitution[],
+  variationSequences: FontProject["variationSequences"] = [],
+  keptCodepoints: (kept: ReadonlySet<string>) => Set<number> = () => new Set()
+): Set<string> {
   const kept = new Set(start);
   const pending = [...start];
   const keep = (name: string) => {
@@ -125,12 +131,25 @@ function closure(glyphs: FontProject["glyphs"], start: Set<string>, substitution
     kept.add(name);
     pending.push(name);
   };
-  while (pending.length > 0) {
-    for (let name = pending.pop(); name !== undefined; name = pending.pop()) {
-      const glyph = glyphs[name];
-      for (const component of glyph ? componentNames(glyph) : []) if (glyphs[component]) keep(component);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    while (pending.length > 0) {
+      for (let name = pending.pop(); name !== undefined; name = pending.pop()) {
+        const glyph = glyphs[name];
+        for (const component of glyph ? componentNames(glyph) : []) if (glyphs[component]) keep(component);
+      }
+      for (const { input, output } of substitutions) if (input.every((name) => kept.has(name))) output.forEach(keep);
     }
-    for (const { input, output } of substitutions) if (input.every((name) => kept.has(name))) output.forEach(keep);
+    if (variationSequences.length > 0) {
+      const bases = keptCodepoints(kept);
+      for (const { base, glyph } of variationSequences) {
+        if (glyph && glyphs[glyph] && bases.has(base) && !kept.has(glyph)) {
+          keep(glyph);
+          changed = true;
+        }
+      }
+    }
   }
   return kept;
 }
@@ -179,19 +198,38 @@ export function subsetProject(project: FontProject, subset: SubsetOptions, featu
   const request = resolveRequest(ordered, subset);
   const axes = project.axes.length > 0 ? project.axes.map(({ tag, min, max, default: initial, map }) => ({ tag, min, max, normalize: (v: number) => mapValue(map, normalizeValue(v, min, initial, max)) })) : undefined;
   const substitutions = source === undefined ? [] : compileFeaLayout(source, new Map(names.map((name, gid) => [name, gid])), axes ? { axes } : undefined).substitutions;
+  const byName = new Set([...ALWAYS_KEPT, ...(subset.glyphs ?? [])]);
+  const wanted = new Set(subset.codepoints ?? []);
+  const keptCodepoints = (keptSet: ReadonlySet<string>) => {
+    const cps = new Set<number>();
+    for (const name of keptSet) {
+      const glyph = project.glyphs[name];
+      if (!glyph) continue;
+      for (const cp of codepointsOf(glyph)) {
+        if (byName.has(name) || wanted.has(cp)) cps.add(cp);
+      }
+    }
+    return cps;
+  };
   const kept = closure(
     project.glyphs,
     request.names,
-    substitutions.map(({ input, output }) => ({ input: input.map((gid) => names[gid]), output: output.map((gid) => names[gid]) }))
+    substitutions.map(({ input, output }) => ({ input: input.map((gid) => names[gid]), output: output.map((gid) => names[gid]) })),
+    project.variationSequences,
+    keptCodepoints
   );
+  const prunedGlyphs = pruneGlyphs(project, kept, subset);
+  const finalBases = new Set(Object.values(prunedGlyphs).flatMap(codepointsOf));
+  const variationSequences = project.variationSequences?.filter((seq) => finalBases.has(seq.base) && (!seq.glyph || kept.has(seq.glyph)));
 
   const glyphs = names.filter((name) => kept.has(name));
   const everyName = new Set([...names, ...Object.keys(project.glyphs)]);
   return {
     project: {
       ...project,
-      glyphs: pruneGlyphs(project, kept, subset),
+      glyphs: prunedGlyphs,
       glyphOrder: project.glyphOrder?.filter((name) => kept.has(name)),
+      ...(variationSequences !== undefined && { variationSequences: variationSequences.length > 0 ? variationSequences : undefined }),
       ...pruneKerning(project, kept),
     },
     omitted: [...everyName].filter((name) => !kept.has(name)),

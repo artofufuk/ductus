@@ -117,6 +117,72 @@ export function readCmap(t: View | undefined): Map<number, number> {
   return map;
 }
 
+export interface ReadVariationSequence {
+  base: number;
+  selector: number;
+  /** Target glyph ID, or null for the default UVS table. */
+  gid: number | null;
+}
+
+const MAX_UVS_ENTRIES = 500_000;
+const u24 = (t: View, at: number) => (t.u8(at) << 16) | t.u16(at + 1);
+
+/** Unicode Variation Sequences from a cmap format 14 subtable (platform 0, encoding 5). */
+export function readVariationSequences(t: View | undefined): ReadVariationSequence[] {
+  if (!t) return [];
+  let at = -1;
+  const recordCount = t.u16(2);
+  t.checkCount(4, recordCount, 8);
+  for (let i = 0; i < recordCount; i++) {
+    const recAt = 4 + i * 8;
+    const platform = t.u16(recAt);
+    const encoding = t.u16(recAt + 2);
+    const offset = t.u32(recAt + 4);
+    if (platform === 0 && encoding === 5 && t.has(offset, 10) && t.u16(offset) === 14) {
+      at = offset;
+      break;
+    }
+    if (at < 0 && t.has(offset, 10) && t.u16(offset) === 14) at = offset;
+  }
+  if (at < 0) return [];
+  const length = t.u32(at + 2);
+  if (length < 10 || !t.has(at, length)) return [];
+  const count = t.u32(at + 6);
+  t.checkCount(at + 10, count, 11);
+  const out: ReadVariationSequence[] = [];
+  for (let i = 0; i < count; i++) {
+    const rec = at + 10 + i * 11;
+    const selector = u24(t, rec);
+    const defaultOffset = t.u32(rec + 3);
+    const nonDefaultOffset = t.u32(rec + 7);
+    if (defaultOffset !== 0) {
+      const defAt = at + defaultOffset;
+      const rangeCount = t.u32(defAt);
+      t.checkCount(defAt + 4, rangeCount, 4);
+      for (let r = 0; r < rangeCount; r++) {
+        const start = u24(t, defAt + 4 + r * 4);
+        const additional = t.u8(defAt + 7 + r * 4);
+        const end = Math.min(start + additional, 0x10ffff);
+        for (let base = start; base <= end; base++) {
+          if (out.length >= MAX_UVS_ENTRIES) return out;
+          out.push({ base, selector, gid: null });
+        }
+      }
+    }
+    if (nonDefaultOffset !== 0) {
+      const ndAt = at + nonDefaultOffset;
+      const mapCount = t.u32(ndAt);
+      t.checkCount(ndAt + 4, mapCount, 5);
+      for (let m = 0; m < mapCount; m++) {
+        if (out.length >= MAX_UVS_ENTRIES) return out;
+        const entry = ndAt + 4 + m * 5;
+        out.push({ base: u24(t, entry), selector, gid: t.u16(entry + 3) });
+      }
+    }
+  }
+  return out;
+}
+
 /** Glyph names of the post table; none when it leaves them out. */
 export function readPostNames(t: View | undefined): (string | undefined)[] {
   if (!t) return [];

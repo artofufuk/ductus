@@ -14,6 +14,7 @@ import type {
   GlyphNode,
   KerningPair,
   OpenTypeFeatureSpec,
+  VariationSequence,
 } from "@ductus/shared";
 import { asOpened, type OpenedFont } from "../import/opened.js";
 import { mappedAxis } from "../ufo/axis-map.js";
@@ -568,6 +569,15 @@ function readGlyphsFont(font: Dict): OpenedFont {
       return value ? [[field, value]] : [];
     })
   ) as Partial<FontProject>;
+  const uvsParam = listOf(fontParameters.get("Unicode Variation Sequences"));
+  const variationSequences: VariationSequence[] = uvsParam.flatMap((item): VariationSequence[] => {
+    const parts = (textOf(item) ?? "").trim().split(/\s+/);
+    if (parts.length < 2) return [];
+    const base = parseInt(parts[0], 16);
+    const selector = parseInt(parts[1], 16);
+    if (!Number.isInteger(base) || !Number.isInteger(selector) || base < 0 || selector < 0) return [];
+    return [parts[2] ? { base, selector, glyph: parts[2] } : { base, selector }];
+  });
   const order = listOf(fontParameters.get("glyphOrder")).flatMap((name) => textOf(name) ?? []);
   const plain = (text: string) => text.replace(/[^A-Za-z0-9]/g, "");
   const project: FontProject = {
@@ -594,6 +604,7 @@ function readGlyphsFont(font: Dict): OpenedFont {
     glyphs,
     kerning,
     kerningClasses: { left: leftClass, right: rightClass },
+    ...(variationSequences.length > 0 && { variationSequences }),
     features,
     ...(header && { rawFeaHeader: header }),
   };

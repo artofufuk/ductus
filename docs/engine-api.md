@@ -170,6 +170,11 @@ export function iupKeep(coords: ArrayLike<number>, deltas: ArrayLike<number>, en
 export class IncompatibleMastersError extends Error { problems: string[] } // one line per glyph and master that cannot be merged
 export class VariationModel { constructor(locations: Record<string, number>[], axisOrder: string[]); locations; supports; getDeltas(masterValues: number[][]): number[][]; masterScalars(location: Record<string, number>): number[] } // port of fontTools.varLib.models.VariationModel
 export function cubicToQuadratic(contour: GlyphContour, tolerance: number): GlyphContour; // degree 3 segments become chains of degree 2
+```
+
+### Unicode Variation Sequences (`cmap` format 14)
+
+`FontProject.variationSequences` holds `{ base, selector, glyph? }` entries (omitting `glyph` or setting it to `null` puts the base code point in the default UVS table). In addition, glyphs named `uniXXXX_uYYYYY` or `uXXXX_uYYYYY` (where the second hex value is a Unicode Variation Selector: `U+180B..U+180D`, `U+180F`, `U+FE00..U+FE0F`, or `U+E0100..U+E01EF`) are automatically registered as non-default variation sequences unless an explicit entry for the same `(base, selector)` already exists.
 export function compileFeaLayout(fea: string, glyphIds: Map<string, number>, options?: { positioningFromData?: Iterable<string>; omitGlyphs?: Iterable<string> }): FeaLayout; // GSUB table + GPOS lookups; positioningFromData defaults to kern, mark, mkmk, dist; rules on omitGlyphs are pruned without warnings
 export function subsetProject(project: FontProject, subset: SubsetOptions, features?: string): { project: FontProject; omitted: string[]; features: string | undefined; report: SubsetReport; warnings: string[] }; // what compile* run for `subset`
 export interface FeaLayout {

@@ -271,6 +271,14 @@ export interface OpenTypeFeatureSpec {
   code: string;
 }
 
+/** A Unicode Variation Sequence entry mapped in cmap format 14. */
+export interface VariationSequence {
+  base: number;
+  selector: number;
+  /** Target glyph name; omitted or null selects the default UVS list. */
+  glyph?: string | null | undefined;
+}
+
 export interface FontInstance {
   name: string;          // style name, e.g. "SemiBold"
   postscriptName?: string;
@@ -327,6 +335,7 @@ export interface FontProject {
   kerning: KerningPair[];
   kerningClasses: KerningClasses;
   features: OpenTypeFeatureSpec[];
+  variationSequences?: VariationSequence[] | undefined;
   rawFeaHeader?: string | undefined;
 }
 

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import zlib from "node:zlib";
 import type { FontProject, GlyphContour } from "@ductus/shared";
-import { compileOTF, compileTTF, compileVariableOTF, compileVariableTTF, encodeWoff2, readFont, readSfntTables } from "../index.js";
+import { compileOTF, compileTTF, compileVariableOTF, compileVariableTTF, encodeWoff2, readFont, readSfntTables, validateFont } from "../index.js";
 import { cffOutlines } from "../read/cff.js";
 import { fontTables } from "../read/container.js";
 import { isKerning } from "../read/positioning.js";
@@ -533,5 +533,70 @@ describe("license fields", () => {
       vfBack.glyphs.f_i.layers![bold.id].anchors.map((a) => [a.name, a.x, a.y]),
       [["top_1", 120, 740], ["top_2", 360, 740]]
     );
+  });
+
+  it("round-trips cmap format 14 variation sequences, warns on invalid entries, validates, and scales to 10,000 sequences", () => {
+    const base = glyph("uni845B", 0x845b, [rect(0, 0, 500, 700)]);
+    const alt = glyph("uni845B.v1", null, [rect(0, 0, 520, 720)]);
+    const auto = glyph("uni845B_uE0102", null, [rect(0, 0, 480, 680)]);
+    const hidden = glyph("uni845B.hidden", null, [rect(0, 0, 400, 600)], { export: false });
+    const font = project([base, alt, auto, hidden]);
+    font.variationSequences = [
+      { base: 0x845b, selector: 0xe0100 },
+      { base: 0x845b, selector: 0xe0101, glyph: "uni845B.v1" },
+      { base: 0x845b, selector: 0xe0101, glyph: "uni845B.v1" }, // duplicate
+      { base: 0x845b, selector: 0xe0103, glyph: "missing" }, // missing
+      { base: 0x845b, selector: 0xe0104, glyph: "uni845B.hidden" }, // unexported
+    ];
+    const compiled = compileTTF(font);
+    assert.equal(compiled.report.validation?.ok, true);
+    assert.ok(compiled.report.warnings.some((w) => w.includes("more than once")));
+    assert.ok(compiled.report.warnings.some((w) => w.includes("missing")));
+    assert.ok(compiled.report.warnings.some((w) => w.includes("uni845B.hidden")));
+    const { project: back } = readFont(compiled.bytes);
+    assert.deepEqual(back.variationSequences, [
+      { base: 0x845b, selector: 0xe0100 },
+      { base: 0x845b, selector: 0xe0101, glyph: "uni845B.v1" },
+      { base: 0x845b, selector: 0xe0102, glyph: "uni845B_uE0102" },
+    ]);
+
+    // Validator catches corrupt format 14 table.
+    const corrupt = compiled.bytes.slice();
+    const sfnt = new DataView(corrupt.buffer, corrupt.byteOffset, corrupt.byteLength);
+    const numTables = sfnt.getUint16(4);
+    for (let t = 0; t < numTables; t++) {
+      const recAt = 12 + t * 16;
+      const tag = String.fromCharCode(sfnt.getUint8(recAt), sfnt.getUint8(recAt + 1), sfnt.getUint8(recAt + 2), sfnt.getUint8(recAt + 3));
+      if (tag !== "cmap") continue;
+      const cmapOffset = sfnt.getUint32(recAt + 8);
+      const cmapLength = sfnt.getUint32(recAt + 12);
+      const cmapView = new DataView(corrupt.buffer, corrupt.byteOffset + cmapOffset, cmapLength);
+      const recCount = cmapView.getUint16(2);
+      for (let i = 0; i < recCount; i++) {
+        if (cmapView.getUint16(4 + i * 8) === 0 && cmapView.getUint16(6 + i * 8) === 5) {
+          const f14At = cmapView.getUint32(8 + i * 8);
+          cmapView.setUint32(f14At + 2, 5); // truncated length
+        }
+      }
+    }
+    assert.equal(validateFont(corrupt).ok, false);
+
+    // 10,000 sequences compile and read back quickly.
+    const manyGlyphs = [base, alt];
+    const many = project(manyGlyphs);
+    many.variationSequences = Array.from({ length: 10_000 }, (_, i) => ({
+      base: 0x4e00 + (i % 500),
+      selector: 0xe0100 + Math.floor(i / 500),
+      glyph: i % 2 === 0 ? "uni845B.v1" : null,
+    }));
+    const t0 = performance.now();
+    const big = compileTTF(many);
+    const bigRead = readFont(big.bytes);
+    const elapsed = performance.now() - t0;
+    const cmapBytes = readSfntTables(big.bytes).tables.find((t) => t.tag === "cmap")!.data.length;
+    assert.equal(big.report.validation?.ok, true);
+    assert.equal(bigRead.project.variationSequences?.length, 10_000);
+    assert.ok(elapsed < 5000, `10k UVS round-trip took ${elapsed}ms`);
+    console.log(`UVS 10k metrics: cmap=${cmapBytes} bytes, round-trip=${Math.round(elapsed)}ms`);
   });
 });

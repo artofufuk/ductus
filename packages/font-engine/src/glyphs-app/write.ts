@@ -218,10 +218,16 @@ export function serializeGlyphs(project: FontProject): string {
         ])
       )
     : null;
+  const uvsLines = (project.variationSequences ?? []).map(({ base, selector, glyph }) => {
+    const baseHex = base.toString(16).toUpperCase().padStart(4, "0");
+    const selHex = selector.toString(16).toUpperCase().padStart(4, "0");
+    return glyph ? `${baseHex} ${selHex} ${glyph}` : `${baseHex} ${selHex}`;
+  });
   const fontParams: Writable[] = [
     ...(axisMappings ? [{ name: "Axis Mappings", value: axisMappings }] : []),
     ...(project.panose && project.panose.length > 0 ? [{ name: "panose", value: project.panose }] : []),
     ...(project.embedding !== undefined ? [{ name: "fsType", value: project.embedding }] : []),
+    ...(uvsLines.length > 0 ? [{ name: "Unicode Variation Sequences", value: uvsLines }] : []),
   ];
   const fontUserData: Record<string, Writable> = {
     ...(axes.length > 0 && {

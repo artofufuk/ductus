@@ -1,6 +1,6 @@
 /** UFO v3 directories, as maps from file path to text. */
 import { styleFlags, verticalFields, type StyleFlags } from "@ductus/compiler";
-import type { FontMaster, FontProject, FontVerticalMetrics, GlyphData, KerningPair, MasterHinting } from "@ductus/shared";
+import type { FontMaster, FontProject, FontVerticalMetrics, GlyphData, KerningPair, MasterHinting, VariationSequence } from "@ductus/shared";
 import { generateFeatures } from "../features/index.js";
 import { parseFeatureCode } from "../features/parse.js";
 import { asOpened } from "../import/opened.js";
@@ -137,15 +137,60 @@ function allGlyphNames({ glyphs, glyphOrder = [] }: FontProject): string[] {
 
 const featureSettings = ({ features, rawFeaHeader = "" }: Pick<FontProject, "features" | "rawFeaHeader">) => JSON.stringify({ features, rawFeaHeader });
 
+const UVS_LIB_KEY = "public.unicodeVariationSequences";
+const hexKey = (cp: number) => cp.toString(16).toUpperCase().padStart(4, "0");
+
+function writeUvsLib(project: FontProject): PlistDict | undefined {
+  const seqs = project.variationSequences;
+  if (!seqs || seqs.length === 0) return undefined;
+  const byCodepoint = new Map<number, string>();
+  for (const glyph of Object.values(project.glyphs)) {
+    for (const cp of [glyph.unicode, ...(glyph.unicodes ?? [])]) {
+      if (typeof cp === "number" && !byCodepoint.has(cp)) byCodepoint.set(cp, glyph.name);
+    }
+  }
+  const out: Record<string, Record<string, string>> = {};
+  for (const { base, selector, glyph } of seqs) {
+    const sel = hexKey(selector);
+    const baseHex = hexKey(base);
+    (out[sel] ??= {})[baseHex] = glyph ?? byCodepoint.get(base) ?? "";
+  }
+  return out;
+}
+
+function readUvsLib(raw: PlistValue | undefined, glyphs: Record<string, GlyphData>): VariationSequence[] {
+  if (!isDict(raw)) return [];
+  const byCodepoint = new Map<number, string>();
+  for (const glyph of Object.values(glyphs)) {
+    for (const cp of [glyph.unicode, ...(glyph.unicodes ?? [])]) {
+      if (typeof cp === "number" && !byCodepoint.has(cp)) byCodepoint.set(cp, glyph.name);
+    }
+  }
+  const out: VariationSequence[] = [];
+  for (const [selHex, map] of Object.entries(raw)) {
+    const selector = parseInt(selHex, 16);
+    if (!Number.isInteger(selector) || selector < 0 || !isDict(map)) continue;
+    for (const [baseHex, target] of Object.entries(map)) {
+      const base = parseInt(baseHex, 16);
+      if (!Number.isInteger(base) || base < 0) continue;
+      if (typeof target !== "string" || target === "" || target === byCodepoint.get(base)) out.push({ base, selector });
+      else out.push({ base, selector, glyph: target });
+    }
+  }
+  return out.sort((a, b) => a.selector - b.selector || a.base - b.base);
+}
+
 function lib(project: FontProject, glyphOrder: string[]): PlistDict {
   const metricsKeys = glyphOrder.flatMap((name) => {
     const keys = present(METRICS_KEY_FIELDS.map(([side, field]) => [side, project.glyphs[name][field]]));
     return Object.keys(keys).length > 0 ? [[name, keys] as const] : [];
   });
   const skipExport = glyphOrder.filter((name) => project.glyphs[name]?.export === false);
+  const uvs = writeUvsLib(project);
   return {
     "public.glyphOrder": glyphOrder,
     ...(skipExport.length > 0 && { "public.skipExportGlyphs": skipExport }),
+    ...(uvs && { [UVS_LIB_KEY]: uvs }),
     [FEATURES]: featureSettings(project),
     ...(metricsKeys.length > 0 && { [METRICS_KEYS]: Object.fromEntries(metricsKeys) }),
   };
@@ -318,8 +363,8 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
   if (Object.keys(preservedLines).length > 0) metrics.lines = preservedLines;
 
   const libDict = plist("lib.plist");
-  const { "public.glyphOrder": order, "public.skipExportGlyphs": skipExport, [METRICS_KEYS]: metricsKeys, [FEATURES]: settings } = libDict;
-  const knownLibKeys = new Set(["public.glyphOrder", "public.skipExportGlyphs", METRICS_KEYS, FEATURES]);
+  const { "public.glyphOrder": order, "public.skipExportGlyphs": skipExport, [UVS_LIB_KEY]: rawUvs, [METRICS_KEYS]: metricsKeys, [FEATURES]: settings } = libDict;
+  const knownLibKeys = new Set(["public.glyphOrder", "public.skipExportGlyphs", UVS_LIB_KEY, METRICS_KEYS, FEATURES]);
   if (Object.keys(libDict).some((key) => !knownLibKeys.has(key))) skipped.add("Data of other tools");
   const glyphs = parseGlyphs(files, "glyphs", skipped);
   if (Array.isArray(skipExport)) {
@@ -358,6 +403,7 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
   };
   const weightClass = classIn("openTypeOS2WeightClass", 1000, named.weightClass);
   const widthClass = classIn("openTypeOS2WidthClass", 9, named.widthClass);
+  const variationSequences = readUvsLib(rawUvs, glyphs);
   const project: FontProject = {
     schemaVersion: "1.0",
     id: fileSegment(`${familyName}-${styleName}`).toLowerCase(),
@@ -382,6 +428,7 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
       left: Object.fromEntries(groupEntries.filter(([name]) => isLeftClass(name))),
       right: Object.fromEntries(groupEntries.filter(([name]) => isRightClass(name))),
     },
+    ...(variationSequences.length > 0 && { variationSequences }),
     features: [],
   };
   if (options.warnings) {
