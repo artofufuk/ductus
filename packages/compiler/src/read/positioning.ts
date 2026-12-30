@@ -16,6 +16,9 @@ const KERNING_TAGS = ["kern", "dist"];
 const BEFORE_ADVANCE = 0x0003;
 const ADVANCE = 0x0004;
 const ADVANCE_DEVICE = 0x0040;
+const BEFORE_Y_ADVANCE = 0x0007;
+const Y_ADVANCE = 0x0008;
+const Y_ADVANCE_DEVICE = 0x0080;
 
 /** Lookup flags: glyphs that are not there for the lookup. */
 const [IGNORE_BASES, IGNORE_LIGATURES, IGNORE_MARKS] = [0x0002, 0x0004, 0x0008];
@@ -69,6 +72,103 @@ export function isKerning({ type, flag, subtables }: Lookup): boolean {
     }
     return true;
   });
+}
+
+/** Whether a pair lookup only adjusts vertical advance (YAdvance) for `vkrn`. */
+export function isVerticalKerning({ type, flag, subtables }: Lookup): boolean {
+  if (type !== LOOKUP.pair || (flag & (IGNORE_BASES | IGNORE_LIGATURES)) !== 0) return false;
+  return subtables.every((t) => {
+    const [first, second] = [t.u16(4), t.u16(6)];
+    return (second & 0xf) === 0 && (first & 0xf & ~Y_ADVANCE) === 0;
+  });
+}
+
+/** Whether vertical kerning differs between the masters of the font. */
+export function verticalKerningVaries(gpos: LayoutTable): boolean {
+  const used = new Set(gpos.uses.filter((use) => use.tag === "vkrn").flatMap((use) => use.lookups));
+  return [...used].some((index) => {
+    const lk = gpos.lookups[index];
+    return Boolean(lk && isVerticalKerning(lk) && lk.subtables.some((t) => (t.u16(4) & Y_ADVANCE_DEVICE) !== 0));
+  });
+}
+
+/** Reads vertical kerning pairs from `vkrn` lookups in GPOS. */
+export function readVerticalKerning(gpos: LayoutTable, nameOf: (gid: number) => string, isMark: (gid: number) => boolean, deltaAt?: DeltaAt): Kerning {
+  const glyphPairs = new Map<string, { left: number; right: number; lookup: number; value: number }>();
+  const matrices: Matrix[] = [];
+  const addPair = (left: number, right: number, value: number, lookup = 0) => {
+    const key = `${lookup} ${left} ${right}`;
+    const decided = matrices.some((matrix) => matrix.lookup === lookup && matrix.covered.has(left));
+    if (!glyphPairs.has(key) && !decided) glyphPairs.set(key, { left, right, lookup, value });
+  };
+  const used = new Set(gpos.uses.filter((use) => use.tag === "vkrn").flatMap((use) => use.lookups));
+  const vertLookups = [...used].sort((a, b) => a - b).flatMap((index) => {
+    const lk = gpos.lookups[index];
+    return lk && isVerticalKerning(lk) ? [lk] : [];
+  });
+  for (const [lookup, { flag, subtables }] of vertLookups.entries()) {
+    const isUnseen = (gid: number) => (flag & IGNORE_MARKS) !== 0 && isMark(gid);
+    for (const t of subtables) {
+      const coverage = readCoverage(t, t.u16(2));
+      const [first, second] = [t.u16(4), t.u16(6)];
+      const advanceAt = bits(first & BEFORE_Y_ADVANCE) * 2;
+      const deviceAt = bits(first & (Y_ADVANCE_DEVICE - 1)) * 2;
+      const valueAt = (at: number, table: number) => {
+        const value = first & Y_ADVANCE ? t.i16(at + advanceAt) : 0;
+        const device = deltaAt && first & Y_ADVANCE_DEVICE ? t.u16(at + deviceAt) : 0;
+        if (device === 0 || !t.has(table + device, 6) || t.u16(table + device + 4) !== 0x8000) return value;
+        return Math.round(value + deltaAt!(t.u16(table + device), t.u16(table + device + 2)));
+      };
+      const [firstSize, secondSize] = [bits(first) * 2, bits(second) * 2];
+      if (t.u16(0) === 1) {
+        list16(t, 10, t.u16(8)).forEach((set, i) => {
+          const left = coverage[i];
+          if (left === undefined || isUnseen(left)) return;
+          const size = 2 + firstSize + secondSize;
+          const count = t.u16(set);
+          t.checkCount(set + 2, count, size);
+          for (let p = 0; p < count; p++) {
+            const right = t.u16(set + 2 + p * size);
+            if (!isUnseen(right)) addPair(left, right, valueAt(set + 4 + p * size, set), lookup);
+          }
+        });
+      } else if (t.u16(0) === 2) {
+        const leftCount = t.u16(12);
+        const rightCount = t.u16(14);
+        const size = firstSize + secondSize;
+        if (leftCount * rightCount > MAX_KERN_CHECKS || (size > 0 && !t.has(16, leftCount * rightCount * size))) continue;
+        matrices.push({
+          lookup,
+          covered: new Set(coverage.filter((gid) => !isUnseen(gid))),
+          left: readClasses(t, t.u16(8)),
+          right: new Map([...readClasses(t, t.u16(10))].filter(([gid]) => !isUnseen(gid))),
+          value: (left, right) => (left < leftCount && right < rightCount ? valueAt(16 + (left * rightCount + right) * size, 0) : 0),
+        });
+      }
+    }
+  }
+  const { pairs, kerningClasses } = classKerning(matrices, nameOf);
+  const fromClasses = (left: number, right: number, except: ReadonlySet<number>) => {
+    const done = new Set(except);
+    return matrices.reduce((sum, matrix) => {
+      if (done.has(matrix.lookup) || !matrix.covered.has(left)) return sum;
+      done.add(matrix.lookup);
+      return sum + matrix.value(matrix.left.get(left) ?? 0, matrix.right.get(right) ?? 0);
+    }, 0);
+  };
+  const byPair = new Map<string, { left: number; right: number; value: number; lookups: Set<number> }>();
+  for (const { left, right, lookup, value } of glyphPairs.values()) {
+    const pair = byPair.get(`${left} ${right}`) ?? { left, right, value: 0, lookups: new Set() };
+    pair.value += value;
+    pair.lookups.add(lookup);
+    byPair.set(`${left} ${right}`, pair);
+  }
+  const own = [...byPair.values()].flatMap(({ left, right, value, lookups }): KerningPair[] => {
+    const total = value + fromClasses(left, right, lookups);
+    if (total === 0 && fromClasses(left, right, new Set()) === 0) return [];
+    return [{ left: nameOf(left), right: nameOf(right), value: total, exception: true }];
+  });
+  return { kerning: [...pairs, ...own], kerningClasses };
 }
 
 /** The lookups of a feature, in lookup order. */

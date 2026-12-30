@@ -169,6 +169,7 @@ export interface GlyphData extends VerticalMetrics {
 export interface FontLineMetrics {
   hhea?: { ascender: number; descender: number; lineGap: number } | undefined;
   typo?: { ascender: number; descender: number; lineGap: number } | undefined;
+  vhea?: { ascender: number; descender: number; lineGap: number } | undefined;
   /** `top` and `bottom` are how far the letters went over these when the font was opened. Only what goes further makes them larger. */
   win?: { ascent: number; descent: number; top?: number | undefined; bottom?: number | undefined } | undefined;
   useTypo?: boolean | undefined;
@@ -248,6 +249,7 @@ export interface FontMaster {
    * master without any lies between those that have some.
    */
   kerning?: KerningPair[] | undefined;
+  verticalKerning?: KerningPair[] | undefined;
   hinting?: MasterHinting | undefined;
 }
 
@@ -334,6 +336,8 @@ export interface FontProject {
   glyphs: Record<string, GlyphData>;
   kerning: KerningPair[];
   kerningClasses: KerningClasses;
+  verticalKerning?: KerningPair[] | undefined;
+  verticalKerningClasses?: KerningClasses | undefined;
   features: OpenTypeFeatureSpec[];
   variationSequences?: VariationSequence[] | undefined;
   rawFeaHeader?: string | undefined;

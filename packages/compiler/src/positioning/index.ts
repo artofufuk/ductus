@@ -5,7 +5,7 @@ import type { CompiledGlyph, CompiledOutlines } from "../glyphs/extents.js";
 import { encodeLayoutTable, encodeUniformLayoutTable } from "../otl/features.js";
 import { encodeGdef } from "../otl/gdef.js";
 import type { LayoutLookup } from "../otl/layout.js";
-import { kerningLookups } from "./kerning.js";
+import { kerningLookups, verticalKerningLookups } from "./kerning.js";
 import { cursiveSubtables, glyphClassesFromAnchors, ligatureSubtables, markLookups, markSubtables, type LayoutVariations } from "./marks.js";
 
 export type { LayoutVariations } from "./marks.js";
@@ -13,6 +13,7 @@ export type { LayoutVariations } from "./marks.js";
 /** Which features project data provides. */
 export interface PositioningSources {
   kern: boolean;
+  vkrn?: boolean;
   mark: boolean;
   mkmk: boolean;
 }
@@ -46,12 +47,15 @@ export function buildPositioning(
   // Feature code that neither positions nor skips glyphs by class adds nothing here.
   const fea = layout && (layout.gpos.count > 0 || layout.needsGlyphClasses) ? layout : null;
   const attaches = sources.mark || sources.mkmk;
-  const varies = attaches || (sources.kern && variations?.kerningIndex !== undefined);
+  const hasVertKern = Boolean(sources.vkrn && (project.verticalKerning?.length ?? 0) > 0);
+  const varies = attaches || (sources.kern && variations?.kerningIndex !== undefined) || (hasVertKern && variations?.verticalKerningIndex !== undefined);
   const markToMark = sources.mkmk ? markLookups(glyphs, fea?.markFilterSets ?? [], variations) : { lookups: [], filterSets: fea?.markFilterSets ?? [] };
   const gdef = varies || fea?.needsGlyphClasses ? buildGdef(glyphs, fea, markToMark.filterSets, varies ? variations?.varStore : undefined) : null;
 
   const kerning = sources.kern ? kerningLookups(project, glyphIds, variations?.kerningIndex) : [];
+  const vertKerning = hasVertKern ? verticalKerningLookups(project, glyphIds, variations?.verticalKerningIndex) : [];
   const kern = kerning.map(({ subtables, ignoresMarks }): LayoutLookup => ({ type: 2, flag: attaches && ignoresMarks ? IGNORE_MARKS : 0, subtables }));
+  const vkrn = vertKerning.map(({ subtables }): LayoutLookup => ({ type: 2, flag: 0, subtables }));
   const onBases = sources.mark ? markSubtables(glyphs, variations) : [];
   const onLigatures = sources.mark ? ligatureSubtables(glyphs, variations) : [];
   const mark: LayoutLookup[] = [
@@ -67,12 +71,13 @@ export function buildPositioning(
   // on their letter, a ligature of the code included. What the code adds to these features comes after them
   const ofCode = fea && fea.gpos.count > 0 ? fea.gpos : null;
   const usedBy = (...tags: string[]) => new Set(tags.flatMap((tag) => [...(ofCode?.features.get(tag)?.values() ?? [])].flat()));
-  const [attaching, adding] = [usedBy("mark"), usedBy("kern", "mkmk")];
+  const [attaching, adding] = [usedBy("mark"), usedBy("kern", "vkrn", "mkmk")];
   const own = Array.from({ length: ofCode?.count ?? 0 }, (_, i) => i);
   const inOrder: (LayoutLookup | number)[] = [
     ...own.filter((i) => !attaching.has(i) && !adding.has(i)),
     ...curs,
     ...kern,
+    ...vkrn,
     ...mark,
     ...own.filter((i) => attaching.has(i)),
     ...mkmk,
@@ -81,7 +86,7 @@ export function buildPositioning(
   const placeOf = new Map(inOrder.map((lookup, place) => [lookup, place]));
   const encoded = ofCode?.encode((i) => placeOf.get(i)!) ?? [];
   const lookups = inOrder.map((lookup) => (typeof lookup === "number" ? encoded[lookup] : lookup));
-  const features = Object.entries({ curs, kern, mark, mkmk }).flatMap(([tag, made]) => (made.length > 0 ? [{ tag, lookups: made.map((lookup) => placeOf.get(lookup)!) }] : []));
+  const features = Object.entries({ curs, kern, vkrn, mark, mkmk }).flatMap(([tag, made]) => (made.length > 0 ? [{ tag, lookups: made.map((lookup) => placeOf.get(lookup)!) }] : []));
 
   let gpos: Uint8Array | null = null;
   if (lookups.length > 0) {
@@ -89,7 +94,7 @@ export function buildPositioning(
     const others = layout?.languageSystems.some((key) => !/^(DFLT|latn)\//.test(key));
     gpos = layout && (ofCode || others) ? encodeLayoutTable(lookups, mergeFeatures(features, layout, (i) => placeOf.get(i)!), "GPOS", [], fea?.requiredGpos) : encodeUniformLayoutTable(lookups, features, "GPOS");
   }
-  return { gdef, gpos, kerningPairs: kerning.reduce((sum, { pairCount }) => sum + pairCount, 0) };
+  return { gdef, gpos, kerningPairs: [...kerning, ...vertKerning].reduce((sum, { pairCount }) => sum + pairCount, 0) };
 }
 
 /**

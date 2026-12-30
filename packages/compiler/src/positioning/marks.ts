@@ -15,6 +15,8 @@ export interface LayoutVariations {
   anchorIndices?: ((glyph: string, anchor: string) => AnchorVariation | undefined) | undefined;
   /** For a pair as the project's kerning names it. */
   kerningIndex?: ((left: string, right: string) => number | undefined) | undefined;
+  /** For a pair as the project's vertical kerning names it. */
+  verticalKerningIndex?: ((left: string, right: string) => number | undefined) | undefined;
   /** The ItemVariationStore for GDEF. */
   varStore: Uint8Array;
 }

@@ -95,6 +95,7 @@ export function generateFeatures(project: FontProject): string {
     ...generated("mark", marks.mark),
     ...generated("mkmk", marks.mkmk),
     ...generated("kern", kerning.kern),
+    ...generated("vkrn", kerning.vkrn),
     ...project.features.filter(({ enabled, autoGenerate }) => enabled && !autoGenerate).flatMap(manualFeature),
     ...(isGenerated("rvrn") && !/\bvariation\s+rvrn\b/.test(project.rawFeaHeader ?? "") ? conditionalForms(exported, project.axes) : []),
   ];

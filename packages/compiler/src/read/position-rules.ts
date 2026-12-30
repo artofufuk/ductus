@@ -8,7 +8,7 @@ import type { View } from "../validate/context.js";
 import { at as itemAt } from "./present.js";
 import { list16, membersOf, readClasses, readCoverage, type LayoutTable, type Lookup } from "./layout.js";
 import { contextRules, featureCode, LookupWriter, type ClassNames, type GlyphNames, type RuleWriter } from "./rules.js";
-import { isKerning } from "./positioning.js";
+import { isKerning, isVerticalKerning } from "./positioning.js";
 import type { FeatureSource } from "./substitution.js";
 
 const TYPE = { single: 1, pair: 2, cursive: 3, markToBase: 4, markToLigature: 5, markToMark: 6, context: 7, chainedContext: 8 } as const;
@@ -16,11 +16,12 @@ const TYPE = { single: 1, pair: 2, cursive: 3, markToBase: 4, markToLigature: 5,
 const AS_DATA: Readonly<Record<string, (lookup: Lookup) => boolean>> = {
   kern: isKerning,
   dist: isKerning,
+  vkrn: isVerticalKerning,
   mark: ({ type }) => type === TYPE.markToBase || type === TYPE.markToLigature,
   mkmk: ({ type }) => type === TYPE.markToMark,
 };
 /** Features that are built from the kerning and the anchors when a font is compiled. */
-const GENERATED = new Set(["kern", "mark", "mkmk"]);
+const GENERATED = new Set(["kern", "vkrn", "mark", "mkmk"]);
 /** Only says for which sizes a font is made. */
 const isRead = (tag: string) => tag !== "size";
 

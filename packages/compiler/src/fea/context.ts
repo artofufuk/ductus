@@ -33,10 +33,10 @@ export interface ItemContext {
   lookahead: Item[];
 }
 
-/** A value record: a number (the x advance) or <x-placement y-placement x-advance y-advance>. */
-export function valueRecord(tokens: Token[], at: number): Parsed<ValueRecord> | null {
+/** A value record: a number (the x or y advance) or <x-placement y-placement x-advance y-advance>. */
+export function valueRecord(tokens: Token[], at: number, vertical = false): Parsed<ValueRecord> | null {
   const advance = integer(tokens[at]);
-  if (advance !== null) return { value: [0, 0, advance, 0], next: at + 1 };
+  if (advance !== null) return { value: vertical ? [0, 0, 0, advance] : [0, 0, advance, 0], next: at + 1 };
   if (tokens[at]?.text !== "<" || tokens[at + 5]?.text !== ">") return null;
   const fields = tokens.slice(at + 1, at + 5).map(integer);
   if (fields.includes(null)) return null;
@@ -44,7 +44,7 @@ export function valueRecord(tokens: Token[], at: number): Parsed<ValueRecord> | 
 }
 
 /** The glyph items between `at` and `stop`; null on anything else. `values` allows value records after marked glyphs. */
-export function parseItems(glyphs: GlyphScope, tokens: Token[], at: number, stop: number, values = false): Item[] | null {
+export function parseItems(glyphs: GlyphScope, tokens: Token[], at: number, stop: number, values = false, vertical = false): Item[] | null {
   const items: Item[] = [];
   let i = at;
   while (i < stop) {
@@ -55,7 +55,7 @@ export function parseItems(glyphs: GlyphScope, tokens: Token[], at: number, stop
     if (i < stop && tokens[i].text === "'") {
       item.marked = true;
       i++;
-      const value = values && i < stop ? valueRecord(tokens, i) : null;
+      const value = values && i < stop ? valueRecord(tokens, i, vertical) : null;
       if (value && value.next <= stop) {
         item.value = value.value;
         i = value.next;

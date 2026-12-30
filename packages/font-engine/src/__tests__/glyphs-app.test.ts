@@ -301,4 +301,14 @@ describe("fonts opened by their path", () => {
     const back = parseGlyphs(serializeGlyphs(p)).project;
     assert.deepEqual(back.variationSequences, p.variationSequences);
   });
+
+  it("round-trips vertical kerning (kerningVertical)", () => {
+    const p = makeBaseProject({
+      uni4E00: makeGlyph("uni4E00", 0x4e00, 1000, [rectCCW(50, 200, 950, 300)]),
+      uni4E8C: makeGlyph("uni4E8C", 0x4e8c, 1000, [rectCCW(50, 100, 950, 400)]),
+    });
+    p.verticalKerning = [{ left: "uni4E00", right: "uni4E8C", value: -60, exception: true }];
+    const back = parseGlyphs(serializeGlyphs(p)).project;
+    assert.deepEqual(back.verticalKerning, p.verticalKerning);
+  });
 });

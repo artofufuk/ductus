@@ -178,6 +178,26 @@ function interpolateKerning(project: FontProject, location: Location): KerningPa
   }));
 }
 
+/** Vertical kerning at `location`. */
+function interpolateVerticalKerning(project: FontProject, location: Location): KerningPair[] | undefined {
+  const { axes, masters, verticalKerning, verticalKerningClasses } = project;
+  if (!verticalKerning && !masters.some((m) => m.verticalKerning !== undefined)) return undefined;
+  const base = verticalKerning ?? [];
+  const defaultId = defaultMasterId(project);
+  const classes = verticalKerningClasses ?? { left: {}, right: {} };
+  const own = masters.flatMap((master) => {
+    const pairs = master.id === defaultId ? base : master.verticalKerning;
+    return pairs ? [{ pairs, isDefault: master.id === defaultId, location: normalizeLocation(master.location, axes), valueOf: resolvedKerning(pairs, classes) }] : [];
+  });
+  if (own.length < 2) return base;
+  const weights = masterWeights(own.map((master) => master.location), own.findIndex(({ isDefault }) => isDefault), normalizeLocation(location, axes));
+  const all = new Map([...own].reverse().flatMap(({ pairs }) => pairs.map((pair) => [`${pair.left}\0${pair.right}`, pair] as const)));
+  return [...all.values()].map((pair) => ({
+    ...pair,
+    value: Math.round(own.reduce((sum, { valueOf }, i) => sum + weights[i] * valueOf(pair.left, pair.right), 0)),
+  }));
+}
+
 const masterKerningCache = new WeakMap<FontProject, Map<string, KerningPair[]>>();
 
 /**
@@ -244,6 +264,7 @@ export function instantiateProject(project: FontProject, location: Location, sty
       };
     }
   }
+  const verticalKerning = interpolateVerticalKerning(project, location);
   return {
     ...project,
     styleName,
@@ -254,6 +275,7 @@ export function instantiateProject(project: FontProject, location: Location, sty
     activeMasterId: master.id,
     instances: undefined,
     kerning: interpolateKerning(project, location),
+    ...(verticalKerning && { verticalKerning }),
     glyphs: glyphMap,
   };
 }

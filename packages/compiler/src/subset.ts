@@ -172,17 +172,35 @@ function pruneGlyphs(project: FontProject, kept: Set<string>, { codepoints = [],
   );
 }
 
-function pruneKerning(project: FontProject, kept: Set<string>): Pick<FontProject, "kerning" | "kerningClasses" | "masters"> {
-  const { kerning = [], kerningClasses = { left: {}, right: {} } } = project;
-  const prune = (groups: Record<string, string[]> = {}) => {
-    const members = Object.entries(groups).map(([name, glyphs]) => [name, glyphs.filter((glyph) => kept.has(glyph))] as const);
-    return Object.fromEntries(members.filter(([, glyphs]) => glyphs.length > 0));
+function pruneKerning(
+  project: FontProject,
+  kept: Set<string>
+): Pick<FontProject, "kerning" | "kerningClasses" | "verticalKerning" | "verticalKerningClasses" | "masters"> {
+  const { kerning = [], kerningClasses = { left: {}, right: {} }, verticalKerning, verticalKerningClasses } = project;
+  const pruneClasses = (source: KerningClasses) => {
+    const prune = (groups: Record<string, string[]> = {}) => {
+      const members = Object.entries(groups).map(([name, glyphs]) => [name, glyphs.filter((glyph) => kept.has(glyph))] as const);
+      return Object.fromEntries(members.filter(([, glyphs]) => glyphs.length > 0));
+    };
+    const pruned: KerningClasses = { left: prune(source.left), right: prune(source.right) };
+    const remains = (name: string, side: keyof KerningClasses) => (name in (source[side] ?? {}) ? name in pruned[side] : kept.has(name));
+    const keepPairs = (pairs: FontProject["kerning"]) => pairs.filter((pair) => remains(pair.left, "left") && remains(pair.right, "right"));
+    return { pruned, keepPairs };
   };
-  const pruned: KerningClasses = { left: prune(kerningClasses.left), right: prune(kerningClasses.right) };
-  const remains = (name: string, side: keyof KerningClasses) => (name in (kerningClasses[side] ?? {}) ? name in pruned[side] : kept.has(name));
-  const keepPairs = (pairs: FontProject["kerning"]) => pairs.filter((pair) => remains(pair.left, "left") && remains(pair.right, "right"));
-  const masters = project.masters.map((master) => (master.kerning ? { ...master, kerning: keepPairs(master.kerning) } : master));
-  return { kerning: keepPairs(kerning), kerningClasses: pruned, masters };
+  const h = pruneClasses(kerningClasses);
+  const v = pruneClasses(verticalKerningClasses ?? { left: {}, right: {} });
+  const masters = project.masters.map((master) => ({
+    ...master,
+    ...(master.kerning && { kerning: h.keepPairs(master.kerning) }),
+    ...(master.verticalKerning && { verticalKerning: v.keepPairs(master.verticalKerning) }),
+  }));
+  return {
+    kerning: h.keepPairs(kerning),
+    kerningClasses: h.pruned,
+    ...(verticalKerning && { verticalKerning: v.keepPairs(verticalKerning) }),
+    ...(verticalKerningClasses && { verticalKerningClasses: v.pruned }),
+    masters,
+  };
 }
 
 /**

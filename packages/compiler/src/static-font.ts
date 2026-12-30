@@ -57,7 +57,7 @@ export function buildStaticFont<O extends CompiledOutlines>(
   // The layers of a color glyph have to fit each other, and hints would move them apart
   const unhinted = new Set([...(colors?.layers ?? [])].flatMap(([name, layers]) => [name, ...layers.map(({ glyph }) => glyph)]));
   const outlines = compileOutlines(project, warnings, options.autohint ? resolveHinting(plain) : null, unhinted);
-  const sources = positioningSources(options);
+  const sources = positioningSources(options, project);
   const layout = compileFeatures(features, outlines, sources, subset?.omitted ?? [], warnings, options.axes, options.omitFeatureLineNumbers);
   const { gdef, gpos, kerningPairs } = buildPositioning(project, outlines, sources, layout, options.layoutVariations);
 
@@ -96,9 +96,11 @@ export function buildStaticFont<O extends CompiledOutlines>(
   };
 }
 
-function positioningSources(options: CompileOTFOptions): PositioningSources {
+function positioningSources(options: CompileOTFOptions, project: FontProject): PositioningSources {
   const mark = options.includeMarks ?? true;
-  return { kern: options.includeKerning ?? true, mark, mkmk: options.includeMarkToMark ?? mark };
+  const kern = options.includeKerning ?? true;
+  const vkrn = kern && (project.verticalKerning?.length ?? 0) > 0;
+  return { kern, vkrn, mark, mkmk: options.includeMarkToMark ?? mark };
 }
 
 /** Compiles `features`, leaving out positioning that project data provides. */

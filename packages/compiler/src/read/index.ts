@@ -15,7 +15,7 @@ import { trueTypeOutlines, type OutlineReader } from "./glyf.js";
 import { list16, membersOf, readClasses, readCoverage, readLayout } from "./layout.js";
 import { nameFields, readCmap, readNames, readPostNames, readVariationSequences } from "./names.js";
 import { at as itemAt } from "./present.js";
-import { anchorAt, kerningVaries, readAnchors, readKerning, type ReadAnchor } from "./positioning.js";
+import { anchorAt, kerningVaries, readAnchors, readKerning, readVerticalKerning, verticalKerningVaries, type ReadAnchor } from "./positioning.js";
 import { GLYPH_CLASS } from "../otl/gdef.js";
 import { isMarkCharacter } from "../positioning/kerning-parts.js";
 import { readPositionRules } from "./position-rules.js";
@@ -124,6 +124,13 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
 
   // Metrics
   const metrics = readMetrics(table, head);
+  const vheaTable = table("vhea");
+  if (vheaTable && vheaTable.has(4, 6)) {
+    metrics.lines = {
+      ...metrics.lines,
+      vhea: { ascender: vheaTable.i16(4), descender: vheaTable.i16(6), lineGap: vheaTable.i16(8) },
+    };
+  }
   const mvar = table("MVAR");
   const metricDelta = mvar ? metricDeltas(mvar) : null;
   const hmtx = needed("hmtx");
@@ -308,6 +315,25 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
     kerningClasses = { left: {}, right: {} };
   }
 
+  let verticalKerning: ReturnType<typeof readVerticalKerning>["kerning"] = [];
+  let verticalKerningClasses: ReturnType<typeof readVerticalKerning>["kerningClasses"] = { left: {}, right: {} };
+  try {
+    const vread = readVerticalKerning(gpos, nameOf, isMark);
+    verticalKerning = vread.kerning;
+    verticalKerningClasses = vread.kerningClasses;
+    if (store && verticalKerningVaries(gpos)) {
+      places.slice(1).forEach((place, i) => {
+        const own = readVerticalKerning(gpos, nameOf, isMark, (outer, inner) => store.delta(outer, inner, place));
+        itemAt(masters, i + 1).verticalKerning = own.kerning;
+        Object.assign(verticalKerningClasses.left, { ...own.kerningClasses.left, ...verticalKerningClasses.left });
+        Object.assign(verticalKerningClasses.right, { ...own.kerningClasses.right, ...verticalKerningClasses.right });
+      });
+    }
+  } catch {
+    verticalKerning = [];
+    verticalKerningClasses = { left: {}, right: {} };
+  }
+
   const revision = head.u32(4);
   const os2 = table("OS/2");
   // Letters that stand where they would anyway say nothing
@@ -340,6 +366,8 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
     glyphs,
     kerning,
     kerningClasses,
+    ...(verticalKerning.length > 0 && { verticalKerning }),
+    ...((Object.keys(verticalKerningClasses.left).length > 0 || Object.keys(verticalKerningClasses.right).length > 0) && { verticalKerningClasses }),
     features,
     ...(variationSequences.length > 0 && { variationSequences }),
     ...(featureHeader && { rawFeaHeader: featureHeader }),
@@ -434,6 +462,13 @@ function masterAt(
                   ...metrics.lines.win,
                   ascent: Math.round(metrics.lines.win.ascent + metricDelta("hcla", place)),
                   descent: Math.round(metrics.lines.win.descent + metricDelta("hcld", place)),
+                },
+              }),
+              ...(metrics.lines.vhea && {
+                vhea: {
+                  ascender: Math.round(metrics.lines.vhea.ascender + metricDelta("vasc", place)),
+                  descender: Math.round(metrics.lines.vhea.descender + metricDelta("vdsc", place)),
+                  lineGap: Math.round(metrics.lines.vhea.lineGap + metricDelta("vlgp", place)),
                 },
               }),
             },

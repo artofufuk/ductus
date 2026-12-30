@@ -599,4 +599,33 @@ describe("license fields", () => {
     assert.ok(elapsed < 5000, `10k UVS round-trip took ${elapsed}ms`);
     console.log(`UVS 10k metrics: cmap=${cmapBytes} bytes, round-trip=${Math.round(elapsed)}ms`);
   });
+
+  it("round-trips vertical kerning (vkrn) and MVAR vertical metrics across variable fonts", () => {
+    const font = project([
+      glyph("uni4E00", 0x4e00, [rect(50, 200, 950, 300)], { advanceWidth: 1000 }),
+      glyph("uni4E8C", 0x4e8c, [rect(50, 100, 950, 400)], { advanceWidth: 1000 }),
+    ]);
+    font.verticalText = true;
+    font.metrics.lines = { vhea: { ascender: 500, descender: -500, lineGap: 0 } };
+    font.verticalKerning = [{ left: "uni4E00", right: "uni4E8C", value: -50, exception: true }];
+    font.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }];
+    const boldMetrics = { ...font.metrics, lines: { vhea: { ascender: 600, descender: -400, lineGap: 40 } } };
+    font.masters = [
+      { id: "w400", name: "Regular", location: { wght: 400 }, metrics: font.metrics },
+      { id: "w700", name: "Bold", location: { wght: 700 }, metrics: boldMetrics, verticalKerning: [{ left: "uni4E00", right: "uni4E8C", value: -120, exception: true }] },
+    ];
+    for (const g of Object.values(font.glyphs)) {
+      g.layers = {
+        w700: { advanceWidth: g.advanceWidth, contours: g.name === "uni4E00" ? [rect(50, 180, 950, 320)] : g.contours, anchors: [], components: [] },
+      };
+    }
+    const compiled = compileVariableTTF(font);
+    assert.equal(compiled.report.validation?.ok, true);
+    const { project: back } = readFont(compiled.bytes);
+    assert.deepEqual(back.verticalKerning, [{ left: "uni4E00", right: "uni4E8C", value: -50, exception: true }]);
+    const bold = back.masters.find((m) => m.location.wght === 700)!;
+    assert.deepEqual(bold.verticalKerning, [{ left: "uni4E00", right: "uni4E8C", value: -120, exception: true }]);
+    assert.deepEqual(back.metrics.lines?.vhea, { ascender: 500, descender: -500, lineGap: 0 });
+    assert.deepEqual(bold.metrics.lines?.vhea, { ascender: 600, descender: -400, lineGap: 40 });
+  });
 });

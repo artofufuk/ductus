@@ -229,10 +229,33 @@ describe("feature code compiler", () => {
     assert.equal(res.maxContext, 2);
   });
 
-  it("leaves vertical positioning to a full compiler", () => {
-    const res = compileFeaLayout("feature vkrn { pos a b -40; } vkrn;", ids);
-    assert.equal(res.gposLookups, 0);
-    assert.deepEqual(res.unsupported, ["line 1: pos a b -40;"]);
+  it("compiles vertical positioning features with YAdvance bare values and 4-field records", () => {
+    const res = compileFeaLayout(
+      [
+        "feature vkrn { pos a b -40; pos [a b] [c d] -20; } vkrn;",
+        "feature vpal { pos a <0 100 0 -200>; } vpal;",
+        "feature vhal { pos a -300; } vhal;",
+        "feature valt { pos c a' -50 d; } valt;",
+      ].join("\n"),
+      ids
+    );
+    assert.deepEqual(res.unsupported, []);
+    assert.equal(res.gposLookups, 5); // vkrn pair, vpal single, vhal single, valt chainpos + chained singlepos
+    const encoded = res.gpos.encode((i) => i);
+    // vkrn pair subtables use Y_ADVANCE (0x08).
+    for (const sub of encoded[0].subtables) {
+      const v = new DataView(sub.buffer, sub.byteOffset, sub.byteLength);
+      assert.equal(v.getUint16(4), 0x0008);
+    }
+    // vpal single uses Y_PLACEMENT | Y_ADVANCE (0x0a).
+    const vpal = new DataView(encoded[1].subtables[0].buffer, encoded[1].subtables[0].byteOffset, encoded[1].subtables[0].byteLength);
+    assert.equal(vpal.getUint16(4), 0x000a);
+    // vhal single uses Y_ADVANCE (0x08).
+    const vhal = new DataView(encoded[2].subtables[0].buffer, encoded[2].subtables[0].byteOffset, encoded[2].subtables[0].byteLength);
+    assert.equal(vhal.getUint16(4), 0x0008);
+    // valt chained single uses Y_ADVANCE (0x08).
+    const valt = new DataView(encoded[4].subtables[0].buffer, encoded[4].subtables[0].byteOffset, encoded[4].subtables[0].byteLength);
+    assert.equal(valt.getUint16(4), 0x0008);
   });
 });
 

@@ -8,6 +8,7 @@ interface KerningRules {
   /** Glyph class definitions; written even when kern is not generated, for hand-written code to use. */
   classes: string[];
   kern: string[];
+  vkrn: string[];
 }
 
 export function kerningRules(project: FontProject, exported: ReadonlySet<string>): KerningRules {
@@ -55,9 +56,14 @@ export function kerningRules(project: FontProject, exported: ReadonlySet<string>
     const all = rules.flat();
     return all.length > 0 && ignoresMarks ? ["lookupflag IgnoreMarks;", ...all] : all;
   };
+  const vkrn = (project.verticalKerning ?? []).flatMap(({ left, right, value, exception }) => {
+    const amount = Math.round(value);
+    if ((amount === 0 && !exception) || !exported.has(left) || !exported.has(right)) return [];
+    return [`pos ${left} ${right} <0 0 0 ${amount}>;`];
+  });
   const [first = [], second = []] = parts.map(rulesOf).filter((rules) => rules.length > 0);
-  if (second.length === 0) return { classes, kern: first };
+  if (second.length === 0) return { classes, kern: first, vkrn };
   // Kerning with marks is a lookup of its own, in which they are not skipped
   const lookup = (name: string, rules: string[]) => [`lookup ${name} {`, ...rules.map((rule) => `  ${rule}`), `} ${name};`];
-  return { classes, kern: [...lookup("kern_letters", first), ...lookup("kern_marks", second)] };
+  return { classes, kern: [...lookup("kern_letters", first), ...lookup("kern_marks", second)], vkrn };
 }

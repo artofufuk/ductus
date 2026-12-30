@@ -122,7 +122,11 @@ function fontInfo(project: FontProject, master: FontMaster, isDefault: boolean):
     ...hintInfo(master),
     // Bits of fsType by their numbers
     ...(project.embedding !== undefined && { openTypeOS2Type: Array.from({ length: 16 }, (_, bit) => bit).filter((bit) => (project.embedding! >> bit) & 1) }),
-    ...(project.verticalText && { openTypeVheaVertTypoAscender: Math.round(master.metrics.unitsPerEm / 2), openTypeVheaVertTypoDescender: -Math.round(master.metrics.unitsPerEm / 2), openTypeVheaVertTypoLineGap: master.metrics.lineGap || 0 }),
+    ...(project.verticalText && {
+      openTypeVheaVertTypoAscender: Math.round(master.metrics.lines?.vhea?.ascender ?? master.metrics.unitsPerEm / 2),
+      openTypeVheaVertTypoDescender: Math.round(master.metrics.lines?.vhea?.descender ?? -master.metrics.unitsPerEm / 2),
+      openTypeVheaVertTypoLineGap: Math.round(master.metrics.lines?.vhea?.lineGap ?? (master.metrics.lineGap || 0)),
+    }),
     ...(project.panose && { openTypeOS2Panose: project.panose }),
     openTypeOS2WeightClass: weightClass,
     openTypeOS2WidthClass: widthClass,
@@ -353,9 +357,18 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
   const useTypo = selection ? selection.includes(7) : undefined;
   const sameAsBase = (l: { ascender: number; descender: number; lineGap: number }) =>
     l.ascender === metrics.ascender && l.descender === metrics.descender && l.lineGap === metrics.lineGap;
+  const hasVhea = info.openTypeVheaVertTypoAscender !== undefined || info.openTypeVheaVertTypoDescender !== undefined || info.openTypeVheaVertTypoLineGap !== undefined;
+  const vheaLine = hasVhea
+    ? {
+        ascender: numberOr(info.openTypeVheaVertTypoAscender, Math.round(metrics.unitsPerEm / 2)),
+        descender: numberOr(info.openTypeVheaVertTypoDescender, -Math.round(metrics.unitsPerEm / 2)),
+        lineGap: numberOr(info.openTypeVheaVertTypoLineGap, metrics.lineGap),
+      }
+    : undefined;
   const preservedLines = {
     ...(hheaLine && !sameAsBase(hheaLine) && { hhea: hheaLine }),
     ...(typoLine && !sameAsBase(typoLine) && { typo: typoLine }),
+    ...(vheaLine && { vhea: vheaLine }),
     // Also where they are those of the font: without them they would follow the tallest letter
     ...(winLine && { win: winLine }),
     ...(useTypo === false && { useTypo: false }),

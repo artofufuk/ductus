@@ -46,7 +46,7 @@ import { buildNameTable, projectNames } from "../tables/name.js";
 import { styleFlags } from "../tables/style.js";
 import { verticalPlace, type VerticalPlace } from "../tables/vertical.js";
 import { anchorVariations } from "./anchors.js";
-import { varyingKerning } from "./kerning.js";
+import { varyingKerning, varyingVerticalKerning } from "./kerning.js";
 import { VariationRows } from "./variation-rows.js";
 import { advanceOf, readGlyphPoints, type GlyphPoints } from "./glyph-points.js";
 import { encodeCvar, encodeGvar, optimizeTuple, type TupleVariation } from "./gvar.js";
@@ -106,13 +106,18 @@ function compileVariable(source: FontProject, options: VariableCompileOptions, i
   const rows = new VariationRows(model.axisOrder);
   const anchorIndices = anchorVariations(mastered, space, model, rows, anchorWarnings);
   const kerning = varyingKerning(project, defaultIndex, model, rows);
-  const variations = rows.isEmpty ? undefined : { anchorIndices, kerningIndex: kerning?.indexOf, varStore: rows.encode() };
+  const verticalKerning = varyingVerticalKerning(project, defaultIndex, model, rows);
+  const variations = rows.isEmpty ? undefined : { anchorIndices, kerningIndex: kerning?.indexOf, verticalKerningIndex: verticalKerning?.indexOf, varStore: rows.encode() };
   const isHinted = options.autohint === true;
   const keepAll = isPostScript ? new Set<string>() : isHinted ? new Set(Object.keys(project.glyphs)) : glyphsToKeepWhole(mastered.projects, tolerance);
   /** The zones and stems of every master, in the order of those of the default one. */
   const hinting = isHinted ? hintingOfMasters(isPostScript ? mastered.projects : masterProjects(project, space, null, [], model).projects, space, project) : null;
   let unhinted: ReadonlySet<string> = new Set();
-  const defaultProject = kerning ? { ...mastered.projects[defaultIndex], kerning: kerning.kerning } : mastered.projects[defaultIndex];
+  const defaultProject = {
+    ...mastered.projects[defaultIndex],
+    ...(kerning && { kerning: kerning.kerning }),
+    ...(verticalKerning && { verticalKerning: verticalKerning.kerning }),
+  };
   const base = buildStaticFont(
     defaultProject,
     {

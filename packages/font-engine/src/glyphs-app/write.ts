@@ -237,6 +237,16 @@ export function serializeGlyphs(project: FontProject): string {
     ...(project.widthClass !== undefined && { "com.artofufuk.ductus.widthClass": project.widthClass }),
   };
 
+  const verticalKerningOf = (master: FontMaster): Record<string, Record<string, number>> => {
+    const pairs = master.id === defaultId ? (project.verticalKerning ?? []) : (master.verticalKerning ?? []);
+    const out: Record<string, Record<string, number>> = {};
+    for (const { left, right, value } of pairs) {
+      const first = isLeftClass(left) ? `@MMK_L_${plainGroup(left)}` : left;
+      const second = isRightClass(right) ? `@MMK_R_${plainGroup(right)}` : right;
+      (out[first] ??= {})[second] = round(value);
+    }
+    return out;
+  };
   const { header, features } = featureSources(project);
   const font: Writable = {
     ".appVersion": "3300",
@@ -300,6 +310,9 @@ export function serializeGlyphs(project: FontProject): string {
     }),
     ...(masters.some((master) => Object.keys(kerningOf(master, true)).length > 0) && {
       kerningRTL: Object.fromEntries(masters.map((master) => [uuids.get(master.id)!, kerningOf(master, true)])),
+    }),
+    ...(masters.some((master) => Object.keys(verticalKerningOf(master)).length > 0) && {
+      kerningVertical: Object.fromEntries(masters.map((master) => [uuids.get(master.id)!, verticalKerningOf(master)])),
     }),
     metrics: METRICS.map(([type]) => ({ type })),
     properties: PROPERTIES.flatMap(([field, key, isLocal]): Writable[] => {

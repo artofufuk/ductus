@@ -28,20 +28,20 @@ export function positioningRule(ctx: FeaContext, scope: Scope, rule: Statement):
   const enumerated = t[0].text === "enum";
   if (enumerated && !isPos(t[1])) return "unsupported";
   if (isFromData(ctx, scope)) return "done";
-  if (scope.feature !== null && VERTICAL_FEATURES.has(scope.feature)) return "unsupported";
+  const vertical = scope.feature !== null && VERTICAL_FEATURES.has(scope.feature);
 
   const at = enumerated ? 2 : 1;
   const contextual = t.some((x) => x.text === "'");
   const keyword = t[at]?.text;
   // feaLib refuses `enum` with attachment; contextual attachment goes through `lookup`.
   if (isAttachment(keyword)) return enumerated || contextual ? "unsupported" : attachmentRule(ctx, scope, rule, keyword, at + 1);
-  if (contextual) return enumerated ? "unsupported" : contextualRule(ctx, scope, rule);
+  if (contextual) return enumerated ? "unsupported" : contextualRule(ctx, scope, rule, vertical);
 
   const first = ctx.glyphs.names(t, at);
   if (!first) return "unsupported";
-  const value = enumerated ? null : valueRecord(t, first.next);
+  const value = enumerated ? null : valueRecord(t, first.next, vertical);
   if (value?.next === t.length) return singleRule(ctx, scope, rule, first.value, value.value);
-  return pairRule(ctx, scope, rule, at, first, enumerated);
+  return pairRule(ctx, scope, rule, at, first, enumerated, vertical);
 }
 
 /** `pos a 20;`, `pos [a b] <0 50 0 0>;` */
@@ -65,11 +65,11 @@ function addValue(ctx: FeaContext, lookup: SinglePosLookup, ids: number[], value
 }
 
 /** A pair rule's value: a number, <x-placement y-placement x-advance y-advance> or <NULL>. */
-function pairValueAt(tokens: Token[], at: number): Parsed<PairValue> | null {
+function pairValueAt(tokens: Token[], at: number, vertical = false): Parsed<PairValue> | null {
   if (tokens[at]?.text === "<" && tokens[at + 1]?.text === "NULL" && tokens[at + 2]?.text === ">") return { value: null, next: at + 3 };
-  const value = valueRecord(tokens, at);
+  const value = valueRecord(tokens, at, vertical);
   if (!value || value.value.some((x) => Math.abs(x) > 32767)) return null;
-  return { value: pairValue(value.value), next: value.next };
+  return { value: pairValue(value.value, vertical), next: value.next };
 }
 
 /**
@@ -77,13 +77,13 @@ function pairValueAt(tokens: Token[], at: number): Parsed<PairValue> | null {
  * `pos L <v1> R <v2>;`. A pair of glyphs, or every pair of an `enum` rule,
  * goes before the pairs of classes.
  */
-function pairRule(ctx: FeaContext, scope: Scope, rule: Statement, at: number, left: Parsed<string[]>, enumerated: boolean): Outcome {
+function pairRule(ctx: FeaContext, scope: Scope, rule: Statement, at: number, left: Parsed<string[]>, enumerated: boolean, vertical: boolean): Outcome {
   const t = rule.tokens;
-  const afterLeft = pairValueAt(t, left.next);
+  const afterLeft = pairValueAt(t, left.next, vertical);
   const rightAt = afterLeft?.next ?? left.next;
   const right = ctx.glyphs.names(t, rightAt);
   if (!right) return "unsupported"; // value record names, device tables
-  const afterRight = pairValueAt(t, right.next);
+  const afterRight = pairValueAt(t, right.next, vertical);
   const values = afterLeft ? { v1: afterLeft.value, v2: afterRight?.value ?? null } : afterRight && { v1: afterRight.value, v2: null };
   if (!values || (afterRight ?? right).next !== t.length) return "unsupported";
 
@@ -123,8 +123,8 @@ function samePairValue(a: PairValue, b: PairValue): boolean {
  * (`pos a b' 20 c;`), lookup calls (`pos a' lookup L b;`) or neither (context
  * only).
  */
-function contextualRule(ctx: FeaContext, scope: Scope, rule: Statement): Outcome {
-  const items = parseItems(ctx.glyphs, rule.tokens, 1, rule.tokens.length, true);
+function contextualRule(ctx: FeaContext, scope: Scope, rule: Statement, vertical: boolean): Outcome {
+  const items = parseItems(ctx.glyphs, rule.tokens, 1, rule.tokens.length, true, vertical);
   const context = items && splitContext(items);
   // Contextual pair, cursive and mark positioning is not compiled.
   if (!context || context.input.some((x) => x.value && x.lookups.length > 0)) return "unsupported";

@@ -535,6 +535,12 @@ function readGlyphsFont(font: Dict): OpenedFont {
     ...pairsIn(dictOf(dictOf(font.kerningRTL)[id]), flipped),
   ];
   const kerning = pairsOf(base.id);
+  const vertByMaster = dictOf(font.kerningVertical);
+  const vertPairsOf = (id: string) => pairsIn(dictOf(vertByMaster[id]), (side) => side);
+  const verticalKerning = vertPairsOf(base.id);
+  if (masters.some(({ id }) => JSON.stringify(vertPairsOf(id)) !== JSON.stringify(verticalKerning))) {
+    for (const master of masters) if (master !== base) master.verticalKerning = vertPairsOf(master.id);
+  }
   // Where one master differs, one that does not has to say so, or it would lie between them
   if (masters.some(({ id }) => JSON.stringify(pairsOf(id)) !== JSON.stringify(kerning))) {
     for (const master of masters) if (master !== base) master.kerning = pairsOf(master.id);
@@ -604,6 +610,7 @@ function readGlyphsFont(font: Dict): OpenedFont {
     glyphs,
     kerning,
     kerningClasses: { left: leftClass, right: rightClass },
+    ...(verticalKerning.length > 0 && { verticalKerning }),
     ...(variationSequences.length > 0 && { variationSequences }),
     features,
     ...(header && { rawFeaHeader: header }),
