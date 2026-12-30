@@ -1,3 +1,4 @@
+import { showAlert } from "../lib/alert";
 import { highlightText } from "../lib/highlight";
 import { useEffect, useMemo, useState } from "react";
 import type { QADiagnostic } from "@ductus/shared";
@@ -12,6 +13,41 @@ import { useStudio } from "../state/project-store";
 
 interface DiagnosticsViewProps {
   onSelectGlyph: (name: string) => void;
+}
+
+const advice: Record<QADiagnostic["code"], string> = {
+  OPEN_CONTOUR: "The path has two loose ends. Check their positions before joining them.",
+  WRONG_WINDING: "The path direction can affect filled areas and holes. Check the fill and reverse the affected contour if needed.",
+  MISSING_EXTREMA: "A curve reaches an outermost point between nodes. Consider adding a node there while preserving the curve.",
+  ZERO_LENGTH_SEGMENT: "Two points may overlap. Check the handles before removing a duplicate.",
+  NEGATIVE_ADVANCE: "The next glyph starts behind this one. Check the advance width in Metrics.",
+  MASTER_CONTOUR_MISMATCH: "Compare the number and order of paths across masters before interpolating.",
+  MASTER_NODE_MISMATCH: "Corresponding paths need matching point counts. Compare the same contour across masters.",
+  MASTER_SEGMENT_MISMATCH: "Compare straight and curved segments and the starting point across masters.",
+  MASTER_ANCHOR_MISMATCH: "Compare the anchor names across masters and add any missing anchors.",
+  MISSING_COMPONENT_BASE: "A linked part is unavailable. Restore its source glyph or update the component reference.",
+  SELF_INTERSECTION: "The outline crosses itself. Zoom in and check whether the overlap is intentional.",
+  OFF_GRID: "A coordinate falls between grid positions. Check the intended shape before rounding.",
+  EMPTY_GLYPH: "Check whether this glyph should have a drawing. Spaces may be empty.",
+  KINK: "Check the handles on both sides of the point. Align them if the curve should be smooth.",
+  LONG_HANDLE: "A long curve handle can cause a bulge. Inspect the curve before shortening it.",
+  MASTER_KINK: "Preview intermediate styles and compare corresponding handle directions across masters.",
+  SMART_MISMATCH: "Check the smart component sources and their compatibility across variations.",
+  DUPLICATE_UNICODE: "Multiple glyphs share a character code. Check which glyph should own it before changing the mapping."
+};
+
+function explainIssue(issue: QADiagnostic) {
+  const location = [
+    issue.glyphName,
+    issue.contourIndex != null && issue.contourIndex >= 0 ? `Contour ${issue.contourIndex + 1}` : "",
+    issue.nodeIndex != null && issue.nodeIndex >= 0 ? `Node ${issue.nodeIndex + 1}` : ""
+  ].filter(Boolean).join(" · ");
+  const level = issue.severity === "error" ? "Error" : issue.severity === "warning" ? "Warning" : "Info";
+  return showAlert(
+    [level, location].filter(Boolean).join(" — "),
+    [issue.message, advice[issue.code], diagnosticErrorCode(issue.code, issue.severity)].join("\n\n"),
+    issue.severity === "error"
+  );
 }
 
 const MIN_IDE_LINES = 26;
@@ -136,6 +172,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
                   }}
                   onClick={() => {
                     setChosen(issue);
+                    void explainIssue(issue);
                     if (issue.glyphName && project.glyphs[issue.glyphName]) {
                       onSelectGlyph(issue.glyphName);
                     }
