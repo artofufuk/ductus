@@ -61,7 +61,7 @@ function glyphRecord(
     }
   }
   const raw = glyph.components.length > 0 ? decomposedContours(glyph, order.byName, warnings) : glyph.contours;
-  const contours = shouldRemoveOverlaps ? removeOverlaps(raw) : raw;
+  const contours = shouldRemoveOverlaps ? removeOverlaps(raw, () => warnings.push(`Glyph '${glyph.name}': its overlapping contours almost touch and were left as they are`)) : raw;
   const simple = buildSimpleGlyph(glyph.name, contours, tolerance, warnings, keepAll, instruct);
   return simple ? { kind: "simple", glyph: simple } : EMPTY;
 }

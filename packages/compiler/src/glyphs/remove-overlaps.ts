@@ -33,6 +33,8 @@ const EPS_T = 1e-7;
 const EPS_PT = 1e-4;
 const EPS_COINC = 1e-3;
 const EPS_ZERO = 1e-5;
+/** How far from the node that two neighboring segments share a hit still counts as that node. */
+const EPS_JOIN = 1e-2;
 const RAY_COS = 0.999999992379;
 const RAY_SIN = 0.000123456789;
 
@@ -665,18 +667,17 @@ function signedAreaOfCubics(segs: readonly Cubic[]): number {
   return area;
 }
 
-function isProperOverlapPair(a: Cubic, b: Cubic, adjacent: boolean): boolean {
-  const hits = segmentIntersections(a, b);
-  for (const [u, v] of hits) {
-    if (adjacent) {
-      // Adjacent edges naturally share one endpoint (a.end == b.start, or a.start == b.end).
-      const atEndA = u > 1 - EPS_T && v < EPS_T;
-      const atStartA = u < EPS_T && v > 1 - EPS_T;
-      if (atEndA || atStartA) continue;
-    }
-    return true;
-  }
-  return false;
+/**
+ * Whether two segments meet anywhere but at the nodes that they share. The
+ * place is compared, not the parameter: the search along two curves ends close
+ * to the shared node, and seldom at 0 or 1 to the last digit.
+ */
+function isProperOverlapPair(a: Cubic, b: Cubic, follows: boolean, precedes: boolean): boolean {
+  const shared: [number, number][] = [...(follows ? [[a.x3, a.y3] as [number, number]] : []), ...(precedes ? [[a.x0, a.y0] as [number, number]] : [])];
+  return segmentIntersections(a, b).some(([u]) => {
+    const [x, y] = pointOnCubic(a, u);
+    return !shared.some(([sx, sy]) => Math.hypot(x - sx, y - sy) < EPS_JOIN);
+  });
 }
 
 function layerNeedsBoolean(contours: readonly Cubic[][]): boolean {
@@ -687,8 +688,8 @@ function layerNeedsBoolean(contours: readonly Cubic[][]): boolean {
     for (let i = 0; i < segs.length; i++) {
       if (cubicSelfIntersection(segs[i])) return true;
       for (let j = i + 1; j < segs.length; j++) {
-        const adjacent = j === i + 1 || (i === 0 && j === segs.length - 1);
-        if (bboxOverlaps(segs[i].bbox, segs[j].bbox, 5e-4) && isProperOverlapPair(segs[i], segs[j], adjacent)) return true;
+        const precedes = i === 0 && j === segs.length - 1;
+        if (bboxOverlaps(segs[i].bbox, segs[j].bbox, 5e-4) && isProperOverlapPair(segs[i], segs[j], j === i + 1, precedes)) return true;
       }
     }
   }
@@ -800,7 +801,8 @@ function signedCurvatureAtStart(c: Cubic): number {
   return (dx * ddy - dy * ddx) / (speed * speed * speed);
 }
 
-function unionLayer(contours: GlyphContour[], cubicsByContour: Cubic[][]): GlyphContour[] {
+/** The outline of all contours together, or null where the edges that are left do not close. */
+function unionLayer(contours: GlyphContour[], cubicsByContour: Cubic[][]): GlyphContour[] | null {
   const allSegs: Cubic[] = [];
   for (const segs of cubicsByContour) for (const s of segs) allSegs.push(s);
   const splits: number[][] = allSegs.map(() => [0, 1]);
@@ -936,12 +938,16 @@ function unionLayer(contours: GlyphContour[], cubicsByContour: Cubic[][]): Glyph
     const chain: Cubic[] = [];
     let curIdx = start;
     const startVertex = kept[start].from;
+    let isClosed = false;
     for (let step = 0; step <= kept.length; step++) {
       if (used[curIdx]) break;
       used[curIdx] = 1;
       const edge = kept[curIdx];
       chain.push(edge.cubic);
-      if (edge.to === startVertex) break;
+      if (edge.to === startVertex) {
+        isClosed = true;
+        break;
+      }
       const candidates = (outgoing.get(edge.to) ?? []).filter((idx) => !used[idx]);
       if (candidates.length === 0) break;
       if (candidates.length === 1) {
@@ -968,6 +974,8 @@ function unionLayer(contours: GlyphContour[], cubicsByContour: Cubic[][]): Glyph
       }
       curIdx = bestIdx;
     }
+    // An edge was judged wrong, as happens where contours almost touch: closing the gap with a line would cut the letter
+    if (!isClosed) return null;
 
     if (chain.length < 2 || Math.abs(signedAreaOfCubics(chain)) < 1e-3) continue;
     const nodes: GlyphNode[] = chain.map((seg, i) => {
@@ -1014,9 +1022,10 @@ export function contoursOverlap(contours: readonly GlyphContour[]): boolean {
 /**
  * Removes overlaps inside each paint layer using exact cubic-Bezier boolean
  * union under the nonzero winding rule. Contours without overlaps are returned
- * unchanged.
+ * unchanged, and so are those of a layer whose union cannot be told for sure:
+ * overlapping contours draw the right shape, a wrong union does not.
  */
-export function removeOverlaps(contours: GlyphContour[]): GlyphContour[] {
+export function removeOverlaps(contours: GlyphContour[], onKept?: () => void): GlyphContour[] {
   if (contours.length === 0) return contours;
   // Partition by paint key while preserving overall z-order.
   const order: string[] = [];
@@ -1058,7 +1067,9 @@ export function removeOverlaps(contours: GlyphContour[]): GlyphContour[] {
     if (!layerNeedsBoolean(group.cubics)) {
       out.push(...group.raw);
     } else {
-      out.push(...unionLayer(group.raw, group.cubics));
+      const union = unionLayer(group.raw, group.cubics);
+      if (!union) onKept?.();
+      out.push(...(union ?? group.raw));
     }
   }
   for (const { contour } of passthrough) out.push(contour);

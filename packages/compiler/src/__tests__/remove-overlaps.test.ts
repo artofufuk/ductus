@@ -165,6 +165,29 @@ describe("exact cubic Bezier overlap removal", () => {
     assert.equal(removeOverlaps(donut), donut);
   });
 
+  it("leaves letters with curves alone where nothing overlaps, on their own and in composites", () => {
+    const o = [ellipse(250, 300, 200, 260), reverse(ellipse(250, 300, 120, 180))];
+    assert.equal(contoursOverlap(o), false);
+    assert.equal(removeOverlaps(o), o);
+    const p = project([
+      glyph("O", 0x4f, o),
+      glyph("dotaccent", 0x2d9, [ellipse(250, 660, 50, 50)]),
+      glyph("Odot", 0x22e, [], { components: ["O", "dotaccent"].map((baseGlyph) => ({ baseGlyph, xOffset: 0, yOffset: 0 })) }),
+    ]);
+    for (const compile of [compileTTF, compileOTF]) assert.deepEqual(compile(p, { removeOverlaps: true }).bytes, compile(p).bytes);
+    // What was joined once is left as it is
+    const joined = removeOverlaps([ellipse(100, 100, 80, 60), ellipse(180, 100, 80, 60)]);
+    assert.equal(joined.length, 1);
+    assert.equal(removeOverlaps(joined), joined);
+  });
+
+  it("keeps contours that almost touch rather than cut one of them", () => {
+    const shapes = [ellipse(157.3, 236, 44.4, 44.4), reverse(ellipse(212.5, 275.6, 75.3, 114.2))];
+    const out = removeOverlaps(shapes);
+    const { diff } = gridDiff(shapes, out, 28);
+    assert.equal(diff, 0);
+  });
+
   it("handles all geometric edge cases cleanly", () => {
     // 1. Coincident shared edge between adjacent rectangles.
     const adjacent = [rect(0, 0, 200, 400), rect(200, 0, 400, 400)];

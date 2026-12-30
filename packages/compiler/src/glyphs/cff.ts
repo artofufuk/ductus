@@ -33,7 +33,7 @@ export function compileCffOutlines(
   const charstrings = order.glyphs.map((glyph) => {
     const advance = Math.round(glyph.advanceWidth || 0);
     const raw = decomposedContours(glyph, order.byName, warnings);
-    const contours = shouldRemoveOverlaps ? removeOverlaps(raw) : raw;
+    const contours = shouldRemoveOverlaps ? removeOverlaps(raw, () => warnings.push(`Glyph '${glyph.name}': its overlapping contours almost touch and were left as they are`)) : raw;
     const built = buildCharstring(contours, advance, hinting && !unhinted.has(glyph.name) ? charstringHints(contours, hinting, unitsPerEm) : null);
     warnOutlineStatus(glyph.name, built.status, built.firstBadContour, warnings);
     metrics.add(glyph, advance, built.bbox);
