@@ -7,6 +7,10 @@ export interface CompileOTFOptions {
   includeMarks?: boolean;
   /** GPOS mkmk (mark-to-mark) from anchors on mark glyphs; defaults to includeMarks. */
   includeMarkToMark?: boolean;
+  /** Cursive attachment from the anchors `entry` and `exit`. By default with includeMarks, unless `features` has a `curs` of its own. */
+  includeCursive?: boolean;
+  /** Vertical kerning. By default the same as includeKerning. */
+  includeVerticalKerning?: boolean;
   /**
    * OpenType feature source (FEA), for example from @ductus/font-engine
    * generateFeatures(). Its substitutions are compiled into GSUB and its pair

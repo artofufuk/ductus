@@ -13,22 +13,32 @@ interface MarkRules {
 const RTL_GLYPH_RE = /\p{Script=Arabic}|\p{Script=Syriac}|\p{Script=Hebrew}|\p{Script=Nko}|\p{Script=Adlam}|\p{Script=Hanifi_Rohingya}|\p{Script=Thaana}/u;
 const LIGATURE_ANCHOR = /^([^_].*)_(\d+)$/;
 
-function ligatureComponentCount(name: string, maxAnchorIndex: number): number {
-  const stem = name.split(/[.-]/)[0] ?? name;
+/** How many letters a ligature stands for: by its name, its rules or its anchors, whichever says most. */
+function ligatureComponentCount(name: string, maxAnchorIndex: number, ofRules: number): number {
+  const stem = name.split(".")[0];
   const parts = stem.startsWith("_") ? 1 : stem.split("_").filter(Boolean).length;
-  return Math.max(parts, maxAnchorIndex);
+  return Math.max(parts, maxAnchorIndex, ofRules);
+}
+
+/** The most glyphs that a rule of this feature code turns into each ligature: `sub f i by fi;`. */
+function lettersByRule(code: string): Map<string, number> {
+  const letters = new Map<string, number>();
+  for (const [, sequence, name] of code.matchAll(/\bsub(?:stitute)?\s+([\w.'\s-]+?)\s+by\s+([\w.-]+)\s*;/g)) {
+    letters.set(name, Math.max(letters.get(name) ?? 0, sequence.split(/\s+/).length));
+  }
+  return letters;
 }
 
 /** Anchors named `_top` attach a mark to the `top` anchor of a base, ligature component (`top_1`), or another mark. */
-export function markRules({ glyphs }: FontProject, exported: ReadonlySet<string>): MarkRules {
+export function markRules({ glyphs }: FontProject, exported: ReadonlySet<string>, substitutions = ""): MarkRules {
+  const ofRules = lettersByRule(substitutions);
   const classes = new Map<string, string[]>();
   /** The marks that a class of marks, and what it goes on, is about. */
   const seen = new Map<string, Set<string>>();
   const see = (anchorClass: string, name: string) => seen.set(anchorClass, (seen.get(anchorClass) ?? new Set()).add(name));
   const attachments: { kind: "mark" | "mkmk"; anchorClass: string; rule: string }[] = [];
   const ligatures: { name: string; count: number; components: Map<number, { anchorClass: string; position: string }[]> }[] = [];
-  const cursive: string[] = [];
-  let cursiveRtl = false;
+  const cursive = { rtl: [] as string[], ltr: [] as string[] };
   for (const name of exported) {
     const { anchors, unicode } = glyphs[name];
     const isMark = anchors.some((anchor) => anchor.name.startsWith("_"));
@@ -38,10 +48,8 @@ export function markRules({ glyphs }: FontProject, exported: ReadonlySet<string>
     const exit = anchors.find((a) => a.name === "exit");
     if (!isMark && (entry || exit)) {
       const fmt = (a: typeof entry) => (a ? `<anchor ${Math.round(a.x)} ${Math.round(a.y)}>` : "<anchor NULL>");
-      cursive.push(`pos cursive ${name} ${fmt(entry)} ${fmt(exit)};`);
-      if (/-(?:ar|syr|syrc|he|heb|nko|adlm|rohg)(?:\.|$)/i.test(name) || /^uni(?:06|07[0-7]|05[9A-Fa-f])/i.test(name) || (typeof unicode === "number" && RTL_GLYPH_RE.test(String.fromCodePoint(unicode)))) {
-        cursiveRtl = true;
-      }
+      const isRtl = /-(?:ar|syr|syrc|he|heb|nko|adlm|rohg)(?:\.|$)/i.test(name) || /^uni(?:06|07[0-7]|05[9A-Fa-f])/i.test(name) || (typeof unicode === "number" && RTL_GLYPH_RE.test(String.fromCodePoint(unicode)));
+      cursive[isRtl ? "rtl" : "ltr"].push(`pos cursive ${name} ${fmt(entry)} ${fmt(exit)};`);
     }
     for (const anchor of anchors) {
       if (!isMark && (anchor.name === "entry" || anchor.name === "exit")) continue;
@@ -72,7 +80,7 @@ export function markRules({ glyphs }: FontProject, exported: ReadonlySet<string>
       });
     }
     if (ligComponents.size > 0) {
-      ligatures.push({ name, count: ligatureComponentCount(name, maxLigIdx), components: ligComponents });
+      ligatures.push({ name, count: ligatureComponentCount(name, maxLigIdx, ofRules.get(name) ?? 0), components: ligComponents });
     }
   }
   const usable = attachments.filter(({ anchorClass }) => classes.has(anchorClass));
@@ -97,6 +105,10 @@ export function markRules({ glyphs }: FontProject, exported: ReadonlySet<string>
       `} ${name};`,
     ];
   });
-  const curs = cursive.length > 0 ? [cursiveRtl ? "lookupflag RightToLeft IgnoreMarks;" : "lookupflag IgnoreMarks;", ...cursive] : [];
+  // Which of two letters moves to the other depends on the direction of writing, so each has its own lookup
+  const curs = [
+    ...(cursive.rtl.length > 0 ? ["lookupflag RightToLeft IgnoreMarks;", ...cursive.rtl] : []),
+    ...(cursive.ltr.length > 0 ? ["lookupflag IgnoreMarks;", ...cursive.ltr] : []),
+  ];
   return { classes: [...classes.values()].flat(), mark, mkmk, curs };
 }

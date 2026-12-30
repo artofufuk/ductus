@@ -33,9 +33,9 @@ export function ligatureAnchorPart(name: string): [base: string, component: numb
   return index >= 1 ? [match[1], index - 1] : null;
 }
 
-/** Number of components implied by a glyph name such as `f_i` or `lam_alef-ar`. */
+/** Number of components implied by a glyph name such as `f_i`, `lam_alef-ar` or `lam-ar_alef-ar.fina`. */
 export function ligatureComponentCount(name: string, maxAnchorIndex: number): number {
-  const stem = name.split(/[.-]/)[0] ?? name;
+  const stem = name.split(".")[0];
   const parts = stem.startsWith("_") ? 1 : stem.split("_").filter(Boolean).length;
   return Math.max(parts, maxAnchorIndex);
 }
@@ -95,8 +95,12 @@ export function markSubtables(glyphs: CompiledGlyph[], variations?: LayoutVariat
   return groupClasses(usable, marks).flatMap((classes) => subtablesOf(classes, marks, bases));
 }
 
-/** MarkLigPos subtables for glyphs with numbered ligature anchors such as `top_1`, `top_2`. */
-export function ligatureSubtables(glyphs: CompiledGlyph[], variations?: LayoutVariations): Uint8Array[] {
+/**
+ * MarkLigPos subtables for glyphs with numbered ligature anchors such as
+ * `top_1`, `top_2`. `letters` says how many the rules of the font turn into a
+ * ligature: a mark on one without an anchor must not go to another letter.
+ */
+export function ligatureSubtables(glyphs: CompiledGlyph[], letters: ReadonlyMap<number, number>, variations?: LayoutVariations): Uint8Array[] {
   const marks: AnchorsByClass = new Map();
   const ligatures = new Map<number, { name: string; count: number; byClass: Map<string, Map<number, Anchor>> }>();
   const usedClasses = new Set<string>();
@@ -131,7 +135,7 @@ export function ligatureSubtables(glyphs: CompiledGlyph[], variations?: LayoutVa
       }
       compMap.set(component, anchor);
     }
-    ligatures.set(gid, { name, count: ligatureComponentCount(name, maxIdx), byClass });
+    ligatures.set(gid, { name, count: Math.max(ligatureComponentCount(name, maxIdx), letters.get(gid) ?? 0), byClass });
   }
   const usable = [...marks.keys()].filter((cls) => usedClasses.has(cls)).sort();
   if (usable.length === 0 || ligatures.size === 0) return [];
@@ -168,10 +172,12 @@ export function markLookups(glyphs: CompiledGlyph[], known: number[][], variatio
 
 const RTL_CURSIVE_RE = /\p{Script=Arabic}|\p{Script=Syriac}|\p{Script=Hebrew}|\p{Script=Nko}|\p{Script=Adlam}|\p{Script=Hanifi_Rohingya}|\p{Script=Thaana}/u;
 
-/** CursivePos subtables from `entry` and `exit` anchors on non-mark glyphs. */
-export function cursiveSubtables(glyphs: CompiledGlyph[], variations?: LayoutVariations): { subtables: Uint8Array[]; isRtl: boolean } {
-  const rows: { gid: number; entry: Anchor | null; exit: Anchor | null }[] = [];
-  let isRtl = false;
+/**
+ * CursivePos subtables from `entry` and `exit` anchors on non-mark glyphs, for
+ * each direction of writing: it says which of two letters moves to the other.
+ */
+export function cursiveSubtables(glyphs: CompiledGlyph[], variations?: LayoutVariations): { subtables: Uint8Array[]; isRtl: boolean }[] {
+  const rows: { gid: number; entry: Anchor | null; exit: Anchor | null; isRtl: boolean }[] = [];
   for (const { gid, name, glyph } of glyphs) {
     const anchors = glyph.anchors ?? [];
     if (anchors.some(isMarkAnchor)) continue;
@@ -183,15 +189,15 @@ export function cursiveSubtables(glyphs: CompiledGlyph[], variations?: LayoutVar
       const vary = variations?.anchorIndices?.(name, src.name);
       return { x: src.x, y: src.y, ...(vary && { vary }) };
     };
-    rows.push({ gid, entry: toAnchor(entrySrc), exit: toAnchor(exitSrc) });
     const cp = glyph.unicode;
-    if (/-(?:ar|syr|syrc|he|heb|nko|adlm|rohg)(?:\.|$)/i.test(name) || /^uni(?:06|07[0-7]|05[9A-Fa-f])/i.test(name) || (typeof cp === "number" && RTL_CURSIVE_RE.test(String.fromCodePoint(cp)))) {
-      isRtl = true;
-    }
+    const isRtl = /-(?:ar|syr|syrc|he|heb|nko|adlm|rohg)(?:\.|$)/i.test(name) || /^uni(?:06|07[0-7]|05[9A-Fa-f])/i.test(name) || (typeof cp === "number" && RTL_CURSIVE_RE.test(String.fromCodePoint(cp)));
+    rows.push({ gid, entry: toAnchor(entrySrc), exit: toAnchor(exitSrc), isRtl });
   }
-  if (rows.length === 0) return { subtables: [], isRtl: false };
   rows.sort((a, b) => a.gid - b.gid);
-  return { subtables: encodeCursive(rows), isRtl };
+  return [true, false].flatMap((isRtl) => {
+    const own = rows.filter((row) => row.isRtl === isRtl);
+    return own.length > 0 ? [{ subtables: encodeCursive(own), isRtl }] : [];
+  });
 }
 
 /** GDEF glyph classes that anchors imply: marks, ligatures (`f_i`, or anchors such as `top_2`) and bases. */

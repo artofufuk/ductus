@@ -36,7 +36,7 @@ function manualFeature({ tag, code }: OpenTypeFeatureSpec): string[] {
 }
 
 /** Whether a project leaves a feature to its generator: no code of its own for it, and not switched off. */
-function isLeftToGenerator(project: FontProject, tag: string): boolean {
+export function isLeftToGenerator(project: FontProject, tag: string): boolean {
   const spec = project.features.find((feature) => feature.tag === tag);
   return !spec || (spec.enabled && spec.autoGenerate);
 }
@@ -92,14 +92,15 @@ export function generateFeatures(project: FontProject): string {
 
   const hasLocalForms = isGenerated("locl") && dottedITarget(exported) !== undefined;
   const kerning = kerningRules(project, exported);
-  const marks = markRules(project, exported);
   const written = [project.rawFeaHeader ?? "", ...project.features.filter(({ enabled, autoGenerate }) => enabled && !autoGenerate).map(({ code }) => `feature x {\n${code}`)].join("\n");
+  const substitutions = SUBSTITUTIONS.flatMap(([tag, rules]) => generated(tag, rules(exported, project)));
+  const marks = markRules(project, exported, `${substitutions.join("\n")}\n${written}`);
   const lines = [
     ...section(languageSystems(project, written, hasLocalForms ? ["latn TRK", "latn AZE"] : [])),
     ...section([project.rawFeaHeader?.trim() ?? ""].filter(Boolean)),
     ...section(kerning.classes),
     ...section(isGenerated("mark") || isGenerated("mkmk") ? marks.classes : []),
-    ...SUBSTITUTIONS.flatMap(([tag, rules]) => generated(tag, rules(exported, project))),
+    ...substitutions,
     ...generated("curs", marks.curs),
     ...generated("mark", marks.mark),
     ...generated("mkmk", marks.mkmk),

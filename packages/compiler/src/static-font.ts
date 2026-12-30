@@ -99,8 +99,8 @@ export function buildStaticFont<O extends CompiledOutlines>(
 function positioningSources(options: CompileOTFOptions, project: FontProject): PositioningSources {
   const mark = options.includeMarks ?? true;
   const kern = options.includeKerning ?? true;
-  const vkrn = kern && (project.verticalKerning?.length ?? 0) > 0;
-  return { kern, vkrn, mark, mkmk: options.includeMarkToMark ?? mark };
+  const vkrn = (options.includeVerticalKerning ?? kern) && (project.verticalKerning?.length ?? 0) > 0;
+  return { kern, vkrn, mark, mkmk: options.includeMarkToMark ?? mark, curs: options.includeCursive };
 }
 
 /** Compiles `features`, leaving out positioning that project data provides. */

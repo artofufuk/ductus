@@ -16,6 +16,8 @@ export interface PositioningSources {
   vkrn?: boolean;
   mark: boolean;
   mkmk: boolean;
+  /** Left open, the anchors make it where the feature code has none. */
+  curs?: boolean | undefined;
 }
 
 export interface PositioningTables {
@@ -37,6 +39,15 @@ const DIST_SCRIPTS = new Set(
 );
 const isDist = (system: string) => DIST_SCRIPTS.has(system.slice(0, 4));
 
+/** How many letters the rules turn into each ligature. */
+function lettersOfLigatures(layout: FeaLayout | null): Map<number, number> {
+  const letters = new Map<number, number>();
+  for (const { input, output } of layout?.substitutions ?? []) {
+    if (output.length === 1) letters.set(output[0], Math.max(letters.get(output[0]) ?? 0, input.length));
+  }
+  return letters;
+}
+
 export function buildPositioning(
   project: FontProject,
   { glyphs, glyphIds }: CompiledOutlines,
@@ -46,7 +57,7 @@ export function buildPositioning(
 ): PositioningTables {
   // Feature code that neither positions nor skips glyphs by class adds nothing here.
   const fea = layout && (layout.gpos.count > 0 || layout.needsGlyphClasses) ? layout : null;
-  const attaches = sources.mark || sources.mkmk;
+  const attaches = sources.mark || sources.mkmk || sources.curs === true;
   const hasVertKern = Boolean(sources.vkrn && (project.verticalKerning?.length ?? 0) > 0);
   const varies = attaches || (sources.kern && variations?.kerningIndex !== undefined) || (hasVertKern && variations?.verticalKerningIndex !== undefined);
   const markToMark = sources.mkmk ? markLookups(glyphs, fea?.markFilterSets ?? [], variations) : { lookups: [], filterSets: fea?.markFilterSets ?? [] };
@@ -57,14 +68,13 @@ export function buildPositioning(
   const kern = kerning.map(({ subtables, ignoresMarks }): LayoutLookup => ({ type: 2, flag: attaches && ignoresMarks ? IGNORE_MARKS : 0, subtables }));
   const vkrn = vertKerning.map(({ subtables }): LayoutLookup => ({ type: 2, flag: 0, subtables }));
   const onBases = sources.mark ? markSubtables(glyphs, variations) : [];
-  const onLigatures = sources.mark ? ligatureSubtables(glyphs, variations) : [];
+  const onLigatures = sources.mark ? ligatureSubtables(glyphs, lettersOfLigatures(layout), variations) : [];
   const mark: LayoutLookup[] = [
     ...(onBases.length > 0 ? [{ type: 4, flag: 0, subtables: onBases }] : []),
     ...(onLigatures.length > 0 ? [{ type: 5, flag: 0, subtables: onLigatures }] : []),
   ];
-  const hasManualCurs = Boolean(fea?.gpos.features.has("curs"));
-  const cursive = sources.mark && !hasManualCurs ? cursiveSubtables(glyphs, variations) : { subtables: [], isRtl: false };
-  const curs: LayoutLookup[] = cursive.subtables.length > 0 ? [{ type: 3, flag: (cursive.isRtl ? RIGHT_TO_LEFT : 0) | IGNORE_MARKS, subtables: cursive.subtables }] : [];
+  const cursive = sources.curs ?? (sources.mark && !fea?.gpos.features.has("curs")) ? cursiveSubtables(glyphs, variations) : [];
+  const curs = cursive.map(({ subtables, isRtl }): LayoutLookup => ({ type: 3, flag: (isRtl ? RIGHT_TO_LEFT : 0) | IGNORE_MARKS, subtables }));
   const mkmk = markToMark.lookups.map(({ subtables, filterSet }): LayoutLookup => ({ type: 6, flag: USE_MARK_FILTERING_SET, subtables, markFilteringSet: filterSet }));
 
   // Letters are joined and moved before marks go on them, and a mark on another after both have a place
