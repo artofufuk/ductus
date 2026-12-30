@@ -60,7 +60,7 @@ export function featureSources(project: FontProject): { header: string; features
   const generated = SUBSTITUTIONS.flatMap(([tag, rules]): FeatureSource[] => {
     const spec = project.features.find((feature) => feature.tag === tag);
     if (spec && !(spec.enabled && spec.autoGenerate)) return [];
-    const code = featureBlock(tag, rules(exported)).slice(1, -2).map((line) => line.trim()).join("\n");
+    const code = featureBlock(tag, rules(exported, project)).slice(1, -2).map((line) => line.trim()).join("\n");
     return code === "" ? [] : [{ tag, code, enabled: true }];
   });
   const written = project.features.filter(({ autoGenerate, code }) => !autoGenerate && code.trim() !== "");
@@ -90,7 +90,8 @@ export function generateFeatures(project: FontProject): string {
     ...section([project.rawFeaHeader?.trim() ?? ""].filter(Boolean)),
     ...section(kerning.classes),
     ...section(isGenerated("mark") || isGenerated("mkmk") ? marks.classes : []),
-    ...SUBSTITUTIONS.flatMap(([tag, rules]) => generated(tag, rules(exported))),
+    ...SUBSTITUTIONS.flatMap(([tag, rules]) => generated(tag, rules(exported, project))),
+    ...generated("curs", marks.curs),
     ...generated("mark", marks.mark),
     ...generated("mkmk", marks.mkmk),
     ...generated("kern", kerning.kern),

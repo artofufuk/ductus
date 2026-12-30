@@ -1,9 +1,81 @@
 /** Substitution features that follow from glyph names, such as `a.smcp` or `f_i`. */
+import type { FontProject } from "@ductus/shared";
 
 type Glyphs = ReadonlySet<string>;
 
 /** Rules of one feature, given the names of the exported glyphs. */
-type Rules = (glyphs: Glyphs) => string[];
+type Rules = (glyphs: Glyphs, project?: FontProject) => string[];
+
+const JOINING_SCRIPT_RE = /\p{Script=Arabic}|\p{Script=Syriac}|\p{Script=Nko}|\p{Script=Adlam}|\p{Script=Hanifi_Rohingya}|\p{Script=Mongolian}/u;
+const SYRIAC_SCRIPT_RE = /\p{Script=Syriac}/u;
+
+function baseGlyphName(name: string): string {
+  const dot = name.indexOf(".");
+  return dot >= 0 ? name.slice(0, dot) : name;
+}
+
+function isSyriacBase(base: string, project?: FontProject): boolean {
+  if (/-(?:syr|syrc)$/i.test(base) || /^uni07[0-4][0-9A-Fa-f]$/i.test(base)) return true;
+  const cp = project?.glyphs[base]?.unicode;
+  return typeof cp === "number" && SYRIAC_SCRIPT_RE.test(String.fromCodePoint(cp));
+}
+
+function isJoiningBase(base: string, project?: FontProject): boolean {
+  if (isSyriacBase(base, project)) return true;
+  if (/-(?:ar|nko|adlm|rohg|mong)$/i.test(base)) return true;
+  if (/^uni(?:06[0-9A-Fa-f]{2}|07[5-7][0-9A-Fa-f]|07[C-F][0-9A-Fa-f]|08[A-Fa-f][0-9A-Fa-f]|18[0-9A-Fa-f]{2})$/i.test(base)) return true;
+  if (/^u1E9[0-5][0-9A-Fa-f]$/i.test(base)) return true;
+  const cp = project?.glyphs[base]?.unicode;
+  return typeof cp === "number" && JOINING_SCRIPT_RE.test(String.fromCodePoint(cp));
+}
+
+/** Joining forms only for glyphs belonging to joining scripts (Arabic, Syriac, N'Ko, Adlam, Rohingya, Mongolian). */
+function joiningBySuffix(suffix: string, syriacOnly = false): Rules {
+  return (glyphs, project) => {
+    const out: string[] = [];
+    for (const name of glyphs) {
+      if (!name.endsWith(suffix)) continue;
+      const base = name.slice(0, -suffix.length);
+      if (!glyphs.has(base)) continue;
+      const ok = syriacOnly ? isSyriacBase(baseGlyphName(base), project) : isJoiningBase(baseGlyphName(base), project);
+      if (ok) out.push(`sub ${base} by ${name};`);
+    }
+    return out;
+  };
+}
+
+const LAM_ALEF_PAIRS: readonly [lam: string, alef: string, target: string][] = [
+  ["lam-ar", "alef-ar", "lam_alef-ar"],
+  ["lam-ar", "alefMadda-ar", "lam_alefMadda-ar"],
+  ["lam-ar", "alefHamzaabove-ar", "lam_alefHamzaabove-ar"],
+  ["lam-ar", "alefHamzabelow-ar", "lam_alefHamzabelow-ar"],
+  ["lam-ar", "alefWasla-ar", "lam_alefWasla-ar"],
+  ["uni0644", "uni0627", "uni0644_uni0627"],
+  ["uni0644", "uni0622", "uni0644_uni0622"],
+  ["uni0644", "uni0623", "uni0644_uni0623"],
+  ["uni0644", "uni0625", "uni0644_uni0625"],
+  ["uni0644", "uni0671", "uni0644_uni0671"],
+];
+
+/** Required Arabic Lam-Alef ligatures (isolated and final forms), ignoring vowel marks. */
+const requiredLigatures: Rules = (glyphs) => {
+  const rules: string[] = [];
+  for (const [lam, alef, target] of LAM_ALEF_PAIRS) {
+    const lamInit = `${lam}.init`;
+    const lamMedi = `${lam}.medi`;
+    const alefFina = `${alef}.fina`;
+    if (glyphs.has(lamInit) && glyphs.has(alefFina) && glyphs.has(target)) {
+      rules.push(`sub ${lamInit} ${alefFina} by ${target};`);
+    }
+    if (glyphs.has(lamInit) && glyphs.has(alefFina) && glyphs.has(`${target}.isol`) && !glyphs.has(target)) {
+      rules.push(`sub ${lamInit} ${alefFina} by ${target}.isol;`);
+    }
+    if (glyphs.has(lamMedi) && glyphs.has(alefFina) && glyphs.has(`${target}.fina`)) {
+      rules.push(`sub ${lamMedi} ${alefFina} by ${target}.fina;`);
+    }
+  }
+  return rules.length > 0 ? ["lookupflag IgnoreMarks;", ...rules] : [];
+};
 
 interface Ligature {
   components: string[];
@@ -110,6 +182,14 @@ export const SUBSTITUTIONS: readonly (readonly [tag: string, rules: Rules])[] = 
   ["tnum", digitForms(".tnum", ".tf")],
   ["onum", digitForms(".onum", ".osf")],
   ["zero", (glyphs) => single(glyphs, "zero", "zero.zero", "zero.slash")],
+  ["isol", joiningBySuffix(".isol")],
+  ["fina", joiningBySuffix(".fina")],
+  ["fin2", joiningBySuffix(".fin2", true)],
+  ["fin3", joiningBySuffix(".fin3", true)],
+  ["medi", joiningBySuffix(".medi")],
+  ["med2", joiningBySuffix(".med2", true)],
+  ["init", joiningBySuffix(".init")],
+  ["rlig", requiredLigatures],
   ["liga", (glyphs) => ligatures(glyphs, STANDARD_LIGATURES)],
   ["dlig", (glyphs) => ligatures(glyphs, [...DISCRETIONARY_LIGATURES, ...ligaturesBySuffix(glyphs, ".dlig")])],
   ...stylisticSets,

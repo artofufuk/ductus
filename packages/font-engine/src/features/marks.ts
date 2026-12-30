@@ -7,8 +7,10 @@ interface MarkRules {
   classes: string[];
   mark: string[];
   mkmk: string[];
+  curs: string[];
 }
 
+const RTL_GLYPH_RE = /\p{Script=Arabic}|\p{Script=Syriac}|\p{Script=Hebrew}|\p{Script=Nko}|\p{Script=Adlam}|\p{Script=Hanifi_Rohingya}|\p{Script=Thaana}/u;
 const LIGATURE_ANCHOR = /^([^_].*)_(\d+)$/;
 
 function ligatureComponentCount(name: string, maxAnchorIndex: number): number {
@@ -25,12 +27,24 @@ export function markRules({ glyphs }: FontProject, exported: ReadonlySet<string>
   const see = (anchorClass: string, name: string) => seen.set(anchorClass, (seen.get(anchorClass) ?? new Set()).add(name));
   const attachments: { kind: "mark" | "mkmk"; anchorClass: string; rule: string }[] = [];
   const ligatures: { name: string; count: number; components: Map<number, { anchorClass: string; position: string }[]> }[] = [];
+  const cursive: string[] = [];
+  let cursiveRtl = false;
   for (const name of exported) {
-    const { anchors } = glyphs[name];
+    const { anchors, unicode } = glyphs[name];
     const isMark = anchors.some((anchor) => anchor.name.startsWith("_"));
     const ligComponents = new Map<number, { anchorClass: string; position: string }[]>();
     let maxLigIdx = 0;
+    const entry = anchors.find((a) => a.name === "entry");
+    const exit = anchors.find((a) => a.name === "exit");
+    if (!isMark && (entry || exit)) {
+      const fmt = (a: typeof entry) => (a ? `<anchor ${Math.round(a.x)} ${Math.round(a.y)}>` : "<anchor NULL>");
+      cursive.push(`pos cursive ${name} ${fmt(entry)} ${fmt(exit)};`);
+      if (/-(?:ar|syr|syrc|he|heb|nko|adlm|rohg)(?:\.|$)/i.test(name) || /^uni(?:06|07[0-7]|05[9A-Fa-f])/i.test(name) || (typeof unicode === "number" && RTL_GLYPH_RE.test(String.fromCodePoint(unicode)))) {
+        cursiveRtl = true;
+      }
+    }
     for (const anchor of anchors) {
+      if (!isMark && (anchor.name === "entry" || anchor.name === "exit")) continue;
       const attaches = anchor.name.startsWith("_");
       const position = `<anchor ${Math.round(anchor.x)} ${Math.round(anchor.y)}>`;
       if (attaches) {
@@ -83,5 +97,6 @@ export function markRules({ glyphs }: FontProject, exported: ReadonlySet<string>
       `} ${name};`,
     ];
   });
-  return { classes: [...classes.values()].flat(), mark, mkmk };
+  const curs = cursive.length > 0 ? [cursiveRtl ? "lookupflag RightToLeft IgnoreMarks;" : "lookupflag IgnoreMarks;", ...cursive] : [];
+  return { classes: [...classes.values()].flat(), mark, mkmk, curs };
 }

@@ -6,7 +6,7 @@ import { encodeLayoutTable, encodeUniformLayoutTable } from "../otl/features.js"
 import { encodeGdef } from "../otl/gdef.js";
 import type { LayoutLookup } from "../otl/layout.js";
 import { kerningLookups } from "./kerning.js";
-import { glyphClassesFromAnchors, ligatureSubtables, markLookups, markSubtables, type LayoutVariations } from "./marks.js";
+import { cursiveSubtables, glyphClassesFromAnchors, ligatureSubtables, markLookups, markSubtables, type LayoutVariations } from "./marks.js";
 
 export type { LayoutVariations } from "./marks.js";
 
@@ -24,6 +24,7 @@ export interface PositioningTables {
 }
 
 /** Lookup flag: glyphs that GDEF calls marks are not there for the lookup. */
+const RIGHT_TO_LEFT = 0x0001;
 const IGNORE_MARKS = 0x0008;
 
 /** Lookup flag: of the marks, only those of a set in GDEF are there. */
@@ -57,6 +58,9 @@ export function buildPositioning(
     ...(onBases.length > 0 ? [{ type: 4, flag: 0, subtables: onBases }] : []),
     ...(onLigatures.length > 0 ? [{ type: 5, flag: 0, subtables: onLigatures }] : []),
   ];
+  const hasManualCurs = Boolean(fea?.gpos.features.has("curs"));
+  const cursive = sources.mark && !hasManualCurs ? cursiveSubtables(glyphs, variations) : { subtables: [], isRtl: false };
+  const curs: LayoutLookup[] = cursive.subtables.length > 0 ? [{ type: 3, flag: (cursive.isRtl ? RIGHT_TO_LEFT : 0) | IGNORE_MARKS, subtables: cursive.subtables }] : [];
   const mkmk = markToMark.lookups.map(({ subtables, filterSet }): LayoutLookup => ({ type: 6, flag: USE_MARK_FILTERING_SET, subtables, markFilteringSet: filterSet }));
 
   // Letters are joined and moved before marks go on them, and a mark on another after both have a place
@@ -67,6 +71,7 @@ export function buildPositioning(
   const own = Array.from({ length: ofCode?.count ?? 0 }, (_, i) => i);
   const inOrder: (LayoutLookup | number)[] = [
     ...own.filter((i) => !attaching.has(i) && !adding.has(i)),
+    ...curs,
     ...kern,
     ...mark,
     ...own.filter((i) => attaching.has(i)),
@@ -76,7 +81,7 @@ export function buildPositioning(
   const placeOf = new Map(inOrder.map((lookup, place) => [lookup, place]));
   const encoded = ofCode?.encode((i) => placeOf.get(i)!) ?? [];
   const lookups = inOrder.map((lookup) => (typeof lookup === "number" ? encoded[lookup] : lookup));
-  const features = Object.entries({ kern, mark, mkmk }).flatMap(([tag, made]) => (made.length > 0 ? [{ tag, lookups: made.map((lookup) => placeOf.get(lookup)!) }] : []));
+  const features = Object.entries({ curs, kern, mark, mkmk }).flatMap(([tag, made]) => (made.length > 0 ? [{ tag, lookups: made.map((lookup) => placeOf.get(lookup)!) }] : []));
 
   let gpos: Uint8Array | null = null;
   if (lookups.length > 0) {

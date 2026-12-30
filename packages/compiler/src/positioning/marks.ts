@@ -2,7 +2,7 @@
 import type { GlyphAnchor } from "@ductus/shared";
 import type { CompiledGlyph } from "../glyphs/extents.js";
 import type { Anchor, AnchorVariation } from "../otl/anchors.js";
-import { encodeMarkAttachment, encodeMarkLigature } from "../otl/attachment.js";
+import { encodeCursive, encodeMarkAttachment, encodeMarkLigature } from "../otl/attachment.js";
 import { encodeCoverageList } from "../otl/coverage.js";
 import { GLYPH_CLASS } from "../otl/gdef.js";
 
@@ -71,7 +71,7 @@ function anchorsOf(glyphs: CompiledGlyph[], target: "base" | "mark", variations?
       const anchor: Anchor = { x: source.x, y: source.y, ...(vary && { vary }) };
       if (isMarkAnchor(source)) {
         if (source.name !== "_") record(marks, source.name.slice(1), gid, anchor);
-      } else if (isMark === (target === "mark") && ligatureAnchorPart(source.name) === null) {
+      } else if (isMark === (target === "mark") && ligatureAnchorPart(source.name) === null && source.name !== "entry" && source.name !== "exit") {
         record(bases, source.name, gid, anchor);
       }
     }
@@ -162,6 +162,34 @@ export function markLookups(glyphs: CompiledGlyph[], known: number[][], variatio
     return { subtables: subtablesOf([cls], marks, bases), filterSet };
   });
   return { lookups, filterSets };
+}
+
+const RTL_CURSIVE_RE = /\p{Script=Arabic}|\p{Script=Syriac}|\p{Script=Hebrew}|\p{Script=Nko}|\p{Script=Adlam}|\p{Script=Hanifi_Rohingya}|\p{Script=Thaana}/u;
+
+/** CursivePos subtables from `entry` and `exit` anchors on non-mark glyphs. */
+export function cursiveSubtables(glyphs: CompiledGlyph[], variations?: LayoutVariations): { subtables: Uint8Array[]; isRtl: boolean } {
+  const rows: { gid: number; entry: Anchor | null; exit: Anchor | null }[] = [];
+  let isRtl = false;
+  for (const { gid, name, glyph } of glyphs) {
+    const anchors = glyph.anchors ?? [];
+    if (anchors.some(isMarkAnchor)) continue;
+    const entrySrc = anchors.find((a) => a.name === "entry");
+    const exitSrc = anchors.find((a) => a.name === "exit");
+    if (!entrySrc && !exitSrc) continue;
+    const toAnchor = (src: GlyphAnchor | undefined): Anchor | null => {
+      if (!src) return null;
+      const vary = variations?.anchorIndices?.(name, src.name);
+      return { x: src.x, y: src.y, ...(vary && { vary }) };
+    };
+    rows.push({ gid, entry: toAnchor(entrySrc), exit: toAnchor(exitSrc) });
+    const cp = glyph.unicode;
+    if (/-(?:ar|syr|syrc|he|heb|nko|adlm|rohg)(?:\.|$)/i.test(name) || /^uni(?:06|07[0-7]|05[9A-Fa-f])/i.test(name) || (typeof cp === "number" && RTL_CURSIVE_RE.test(String.fromCodePoint(cp)))) {
+      isRtl = true;
+    }
+  }
+  if (rows.length === 0) return { subtables: [], isRtl: false };
+  rows.sort((a, b) => a.gid - b.gid);
+  return { subtables: encodeCursive(rows), isRtl };
 }
 
 /** GDEF glyph classes that anchors imply: marks, ligatures (`f_i`, or anchors such as `top_2`) and bases. */

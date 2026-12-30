@@ -141,4 +141,49 @@ print("FEA_OK")
     assert.ok(fea.includes("pos ligature f_i <anchor 100 710> mark @MC_top ligComponent <anchor 300 710> mark @MC_top;"), fea);
     assert.ok(fea.includes("pos ligature lam_alef-ar <anchor NULL> ligComponent <anchor 380 720> mark @MC_top;"), fea);
   });
+
+  it("generates Arabic and Syriac joining, rlig, and curs features without affecting Latin", () => {
+    const project = makeBaseProject({
+      a: makeGlyph("a", 0x61, 500, []),
+      "a.fina": makeGlyph("a.fina", null, 500, []),
+      "beh-ar": { ...makeGlyph("beh-ar", 0x0628, 600, []), anchors: [{ name: "entry", x: 550, y: 50 }, { name: "exit", x: 50, y: 0 }] },
+      "beh-ar.isol": makeGlyph("beh-ar.isol", null, 600, []),
+      "beh-ar.init": makeGlyph("beh-ar.init", null, 500, []),
+      "beh-ar.medi": makeGlyph("beh-ar.medi", null, 400, []),
+      "beh-ar.fina": makeGlyph("beh-ar.fina", null, 550, []),
+      "lam-ar": makeGlyph("lam-ar", 0x0644, 500, []),
+      "lam-ar.init": makeGlyph("lam-ar.init", null, 400, []),
+      "lam-ar.medi": makeGlyph("lam-ar.medi", null, 400, []),
+      "alef-ar": makeGlyph("alef-ar", 0x0627, 300, []),
+      "alef-ar.fina": makeGlyph("alef-ar.fina", null, 300, []),
+      "lam_alef-ar": makeGlyph("lam_alef-ar", null, 600, []),
+      "lam_alef-ar.fina": makeGlyph("lam_alef-ar.fina", null, 600, []),
+      "uni0633": makeGlyph("uni0633", 0x0633, 700, []),
+      "uni0633.init": makeGlyph("uni0633.init", null, 600, []),
+      "alaph-syr": makeGlyph("alaph-syr", 0x0710, 400, []),
+      "alaph-syr.fin2": makeGlyph("alaph-syr.fin2", null, 400, []),
+      "alaph-syr.fin3": makeGlyph("alaph-syr.fin3", null, 400, []),
+      "alaph-syr.med2": makeGlyph("alaph-syr.med2", null, 400, []),
+    });
+    const fea = generateFeatures(project);
+    assert.ok(fea.includes("languagesystem arab dflt;"), fea);
+    assert.ok(fea.includes("languagesystem syrc dflt;"), fea);
+    assert.ok(fea.includes("sub beh-ar by beh-ar.isol;"), fea);
+    assert.ok(fea.includes("sub beh-ar by beh-ar.init;"), fea);
+    assert.ok(fea.includes("sub beh-ar by beh-ar.medi;"), fea);
+    assert.ok(fea.includes("sub beh-ar by beh-ar.fina;"), fea);
+    assert.ok(fea.includes("sub uni0633 by uni0633.init;"), fea);
+    assert.ok(!fea.includes("sub a by a.fina;"), "Latin a.fina must not join fina");
+    assert.ok(fea.includes("sub alaph-syr by alaph-syr.fin2;"), fea);
+    assert.ok(fea.includes("sub alaph-syr by alaph-syr.fin3;"), fea);
+    assert.ok(fea.includes("sub alaph-syr by alaph-syr.med2;"), fea);
+    assert.ok(fea.includes("sub lam-ar.init alef-ar.fina by lam_alef-ar;"), fea);
+    assert.ok(fea.includes("sub lam-ar.medi alef-ar.fina by lam_alef-ar.fina;"), fea);
+    assert.ok(fea.includes("lookupflag RightToLeft IgnoreMarks;"), fea);
+    assert.ok(fea.includes("pos cursive beh-ar <anchor 550 50> <anchor 50 0>;"), fea);
+
+    // Verify OpenType shaping feature order: isol < fina < medi < init < rlig.
+    const idx = (tag: string) => fea.indexOf(`feature ${tag} {`);
+    assert.ok(idx("isol") > 0 && idx("isol") < idx("fina") && idx("fina") < idx("medi") && idx("medi") < idx("init") && idx("init") < idx("rlig"), fea);
+  });
 });

@@ -49,6 +49,11 @@ export function languageSystems(project: FontProject, code: string, more: readon
   let text = "";
   for (const cp of characters) if (cp > 0x2af) text += String.fromCodePoint(cp);
   const systems = new Set(["DFLT dflt", "latn dflt", ...more]);
+  for (const name of Object.keys(project.glyphs)) {
+    const base = name.split(".")[0] ?? name;
+    if (/-ar$/i.test(base) || /^uni(?:06[0-9A-Fa-f]{2}|07[5-7][0-9A-Fa-f]|08[A-Fa-f][0-9A-Fa-f])$/i.test(base)) systems.add("arab dflt");
+    if (/-(?:syr|syrc)$/i.test(base) || /^uni07[0-4][0-9A-Fa-f]$/i.test(base)) systems.add("syrc dflt");
+  }
   for (const [script, test] of scriptTests()) {
     if (!test.test(text)) continue;
     const tags = TAGS[script] ?? [script.toLowerCase()];
