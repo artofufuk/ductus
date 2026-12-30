@@ -97,7 +97,7 @@ function compileVariable(source: FontProject, options: VariableCompileOptions, i
   const model = variationModel(space);
   const tolerance = curveTolerance(options, inputWarnings);
   const problems: string[] = [];
-  const mastered = masterProjects(project, space, isPostScript ? null : tolerance, problems);
+  const mastered = masterProjects(project, space, isPostScript ? null : tolerance, problems, model);
   throwIfAny(problems);
 
   // The default master is the font; the others contribute outlines, metrics
@@ -110,7 +110,7 @@ function compileVariable(source: FontProject, options: VariableCompileOptions, i
   const isHinted = options.autohint === true;
   const keepAll = isPostScript ? new Set<string>() : isHinted ? new Set(Object.keys(project.glyphs)) : glyphsToKeepWhole(mastered.projects, tolerance);
   /** The zones and stems of every master, in the order of those of the default one. */
-  const hinting = isHinted ? hintingOfMasters(isPostScript ? mastered.projects : masterProjects(project, space, null, []).projects, space, project) : null;
+  const hinting = isHinted ? hintingOfMasters(isPostScript ? mastered.projects : masterProjects(project, space, null, [], model).projects, space, project) : null;
   let unhinted: ReadonlySet<string> = new Set();
   const defaultProject = kerning ? { ...mastered.projects[defaultIndex], kerning: kerning.kerning } : mastered.projects[defaultIndex];
   const base = buildStaticFont(

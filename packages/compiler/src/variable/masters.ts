@@ -1,9 +1,10 @@
 /** The masters of a variable font, made ready to interpolate point by point. */
 import type { DesignAxis, FontMaster, FontProject, GlyphComponent, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
-import { decomposedContours } from "../glyphs/components.js";
+import { componentTransform, decomposedContours } from "../glyphs/components.js";
+import { fitsF2Dot14, fitsInt16 } from "../binary.js";
 import { cubicToQuadraticCompatible } from "../glyphs/quadratic.js";
 import { verticalFields } from "../tables/vertical.js";
-import { mapValue, normalizeValue, quantize, type Location } from "./model.js";
+import { mapValue, normalizeValue, quantize, type Location, type VariationModel } from "./model.js";
 
 /** Thrown when the masters cannot be merged into one variable font. */
 export class IncompatibleMastersError extends Error {
@@ -82,7 +83,11 @@ function layersOf(glyph: GlyphData, { masters, defaultIndex }: DesignSpace): { b
   const layers = masters.map(({ master }, i) => {
     if (i === defaultIndex) return base;
     const layer = glyph.layers?.[master.id];
-    return layer && (draws(layer) || !draws(base)) ? layer : null;
+    if (!layer) return null;
+    if (draws(layer) || !draws(base)) return layer;
+    // Preserve sparse composite layers that omit components to inherit base components.
+    if (layer.components === undefined && (base.components ?? []).length > 0 && layer.contours.length === 0) return layer;
+    return null;
   });
   return { base, layers };
 }
@@ -126,18 +131,84 @@ function sameTransforms(a: GlyphComponent[], b: GlyphComponent[]): boolean {
   });
 }
 
+function interpolateContours(base: GlyphContour[], presentContours: GlyphContour[][], weights: number[]): GlyphContour[] {
+  const mix = (valueOf: (c: GlyphContour[]) => number) => presentContours.reduce((sum, contours, i) => sum + weights[i] * valueOf(contours), 0);
+  return base.map((contour, c) => ({
+    ...contour,
+    nodes: contour.nodes.map((node, n) => ({
+      ...node,
+      x: mix((cs) => cs[c].nodes[n].x),
+      y: mix((cs) => cs[c].nodes[n].y),
+      inX: mix((cs) => cs[c].nodes[n].inX),
+      inY: mix((cs) => cs[c].nodes[n].inY),
+      outX: mix((cs) => cs[c].nodes[n].outX),
+      outY: mix((cs) => cs[c].nodes[n].outY),
+    })),
+  }));
+}
+
+function interpolateLayerData(base: GlyphLayer, presentLayers: GlyphLayer[], presentContours: GlyphContour[][], weights: number[]): GlyphLayer {
+  const mix = (valueOf: (layer: GlyphLayer) => number) => presentLayers.reduce((sum, layer, i) => sum + weights[i] * valueOf(layer), 0);
+  const baseComps = base.components ?? [];
+  const components: GlyphComponent[] = baseComps.map((component, idx) => {
+    const inLayer = (layer: GlyphLayer) => {
+      const other = layer.components?.[idx];
+      return other?.baseGlyph === component.baseGlyph ? other : component;
+    };
+    const hasTransform = presentLayers.some((layer) => {
+      const c = inLayer(layer);
+      return c.xScale !== undefined || c.yScale !== undefined || c.xyScale !== undefined || c.yxScale !== undefined;
+    });
+    return {
+      baseGlyph: component.baseGlyph,
+      xOffset: mix((layer) => inLayer(layer).xOffset),
+      yOffset: mix((layer) => inLayer(layer).yOffset),
+      ...(hasTransform && {
+        xScale: mix((layer) => inLayer(layer).xScale ?? 1),
+        yScale: mix((layer) => inLayer(layer).yScale ?? 1),
+        xyScale: mix((layer) => inLayer(layer).xyScale ?? 0),
+        yxScale: mix((layer) => inLayer(layer).yxScale ?? 0),
+      }),
+    };
+  });
+  return {
+    advanceWidth: mix((layer) => layer.advanceWidth),
+    ...(base.advanceHeight !== undefined && { advanceHeight: Math.round(mix((layer) => layer.advanceHeight ?? base.advanceHeight!)) }),
+    ...(base.verticalOrigin !== undefined && { verticalOrigin: Math.round(mix((layer) => layer.verticalOrigin ?? base.verticalOrigin!)) }),
+    contours: interpolateContours(base.contours, presentContours, weights),
+    anchors: base.anchors.map((anchor) => {
+      const inLayer = (layer: GlyphLayer) => layer.anchors.find(({ name }) => name === anchor.name) ?? anchor;
+      return { name: anchor.name, x: mix((layer) => inLayer(layer).x), y: mix((layer) => inLayer(layer).y) };
+    }),
+    components,
+  };
+}
+
+function cannotStayTtfComposite(glyph: GlyphData, allGlyphs: Record<string, GlyphData>): boolean {
+  if (glyph.components.length === 0) return false;
+  if (glyph.contours.length > 0) return true;
+  return glyph.components.some((component) => {
+    const base = allGlyphs[component.baseGlyph];
+    if (base?.export === false) return true;
+    const { xx, xy, yx, yy, dx, dy } = componentTransform(component);
+    return ![xx, xy, yx, yy].every(fitsF2Dot14) || ![dx, dy].every((offset) => fitsInt16(Math.round(offset)));
+  });
+}
+
 /**
  * One project per master, with outlines converted to compatible quadratics where there is a `tolerance`.
  * Reports what does not interpolate in `problems`.
  */
-export function masterProjects(project: FontProject, space: DesignSpace, tolerance: number | null, problems: string[]): MasterProjects {
+export function masterProjects(project: FontProject, space: DesignSpace, tolerance: number | null, problems: string[], model?: VariationModel): MasterProjects {
   const { masters, defaultIndex } = space;
   const glyphs: Record<string, GlyphData>[] = masters.map(() => ({}));
   const present = new Map<string, boolean[]>();
-  const decomposed: string[] = [];
+  const decomposed = new Set<string>();
+  const componentRefs = new Map<string, string[]>();
   for (const [name, glyph] of Object.entries(project.glyphs)) {
     const { base, layers } = layersOf(glyph, space);
     present.set(name, layers.map((layer) => layer !== null));
+    if ((base.components ?? []).length > 0) componentRefs.set(name, (base.components ?? []).map((c) => c.baseGlyph));
 
     const found = layers.flatMap((layer, i) =>
       layer && i !== defaultIndex ? incompatibilities(layer, base, `glyph '${name}' in master '${masters[i].name}'`) : []
@@ -145,29 +216,82 @@ export function masterProjects(project: FontProject, space: DesignSpace, toleran
     problems.push(...found);
     if (found.length > 0) continue;
     const contours = compatibleContours(layers, tolerance);
+    const presentLayers = layers.filter((layer): layer is GlyphLayer => layer !== null);
+    const presentContours = contours.filter((c): c is GlyphContour[] => c !== null);
+    const subModel = model && presentLayers.length < layers.length ? model.subModel(layers).model : null;
     layers.forEach((layer, i) => {
-      const { advanceWidth, anchors, components } = layer ?? base;
-      glyphs[i][name] = {
-        ...glyph,
-        // A master that says nothing has the place of the default one
-        ...verticalFields(layer ?? base),
-        advanceWidth,
-        contours: contours[i] ?? contours[defaultIndex]!,
-        anchors,
-        components: components ?? glyph.components,
-        layers: undefined,
-      };
+      if (layer !== null) {
+        const { advanceWidth, anchors, components } = layer;
+        glyphs[i][name] = {
+          ...glyph,
+          ...verticalFields(layer),
+          advanceWidth,
+          contours: contours[i]!,
+          anchors,
+          components: components ?? glyph.components,
+          layers: undefined,
+        };
+      } else if (subModel) {
+        const weights = subModel.masterScalars(masters[i].location);
+        const interpolated = interpolateLayerData(base, presentLayers, presentContours, weights);
+        glyphs[i][name] = {
+          ...glyph,
+          ...verticalFields(interpolated),
+          advanceWidth: interpolated.advanceWidth,
+          contours: interpolated.contours,
+          anchors: interpolated.anchors,
+          components: interpolated.components ?? glyph.components,
+          layers: undefined,
+        };
+      } else {
+        const { advanceWidth, anchors, components } = base;
+        glyphs[i][name] = {
+          ...glyph,
+          ...verticalFields(base),
+          advanceWidth,
+          contours: contours[defaultIndex]!,
+          anchors,
+          components: components ?? glyph.components,
+          layers: undefined,
+        };
+      }
     });
     const varies = layers.some((layer) => layer?.components && !sameTransforms(layer.components, base.components ?? []));
-    if (varies) decomposed.push(name);
+    const mustDecompose = tolerance === null ? (base.components ?? []).length > 0 : varies || layers.some((layer) => layer !== null && cannotStayTtfComposite({ ...glyph, contours: layer.contours, components: layer.components ?? glyph.components }, project.glyphs));
+    if (mustDecompose) decomposed.add(name);
   }
 
-  // A glyph whose component transforms differ between masters is drawn as outlines instead.
-  for (const byName of problems.length > 0 ? [] : glyphs) {
-    const lookup = new Map(Object.entries(byName));
-    for (const name of decomposed) {
-      byName[name] = { ...byName[name], contours: decomposedContours(byName[name], lookup, problems), components: [] };
-      lookup.set(name, byName[name]);
+  // Propagate transitive component presence for glyphs that will be decomposed into outlines.
+  if (decomposed.size > 0) {
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const name of decomposed) {
+        const own = present.get(name);
+        const refs = componentRefs.get(name);
+        if (!own || !refs) continue;
+        for (const ref of refs) {
+          const refPresent = present.get(ref);
+          if (!refPresent) continue;
+          for (let i = 0; i < own.length; i++) {
+            if (!own[i] && refPresent[i]) {
+              own[i] = true;
+              changed = true;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // A glyph whose component transforms differ between masters (or must be flattened) is drawn as outlines instead.
+  if (tolerance !== null) {
+    for (const byName of problems.length > 0 ? [] : glyphs) {
+      const lookup = new Map(Object.entries(byName));
+      for (const name of decomposed) {
+        byName[name] = { ...byName[name], contours: decomposedContours(byName[name], lookup, problems), components: [] };
+        lookup.set(name, byName[name]);
+      }
     }
   }
   const projects = masters.map(({ master }, i) => ({ ...project, metrics: master.metrics ?? project.metrics, glyphs: glyphs[i] }));
