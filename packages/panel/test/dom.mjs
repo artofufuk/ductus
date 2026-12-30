@@ -470,7 +470,7 @@ function screenOf(container) {
       const menu = elementsIn(container).find((element) => element.classList.contains("ai-menu-trigger") && (shown instanceof RegExp ? shown.test(element.textContent) : element.textContent === shown));
       if (!menu) throw new Error(`No menu shows ${shown}`);
       await press(menu);
-      const item = elementsIn(container).find((element) => element.classList.contains("ai-menu-item") && element.textContent === option);
+      const item = elementsIn(container).find((element) => element.classList.contains("ai-menu-item") && (option instanceof RegExp ? option.test(element.textContent) : element.textContent === option));
       if (!item) throw new Error(`The menu has no ${option}: ${elementsIn(container).filter((element) => element.classList.contains("ai-menu-item")).map(({ textContent }) => textContent).join(" | ")}`);
       await press(item);
     },

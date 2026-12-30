@@ -17,6 +17,8 @@ interface AdobeCepGlobal {
   addEventListener: (type: string, listener: (event?: { data?: unknown }) => void) => void;
   removeEventListener?: (type: string, listener: (event?: { data?: unknown }) => void) => void;
   dispatchEvent?: (event: AdobeCepEvent) => void;
+  /** JSON of the keys that the panel wants, or an empty text for none. */
+  registerKeyEventsInterest?: (keys: string) => void;
   requestOpenExtension?: (extensionId: string, params?: string) => void;
   closeExtension?: () => void;
   resizeContent?: (width: number, height: number) => void;
@@ -157,6 +159,17 @@ export function resizeCepPanel(width: number, height?: number): void {
     window.__adobe_cep__?.resizeContent?.(Math.round(width), Math.round(h));
   } catch {
     // Ignore if host locks docked panel width
+  }
+}
+
+/** The version of Illustrator, null outside of it. */
+export function hostVersion(): string | null {
+  if (!isRunningInIllustrator()) return null;
+  try {
+    const { appVersion } = JSON.parse(window.__adobe_cep__!.getHostEnvironment()) as { appVersion?: unknown };
+    return typeof appVersion === "string" ? appVersion : null;
+  } catch {
+    return null;
   }
 }
 

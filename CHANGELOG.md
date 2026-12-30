@@ -77,6 +77,12 @@
 - The export dialog has three pages at its usual size. `Format` is as before; `Metadata` has names, version and credits, and an edit is kept in the font at once; `Checks` lists what was found, critical things before suggestions, and a click leads to the letter.
 - When Illustrator does not open the export window the panel says so and what to do. `Export Font…` is in the Metadata panel, too.
 - In the web test the lists for the text, the width and the style look and work alike in every browser, with the keyboard, too. Going back to `Sample text` shows that text, where the first language came before. An axis has a field for any value, and the style reads `Custom` between two styles.
+- A new version is told by a card in the corner of the panel, with its picture if the release has one, what is new in a line, `Details` and `Update…`. It covers no button of the bar, and once it is closed that version is not told again. Pictures are files of the release itself named `preview`, and nothing else is loaded.
+  - The panel looks once a day also when it stays open for days, tries again after an error and when the computer is back online, and several panels ask once. `Check for Updates…` works at any time. Nothing is downloaded before somebody says so.
+- `Ductus Info…` in the menu of the panel is a window with an overview, what is new in every version, a quick guide and the shortcuts. Only the versions need a connection.
+- The spacing by shape in the Metrics panel is a suggestion first: the letters now and as they would stand, one above the other in one size, with the widths that change, and any other text to compare. It changes nothing before `Apply`, and can be for the letters that are chosen in the sheet.
+- The Outline and Metrics panels change several letters that are chosen in the sheet, and say how many. One `Undo` takes the change back.
+- The kerning stage asks Illustrator for its arrow keys, Tab and 0 while it has the keyboard, and gives them back when it loses it.
 - The faint letter to draw over becomes smaller where it would reach out of its artboard, as `ffi` did. The artboard and the letter keep their width.
 - The weight fields of the Outline panel make letters with counters heavier, such as `O`. Both sides of a stroke moved the same way, so that it stayed as wide as it was.
 - The Unicode list has a table as its icon, which nobody takes for the plus beside it. In Proof the figures and the sample in all sizes have icons of their own, and a sample is marked only as long as its text is there.

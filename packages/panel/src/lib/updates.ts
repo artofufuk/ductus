@@ -4,12 +4,14 @@ import { nodeModule } from "./node";
 import { nodeSystem } from "./system";
 import { BUILD, VERSION } from "./version";
 
-const RELEASE_API = "https://api.github.com/repos/artofufuk/ductus/releases/latest";
+const RELEASES_API = "https://api.github.com/repos/artofufuk/ductus/releases";
+const RELEASE_API = `${RELEASES_API}/latest`;
 const REPOSITORY = "https://github.com/artofufuk/ductus/";
 const RELEASES_PAGE = `${REPOSITORY}releases/latest`;
 
 interface ReleaseAsset {
   name?: string;
+  size?: number;
   browser_download_url?: string;
 }
 
@@ -75,54 +77,129 @@ function openInBrowser(url: string): void {
   window.open(url, "_blank", "noopener");
 }
 
-const noticeKey = "ductus.releaseNotice.v1";
-const day = 24 * 60 * 60 * 1000;
-
-export function dismissUpdate(version: string) {
-  try {
-    localStorage.setItem(noticeKey + ".dismissed", version);
-  } catch { /* Private storage may be unavailable. */ }
+/** What this computer knows about releases: when GitHub answered, what it said, and which version somebody has closed. */
+interface Known {
+  /** When GitHub answered last. */
+  answeredAt?: number;
+  /** Not before this time again: after an error, and while another panel asks. */
+  waitUntil?: number;
+  failures?: number;
+  latest?: ReleaseNote;
+  dismissed?: string;
 }
 
-export async function checkForUpdates(notify?: (entry: ReleaseNote) => void): Promise<void> {
-  if (notify) {
-    try {
-      const last = Number(localStorage.getItem(noticeKey));
-      const elapsed = Date.now() - last;
-      if (last && elapsed >= 0 && elapsed < day) return;
-      localStorage.setItem(noticeKey, String(Date.now()));
-    } catch { return; }
-  }
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 10_000);
-  let release: LatestRelease;
+const KNOWN_KEY = "ductus.releases.v2";
+const MINUTE = 60_000;
+/** So long an answer counts. A panel that stays open for days asks again after it. */
+const ANSWER_LASTS_MS = 24 * 60 * MINUTE;
+/** After the first error, the second and so on. */
+const RETRY_MS = [15 * MINUTE, 60 * MINUTE, 4 * 60 * MINUTE];
+/** A question takes no longer than this. */
+const TIMEOUT_MS = 10_000;
+const FIRST_LOOK_MS = 5000;
+const LOOK_EVERY_MS = 10 * MINUTE;
+
+function readKnown(): Known {
   try {
-    const response = await fetch(RELEASE_API, {
-      headers: { Accept: "application/vnd.github+json" },
-      signal: controller.signal
-    });
-    if (!response.ok) {
-      if (!notify) await showAlert("Cannot Check for Updates", refusalOf(response.status));
-      return;
-    }
-    release = (await response.json()) as LatestRelease;
+    return (JSON.parse(localStorage.getItem(KNOWN_KEY) ?? "{}") as Known) ?? {};
   } catch {
-    if (!notify) await showAlert("Cannot Check for Updates", "GitHub could not be reached. Check your connection and try again.");
-    return;
+    return {};
+  }
+}
+
+/** False where nothing can be remembered: then nobody asks by itself, or it would do so every few minutes. */
+function writeKnown(change: Partial<Known>): boolean {
+  try {
+    localStorage.setItem(KNOWN_KEY, JSON.stringify({ ...readKnown(), ...change }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Closes the notice of a version for good. The next version has one again. */
+export function dismissUpdate(version: string): void {
+  writeKnown({ dismissed: version });
+}
+
+async function askGitHub(address: string, signal?: AbortSignal): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), TIMEOUT_MS);
+  signal?.addEventListener("abort", () => controller.abort());
+  try {
+    return await fetch(address, { headers: { Accept: "application/vnd.github+json" }, signal: controller.signal });
   } finally {
     window.clearTimeout(timer);
   }
+}
+
+/** The version that is worth a notice: newer than this one, and not closed. */
+function newsOf({ latest, dismissed }: Known): ReleaseNote | null {
+  return latest && isNewer(latest.version, VERSION) && latest.version !== dismissed ? latest : null;
+}
+
+/** Asks GitHub if it is time to, and remembers the answer. */
+async function lookQuietly(isBackOnline: boolean): Promise<void> {
+  const now = Date.now();
+  const { answeredAt = 0, waitUntil = 0, failures = 0 } = readKnown();
+  // A clock that was set back must not keep it from asking for years
+  if (answeredAt <= now && now - answeredAt < ANSWER_LASTS_MS) return;
+  if (waitUntil > now && waitUntil - now <= RETRY_MS[RETRY_MS.length - 1] && !(isBackOnline && failures > 0)) return;
+  if (navigator.onLine === false) return;
+  // Two panels that look at the same moment ask once
+  if (!writeKnown({ waitUntil: now + 2 * TIMEOUT_MS })) return;
+  try {
+    const response = await askGitHub(RELEASE_API);
+    // Without a release there is an answer, too
+    if (!response.ok && response.status !== 404) throw new Error(refusalOf(response.status));
+    const latest = response.ok ? releaseNote((await response.json()) as LatestRelease) : null;
+    writeKnown({ answeredAt: Date.now(), waitUntil: 0, failures: 0, ...(latest && { latest }) });
+  } catch {
+    writeKnown({ waitUntil: Date.now() + RETRY_MS[Math.min(failures, RETRY_MS.length - 1)], failures: failures + 1 });
+  }
+}
+
+/**
+ * Looks for a new release by itself, once a day for as long as the panel is
+ * open, and tells about it. After an error it tries again in a quarter of an
+ * hour, and at once when the computer is back online. Nothing is downloaded.
+ */
+export function watchReleases(tell: (news: ReleaseNote | null) => void): () => void {
+  let isStopped = false;
+  let isLooking = false;
+  const look = async (isBackOnline = false) => {
+    if (isLooking || isStopped) return;
+    isLooking = true;
+    await lookQuietly(isBackOnline).catch(() => {});
+    isLooking = false;
+    if (!isStopped) tell(newsOf(readKnown()));
+  };
+  const onOnline = () => void look(true);
+  const first = window.setTimeout(() => void look(), FIRST_LOOK_MS);
+  const again = window.setInterval(() => void look(), LOOK_EVERY_MS);
+  window.addEventListener("online", onOnline);
+  return () => {
+    isStopped = true;
+    window.clearTimeout(first);
+    window.clearInterval(again);
+    window.removeEventListener("online", onOnline);
+  };
+}
+
+/** The check that somebody asks for: at any time, with an answer in every case, and a question before anything is downloaded. */
+export async function checkForUpdates(): Promise<void> {
+  let release: LatestRelease;
+  try {
+    const response = await askGitHub(RELEASE_API);
+    if (!response.ok) return await showAlert("Cannot Check for Updates", refusalOf(response.status));
+    release = (await response.json()) as LatestRelease;
+  } catch {
+    return showAlert("Cannot Check for Updates", "GitHub could not be reached. Check your connection and try again.");
+  }
+  const note = releaseNote(release);
+  writeKnown({ answeredAt: Date.now(), waitUntil: 0, failures: 0, ...(note && { latest: note }) });
 
   const latest = typeof release?.tag_name === "string" ? release.tag_name.replace(/^v/, "").trim() : "";
-  if (notify) {
-    try {
-      if (/^\d+\.\d+\.\d+$/.test(latest) && isNewer(latest, VERSION) && localStorage.getItem(noticeKey + ".dismissed") !== latest) {
-        const entry = releaseNote(release);
-        if (entry) notify(entry);
-      }
-    } catch { /* Background checks never interrupt drawing. */ }
-    return;
-  }
   if (!latest || !isNewer(latest, VERSION)) {
     await showAlert("Up to Date", `Ductus ${BUILD} is the latest version.`, false);
     return;
@@ -138,27 +215,65 @@ export async function checkForUpdates(notify?: (entry: ReleaseNote) => void): Pr
 export interface ReleaseNote {
   version: string;
   text: string;
+  /** Of the release itself, on GitHub. */
   image?: string;
 }
 
+/** Larger pictures are left out: a notice is not worth so much of somebody's connection. */
+const LARGEST_IMAGE = 12 * 1024 * 1024;
+const LONGEST_NOTES = 20_000;
+
+/** The notes as plain text. Nothing in them is run, opened or loaded. */
+const plainNotes = (body: string) =>
+  body
+    .slice(0, LONGEST_NOTES)
+    .replace(/<!--[^]*?-->/g, "")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/<[^>\n]*>/g, "")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/(\*\*|__|`)/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+/** What a stable release says about itself. Null for drafts, trials and other tags. */
 export function releaseNote(release: LatestRelease): ReleaseNote | null {
   const tag = release?.tag_name;
-  if (!tag || !/^v?\d+\.\d+\.\d+$/.test(tag) || release.draft || release.prerelease) return null;
-  const media = (Array.isArray(release.assets) ? release.assets : []).find((asset) =>
-    asset?.name && /^preview\.(gif|png|jpe?g|webp)$/i.test(asset.name) &&
-    asset.browser_download_url && isDownload(asset.browser_download_url, tag, asset.name)
+  if (typeof tag !== "string" || !/^v?\d+\.\d+\.\d+$/.test(tag) || release.draft || release.prerelease) return null;
+  const assets = Array.isArray(release.assets) ? release.assets : [];
+  const media = assets.find(
+    ({ name, size = 0, browser_download_url: url }) => typeof name === "string" && /^preview\.(gif|png|jpg|webp)$/.test(name) && size <= LARGEST_IMAGE && url && isDownload(url, tag, name)
   );
-  const text = (release.body || release.name || "").replace(/!\[[^\]]*\]\([^)]+\)/g, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/^#{1,6}\s+/gm, "").trim();
-  return { version: tag.replace(/^v/, ""), text, ...(media ? { image: media.browser_download_url } : {}) };
+  return { version: tag.replace(/^v/, ""), text: plainNotes(String(release.body || release.name || "")), ...(media && { image: media.browser_download_url }) };
 }
 
-export async function releaseHistory(signal: AbortSignal): Promise<ReleaseNote[]> {
-  const response = await fetch("https://api.github.com/repos/artofufuk/ductus/releases?per_page=100", { signal });
+/** The first lines of the notes, for a notice. */
+export function summaryOf({ text }: ReleaseNote, longest = 160): string {
+  const line = text.split("\n").map((own) => own.replace(/^\s*[-*]\s+/, "").trim()).filter((own) => own.length > 0 && !/^(ductus )?v?\d+\.\d+\.\d+$/i.test(own)).join(" ");
+  return line.length > longest ? `${line.slice(0, longest).replace(/\s+\S*$/, "")}\u2026` : line;
+}
+
+const RELEASES_AT_ONCE = 100;
+
+/** Stable releases, the newest first: a page of up to 100. `hasMore` tells whether older ones follow. */
+export async function releaseHistory(page: number, signal?: AbortSignal): Promise<{ notes: ReleaseNote[]; hasMore: boolean }> {
+  let response: Response;
+  try {
+    response = await askGitHub(`${RELEASES_API}?per_page=${RELEASES_AT_ONCE}&page=${page}`, signal);
+  } catch {
+    throw new Error("GitHub could not be reached. Check your connection and try again.");
+  }
   if (!response.ok) throw new Error(refusalOf(response.status));
-  const rows: LatestRelease[] = await response.json();
-  return rows.map(releaseNote).filter((item): item is ReleaseNote => item !== null);
+  const rows = (await response.json()) as LatestRelease[];
+  if (!Array.isArray(rows)) throw new Error("GitHub gave no list of releases.");
+  return { notes: rows.map(releaseNote).filter((item): item is ReleaseNote => item !== null), hasMore: rows.length === RELEASES_AT_ONCE };
 }
 
-export function openReleaseArchive() {
-  openInBrowser(REPOSITORY + "releases");
-}
+/** Pages of the project that the info window leads to. */
+export const PAGES = {
+  project: REPOSITORY,
+  releases: `${REPOSITORY}releases`,
+  issues: `${REPOSITORY}issues`,
+  license: `${REPOSITORY}blob/main/LICENSE`
+} as const;
+export const openPage = (page: keyof typeof PAGES): void => openInBrowser(PAGES[page]);

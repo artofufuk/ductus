@@ -482,3 +482,293 @@
 .ai-language-letters button:hover {
   background: var(--face-5c);
 }
+
+/* The notice of a new version, in the corner of the panel. It lies over the letters and never over the bar at the bottom */
+.ai-update-card {
+  position: fixed;
+  z-index: 60;
+  right: 12px;
+  bottom: 46px;
+  width: 264px;
+  max-width: calc(100% - 24px);
+  max-height: calc(100% - 80px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--ai-border);
+  border-radius: 10px;
+  background: var(--ai-bg-elevated);
+  color: var(--ink-dc);
+  font-size: 11.5px;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.35);
+  animation: ai-update-in 320ms ease-out;
+}
+
+@keyframes ai-update-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-update-card {
+    animation: none;
+  }
+}
+
+/* Over half of the card, once the picture is there */
+.ai-update-media {
+  flex: none;
+  height: 0;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.ai-update-media.is-shown {
+  height: 150px;
+}
+
+.ai-update-media img,
+.ai-about-picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ai-update-text {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 12px 14px;
+  overflow-y: auto;
+}
+
+.ai-update-text p {
+  margin: 0;
+  line-height: 1.4;
+  color: var(--ink-c4);
+}
+
+.ai-update-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.ai-update-buttons .ai-dialog-button {
+  min-width: 74px;
+  height: 23px;
+  padding: 0 12px;
+  font-size: 11.5px;
+}
+
+.ai-update-close {
+  position: absolute;
+  z-index: 1;
+  top: 6px;
+  right: 6px;
+  border-radius: 50%;
+  background: var(--ai-bg-elevated);
+}
+
+/* The info window: parts at the left, and what is in one at the right */
+.ai-about {
+  display: flex;
+  height: 100%;
+  background: var(--ai-bg-panel);
+  color: var(--ink-dc);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.ai-about > nav {
+  flex: none;
+  width: 124px;
+  padding: 12px 0;
+  border-right: 1px solid var(--ai-border);
+  background: var(--ai-bg-well);
+}
+
+.ai-about > nav button,
+.ai-about-versions [role="option"] {
+  display: block;
+  width: 100%;
+  height: 26px;
+  padding: 0 14px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-c4);
+  font: inherit;
+  text-align: left;
+}
+
+.ai-about > nav button:hover,
+.ai-about-versions [role="option"]:hover {
+  color: var(--ink-ff);
+}
+
+.ai-about > nav button.is-active,
+.ai-about-versions [role="option"].is-active {
+  background: var(--face-4f);
+  color: var(--ink-ff);
+}
+
+.ai-about-body {
+  flex: 1;
+  min-width: 0;
+  padding: 16px 20px;
+  overflow-y: auto;
+}
+
+.ai-about-body.is-split {
+  padding: 0;
+  overflow: hidden;
+}
+
+.ai-about h1 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.ai-about h2 {
+  margin: 14px 0 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.ai-about p {
+  margin: 0 0 10px;
+}
+
+.ai-about dl {
+  margin: 0 0 12px;
+}
+
+.ai-about dl > div {
+  display: flex;
+  gap: 12px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--ai-border);
+}
+
+.ai-about dt {
+  flex: none;
+  width: 118px;
+  color: var(--ink-a4);
+}
+
+.ai-about-keys dt {
+  color: var(--ink-ff);
+}
+
+.ai-about dd {
+  margin: 0;
+}
+
+.ai-about-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.ai-about-guide {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.ai-about-guide li {
+  margin-bottom: 8px;
+}
+
+.ai-about-news {
+  display: flex;
+  height: 100%;
+}
+
+.ai-about-versions {
+  flex: none;
+  width: 128px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding-bottom: 12px;
+  border-right: 1px solid var(--ai-border);
+}
+
+.ai-about-versions [role="listbox"] {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  padding-top: 12px;
+  overflow-y: auto;
+}
+
+.ai-about-versions [role="option"] small {
+  float: right;
+  color: var(--ink-a4);
+}
+
+.ai-about-versions > .ai-warning-link {
+  margin-left: 12px;
+}
+
+.ai-about-notes {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 20px 16px;
+  overflow-y: auto;
+}
+
+.ai-about-picture {
+  height: 0;
+  overflow: hidden;
+  border-radius: 4px;
+}
+
+.ai-about-picture.is-shown {
+  height: 200px;
+  margin: 8px 0 12px;
+}
+
+.ai-about-text {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+}
+
+/* Letters now and as they are suggested, in one size */
+.ai-compare-line {
+  margin: 0;
+}
+
+.ai-compare-line figcaption {
+  margin-bottom: 2px;
+  font-size: 10.5px;
+  color: var(--ink-a4);
+}
+
+.ai-compare-line svg {
+  display: block;
+  width: 100%;
+  height: 44px;
+  background: #ffffff;
+  fill: #111111;
+}
+
+.ai-compare-widths {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  max-height: 60px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-c4);
+}

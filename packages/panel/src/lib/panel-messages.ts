@@ -5,6 +5,9 @@ import { dispatchToPanels, eventData, isRunningInIllustrator } from "./cep";
 /** Its letters go on the artboards; they are drawn again after an edit in the panel; it is deleted with its layer. */
 export type MasterAction = "show" | "redraw" | "delete";
 
+/** Parts of the info window. */
+export type AboutSection = "overview" | "news" | "guide" | "shortcuts";
+
 export type PanelMessage =
   | { type: "openGlyph"; name: string; character: string; unicode: number | null }
   | { type: "selectPair"; left: string; right: string }
@@ -21,6 +24,10 @@ export type PanelMessage =
   | { type: "showGlyph"; name: string }
   /** Names and credits that were changed in the export dialog. */
   | { type: "fontInfo"; fields: Partial<FontProject> }
+  /** What the info window shows, and with news which version. */
+  | { type: "about"; section: AboutSection; version?: string }
+  /** From the info window, as soon as it can be told. */
+  | { type: "aboutOpened" }
   /** What to do with a master on the artboards, see PanelActions. */
   | { type: "master"; action: MasterAction; masterId: string }
   /** Back into a drawer of the main panel. */

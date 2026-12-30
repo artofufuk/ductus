@@ -48,3 +48,7 @@ GLYPHOMETRY_BUILD_DIR=../glyphometry/build npm test --workspace=@ductus/compiler
 After a change to C++ code run `clang-format` and `clang-tidy`; the settings are in `.clang-format` and `packages/native-core/cpp/.clang-tidy`, which also has the command.
 
 A bug fix comes with a test that fails without it. A refactoring leaves every compiled font as it was, byte for byte.
+
+## releases
+
+A release on GitHub may have a picture for the notice in the panel: one file named `preview.gif`, `preview.png`, `preview.jpg` or `preview.webp` beside the installers, up to 12 MB. The first lines of its notes are the text of the notice. Drafts, prereleases and tags other than `v1.2.3` are not told.

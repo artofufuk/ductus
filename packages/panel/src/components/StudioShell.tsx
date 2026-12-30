@@ -11,7 +11,9 @@ import { hasMoreLetters, nextLetters } from "../lib/letters";
 import { onPanelMessage, tellPanels, type PanelMessage } from "../lib/panel-messages";
 import { openPanel, watchOpenedPanels } from "../lib/panel-window";
 import { useShellMenu, type ShellCommand } from "../lib/shell-menu";
-import { checkForUpdates, dismissUpdate, type ReleaseNote } from "../lib/updates";
+import { answerAboutWindow, openAbout } from "../lib/about-window";
+import { checkForUpdates, dismissUpdate, watchReleases, type ReleaseNote } from "../lib/updates";
+import { UpdateCard } from "./UpdateCard";
 import { useBottomStage } from "../lib/use-bottom-stage";
 import { showInStage, tellStageMode } from "../lib/stage-mode";
 import { SIDES, useDrawers } from "../lib/use-drawers";
@@ -54,12 +56,9 @@ export function StudioShell() {
   const { report } = session;
 
   const [blockId, setBlockId] = useState(ENTIRE_FONT);
-  const [update, setUpdate] = useState<ReleaseNote | null>(null);
-  useEffect(() => {
-    if (!isRunningInIllustrator()) return;
-    const timer = window.setTimeout(() => void checkForUpdates(setUpdate), 5000);
-    return () => window.clearTimeout(timer);
-  }, []);
+  const [news, setNews] = useState<ReleaseNote | null>(null);
+  useEffect(() => (isRunningInIllustrator() ? watchReleases(setNews) : undefined), []);
+  useEffect(() => answerAboutWindow(), []);
   const [isExporting, setExporting] = useState(false);
   const [isAdding, setAdding] = useState(false);
   const [addedText, setAddedText] = useState("");
@@ -196,6 +195,7 @@ export function StudioShell() {
           session.report(skipped > 0 ? `Removed ${removed} live font(s); ${skipped} in use` : `Removed ${removed} live font(s)`);
         })();
       },
+      about: () => openAbout(),
       updates: () => void checkForUpdates()
     }
   );
@@ -265,18 +265,16 @@ export function StudioShell() {
   return (
     <div className="ai-root-col">
       <StatusNotice />
-      {update && (
-        <div className="ai-inline-add-bar" role="status">
-          <button type="button" className="ai-flyout-item" style={{ flex: 1, minWidth: 0 }} onClick={() => void checkForUpdates()}>
-            Ductus {update.version} available…
-          </button>
-          <button type="button" className="ai-flat-icon-btn" aria-label="Dismiss this version" onClick={() => {
-            dismissUpdate(update.version);
-            setUpdate(null);
-          }}>
-            <Icon name="close" width={10} />
-          </button>
-        </div>
+      {news && (
+        <UpdateCard
+          note={news}
+          onUpdate={() => void checkForUpdates()}
+          onDetails={() => openAbout("news", news.version)}
+          onClose={() => {
+            dismissUpdate(news.version);
+            setNews(null);
+          }}
+        />
       )}
       <div className={`ai-split-shell ${drawers.resizing ? "is-dragging" : ""} ${drawerOnly ? "is-drawer-only" : ""}`}>
         {!(isExporting && drawers.compact) && <SideDrawer side="left" drawers={drawers} actions={actions} />}
