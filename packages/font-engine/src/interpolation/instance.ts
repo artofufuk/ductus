@@ -2,7 +2,7 @@
 import { isDrawnElsewhereOnly, masterKerning, resolvedKerning, verticalFields } from "@ductus/compiler";
 import type { FontMaster, FontProject, FontVerticalMetrics, Gradient, GlyphData, GlyphLayer, KerningClasses, KerningPair } from "@ductus/shared";
 import { defaultLayer, defaultMasterId, masterLayer, normalizeLocation } from "./masters.js";
-import { conditionalEntries } from "../features/index.js";
+import { conditionalEntries } from "../features/variations.js";
 import { postscriptNameOf } from "../postscript-name.js";
 import { masterWeights } from "./weights.js";
 

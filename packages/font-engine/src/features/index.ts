@@ -3,8 +3,10 @@ import type { FontProject, OpenTypeFeatureSpec } from "@ductus/shared";
 import { kerningRules } from "./kerning.js";
 import { markRules } from "./marks.js";
 import { languageSystems } from "./systems.js";
-import { conditionalForms, parseConditionalForms, type ConditionalEntry } from "./variations.js";
+import { conditionalForms, exportedGlyphs, hasConditionalForms, isLeftToGenerator } from "./variations.js";
 import { dottedITarget, SUBSTITUTIONS } from "./substitutions.js";
+
+export { conditionalEntries, isLeftToGenerator } from "./variations.js";
 
 /** Lines and an empty one after them, or nothing when there are no lines. */
 const section = (lines: string[]) => (lines.length > 0 ? [...lines, ""] : []);
@@ -34,20 +36,6 @@ function manualFeature({ tag, code }: OpenTypeFeatureSpec): string[] {
   if (/^\s*feature\s+\w+\s*\{/.test(source)) return section([source]);
   return section([`feature ${tag} {`, ...source.split(/\r?\n/).map((line) => `  ${line}`), `} ${tag};`]);
 }
-
-/** Whether a project leaves a feature to its generator: no code of its own for it, and not switched off. */
-export function isLeftToGenerator(project: FontProject, tag: string): boolean {
-  const spec = project.features.find((feature) => feature.tag === tag);
-  return !spec || (spec.enabled && spec.autoGenerate);
-}
-
-const hasConditionalForms = (project: FontProject) => isLeftToGenerator(project, "rvrn") && !/\bvariation\s+rvrn\b/.test(project.rawFeaHeader ?? "");
-
-/** The forms that the generated features of a variable font put in at a place of its axes. */
-export const conditionalEntries = (project: FontProject): ConditionalEntry[] =>
-  hasConditionalForms(project) ? parseConditionalForms(exportedGlyphs(project), project.axes) : [];
-
-const exportedGlyphs = ({ glyphs }: FontProject): ReadonlySet<string> => new Set(Object.keys(glyphs).filter((name) => glyphs[name].export !== false));
 
 /** The kerning alone, with the classes that it names. Empty without any. */
 export function kerningCode(project: FontProject): string {

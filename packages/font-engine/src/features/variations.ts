@@ -3,7 +3,7 @@
  * names of the glyphs: `dollar.wght600` takes the place of `dollar` from 600
  * upwards, and `A.wght600.wdth120` applies when both conditions hold.
  */
-import type { DesignAxis } from "@ductus/shared";
+import type { DesignAxis, FontProject } from "@ductus/shared";
 
 const PART = /^([A-Za-z0-9]{4})(\d+)$/;
 
@@ -91,3 +91,17 @@ export function conditionalForms(glyphs: ReadonlySet<string>, axes: readonly Des
     ];
   });
 }
+
+/** Whether a project leaves a feature to its generator: no code of its own for it, and not switched off. */
+export function isLeftToGenerator(project: FontProject, tag: string): boolean {
+  const spec = project.features.find((feature) => feature.tag === tag);
+  return !spec || (spec.enabled && spec.autoGenerate);
+}
+
+export const hasConditionalForms = (project: FontProject) => isLeftToGenerator(project, "rvrn") && !/\bvariation\s+rvrn\b/.test(project.rawFeaHeader ?? "");
+
+/** The forms that the generated features of a variable font put in at a place of its axes. */
+export const conditionalEntries = (project: FontProject): ConditionalEntry[] =>
+  hasConditionalForms(project) ? parseConditionalForms(exportedGlyphs(project), project.axes) : [];
+
+export const exportedGlyphs = ({ glyphs }: FontProject): ReadonlySet<string> => new Set(Object.keys(glyphs).filter((name) => glyphs[name].export !== false));
