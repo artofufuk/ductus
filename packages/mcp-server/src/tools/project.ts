@@ -52,13 +52,14 @@ export function registerProjectTools(server: McpServer, workspace: Workspace): v
   server.registerTool(
     "studio_open_ufo",
     {
-      description: "Load a UFO v3 directory into the active Ductus project.",
+      description: "Load a UFO v3 directory into the active Ductus project. `warnings` lists what was not read.",
       inputSchema: { ufoDir: z.string().min(1) },
     },
     async ({ ufoDir }) => {
-      workspace.project = await readUfoDirectory(path.resolve(ufoDir));
+      const warnings: string[] = [];
+      workspace.project = await readUfoDirectory(path.resolve(ufoDir), warnings);
       const { familyName, glyphs } = workspace.project;
-      return json({ familyName, glyphCount: Object.keys(glyphs).length });
+      return json({ familyName, glyphCount: Object.keys(glyphs).length, warnings });
     }
   );
 

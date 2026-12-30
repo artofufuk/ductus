@@ -1,5 +1,6 @@
 /** Designspace 5.0 documents, which tie the UFO of each master together. */
 import type { DesignAxis, FontInstance, FontMaster, FontProject, GlyphData } from "@ductus/shared";
+import { FOLDERS_UP, foldersUp, isNear } from "../import/near.js";
 import type { OpenedFont } from "../import/opened.js";
 import { defaultMasterId, instantiateProject } from "../interpolation/index.js";
 import { denormalize, designValue, mappedAxis, type MappedAxis } from "./axis-map.js";
@@ -132,13 +133,19 @@ export function designspaceSources(designspaceXml: string): string[] {
 
 /**
  * Whether a source of a designspace may be read. Its folder may be beside that of
- * the designspace, `../masters/Bold.ufo`, as in many repositories. A path from the
- * root of a disk, or one that leads out of the folder to anything else than a UFO,
- * is none that a font editor writes.
+ * the designspace, `../masters/Bold.ufo`, as in many repositories, but not further
+ * away than `FOLDERS_UP`. A path from the root of a disk, or one that leads out of
+ * the folder to anything else than a UFO, is none that a font editor writes.
  */
 export function mayReadSource(name: string): boolean {
   if (/^(?:[\\/]|[A-Za-z]:)/.test(name)) return false;
-  return !name.split(/[\\/]/).includes("..") || /[^\\/.]\.ufo[\\/]?$/i.test(name);
+  if (!name.split(/[\\/]/).includes("..")) return true;
+  return foldersUp(name) <= FOLDERS_UP && /[^\\/.]\.ufo[\\/]?$/i.test(name);
+}
+
+/** The same for where a source really is, when it or a folder on the way is a link. Both paths are without links. */
+export function isNearDesignspace(folder: string, source: string): boolean {
+  return isNear(folder, source, 0) || (isNear(folder, source) && /[^\\/.]\.ufo$/i.test(source));
 }
 
 /** Parses a designspace document and the UFO file maps it refers to, by file name, into a multi-master FontProject and warnings. */

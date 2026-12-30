@@ -1,5 +1,5 @@
 /** Files, folders and compression, from the Node that runs in Illustrator's panels. */
-import type { FontFiles } from "@ductus/font-engine";
+import { filesOfSource, type FontFiles } from "@ductus/font-engine";
 import { nodeModule } from "./node";
 
 export interface NodeFs {
@@ -10,7 +10,10 @@ export interface NodeFs {
   writeFile?(path: string, data: string, options: { mode?: number }, done: (error: unknown) => void): void;
   mkdirSync(path: string, options?: { recursive?: boolean }): void;
   readdirSync(path: string): string[];
-  statSync(path: string): { isDirectory(): boolean; mtimeMs: number };
+  statSync(path: string): { isDirectory(): boolean; isFile(): boolean; mtimeMs: number };
+  /** Of the entry itself, and not of what a link leads to. `uid` is 0 on Windows. */
+  lstatSync(path: string): { isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean; mode: number; uid: number; mtimeMs: number };
+  realpathSync(path: string): string;
   renameSync(from: string, to: string): void;
   unlinkSync(path: string): void;
 }
@@ -38,15 +41,11 @@ export function nodeSystem(): NodeSystem | null {
 }
 
 export function fontFiles({ fs, zlib }: NodeSystem): FontFiles {
-  const list = (directory: string, prefix = ""): string[] =>
-    fs.readdirSync(`${directory}/${prefix}`).flatMap((name) => {
-      const own = `${prefix}${name}`;
-      return fs.statSync(`${directory}/${own}`).isDirectory() ? list(directory, `${own}/`) : [own];
-    });
   return {
     readText: (path) => fs.readFileSync(path, "utf8"),
     readBytes: (path) => new Uint8Array(fs.readFileSync(path)),
-    list: (directory) => list(directory),
+    list: (directory, leaveOut) => filesOfSource(directory, fs, leaveOut),
+    realPath: (path) => fs.realpathSync(path),
     ...(zlib && {
       inflate: (data: Uint8Array, maxOutputLength?: number) =>
         new Uint8Array(zlib.inflateSync(data, maxOutputLength !== undefined ? { maxOutputLength } : undefined)),

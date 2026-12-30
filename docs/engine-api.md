@@ -106,8 +106,8 @@ export function codepointForGlyphName(name: string): number | null;
 
 ```ts
 export async function writeUfoSources(project: FontProject, outputDir: string): Promise<{ designspacePath: string; ufoDirs: string[] }>;
-export async function readUfoDirectory(ufoDir: string): Promise<FontProject>;
-export async function readDesignspace(designspacePath: string): Promise<FontProject>;
+export async function readUfoDirectory(ufoDir: string, warnings?: string[]): Promise<FontProject>;
+export async function readDesignspace(designspacePath: string, warnings?: string[]): Promise<FontProject>;
 export async function compileWithFontc(designspacePath: string, outputFontPath: string, fontcBin?: string): Promise<CompileResult>;
 export function compileVariableFont(project: FontProject, options?: { subset?: SubsetOptions }): { bytes: Uint8Array; report: CompileReport }; // built-in variable TTF, same feature handling as compileStaticFont; throws IncompatibleMastersError
 export function compileStaticFont(project: FontProject, format: "ttf" | "otf" | "woff2", options?: { subset?: SubsetOptions; quadraticTolerance?: number }): { bytes: Uint8Array; report: CompileReport }; // built-in, features from generateFeatures(); kern/mark/mkmk come from project data while enabled and auto-generated, hand-written feature code (pos included) is compiled from FEA

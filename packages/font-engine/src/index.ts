@@ -21,6 +21,7 @@ export { parseGlyphs, parseGlyphsPackage } from "./glyphs-app/read.js";
 export { FONT_EXTENSIONS, openFont, openFontInSteps } from "./import/open.js";
 export type { FontFiles } from "./import/open.js";
 export type { OpenedFont } from "./import/opened.js";
+export { filesOfSource } from "./import/source-files.js";
 export * from "./glyph-names.js";
 
 // Start loading the C++ kernels (wasm) early; geometry checks use them once ready.

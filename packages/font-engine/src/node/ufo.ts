@@ -1,8 +1,10 @@
 /** UFO and designspace sources on disk. */
+import disk from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { FontProject } from "@ductus/shared";
-import { designspaceSources, mayReadSource } from "../ufo/designspace.js";
+import { filesOfSource, leftOutWarning } from "../import/source-files.js";
+import { designspaceSources, isNearDesignspace, mayReadSource } from "../ufo/designspace.js";
 import { parseDesignspace, parseUfo, serializeUfoSources } from "../ufo/index.js";
 
 export interface UfoSources {
@@ -29,37 +31,36 @@ export async function writeUfoSources(project: FontProject, outputDir: string): 
 const UFO_FILES = /\.(plist|glif|fea)$/;
 
 /** The source files under `directory`, by path relative to it. */
-async function readSourceFiles(directory: string): Promise<Map<string, string>> {
+async function readSourceFiles(directory: string, warnings: string[]): Promise<Map<string, string>> {
   const files = new Map<string, string>();
-  const visit = async (prefix: string) => {
-    for (const entry of await fs.readdir(path.join(directory, prefix), { withFileTypes: true })) {
-      const relativePath = prefix + entry.name;
-      if (entry.isDirectory()) await visit(`${relativePath}/`);
-      else if (UFO_FILES.test(entry.name)) files.set(relativePath, await fs.readFile(path.join(directory, relativePath), "utf8"));
-    }
-  };
-  await visit("");
+  const leftOut: string[] = [];
+  for (const own of filesOfSource(directory, disk, (link) => leftOut.push(link))) {
+    if (UFO_FILES.test(own)) files.set(own, await fs.readFile(path.join(directory, own), "utf8"));
+  }
+  warnings.push(...leftOutWarning(path.basename(directory), leftOut));
   return files;
 }
 
-/** Reads a UFO v3 directory from disk into a single-master FontProject. */
-export async function readUfoDirectory(ufoDir: string): Promise<FontProject> {
-  return parseUfo(await readSourceFiles(ufoDir));
+/** Reads a UFO v3 directory from disk into a single-master FontProject. What was not read goes into `warnings`. */
+export async function readUfoDirectory(ufoDir: string, warnings: string[] = []): Promise<FontProject> {
+  return parseUfo(await readSourceFiles(ufoDir, warnings), { warnings });
 }
 
-/** Reads a Designspace 5.0 file and all referenced UFO directories from disk into a FontProject. */
-export async function readDesignspace(designspacePath: string): Promise<FontProject> {
+/** Reads a Designspace 5.0 file and all referenced UFO directories from disk into a FontProject. What was not read goes into `warnings`. */
+export async function readDesignspace(designspacePath: string, warnings: string[] = []): Promise<FontProject> {
   const xml = await fs.readFile(designspacePath, "utf8");
   const baseDir = path.resolve(path.dirname(designspacePath));
   const ufos = new Map<string, Map<string, string>>();
   for (const filename of designspaceSources(xml)) {
     const resolved = path.resolve(baseDir, filename);
-    if (!mayReadSource(filename)) {
+    if (!mayReadSource(filename) || !isNearDesignspace(await fs.realpath(baseDir), await fs.realpath(resolved))) {
       throw new Error(`Designspace source '${filename}' escapes its folder`);
     }
-    ufos.set(filename, await readSourceFiles(resolved));
+    ufos.set(filename, await readSourceFiles(resolved, warnings));
   }
-  return parseDesignspace(xml, ufos).project;
+  const opened = parseDesignspace(xml, ufos);
+  warnings.push(...opened.warnings);
+  return opened.project;
 }
 
 /** @deprecated Use `writeUfoSources(project, outputDir)` instead. */
