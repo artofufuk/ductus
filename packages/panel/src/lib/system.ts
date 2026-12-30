@@ -8,7 +8,11 @@ export interface NodeFs {
   writeFileSync(path: string, data: Uint8Array | string, options?: { mode?: number }): void;
   /** Missing where a test stands in for Node. */
   writeFile?(path: string, data: string, options: { mode?: number }, done: (error: unknown) => void): void;
-  mkdirSync(path: string, options?: { recursive?: boolean }): void;
+  openSync(path: string, flags: string, mode?: number): number;
+  writeSync(file: number, data: string): number;
+  closeSync(file: number): void;
+  chmodSync(path: string, mode: number): void;
+  mkdirSync(path: string, options?: { recursive?: boolean; mode?: number }): void;
   readdirSync(path: string): string[];
   statSync(path: string): { isDirectory(): boolean; isFile(): boolean; mtimeMs: number };
   /** Of the entry itself, and not of what a link leads to. `uid` is 0 on Windows. */
@@ -26,7 +30,7 @@ export interface NodeSystem {
     basename(path: string, extension?: string): string;
     extname(path: string): string;
   };
-  os: { homedir(): string; platform(): string; tmpdir(): string };
+  os: { homedir(): string; platform(): string };
   zlib: {
     brotliCompressSync(data: Uint8Array, options?: { params: Record<number, number> }): Uint8Array;
     brotliDecompressSync(data: Uint8Array, options?: { maxOutputLength?: number }): Uint8Array;

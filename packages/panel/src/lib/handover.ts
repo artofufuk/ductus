@@ -5,10 +5,11 @@ const NAME = "export";
 
 /**
  * Leaves the font for the export dialog. While that is open this panel stands
- * still and could not answer, and each of them has a storage of its own.
+ * still and could not answer, and each of them has a storage of its own. False
+ * when it could not be written.
  */
-export function handOver(project: FontProject): void {
-  leaveProject(NAME, project);
+export function handOver(project: FontProject): boolean {
+  return leaveProject(NAME, project);
 }
 
 /** The font that was left, once. */

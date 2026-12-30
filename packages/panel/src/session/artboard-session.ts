@@ -488,6 +488,7 @@ export class ArtboardSession {
   watch(): () => void {
     void this.begin().catch(() => {});
     void import("../lib/live-font").then((m) => m.pruneOldLiveFonts(30)).catch(() => {});
+    void import("../lib/private-files").then((m) => m.removeOldPrivateFiles()).catch(() => {});
     let isAsking = false;
     let nextAsk = 0;
     const interval = window.setInterval(async () => {

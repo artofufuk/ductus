@@ -4,6 +4,7 @@ import { generateFeatures, isColorFont } from "@ductus/font-engine";
 import { buildWebTest } from "@ductus/font-engine/web-test";
 import type { FontProject } from "@ductus/shared";
 import { nodeModule } from "./node";
+import { removeOldPrivateFiles, writePrivately } from "./private-files";
 import { nodeSystem } from "./system";
 
 const CHUNK = 0x8000;
@@ -39,12 +40,10 @@ export function openWebTest(project: FontProject): void {
     window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
     return;
   }
-  const { fs, path, os, zlib } = system;
+  const { os, zlib } = system;
   const page = webTestPage(project, zlib ? (data) => new Uint8Array(zlib.brotliCompressSync(data, FAST)) : undefined);
-  const directory = path.join(os.tmpdir(), "ductus-web-test");
-  fs.mkdirSync(directory, { recursive: true });
-  const file = path.join(directory, `${project.postscriptName.replace(/[^A-Za-z0-9-]/g, "") || "font"}.html`);
-  fs.writeFileSync(file, page);
+  removeOldPrivateFiles();
+  const file = writePrivately(system, `${project.postscriptName.replace(/[^A-Za-z0-9-]/g, "") || "font"}.html`, [page]);
   if (os.platform() === "darwin") processes.execFile("open", [file], () => {});
   else processes.execFile("explorer.exe", [file], () => {});
 }

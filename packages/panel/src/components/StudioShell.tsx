@@ -119,7 +119,9 @@ export function StudioShell() {
 
   const exportFont = () => {
     if (!hasLetters) return void showAlert("There Is Nothing to Export", "Draw a letter on an artboard first, or open a font.", false);
-    handOver(session.font);
+    if (!handOver(session.font) && isRunningInIllustrator()) {
+      return void showAlert("The Font Cannot Be Exported Now", "Ductus could not leave it for the export window in its folder Ductus/Temporary. The disk may be full, or the folder may belong to another account.");
+    }
     // Not before the click is over: the panel stands still while the dialog is open
     if (isRunningInIllustrator()) window.setTimeout(openExportExtension, 0);
     else setExporting(true);
