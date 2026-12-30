@@ -240,7 +240,7 @@ describe("MCP server", () => {
   });
 
   it("leaves the place to the panel that has it, as long as that one answers", async () => {
-    const own = new IllustratorBridge(0, 1000, undefined, null, 100);
+    const own = new IllustratorBridge(0, 1000, undefined, null, 250);
     await own.listen();
     try {
       const first = connect(own);
@@ -276,7 +276,7 @@ describe("MCP server", () => {
         answerWith(socket, { ok: true, result: "last" });
         for (const event of ["error", "close"]) socket.on(event, () => open.delete(socket));
       }
-      await until(() => open.size === 1 && own.isConnected);
+      await until(() => third.readyState === WebSocket.CLOSED && open.size === 1 && [...open][0].readyState === WebSocket.OPEN && own.isConnected);
       assert.equal(await own.call("illustrator.status"), "last");
     } finally {
       await own.close();
