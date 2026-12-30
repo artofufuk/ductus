@@ -1,5 +1,5 @@
 /** A page that shows a font as browsers do: in every size, as text, in its languages, and with its features and axes to try. */
-import type { FontProject } from "@ductus/shared";
+import type { FontInstance, FontProject } from "@ductus/shared";
 import { isRightToLeft, projectLanguages, sampleText } from "../languages/index.js";
 import { CLIENT, STYLE } from "./page.js";
 
@@ -30,6 +30,20 @@ const nameOf = (type: "language", code: string) => {
   }
 };
 
+/** The drawn weights and the styles between them, from one end of the axes to the other. Each says where it is on every axis. */
+function stylesOf({ axes, masters, instances = [] }: FontProject): Pick<FontInstance, "name" | "location">[] {
+  const styles: { name: string; place: number[] }[] = [];
+  for (const { name, location } of [...instances, ...masters]) {
+    const place = axes.map(({ tag, default: initial }) => location[tag] ?? initial);
+    if (!styles.some((style) => style.place.every((value, i) => value === place[i]))) styles.push({ name, place });
+  }
+  // A slant is below zero, and the upright style comes before it
+  const stepBetween = (a: number[], b: number[]) => a.map((value, i) => Math.abs(value) - Math.abs(b[i])).find((step) => step !== 0) ?? 0;
+  return styles
+    .sort((a, b) => stepBetween(a.place, b.place))
+    .map(({ name, place }) => ({ name, location: Object.fromEntries(axes.map(({ tag }, i) => [tag, place[i]])) }));
+}
+
 export function buildWebTest(project: FontProject, { source, format, features, isVariable }: WebTestOptions): string {
   const family = project.familyName || "Untitled";
   const style = project.styleName || "Regular";
@@ -52,7 +66,7 @@ export function buildWebTest(project: FontProject, { source, format, features, i
     family,
     style,
     axes: isVariable ? project.axes.map(({ tag, name, min, default: initial, max }) => ({ tag, name, minimum: min, initial, maximum: max })) : [],
-    instances: isVariable ? (project.instances ?? []).map(({ name, location }) => ({ name, location })) : [],
+    instances: isVariable ? stylesOf(project) : [],
     features: tags.map((tag) => ({ tag, on: DEFAULT_ON.has(tag) })),
     languages,
     characters,
