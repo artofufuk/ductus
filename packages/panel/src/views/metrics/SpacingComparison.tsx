@@ -7,6 +7,9 @@ import { activeDrawing } from "../../state/project-store";
 const MOST_COMPARED = 14;
 const MOST_LISTED = 60;
 
+/** Letters say more about spacing than the signs that a font begins with. */
+const isLetter = ({ glyphs }: FontProject, name: string): boolean => /^\p{L}$/u.test(glyphs[name].character ?? "");
+
 interface SpacingComparisonProps {
   now: FontProject;
   suggested: FontProject;
@@ -37,7 +40,7 @@ export function SpacingComparison({ now, suggested, names, onApply, onCancel }: 
   const shown = useMemo(() => {
     const byCharacter = new Map(Object.values(now.glyphs).map(({ character, name }) => [character, name]));
     const typed = [...text].flatMap((char) => byCharacter.get(char) ?? []);
-    return typed.length > 0 ? typed : names.slice(0, MOST_COMPARED);
+    return typed.length > 0 ? typed : [...names].sort((a, b) => Number(isLetter(now, b)) - Number(isLetter(now, a))).slice(0, MOST_COMPARED);
   }, [now, names, text]);
   const width = Math.max(...[now, suggested].map((font) => stageLayout(font, shown, { context: 0, hasKerning: true }).totalWidth));
   const widthOf = (font: FontProject, name: string) => Math.round(activeDrawing(font, font.glyphs[name]).advanceWidth);

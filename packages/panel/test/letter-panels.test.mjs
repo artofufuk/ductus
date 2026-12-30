@@ -226,7 +226,7 @@ describe("the diacritics panel", () => {
   it("moves an accent with the fields, keeps that, and says before Decompose which masters lose the link", async () => {
     const font = withMasters(engine, buildAllComposites(turkish).project);
     const view = await open("Accents", font, { selected: "Gbreve" });
-    const names = font.masters.map(({ name }) => name).join(", ");
+    const names = font.masters.map(({ name }) => name).join(", ").replace(/, ([^,]*)$/, " and $1");
     assert.ok(view.text().includes(`in ${names}, which no longer follow G and`), view.text().slice(-200));
     const markField = view.elements().find((element) => element.localName === "input" && /: across$/.test(element.getAttribute("aria-label") ?? "") && !element.getAttribute("aria-label").startsWith("G"));
     await view.fill(markField.getAttribute("aria-label"), "444");

@@ -70,7 +70,7 @@ export function ComponentParts({ project, glyphName, canAdd = false, onChange }:
       )}
       {loosened.length > 0 && (
         <p className="ai-parts-head">
-          {`Its parts become outlines${project.masters.length > 1 ? ` in ${project.masters.filter(({ id }) => loosened.includes(id)).map(({ name }) => name).join(", ")}` : ""}, which no longer follow ${bases || "their letters"}.`}
+          {`Its parts become outlines${project.masters.length > 1 ? ` in ${project.masters.filter(({ id }) => loosened.includes(id)).map(({ name }) => name).join(", ").replace(/, ([^,]*)$/, " and $1")}` : ""}, which no longer follow ${bases || "their letters"}.`}
         </p>
       )}
     </div>
