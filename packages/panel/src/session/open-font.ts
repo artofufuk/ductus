@@ -38,6 +38,7 @@ export async function openFontFile(session: ArtboardSession): Promise<void> {
     ({ fileName } = picked);
     await showOpened(session, picked.project, picked);
   } catch (error) {
+    session.report(fileName ? `"${fileName}" could not be drawn` : "The font could not be opened");
     await showAlert(fileName ? `"${fileName}" Could Not Be Drawn` : "The Font Could Not Be Opened", reasonOf(error));
   } finally {
     session.isOpening = false;

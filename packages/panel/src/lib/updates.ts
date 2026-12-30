@@ -24,14 +24,40 @@ export interface LatestRelease {
   assets?: ReleaseAsset[];
 }
 
+function parseVersion(raw: string): { core: number[]; pre: string[] | null } {
+  const clean = raw.replace(/^v/i, "").split("+")[0].trim();
+  const dash = clean.indexOf("-");
+  const coreText = dash >= 0 ? clean.slice(0, dash) : clean;
+  const preText = dash >= 0 ? clean.slice(dash + 1) : "";
+  const core = coreText.split(".").map((n) => parseInt(n, 10) || 0);
+  const pre = preText ? preText.split(".") : null;
+  return { core, pre };
+}
+
 export function isNewer(latest: string, current: string): boolean {
-  const a = latest.replace(/^v/, "").split(".").map((n) => parseInt(n, 10) || 0);
-  const b = current.replace(/^v/, "").split(".").map((n) => parseInt(n, 10) || 0);
-  const length = Math.max(a.length, b.length);
+  const a = parseVersion(latest);
+  const b = parseVersion(current);
+  const length = Math.max(a.core.length, b.core.length);
   for (let i = 0; i < length; i++) {
-    const left = a[i] ?? 0;
-    const right = b[i] ?? 0;
+    const left = a.core[i] ?? 0;
+    const right = b.core[i] ?? 0;
     if (left !== right) return left > right;
+  }
+  if (!a.pre && !b.pre) return false;
+  if (!a.pre) return true;
+  if (!b.pre) return false;
+  const preLength = Math.max(a.pre.length, b.pre.length);
+  for (let i = 0; i < preLength; i++) {
+    const left = a.pre[i];
+    const right = b.pre[i];
+    if (left === undefined) return false;
+    if (right === undefined) return true;
+    if (left === right) continue;
+    const leftNum = /^\d+$/.test(left);
+    const rightNum = /^\d+$/.test(right);
+    if (leftNum && rightNum) return Number(left) > Number(right);
+    if (leftNum !== rightNum) return rightNum;
+    return left > right;
   }
   return false;
 }
@@ -153,7 +179,7 @@ async function lookQuietly(isBackOnline: boolean): Promise<void> {
     // Without a release there is an answer, too
     if (!response.ok && response.status !== 404) throw new Error(refusalOf(response.status));
     const latest = response.ok ? releaseNote((await response.json()) as LatestRelease) : null;
-    writeKnown({ answeredAt: Date.now(), waitUntil: 0, failures: 0, ...(latest && { latest }) });
+    writeKnown({ answeredAt: Date.now(), waitUntil: 0, failures: 0, latest: latest ?? undefined });
   } catch {
     writeKnown({ waitUntil: Date.now() + RETRY_MS[Math.min(failures, RETRY_MS.length - 1)], failures: failures + 1 });
   }
@@ -191,13 +217,16 @@ export async function checkForUpdates(): Promise<void> {
   let release: LatestRelease;
   try {
     const response = await askGitHub(RELEASE_API);
-    if (!response.ok) return await showAlert("Cannot Check for Updates", refusalOf(response.status));
+    if (!response.ok) {
+      if (response.status === 404) writeKnown({ answeredAt: Date.now(), waitUntil: 0, failures: 0, latest: undefined });
+      return await showAlert("Cannot Check for Updates", refusalOf(response.status));
+    }
     release = (await response.json()) as LatestRelease;
   } catch {
     return showAlert("Cannot Check for Updates", "GitHub could not be reached. Check your connection and try again.");
   }
   const note = releaseNote(release);
-  writeKnown({ answeredAt: Date.now(), waitUntil: 0, failures: 0, ...(note && { latest: note }) });
+  writeKnown({ answeredAt: Date.now(), waitUntil: 0, failures: 0, latest: note ?? undefined });
 
   const latest = typeof release?.tag_name === "string" ? release.tag_name.replace(/^v/, "").trim() : "";
   if (!latest || !isNewer(latest, VERSION)) {
@@ -242,7 +271,7 @@ export function releaseNote(release: LatestRelease): ReleaseNote | null {
   if (typeof tag !== "string" || !/^v?\d+\.\d+\.\d+$/.test(tag) || release.draft || release.prerelease) return null;
   const assets = Array.isArray(release.assets) ? release.assets : [];
   const media = assets.find(
-    ({ name, size = 0, browser_download_url: url }) => typeof name === "string" && /^preview\.(gif|png|jpg|webp)$/.test(name) && size <= LARGEST_IMAGE && url && isDownload(url, tag, name)
+    ({ name, size, browser_download_url: url }) => typeof name === "string" && /^preview\.(gif|png|jpg|webp)$/.test(name) && typeof size === "number" && size > 0 && size <= LARGEST_IMAGE && url && isDownload(url, tag, name)
   );
   return { version: tag.replace(/^v/, ""), text: plainNotes(String(release.body || release.name || "")), ...(media && { image: media.browser_download_url }) };
 }
@@ -264,9 +293,14 @@ export async function releaseHistory(page: number, signal?: AbortSignal): Promis
     throw new Error("GitHub could not be reached. Check your connection and try again.");
   }
   if (!response.ok) throw new Error(refusalOf(response.status));
-  const rows = (await response.json()) as LatestRelease[];
+  let rows: unknown;
+  try {
+    rows = await response.json();
+  } catch {
+    throw new Error("GitHub gave no list of releases.");
+  }
   if (!Array.isArray(rows)) throw new Error("GitHub gave no list of releases.");
-  return { notes: rows.map(releaseNote).filter((item): item is ReleaseNote => item !== null), hasMore: rows.length === RELEASES_AT_ONCE };
+  return { notes: (rows as LatestRelease[]).map(releaseNote).filter((item): item is ReleaseNote => item !== null), hasMore: rows.length === RELEASES_AT_ONCE };
 }
 
 /** Pages of the project that the info window leads to. */

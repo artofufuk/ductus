@@ -1,10 +1,10 @@
-import { measureStems, type StemWidths } from "@ductus/font-engine";
-import type { FontProject, GlyphContour } from "@ductus/shared";
+import { measureStems, outlineOf, type StemWidths } from "@ductus/font-engine";
+import type { FontProject, GlyphContour, GlyphData } from "@ductus/shared";
 import { useEffect, useMemo, useState } from "react";
 import { FieldIcon } from "../../components/Icons";
 import { StepperField } from "../../components/StepperField";
 import { askUser } from "../../lib/alert";
-import { contoursOf, hasOtherShapes, withNodeCount, withStems, type StemKind } from "../../lib/measured-edit";
+import { contoursOf, hasOtherShapes, MAX_NODES, withNodeCount, withStems, type StemKind } from "../../lib/measured-edit";
 import { activeDrawing } from "../../state/project-store";
 import { ContourEdit } from "./ContourEdit";
 
@@ -26,9 +26,9 @@ function median(values: (number | null)[]): number | null {
 
 /** The usual strokes of a font, or of some of its letters. Of a large one a part of the letters, evenly spread, says the same. */
 export function usualStems(project: FontProject, names: readonly string[] = Object.keys(project.glyphs)): StemWidths {
-  const glyphs = names.map((name) => project.glyphs[name]);
+  const glyphs = names.map((name) => project.glyphs[name]).filter((glyph): glyph is GlyphData => Boolean(glyph));
   const step = Math.max(1, Math.floor(glyphs.length / STEM_SAMPLE));
-  const all = glyphs.filter((_, i) => i % step === 0).map((glyph) => measureOnce(activeDrawing(project, glyph).contours));
+  const all = glyphs.filter((_, i) => i % step === 0).map((glyph) => measureOnce(outlineOf(activeDrawing(project, glyph))));
   return { vertical: median(all.map((s) => s.vertical)), horizontal: median(all.map((s) => s.horizontal)) };
 }
 
@@ -108,7 +108,7 @@ export function MeasuredFields({ project, glyphName, names, isWholeFont, onChang
           min={0}
           onChange={(value) => setContourMode(value > contours.length ? "add" : "remove")}
         />
-        <StepperField icon={<FieldIcon name="nodes" />} title={glyphName ? `Nodes ${about}` : "Nodes: choose Selected Glyph to change them"} value={nodes} isDisabled={!glyphName || nodes === 0} min={1} onChange={setNodes} />
+        <StepperField icon={<FieldIcon name="nodes" />} title={glyphName ? `Nodes ${about}` : "Nodes: choose Selected Glyph to change them"} value={nodes} isDisabled={!glyphName || nodes === 0} min={1} max={Math.max(nodes, MAX_NODES)} onChange={setNodes} />
       </div>
       {contourMode && glyphName && (
         <ContourEdit

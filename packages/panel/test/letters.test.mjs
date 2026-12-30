@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { loadModules } from "./load.mjs";
 
-const [{ filtersInUse, SHEET_FILTERS }, { slotOf, withGlyphFor }, { warningsOf, withoutWarnings }] = await loadModules("/src/lib/letters.ts", "/src/lib/new-glyph.ts", "/src/lib/warnings.ts");
+const [{ filtersInUse, nextLetters, SHEET_FILTERS }, { slotOf, withGlyphFor }, { warningsOf, withoutWarnings }] = await loadModules("/src/lib/letters.ts", "/src/lib/new-glyph.ts", "/src/lib/warnings.ts");
 const glyph = (name, advanceWidth, contours = []) => ({ name, unicode: null, status: "draft", advanceWidth, contours, anchors: [], components: [] });
 const font = (glyphs) => ({ metrics: { unitsPerEm: 1000 }, masters: [{ id: "m", location: {} }], axes: [], activeMasterId: "m", glyphs: Object.fromEntries(glyphs.map((own) => [own.name, own])) });
 
@@ -23,6 +23,7 @@ describe("a character that is typed in", () => {
     assert.deepEqual(slotOf("germandbls"), { name: "germandbls", unicode: 0xdf, char: "ß" });
     assert.deepEqual(slotOf("😀").char, "😀");
     assert.deepEqual(slotOf("a.alt"), { name: "a.alt", unicode: null, char: "a.alt" });
+    assert.deepEqual(slotOf("U+110000"), { name: "U+110000", unicode: null, char: "U+110000" });
     const withZhe = font([{ ...glyph("Zhe-cy", 600), unicode: 0x0416, character: "Ж" }]);
     assert.deepEqual(slotOf("Ж", withZhe), { name: "Zhe-cy", unicode: 0x0416, char: "Ж" });
   });
@@ -51,5 +52,19 @@ describe("the warnings of a font", () => {
     assert.equal(project.glyphs.a.advanceWidth, 0);
     assert.notDeepEqual(project.glyphs.a.contours, clockwise);
     assert.equal(project.glyphs.b, before.glyphs.b);
+  });
+
+  it("advances nextLetters past the longest active block even if an outlier glyph is open", () => {
+    const at = (x, y) => ({ x, y, inX: x, inY: y, outX: x, outY: y, degree: 1 });
+    const box = [{ closed: true, nodes: [at(0, 0), at(10, 0), at(10, 10), at(0, 10)] }];
+    const items = Array.from({ length: 2500 }, (_, i) => ({
+      ...glyph(`g${i}`, 500, box),
+      unicode: 0x4e00 + i,
+      ...((i < 1000 || i === 2200) && { sourceDrawing: { paths: [] } }),
+    }));
+    const next = nextLetters(font(items));
+    assert.equal(next.length, 1000);
+    assert.equal(next[0], "g1000");
+    assert.equal(next.at(-1), "g1999");
   });
 });

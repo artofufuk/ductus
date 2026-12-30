@@ -31,7 +31,7 @@ export function exportChecks(project: FontProject, findings: readonly QADiagnost
   let [empty, leftOut] = [0, 0];
   for (const glyph of Object.values(project.glyphs)) {
     if (glyph.export === false) leftOut++;
-    else if (typeof glyph.unicode === "number" && !/[\p{Z}\p{C}\p{Default_Ignorable_Code_Point}]/u.test(String.fromCodePoint(glyph.unicode)) && !isDrawn(project, glyph)) empty++;
+    else if (typeof glyph.unicode === "number" && glyph.unicode >= 0 && glyph.unicode <= 0x10ffff && !/[\p{Z}\p{C}\p{Default_Ignorable_Code_Point}]/u.test(String.fromCodePoint(glyph.unicode)) && !isDrawn(project, glyph)) empty++;
   }
   if (empty > 0) checks.push({ level: "suggestion", text: `${count(empty, "letter")} without a drawing` });
   if (leftOut > 0) checks.push({ level: "suggestion", text: `${count(leftOut, "letter")} left out of the font, as you have set` });

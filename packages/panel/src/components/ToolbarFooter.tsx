@@ -26,8 +26,13 @@ export function ToolbarFooter({ children, style }: { children: React.ReactNode; 
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(footer);
-    return () => observer.disconnect();
-  });
+    const changes = typeof MutationObserver !== "undefined" ? new MutationObserver(measure) : null;
+    changes?.observe(footer, { childList: true });
+    return () => {
+      observer.disconnect();
+      changes?.disconnect();
+    };
+  }, []);
 
   return (
     <footer ref={ref} className="ai-native-footer" style={style}>

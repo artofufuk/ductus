@@ -51,7 +51,7 @@
 }
 
 .ai-status-notice-stop:hover {
-  background: var(--ai-hover);
+  background: var(--ai-bg-hover);
 }
 
 .ai-drawer-title {

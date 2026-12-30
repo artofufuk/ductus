@@ -497,7 +497,7 @@
   overflow: hidden;
   border: 1px solid var(--ai-border);
   border-radius: 10px;
-  background: var(--ai-bg-elevated);
+  background: var(--ai-bg-elevated, var(--ai-bg-panel));
   color: var(--ink-dc);
   font-size: 11.5px;
   box-shadow: 0 8px 26px rgba(0, 0, 0, 0.35);
@@ -571,7 +571,7 @@
   top: 6px;
   right: 6px;
   border-radius: 50%;
-  background: var(--ai-bg-elevated);
+  background: var(--ai-bg-elevated, var(--ai-bg-panel));
 }
 
 /* The info window: parts at the left, and what is in one at the right */

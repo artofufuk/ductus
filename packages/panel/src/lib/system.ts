@@ -32,6 +32,7 @@ export interface NodeSystem {
     dirname(path: string): string;
     basename(path: string, extension?: string): string;
     extname(path: string): string;
+    resolve(...parts: string[]): string;
   };
   os: { homedir(): string; platform(): string };
   zlib: {

@@ -14,7 +14,9 @@ export function StatusNotice() {
   }, [message, stopWork, dispatch]);
   useEffect(() => {
     if (!stopWork) return;
-    const onKeyDown = ({ key }: KeyboardEvent) => key === "Escape" && stopWork();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.defaultPrevented && event.key === "Escape") stopWork();
+    };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [stopWork]);

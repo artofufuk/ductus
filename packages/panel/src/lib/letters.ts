@@ -58,8 +58,21 @@ export const lettersToBeginWith = (drawable: readonly GlyphData[]): string[] => 
 /** The letters that follow those on artboards, as many as fit into a document. After the last ones it begins with the first. */
 export function nextLetters(font: FontProject): string[] {
   const names = lettersByNeed(drawableLetters(font));
-  const last = names.reduce((found, name, i) => (font.glyphs[name].sourceDrawing ? i : found), -1);
-  const from = last + 1 < names.length ? last + 1 : 0;
+  let bestEnd = -1;
+  let bestLen = 0;
+  let runLen = 0;
+  for (let i = 0; i < names.length; i++) {
+    if (font.glyphs[names[i]].sourceDrawing) {
+      runLen++;
+      if (runLen >= bestLen) {
+        bestLen = runLen;
+        bestEnd = i;
+      }
+    } else {
+      runLen = 0;
+    }
+  }
+  const from = bestEnd >= 0 && bestEnd + 1 < names.length ? bestEnd + 1 : 0;
   return names.slice(from, from + MOST_ARTBOARDS);
 }
 

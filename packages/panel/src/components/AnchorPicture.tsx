@@ -58,8 +58,8 @@ export function AnchorPicture({ project, glyphName, anchors, selected, onSelect,
       window.removeEventListener("mouseup", onUp);
     };
   }, []);
-  // Another letter is no place to go on with a drag
-  useEffect(() => () => void (drag.current = null), [glyphName]);
+  // Another letter or anchor list change is no place to go on with a drag
+  useEffect(() => () => void (drag.current = null), [glyphName, anchors.length]);
 
   const take = (index: number, e: React.MouseEvent) => {
     e.preventDefault();

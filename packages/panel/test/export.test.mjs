@@ -556,6 +556,13 @@ describe("the pages of the export dialog", () => {
     assert.ok(!view.rows().some((row) => row.textContent.startsWith("Critical")));
     assert.ok(view.rows().some((row) => /1 letter left out of the font/.test(row.textContent)));
   });
+
+  it("do not crash on an out-of-range Unicode code point", async () => {
+    const weird = { ...one, glyphs: { ...one.glyphs, bad: { ...one.glyphs.space, name: "bad", unicode: 0x110000, character: "bad" } } };
+    const view = await open(weird);
+    await view.press(/^Checks/);
+    assert.ok(view.rows().length >= 0);
+  });
 });
 
 describe("a font that is opened again", () => {

@@ -203,6 +203,9 @@ export function StudioShell() {
   const actions: PanelActions = {
     openGlyph: (name, char, unicode) => void activateSlot({ name, unicode, char, drawn: Boolean(project.glyphs[name] && hasOutline(project.glyphs[name])) }),
     showGlyph: (name) => {
+      const glyph = project.glyphs[name];
+      setExporting(false);
+      setSelectedSlot({ name, unicode: glyph?.unicode ?? null, char: glyph?.character ?? name, drawn: Boolean(glyph && hasOutline(glyph)) });
       dispatch({ type: "SELECT_GLYPH", name });
       focusExistingGlyphArtboardInIllustrator(name);
     },
@@ -234,7 +237,7 @@ export function StudioShell() {
       case "showGlyph":
         return actions.showGlyph(message.name);
       case "fontInfo":
-        return dispatch({ type: "COMMIT_PROJECT", project: { ...session.font, ...message.fields } });
+        return dispatch({ type: "PATCH_PROJECT", fields: message.fields });
       case "openStage":
         return void openStage();
       case "master":

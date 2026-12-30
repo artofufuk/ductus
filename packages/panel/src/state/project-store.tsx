@@ -44,6 +44,7 @@ export interface StudioState {
 
 export type StudioAction =
   | { type: "COMMIT_PROJECT"; project: FontProject; message?: string }
+  | { type: "PATCH_PROJECT"; fields: Partial<FontProject>; message?: string }
   | { type: "REPLACE_PROJECT_TRANSIENT"; project: FontProject }
   /** The same for something that may come at any time: `change` gets the font as it is by then. */
   | { type: "CHANGE_PROJECT_TRANSIENT"; change: (project: FontProject) => FontProject }
@@ -144,6 +145,20 @@ function reducer(state: StudioState, action: StudioAction): StudioState {
   switch (action.type) {
     case "COMMIT_PROJECT": {
       const merged = action.project;
+      const validSelection = merged.glyphs[state.selectedGlyphName]
+        ? state.selectedGlyphName
+        : Object.keys(merged.glyphs)[0] ?? "";
+      return {
+        ...state,
+        project: merged,
+        past: remember(state.past, state.project),
+        future: NO_HISTORY,
+        selectedGlyphName: validSelection,
+        statusMessage: action.message ?? state.statusMessage
+      };
+    }
+    case "PATCH_PROJECT": {
+      const merged = { ...state.project, ...action.fields };
       const validSelection = merged.glyphs[state.selectedGlyphName]
         ? state.selectedGlyphName
         : Object.keys(merged.glyphs)[0] ?? "";

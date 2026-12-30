@@ -200,7 +200,7 @@ export function ExportView({ standalone = false, onShowGlyph }: { standalone?: b
   }, [standalone, startExport, page]);
 
   const changeInfo = (fields: Partial<FontProject>) => {
-    dispatch({ type: "COMMIT_PROJECT", project: { ...project, ...fields } });
+    dispatch({ type: "PATCH_PROJECT", fields });
     // The panel that has the font stands still while this window is open, and hears of it then
     if (standalone) tellPanels({ type: "fontInfo", fields });
   };
@@ -229,18 +229,18 @@ export function ExportView({ standalone = false, onShowGlyph }: { standalone?: b
           <>
           <div className="ai-dialog-row">
             <span className="ai-dialog-label">Format:</span>
-            <MenuSelect className="ai-menu-select--dialog" width={MENU_WIDTH} value={format} options={formats} onChange={(value) => setFormat(value as ExportFormat)} />
+            <MenuSelect className="ai-menu-select--dialog" width={standalone ? MENU_WIDTH : 196} value={format} options={formats} onChange={(value) => setFormat(value as ExportFormat)} />
           </div>
           {!isSingle && (
             <div className="ai-dialog-row">
               <span className="ai-dialog-label">Style:</span>
-              <MenuSelect className="ai-menu-select--dialog" width={MENU_WIDTH} value={style} options={styleMenu} onChange={setStyle} />
+              <MenuSelect className="ai-menu-select--dialog" width={standalone ? MENU_WIDTH : 196} value={style} options={styleMenu} onChange={setStyle} />
             </div>
           )}
           {!isForEditors && (
             <div className="ai-dialog-row">
               <span className="ai-dialog-label">Set:</span>
-              <MenuSelect className="ai-menu-select--dialog" width={MENU_WIDTH} value={characters} options={characterMenu} onChange={setCharacters} />
+              <MenuSelect className="ai-menu-select--dialog" width={standalone ? MENU_WIDTH : 196} value={characters} options={characterMenu} onChange={setCharacters} />
               {characters === OWN_CHARACTERS && <input className="ai-dialog-input" autoFocus placeholder="Letters to keep" aria-label="Characters to Keep" value={ownCharacters} onChange={(e) => setOwnCharacters(e.target.value)} />}
             </div>
           )}

@@ -16,8 +16,10 @@ export function slotOf(text: string, project?: FontProject): Omit<GlyphSlot, "dr
   const code = /^U\+([0-9A-F]{4,6})$/i.exec(text);
   if (code || [...text].length === 1) {
     const unicode = code ? parseInt(code[1], 16) : text.codePointAt(0)!;
-    const name = (project && glyphNameForCharacter(project, unicode)) ?? glyphNameForCodepoint(unicode);
-    return { name, unicode, char: String.fromCodePoint(unicode) };
+    if (unicode >= 0 && unicode <= 0x10ffff) {
+      const name = (project && glyphNameForCharacter(project, unicode)) ?? glyphNameForCodepoint(unicode);
+      return { name, unicode, char: String.fromCodePoint(unicode) };
+    }
   }
   const unicode = codepointForGlyphName(text);
   return { name: text, unicode, char: unicode === null ? text : String.fromCodePoint(unicode) };

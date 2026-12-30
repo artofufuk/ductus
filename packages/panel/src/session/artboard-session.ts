@@ -255,6 +255,9 @@ export class ArtboardSession {
         await showAlert(`${left.length} ${left.length === 1 ? "Glyph Has" : "Glyphs Have"} No Artboard`, `${reason}.\n\nNothing is lost: they are in the font, and only without an artboard. The first are ${left.slice(0, 12).join(", ")}.`, false);
       }
       return { drawn: drawable.length - left.length, artboards, ...(left.length > 0 && { left, reason }), ...(isStopped && { isStopped }), document: this.keeper.document };
+    } catch (error) {
+      this.report("Could not draw glyphs");
+      throw error;
     } finally {
       this.isSyncing = false;
       // Learns at once what the artboards look like, or the first edit after this would be taken for a part of it
@@ -365,13 +368,26 @@ export class ArtboardSession {
     const candidates = names.filter((name) => before.glyphs[name]?.sourceDrawing);
     const { unitsPerEm, descender } = metricsOnArtboards(before);
     const layers = [...new Set(before.masters.flatMap((master) => [layerNameOf(before, master.id), ...(master.moreLayers ?? [])]))];
-    this.show(changed(before, candidates, ({ sourceDrawing: _gone, ...glyph }) => glyph));
+    const withoutDrawing = (glyph: GlyphData): GlyphData => {
+      const own = Object.create(Object.getPrototypeOf(glyph) as object, Object.getOwnPropertyDescriptors(glyph)) as GlyphData;
+      delete own.sourceDrawing;
+      return own;
+    };
+    this.show(changed(before, candidates, withoutDrawing));
     let gone: string[] = [];
     try {
       ({ gone } = await putAwayArtboardsInIllustrator({ names: candidates, count, layers, unitsPerEm, descender }));
     } finally {
       const isGone = new Set(gone);
-      this.show(changed(this.font, candidates.filter((name) => !isGone.has(name)), (_glyph, name) => before.glyphs[name]));
+      this.show(
+        changed(this.font, candidates.filter((name) => !isGone.has(name)), (glyph, name) => {
+          const drawing = before.glyphs[name]?.sourceDrawing;
+          if (!drawing) return glyph;
+          const own = Object.create(Object.getPrototypeOf(glyph) as object, Object.getOwnPropertyDescriptors(glyph)) as GlyphData;
+          own.sourceDrawing = drawing;
+          return own;
+        })
+      );
     }
     return gone;
   }
@@ -390,6 +406,7 @@ export class ArtboardSession {
       this.report(isStopped ? `Stopped with ${drawn} glyphs on artboards. All ${total} are in the font` : `${drawn + kept} of ${total} glyphs are on artboards`);
       if (left.length > 0 && !isStopped) await showAlert(`${left.length} ${left.length === 1 ? "Glyph Has" : "Glyphs Have"} No Artboard`, `${reason}.\n\nNothing is lost: they are in the font, and only without an artboard.`, false);
     } catch (error) {
+      this.report("The glyphs could not be changed");
       await showAlert("The Glyphs Could Not Be Changed", `${reasonOf(error)} Nothing is lost: all glyphs are in the font.`);
     } finally {
       this.isOpening = false;
@@ -703,7 +720,10 @@ export class ArtboardSession {
         nextAsk = Date.now() + Math.min(LONGEST_LOOK_PAUSE_MS, (answered - asked) * 9 + (Date.now() - answered));
       }
     }, LOOK_INTERVAL_MS);
-    return () => window.clearInterval(interval);
+    return () => {
+      window.clearInterval(interval);
+      window.clearTimeout(this.nextPart);
+    };
   }
 
   private async begin(): Promise<void> {

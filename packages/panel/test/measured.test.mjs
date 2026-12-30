@@ -152,4 +152,10 @@ describe("the measures in the Outline panel", () => {
     assert.deepEqual(count(view.font().glyphs.A.contours), [12]);
     assert.match(view.state().statusMessage, /less than a unit/);
   });
+
+  it("caps node additions at MAX_NODES without stalling", () => {
+    const { MAX_NODES } = edits;
+    const result = withNodeCount(one, "A", 999999);
+    assert.equal(count(layer(result.project, "A", one.activeMasterId).contours)[0], MAX_NODES);
+  });
 });

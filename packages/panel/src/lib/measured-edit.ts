@@ -117,6 +117,8 @@ export function damageOf(contour: GlyphContour, index: number): number {
 
 /** A closed contour needs an area. */
 const LEAST_NODES = 3;
+/** Upper bound on nodes created in a single edit so mistyped numbers do not stall the panel. */
+export const MAX_NODES = 2000;
 
 export interface NodeEdit {
   project: FontProject;
@@ -137,13 +139,15 @@ export function withNodeCount(project: FontProject, name: string, count: number)
   let [changed, moved] = [0, 0];
   const total = () => contoursIn(font, name, masters[0]).reduce((sum, { nodes }) => sum + nodes.length, 0);
   if (masters.length === 0) return { project, changed, moved };
-  for (let now = total(); now < count; now++, changed++) {
+  const current = total();
+  const target = count > current ? Math.min(Math.max(current, MAX_NODES), Math.round(count)) : Math.max(0, Math.round(count));
+  for (let now = current; now < target; now++, changed++) {
     let longest = { contour: -1, segment: 0, length: 0 };
     contoursIn(font, name, masters[0]).forEach((contour, c) => segmentLengths(contour).forEach((length, segment) => length > longest.length && (longest = { contour: c, segment, length })));
     if (longest.contour < 0) break;
     font = reshaped(font, name, masters, (contours) => contours.map((contour, c) => (c === longest.contour ? splitSegment(contour, longest.segment, 0.5) : contour)));
   }
-  for (let now = total(); now > count; now--, changed--) {
+  for (let now = total(); now > target; now--, changed--) {
     let least = { contour: -1, node: 0, damage: Infinity };
     const all = masters.map((masterId) => contoursIn(font, name, masterId));
     all[0].forEach(({ closed, nodes }, c) => {

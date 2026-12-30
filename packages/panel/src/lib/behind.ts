@@ -97,10 +97,11 @@ export function useOutlinesBehind(project: FontProject, isBusy: () => boolean, d
   useEffect(() => {
     if (!isRunningInIllustrator()) return;
     const mine = ++run.current;
+    let timer = 0;
     const attempt = async (): Promise<void> => {
       if (mine !== run.current) return;
       if (isBusy()) {
-        window.setTimeout(() => void attempt(), DELAY_MS);
+        timer = window.setTimeout(() => void attempt(), DELAY_MS);
         return;
       }
       const wanted = behindByLetter(project, choice);
@@ -125,7 +126,10 @@ export function useOutlinesBehind(project: FontProject, isBusy: () => boolean, d
         drawn.current = { document: null, letters: new Map() };
       }
     };
-    const timer = window.setTimeout(() => void attempt(), DELAY_MS);
-    return () => window.clearTimeout(timer);
+    timer = window.setTimeout(() => void attempt(), DELAY_MS);
+    return () => {
+      run.current++;
+      window.clearTimeout(timer);
+    };
   }, [project, choice, isBusy, documentName]);
 }

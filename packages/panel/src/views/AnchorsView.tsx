@@ -199,6 +199,7 @@ export function AnchorsView() {
               }}
               onMove={(index, x, y, isFirst) => {
                 const next = anchorsRef.current.map((anchor, i) => (i === index ? { ...anchor, x, y } : anchor));
+                if (!next[index]) return;
                 commitAnchors(next, `${next[index].name}: ${x}, ${y}`, !isFirst);
               }}
             />

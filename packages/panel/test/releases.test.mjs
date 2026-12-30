@@ -165,10 +165,28 @@ describe("what a release says", () => {
     for (const own of [
       asset("v1.2.2", "preview.gif"),
       { name: "preview.gif", browser_download_url: "https://example.com/preview.gif" },
+      { name: "preview.gif", size: 0, browser_download_url: download("v1.2.3", "preview.gif") },
       { ...asset("v1.2.3", "preview.gif"), browser_download_url: `${download("v1.2.3", "preview.gif")}?x=1` },
       asset("v1.2.3", "preview.svg"), asset("v1.2.3", "preview.html"), asset("v1.2.3", "preview.gif.html"),
       asset("v1.2.3", "preview.gif", 40 * 1024 * 1024)
     ]) assert.equal(updates.releaseNote(release("v1.2.3", { assets: [own] })).image, undefined, own.browser_download_url);
+  });
+
+  it("compares semver prereleases correctly and clears stale cached releases", async (t) => {
+    assert.equal(updates.isNewer("1.2.0", "1.2.0-beta.1"), true);
+    assert.equal(updates.isNewer("1.2.0-beta.1", "1.2.0"), false);
+    assert.equal(updates.isNewer("1.2.0-beta.2", "1.2.0-beta.10"), false);
+    assert.equal(updates.isNewer("1.2.0-beta.10", "1.2.0-beta.2"), true);
+    assert.equal(updates.isNewer("1.2.0-alpha.1", "1.2.0-beta.1"), false);
+    assert.equal(updates.isNewer("1.2.0+build.1", "1.2.0"), false);
+
+    localStorage.setItem(KNOWN, JSON.stringify({ latest: { version: "99.0.0", text: "old" } }));
+    answer = 404;
+    await updates.checkForUpdates();
+    assert.equal(JSON.parse(localStorage.getItem(KNOWN)).latest, undefined);
+
+    globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError("bad json"); } });
+    await assert.rejects(() => updates.releaseHistory(1), /GitHub gave no list of releases/);
   });
 
   it("is summed up in a line or two", () => {
