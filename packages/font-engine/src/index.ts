@@ -32,4 +32,4 @@ export { hasOutline, hasSameOutline, isColorFont, isPacked, outlineOf, putAway, 
 export * from "./hinting.js";
 export * from "./stems.js";
 export * from "./svg-path.js";
-export { rightToLeftGlyphs } from "@ductus/compiler";
+export { contoursOverlap, removeOverlaps, rightToLeftGlyphs } from "@ductus/compiler";

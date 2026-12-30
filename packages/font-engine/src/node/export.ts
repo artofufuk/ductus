@@ -43,6 +43,8 @@ export interface CompileAllFormatsOptions {
   subset?: SubsetOptions;
   /** Hint the letters for small sizes. Default false. */
   autohint?: boolean;
+  /** Remove overlapping contours on static fonts; ignored for variable fonts. Default false. */
+  removeOverlaps?: boolean;
 }
 
 type VariableFormat = "variable-ttf" | "variable-otf" | "variable-woff2";
@@ -57,8 +59,8 @@ function outputName(project: FontProject, format: CompiledFormat): string {
   return `${safe(project.postscriptName)}.${format}`;
 }
 
-function compile(project: FontProject, format: CompiledFormat, subset: SubsetOptions | undefined, autohint: boolean): CompiledFont {
-  if (!isVariable(format)) return compileStaticFont(project, format, { subset, autohint });
+function compile(project: FontProject, format: CompiledFormat, subset: SubsetOptions | undefined, autohint: boolean, removeOverlaps: boolean): CompiledFont {
+  if (!isVariable(format)) return compileStaticFont(project, format, { subset, autohint, removeOverlaps });
   const font = compileVariableFont(project, { subset, autohint }, format === "variable-otf" ? "otf" : "ttf");
   return format !== "variable-woff2" ? font : { ...font, bytes: encodeWoff2(font.bytes, woff2Brotli) };
 }
@@ -106,14 +108,15 @@ async function exportFormat(
   outputPath: string,
   subset: SubsetOptions | undefined,
   allowExternal: boolean,
-  autohint: boolean
+  autohint: boolean,
+  removeOverlaps: boolean
 ): Promise<MultiFormatExportResult> {
   const result = { format, outputPath };
   const variable = isVariable(format);
   let built: CompiledFont | null = null;
   let reason = "";
   try {
-    built = compile(project, format, subset, autohint);
+    built = compile(project, format, subset, autohint, removeOverlaps);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const why = variable ? firstLines(message) : message;
@@ -153,7 +156,7 @@ export async function compileAllFormats(
   project: FontProject,
   outputDir: string,
   formats: ExportFormat[],
-  { externalForUnsupportedFeatures = false, subset, autohint = false }: CompileAllFormatsOptions = {}
+  { externalForUnsupportedFeatures = false, subset, autohint = false, removeOverlaps = false }: CompileAllFormatsOptions = {}
 ): Promise<MultiFormatExportResult[]> {
   const allowExternal = externalForUnsupportedFeatures && subset === undefined;
   const needsUfo = formats.includes("ufo") || allowExternal;
@@ -174,7 +177,7 @@ export async function compileAllFormats(
       continue;
     }
     const outputPath = path.join(outputDir, outputName(project, format));
-    results.push(await exportFormat(project, format, sources, outputPath, subset, allowExternal, autohint));
+    results.push(await exportFormat(project, format, sources, outputPath, subset, allowExternal, autohint, removeOverlaps));
   }
   return results;
 }

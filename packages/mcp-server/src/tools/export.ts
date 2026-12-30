@@ -8,6 +8,7 @@ import type { Workspace } from "../project.js";
 import { json } from "./result.js";
 
 const autohint = z.boolean().default(true).describe("Hint static fonts for small sizes, with zones and stems measured from the letters");
+const removeOverlapsOpt = z.boolean().default(false).describe("Remove overlapping contours on static fonts with exact cubic-Bezier boolean union");
 const subsetSchema = z
   .object({
     codepoints: z.array(z.number().int().min(0).max(0x10ffff)).optional(),
@@ -44,13 +45,14 @@ export function registerExportTools(server: McpServer, workspace: Workspace): vo
         outputPath: z.string().min(1),
         quadraticTolerance: z.number().positive().default(1),
         autohint,
+        removeOverlaps: removeOverlapsOpt,
         subset: subsetSchema,
       },
     },
-    async ({ outputPath, quadraticTolerance, autohint, subset }) => {
+    async ({ outputPath, quadraticTolerance, autohint, removeOverlaps, subset }) => {
       const resolved = path.resolve(outputPath);
       const picked = cleanSubset(subset);
-      const { bytes, report } = compileStaticFont(workspace.project, "ttf", { quadraticTolerance, autohint, ...(picked && { subset: picked }) });
+      const { bytes, report } = compileStaticFont(workspace.project, "ttf", { quadraticTolerance, autohint, removeOverlaps, ...(picked && { subset: picked }) });
       await fs.mkdir(path.dirname(resolved), { recursive: true });
       await fs.writeFile(resolved, bytes);
       return json({ outputPath: resolved, byteLength: bytes.byteLength, report });
@@ -67,12 +69,13 @@ export function registerExportTools(server: McpServer, workspace: Workspace): vo
           .array(z.enum(["ttf", "otf", "woff2", "variable-ttf", "variable-otf", "variable-woff2", "ufo", "glyphs"]))
           .default(["ttf", "otf", "woff2", "variable-ttf", "ufo"]),
         autohint,
+        removeOverlaps: removeOverlapsOpt,
         subset: subsetSchema,
       },
     },
-    async ({ outputDir, formats, autohint, subset }) => {
+    async ({ outputDir, formats, autohint, removeOverlaps, subset }) => {
       const picked = cleanSubset(subset);
-      const results = await compileAllFormats(workspace.project, path.resolve(outputDir), formats, { autohint, ...(picked && { subset: picked }) });
+      const results = await compileAllFormats(workspace.project, path.resolve(outputDir), formats, { autohint, removeOverlaps, ...(picked && { subset: picked }) });
       return json(results, results.some(({ ok }) => !ok));
     }
   );

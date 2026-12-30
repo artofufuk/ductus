@@ -131,7 +131,7 @@ export interface CompileOptions {
   includeKerning?: boolean;     // default true, GPOS kern (PairPos format 1 + 2)
   includeMarks?: boolean;       // default true, GPOS mark from anchors
   includeMarkToMark?: boolean;  // default includeMarks, GPOS mkmk from anchors on mark glyphs
-  removeOverlaps?: false;
+  removeOverlaps?: boolean;     // default false; exact cubic-Bezier nonzero-winding union on static fonts
   features?: string;            // FEA source; substitutions go to GSUB, pair positioning to GPOS (kern/mark/mkmk come from data while included)
   subset?: SubsetOptions;       // compile only these characters and glyphs, with their closure
   validate?: boolean;           // default true: validateFont() on the output, in report.validation

@@ -21,6 +21,8 @@ export interface StaticFontOptions {
   quadraticTolerance?: number;
   /** Hint the letters for small sizes; see CompileOTFOptions in @ductus/compiler. */
   autohint?: boolean;
+  /** Remove overlapping contours on static fonts; ignored for variable fonts. */
+  removeOverlaps?: boolean;
 }
 
 /** Brotli as WOFF2 expects it: font mode, maximum quality. */
@@ -71,5 +73,6 @@ export function compileStaticFont(project: FontProject, format: "ttf" | "otf" | 
  * cannot be interpolated.
  */
 export function compileVariableFont(project: FontProject, options: StaticFontOptions = {}, format: "ttf" | "otf" = "ttf"): CompiledFont {
-  return (format === "otf" ? compileVariableOTF : compileVariableTTF)(project, compileOptions(project, options));
+  const { removeOverlaps: _ignored, ...variableOptions } = options;
+  return (format === "otf" ? compileVariableOTF : compileVariableTTF)(project, compileOptions(project, variableOptions));
 }

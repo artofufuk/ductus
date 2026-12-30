@@ -11,6 +11,7 @@ export interface FontOptions {
   autohint: boolean;
   includeColor: boolean;
   includeKerningAndMarks: boolean;
+  removeOverlaps?: boolean;
   subset: { codepoints: number[] } | undefined;
 }
 
@@ -60,11 +61,12 @@ const withoutPositioning = (font: FontProject): FontProject => ({
 
 /** The files of one font, and `notes` on what the compiler left out. `compress` is Brotli, which only Illustrator has. */
 export function fontFilesOf(font: FontProject, name: string, format: ExportFormat, options: FontOptions, compress: ((data: Uint8Array) => Uint8Array) | null): { files: FontFile[]; notes: string[] } {
-  const { includeKerningAndMarks, ...rest } = options;
+  const { includeKerningAndMarks, removeOverlaps = false, ...rest } = options;
   const features = generateFeatures(includeKerningAndMarks ? font : withoutPositioning(font));
   const notes: string[] = [];
   const settings = {
     ...rest,
+    removeOverlaps: isVariable(format) ? false : removeOverlaps,
     quadraticTolerance: 1,
     features,
     includeKerning: includeKerningAndMarks && hasFeature(font, "kern", features),

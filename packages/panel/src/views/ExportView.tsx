@@ -57,6 +57,7 @@ export function ExportView({ standalone = false }: { standalone?: boolean }) {
   const [wantedStyle, setStyle] = useState(() => shownStyle(project, styles));
   const [includeKerningAndMarks, setIncludeKerningAndMarks] = useState(true);
   const [includeColor, setIncludeColor] = useState(true);
+  const [removeOverlaps, setRemoveOverlaps] = useState(true);
   const [autohint, setAutohint] = useState(() => window.localStorage.getItem(AUTOHINT_KEY) !== "off");
   const [characters, setCharacters] = useState(ALL_CHARACTERS);
   const [ownCharacters, setOwnCharacters] = useState("");
@@ -103,7 +104,7 @@ export function ExportView({ standalone = false }: { standalone?: boolean }) {
       name,
       format,
       fonts: fonts.map((font) => prepared(font, format)),
-      options: { autohint, includeKerningAndMarks, includeColor: isInColor && includeColor, subset: subsetOf(characters, ownCharacters, drawn) }
+      options: { autohint, includeKerningAndMarks, includeColor: isInColor && includeColor, removeOverlaps: !isVariable(format) && !isForEditors && removeOverlaps, subset: subsetOf(characters, ownCharacters, drawn) }
     };
   };
 
@@ -212,6 +213,13 @@ export function ExportView({ standalone = false }: { standalone?: boolean }) {
         <fieldset className="ai-dialog-group">
           <legend>Options</legend>
           <Checkbox label="Include Kerning and Marks" isChecked={includeKerningAndMarks || isForEditors} isDisabled={isForEditors} onChange={setIncludeKerningAndMarks} />
+          <Checkbox
+            label="Remove Overlaps"
+            title={isVariable(format) ? "Disabled for variable fonts so masters remain compatible." : "Joins overlapping contours in static fonts without modifying the source drawing."}
+            isChecked={removeOverlaps && !isForEditors && !isVariable(format)}
+            isDisabled={isForEditors || isVariable(format)}
+            onChange={setRemoveOverlaps}
+          />
           <Checkbox
             label="Autohint"
             title="Sets heads, feet and bars of letters on whole pixels at small sizes. Zones and stems are in the Masters panel."

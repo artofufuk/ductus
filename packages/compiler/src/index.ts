@@ -5,6 +5,7 @@ export type { CompileOptions, CompileOTFOptions, CompileReport, CompileResult } 
 export { validateFont } from "./validate/index.js";
 export type { Issue, ValidationReport } from "./validate/index.js";
 export { cubicToQuadratic } from "./glyphs/quadratic.js";
+export { contoursOverlap, removeOverlaps } from "./glyphs/remove-overlaps.js";
 export { sameNodes, smartAxes, smartLayer, withSmartParts } from "./glyphs/smart.js";
 export { subsetProject } from "./subset.js";
 export type { SubsetOptions, SubsetReport, SubsetResult } from "./subset.js";

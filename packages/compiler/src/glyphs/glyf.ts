@@ -11,6 +11,7 @@ import type { Hinting } from "../hinting/zones.js";
 import { unitsPerEmOf } from "../tables/metrics.js";
 import type { TTPoint } from "./quadratic.js";
 import { buildSimpleGlyph, type Instruct, type SimpleGlyph } from "./simple.js";
+import { contoursOverlap, removeOverlaps } from "./remove-overlaps.js";
 
 const COMPONENT_FLAG = {
   ArgsAreWords: 0x0001,
@@ -43,12 +44,24 @@ type GlyphRecord = { kind: "simple"; glyph: SimpleGlyph } | { kind: "composite";
 
 const EMPTY: GlyphRecord = { kind: "empty" };
 
-function glyphRecord(glyph: GlyphData, order: GlyphOrder, tolerance: number, warnings: string[], keepAll: boolean, instruct: Instruct | null): GlyphRecord {
+function glyphRecord(
+  glyph: GlyphData,
+  order: GlyphOrder,
+  tolerance: number,
+  warnings: string[],
+  keepAll: boolean,
+  instruct: Instruct | null,
+  shouldRemoveOverlaps = false
+): GlyphRecord {
   if (glyph.contours.length === 0 && canStayComposite(glyph, order)) {
     const components = placedComponents(glyph, order, warnings);
-    return components.length > 0 ? { kind: "composite", components } : EMPTY;
+    if (components.length === 0) return EMPTY;
+    if (!shouldRemoveOverlaps || !contoursOverlap(decomposedContours(glyph, order.byName, []))) {
+      return { kind: "composite", components };
+    }
   }
-  const contours = glyph.components.length > 0 ? decomposedContours(glyph, order.byName, warnings) : glyph.contours;
+  const raw = glyph.components.length > 0 ? decomposedContours(glyph, order.byName, warnings) : glyph.contours;
+  const contours = shouldRemoveOverlaps ? removeOverlaps(raw) : raw;
   const simple = buildSimpleGlyph(glyph.name, contours, tolerance, warnings, keepAll, instruct);
   return simple ? { kind: "simple", glyph: simple } : EMPTY;
 }
@@ -214,7 +227,8 @@ export function compileTrueTypeOutlines(
   keepAll: ReadonlySet<string> = new Set(),
   hinting: Hinting | null = null,
   unhinted: ReadonlySet<string> = new Set(),
-  others: { zones: Hinting["zones"][]; rings: (glyphName: string) => (TTPoint[][] | null)[] } | null = null
+  others: { zones: Hinting["zones"][]; rings: (glyphName: string) => (TTPoint[][] | null)[] } | null = null,
+  shouldRemoveOverlaps = false
 ): TrueTypeOutlines {
   const order = orderGlyphs(project, warnings);
   const hinter = hinting && trueTypeHinter(hinting, { unitsPerEm: unitsPerEmOf(project.metrics), xHeight: project.metrics.xHeight }, others?.zones);
@@ -222,7 +236,7 @@ export function compileTrueTypeOutlines(
     !hinter || unhinted.has(name)
       ? null
       : (rings) => hinter.instruct(rings, others ? () => others.rings(name).map((own) => own ?? rings) : undefined, project.glyphs[name]?.nudges);
-  const records = order.glyphs.map((glyph) => glyphRecord(glyph, order, tolerance, warnings, keepAll.has(glyph.name), instructFor(glyph.name)));
+  const records = order.glyphs.map((glyph) => glyphRecord(glyph, order, tolerance, warnings, keepAll.has(glyph.name), instructFor(glyph.name), shouldRemoveOverlaps));
   const stats = resolveStats(records);
 
   const metrics = new MetricsBuilder(order);

@@ -11,6 +11,7 @@ import { decomposedContours } from "./components.js";
 import { MetricsBuilder, type CompiledOutlines } from "./extents.js";
 import { orderGlyphs } from "./order.js";
 import { warnOutlineStatus } from "./outline.js";
+import { removeOverlaps } from "./remove-overlaps.js";
 
 /** maxp version 0.5, the form fonts with CFF outlines use. */
 function encodeMaxp(glyphCount: number): Uint8Array {
@@ -23,14 +24,16 @@ export function compileCffOutlines(
   warnings: string[],
   hinting: Hinting | null = null,
   unhinted: ReadonlySet<string> = new Set(),
-  subroutinize = true
+  subroutinize = true,
+  shouldRemoveOverlaps = false
 ): CompiledOutlines {
   const order = orderGlyphs(project, warnings);
   const unitsPerEm = unitsPerEmOf(project.metrics);
   const metrics = new MetricsBuilder(order);
   const charstrings = order.glyphs.map((glyph) => {
     const advance = Math.round(glyph.advanceWidth || 0);
-    const contours = decomposedContours(glyph, order.byName, warnings);
+    const raw = decomposedContours(glyph, order.byName, warnings);
+    const contours = shouldRemoveOverlaps ? removeOverlaps(raw) : raw;
     const built = buildCharstring(contours, advance, hinting && !unhinted.has(glyph.name) ? charstringHints(contours, hinting, unitsPerEm) : null);
     warnOutlineStatus(glyph.name, built.status, built.firstBadContour, warnings);
     metrics.add(glyph, advance, built.bbox);
