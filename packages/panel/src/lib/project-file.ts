@@ -41,3 +41,8 @@ export function removeLeftProject(name: string): void {
   const system = nodeSystem();
   if (system) removePrivately(system, name);
 }
+
+export function isProjectLeft(name: string): boolean {
+  const system = nodeSystem();
+  return system !== null && readPrivately(system, name) !== null;
+}

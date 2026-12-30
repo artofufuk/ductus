@@ -1,4 +1,5 @@
 /** What the panels of Ductus tell each other, beside the font itself. */
+import type { FontProject } from "@ductus/shared";
 import { dispatchToPanels, eventData, isRunningInIllustrator } from "./cep";
 
 /** Its letters go on the artboards; they are drawn again after an edit in the panel; it is deleted with its layer. */
@@ -15,6 +16,11 @@ export type PanelMessage =
   | { type: "stageMode"; mode: "kerning" | "hinting" }
   /** The main panel opens the stage, if it is closed. */
   | { type: "openStage" }
+  /** From the export dialog, or a panel with its button. */
+  | { type: "exportFont" }
+  | { type: "showGlyph"; name: string }
+  /** Names and credits that were changed in the export dialog. */
+  | { type: "fontInfo"; fields: Partial<FontProject> }
   /** What to do with a master on the artboards, see PanelActions. */
   | { type: "master"; action: MasterAction; masterId: string }
   /** Back into a drawer of the main panel. */

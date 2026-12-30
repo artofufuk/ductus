@@ -24,6 +24,24 @@ const TEXTS: Record<QADiagnostic["code"], readonly [what: string, advice: string
   DUPLICATE_UNICODE: ["Two letters have the same character", "Only one of them can be typed. Decide which one, and give the other one another character or none."]
 };
 
+/** Problems of one kind in one letter, which are one row. The first stands for all of them. */
+export interface Problem extends QADiagnostic {
+  places: QADiagnostic[];
+}
+
+export const isSameProblem = (a: QADiagnostic, b: QADiagnostic) => a.glyphName === b.glyphName && a.code === b.code;
+
+export function groupedProblems(findings: readonly QADiagnostic[]): Problem[] {
+  const byKind = new Map<string, Problem>();
+  for (const finding of findings) {
+    const key = `${finding.glyphName ?? ""} ${finding.code}`;
+    const known = byKind.get(key);
+    if (known) known.places.push(finding);
+    else byKind.set(key, { ...finding, places: [finding] });
+  }
+  return [...byKind.values()];
+}
+
 const LEVELS = { error: "Error", warning: "Warning", info: "Note" } as const;
 const MOST_PLACES = 6;
 

@@ -8,8 +8,17 @@ body { margin: 0; background: var(--sheet); color: var(--ink); font: 12px/1.4 sy
 .bar { position: sticky; top: 0; z-index: 2; background: var(--bar); color: var(--bar-ink); border-bottom: 1px solid var(--line); padding: 8px 16px; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
 .bar b { font-weight: 600; }
 label { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
-select, button, input[type="number"] { font: inherit; color: inherit; background: var(--field); border: 1px solid var(--edge); border-radius: 2px; height: 24px; padding: 0 6px; }
-input[type="number"] { width: 58px; }
+button, input[type="number"] { font: inherit; color: inherit; background: var(--field); border: 1px solid var(--edge); border-radius: 2px; height: 24px; padding: 0 6px; }
+input[type="number"] { width: 64px; }
+.menu { position: relative; }
+.menu > button { min-width: 112px; max-width: 220px; display: flex; align-items: center; gap: 8px; text-align: left; }
+.menu > button span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu > button::after { content: ""; flex: none; width: 0; border: 4px solid transparent; border-top-color: currentColor; margin-top: 4px; }
+.menu ul { position: absolute; z-index: 3; top: 25px; left: 0; min-width: 100%; max-height: min(420px, 70vh); overflow-y: auto; margin: 0; padding: 4px 0; list-style: none; background: var(--field); border: 1px solid var(--edge); border-radius: 2px; box-shadow: 0 4px 14px rgba(0, 0, 0, .25); }
+.menu li { padding: 4px 14px 4px 24px; white-space: nowrap; cursor: pointer; position: relative; }
+.menu li[aria-selected="true"]::before { content: "\u2713"; position: absolute; left: 8px; }
+.menu li:focus, .menu li:hover { background: var(--press); outline: none; }
+:focus-visible { outline: 2px solid var(--soft); outline-offset: 1px; }
 input[type="range"] { width: 96px; accent-color: #808080; }
 button { cursor: pointer; }
 button[aria-pressed="true"], nav button[aria-selected="true"] { background: var(--press); }
@@ -41,7 +50,7 @@ const el = (tag, { attributes = {}, ...props } = {}, ...children) => {
   node.append(...children);
   return node;
 };
-const state = { view: "Sizes", text: font.sample, rtl: false, tracking: 0, leading: 1.3, width: "100%", features: Object.fromEntries(font.features.map(({ tag, on }) => [tag, on])), location: Object.fromEntries(font.axes.map(({ tag, initial }) => [tag, initial])) };
+const state = { view: "Sizes", text: font.sample, sample: "", rtl: false, tracking: 0, leading: 1.3, width: "100%", features: Object.fromEntries(font.features.map(({ tag, on }) => [tag, on])), location: Object.fromEntries(font.axes.map(({ tag, initial }) => [tag, initial])) };
 const SIZES = [8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 80, 96, 128, 160];
 const root = document.documentElement;
 root.dataset.tone = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
@@ -108,19 +117,96 @@ const show = () => {
 };
 
 const tabs = el("nav", { attributes: { role: "tablist" } }, ...Object.keys(views).map((name) => el("button", { textContent: name, attributes: { role: "tab" }, onclick: () => { state.view = name; show(); } })));
+/** A list to choose from, alike in every browser: arrows, Home, End, the first letters, Return and Escape. The value of the choice need not be in the list. */
+const menu = (title, options, chosen, onChoose, other = "Custom") => {
+  let value = chosen, typedAt = 0, typed = "";
+  const shown = el("span");
+  const button = el("button", { type: "button", title, attributes: { "aria-haspopup": "listbox", "aria-expanded": "false" } }, shown);
+  const root = el("div", { className: "menu" }, button);
+  let list = null;
+  const update = () => {
+    const own = options.find(([key]) => key === value);
+    shown.textContent = own ? own[1] : other;
+    button.setAttribute("aria-label", title + ": " + shown.textContent);
+  };
+  const close = (focus) => {
+    if (!list) return;
+    list.remove();
+    list = null;
+    button.setAttribute("aria-expanded", "false");
+    if (focus) button.focus();
+  };
+  const choose = (key) => {
+    value = key;
+    update();
+    close(true);
+    onChoose(key);
+  };
+  const open = () => {
+    const items = options.map(([key, name]) => el("li", { textContent: name, tabIndex: -1, onclick: () => choose(key), attributes: { role: "option", "aria-selected": String(key === value) } }));
+    list = el("ul", { attributes: { role: "listbox", "aria-label": title } }, ...items);
+    list.addEventListener("keydown", (e) => {
+      const at = items.indexOf(document.activeElement);
+      const go = (i) => { e.preventDefault(); items[Math.max(0, Math.min(items.length - 1, i))].focus(); };
+      if (e.key === "ArrowDown") go(at + 1);
+      else if (e.key === "ArrowUp") go(at - 1);
+      else if (e.key === "Home") go(0);
+      else if (e.key === "End") go(items.length - 1);
+      else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (at >= 0) choose(options[at][0]); }
+      else if (e.key === "Escape") { e.preventDefault(); close(true); }
+      else if (e.key === "Tab") close(false);
+      else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey) {
+        typed = Date.now() - typedAt > 700 ? e.key.toLowerCase() : typed + e.key.toLowerCase();
+        typedAt = Date.now();
+        const from = typed.length > 1 ? at : at + 1;
+        for (let i = 0; i < options.length; i++) {
+          const next = (from + i + options.length) % options.length;
+          if (options[next][1].toLowerCase().startsWith(typed)) { go(next); break; }
+        }
+      }
+    });
+    root.append(list);
+    button.setAttribute("aria-expanded", "true");
+    (items[options.findIndex(([key]) => key === value)] ?? items[0])?.focus();
+  };
+  button.addEventListener("click", () => (list ? close(true) : open()));
+  button.addEventListener("keydown", (e) => { if (!list && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); open(); } });
+  document.addEventListener("mousedown", (e) => { if (list && !root.contains(e.target)) close(false); });
+  update();
+  return { root, set: (key) => { value = key; update(); } };
+};
+
 const number = (name, key, min, max, step) => el("label", {}, name, el("input", { type: "number", min, max, step, value: state[key], oninput: (e) => { state[key] = Number(e.target.value) || 0; settings(); } }));
-const samples = el("select", { title: "Text", onchange: (e) => { const own = font.languages[Number(e.target.value)]; state.text = own ? own.text : font.sample; state.rtl = Boolean(own?.rtl); show(); } }, el("option", { value: "", textContent: "Sample text" }), ...font.languages.map(({ name }, i) => el("option", { value: i, textContent: name })));
-const widths = el("select", { title: "Width of the page", onchange: (e) => { state.width = e.target.value; settings(); } }, ...[["100%", "Full width"], ["1200px", "Desktop, 1200"], ["768px", "Tablet, 768"], ["390px", "Phone, 390"]].map(([value, textContent]) => el("option", { value, textContent })));
-const sliders = [];
-const axes = font.axes.map(({ tag, name, minimum, initial, maximum }) => {
-  const output = el("output", { textContent: initial });
-  const input = el("input", { type: "range", min: minimum, max: maximum, step: (maximum - minimum) / 500 || 1, value: initial, oninput: () => { state.location[tag] = Number(input.value); output.textContent = Math.round(input.value * 10) / 10; settings(); } });
-  sliders.push(() => { input.value = state.location[tag]; output.textContent = Math.round(state.location[tag] * 10) / 10; });
-  return el("label", {}, name || tag, input, output);
+/** The text that somebody typed before a language was chosen comes back with "Sample text". */
+let ownText = font.sample;
+const samples = menu("Text", [["", "Sample text"], ...font.languages.map(({ name }, i) => [String(i), name])], "", (key) => {
+  if (state.sample === "" && key !== "") ownText = state.text;
+  state.sample = key;
+  const own = key === "" ? undefined : font.languages[Number(key)];
+  state.text = own ? own.text : ownText;
+  state.rtl = Boolean(own?.rtl);
+  show();
 });
-const instances = font.instances.length === 0 ? [] : [el("select", { title: "Style", onchange: (e) => { Object.assign(state.location, font.instances[Number(e.target.value)].location); for (const update of sliders) update(); settings(); } }, ...font.instances.map(({ name }, i) => el("option", { value: i, textContent: name })))];
+const widths = menu("Width of the page", [["100%", "Full width"], ["1200px", "Desktop, 1200"], ["768px", "Tablet, 768"], ["390px", "Phone, 390"]], "100%", (key) => { state.width = key; settings(); });
+const isAt = ({ location }) => Object.entries(location).every(([tag, value]) => Math.abs((state.location[tag] ?? value) - value) < 0.05);
+const styleAt = () => { const at = font.instances.findIndex(isAt); return at < 0 ? null : String(at); };
+const sliders = [];
+const styles = font.instances.length === 0 ? null : menu("Style", font.instances.map(({ name }, i) => [String(i), name]), styleAt(), (key) => { Object.assign(state.location, font.instances[Number(key)].location); for (const update of sliders) update(); settings(); });
+const axes = font.axes.map(({ tag, name, minimum, initial, maximum }) => {
+  const step = (maximum - minimum) / 500 || 1;
+  const slider = el("input", { type: "range", min: minimum, max: maximum, step, value: initial, title: name || tag });
+  const field = el("input", { type: "number", min: minimum, max: maximum, step: "any", value: initial, attributes: { "aria-label": (name || tag) + ", exact" } });
+  const put = (value) => { state.location[tag] = Math.max(minimum, Math.min(maximum, value)); styles?.set(styleAt()); settings(); };
+  const round = (value) => Math.round(value * 100) / 100;
+  slider.addEventListener("input", () => { put(Number(slider.value)); field.value = round(state.location[tag]); });
+  // What is typed stays as it is until the field is left
+  field.addEventListener("input", () => { if (field.value === "" || Number.isNaN(Number(field.value))) return; put(Number(field.value)); slider.value = state.location[tag]; });
+  field.addEventListener("change", () => { field.value = round(state.location[tag]); });
+  sliders.push(() => { slider.value = state.location[tag]; field.value = round(state.location[tag]); });
+  return el("label", {}, name || tag, slider, field);
+});
 const features = font.features.map(({ tag }) => el("button", { textContent: tag, attributes: { "aria-pressed": String(state.features[tag]) }, onclick: (e) => { state.features[tag] = !state.features[tag]; e.target.setAttribute("aria-pressed", String(state.features[tag])); settings(); } }));
 const tone = el("button", { textContent: "Light / Dark", onclick: () => { root.dataset.tone = root.dataset.tone === "dark" ? "light" : "dark"; } });
-document.body.append(el("div", { className: "bar" }, el("b", { textContent: font.family + " " + font.style }), tabs, samples, number("Tracking", "tracking", -200, 500, 5), number("Leading", "leading", 0.8, 3, 0.05), widths, ...instances, ...axes, ...features, tone), main);
+document.body.append(el("div", { className: "bar" }, el("b", { textContent: font.family + " " + font.style }), tabs, samples.root, number("Tracking", "tracking", -200, 500, 5), number("Leading", "leading", 0.8, 3, 0.05), widths.root, ...(styles ? [styles.root] : []), ...axes, ...features, tone), main);
 show();
 `;

@@ -1,3 +1,4 @@
+import { postscriptNameOf } from "@ductus/font-engine";
 import { useEffect, useRef, useState } from "react";
 import type { FontProject } from "@ductus/shared";
 import { Icon } from "../components/Icons";
@@ -169,7 +170,7 @@ function MetaTextField({ spec, value, openedFonts, onCommit }: MetaTextFieldProp
   );
 }
 
-export function FeaturesView() {
+export function FeaturesView({ onExport }: { onExport?: () => void }) {
   const { state, dispatch } = useStudio();
   const { project } = state;
   const lastPropProjectRef = useRef<FontProject>(project);
@@ -190,11 +191,9 @@ export function FeaturesView() {
 
   const handleAutoSyncNames = () => {
     const current = latestProjectRef.current;
-    const cleanFamily = (current.familyName || "Untitled").replace(/\s+/g, "");
-    const cleanStyle = (current.styleName || "Regular").replace(/\s+/g, "");
     const year = new Date().getFullYear();
     updateFontInfo({
-      postscriptName: `${cleanFamily}-${cleanStyle}`,
+      postscriptName: postscriptNameOf(current.familyName, current.styleName),
       copyright: current.copyright || `Copyright (c) ${year} ${current.designer || current.familyName}`,
       vendorID: current.vendorID || "DCTS"
     });
@@ -271,6 +270,11 @@ export function FeaturesView() {
         >
           <Icon name="sync" />
         </button>
+        {onExport && (
+          <button type="button" className="ai-flat-icon-btn" title="Export Font… Makes font files. Save Project in the menu keeps your work" aria-label="Export Font" onClick={onExport}>
+            <Icon name="export" />
+          </button>
+        )}
       </ToolbarFooter>
     </div>
   );

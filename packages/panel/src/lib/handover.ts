@@ -1,5 +1,5 @@
 import type { FontProject } from "@ductus/shared";
-import { leaveProject, readLeftProject, removeLeftProject } from "./project-file";
+import { isProjectLeft, leaveProject, readLeftProject, removeLeftProject } from "./project-file";
 
 const NAME = "export";
 
@@ -18,3 +18,9 @@ export function takeOver(): FontProject | null {
   removeLeftProject(NAME);
   return project;
 }
+
+/** Whether the export dialog has taken the font. It does so as soon as it is open, and nothing else tells: Illustrator does not say when a window fails to open. */
+export const wasTakenOver = (): boolean => !isProjectLeft(NAME);
+
+/** Nobody is going to take it. */
+export const takeBack = (): void => removeLeftProject(NAME);

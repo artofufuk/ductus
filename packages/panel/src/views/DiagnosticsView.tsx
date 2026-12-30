@@ -1,7 +1,7 @@
 import { askUser, showAlert } from "../lib/alert";
 import { isRunningInIllustrator } from "../lib/cep";
 import { MOST_ARTBOARDS } from "../lib/letters";
-import { explainProblem, problemText } from "../lib/problem-texts";
+import { explainProblem, groupedProblems, isSameProblem, problemText, type Problem } from "../lib/problem-texts";
 import { highlightText } from "../lib/highlight";
 import { useEffect, useMemo, useState } from "react";
 import type { QADiagnostic } from "@ductus/shared";
@@ -19,24 +19,6 @@ interface DiagnosticsViewProps {
   onSelectGlyph: (name: string) => void;
   /** The same for one that has no artboard: it gets one. */
   onOpenGlyph: (name: string, character: string, unicode: number | null) => void;
-}
-
-/** Problems of one kind in one letter, which are one row. The first stands for all of them. */
-interface Problem extends QADiagnostic {
-  places: QADiagnostic[];
-}
-
-const isSameProblem = (a: QADiagnostic, b: QADiagnostic) => a.glyphName === b.glyphName && a.code === b.code;
-
-function groupedProblems(findings: readonly QADiagnostic[]): Problem[] {
-  const byKind = new Map<string, Problem>();
-  for (const finding of findings) {
-    const key = `${finding.glyphName ?? ""} ${finding.code}`;
-    const known = byKind.get(key);
-    if (known) known.places.push(finding);
-    else byKind.set(key, { ...finding, places: [finding] });
-  }
-  return [...byKind.values()];
 }
 
 const MIN_IDE_LINES = 26;

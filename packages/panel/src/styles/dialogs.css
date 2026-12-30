@@ -183,15 +183,61 @@
   font-size: 12px;
 }
 
+/* As the tabs of a panel */
+.ai-dialog-tabs {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  padding: 6px 20px 0;
+  border-bottom: 1px solid var(--ai-border);
+}
+
+.ai-dialog-tabs button {
+  height: 22px;
+  padding: 0 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--ink-b4);
+  font: inherit;
+  font-size: 11.5px;
+}
+
+.ai-dialog-tabs button.is-active {
+  border-bottom-color: var(--line-9c);
+  color: var(--ink-ff);
+}
+
 .ai-dialog-body {
   flex: 1;
   min-height: 0;
-  padding: 18px 20px 8px;
+  padding: 11px 20px 4px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 9px;
   /* The list of formats is longer than the options and lies over the buttons */
   overflow: visible;
+}
+
+.ai-dialog-body.is-list {
+  overflow-y: auto;
+}
+
+.ai-export-checks {
+  margin: -11px -20px 0;
+}
+
+.ai-dialog-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-dialog-row .ai-kern-val {
+  text-align: left;
+  padding: 0 6px;
 }
 
 .ai-dialog-row {
@@ -204,6 +250,10 @@
   min-width: 44px;
   color: var(--ink-c8);
   white-space: nowrap;
+}
+
+.ai-dialog-label.is-wide {
+  min-width: 74px;
 }
 
 .ai-menu-select--dialog .ai-menu-trigger {
@@ -227,13 +277,13 @@
 
 .ai-dialog-group {
   margin: 0;
-  padding: 8px 12px 12px;
+  padding: 5px 12px 9px;
   border: 1px solid var(--line-47);
   border-radius: 2px;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 7px;
 }
 
 /* The gaps that scripts/flex-gaps.ts cannot see: before text, and after a legend */

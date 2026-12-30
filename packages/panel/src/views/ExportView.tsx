@@ -4,14 +4,18 @@ import type { FontInstance, FontProject } from "@ductus/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { MenuSelect, type MenuOption } from "../components/MenuSelect";
 import { askUser, showAlert } from "../lib/alert";
+import { exportChecks } from "../lib/export-checks";
 import { nodeModule } from "../lib/node";
 import { useAudit } from "../lib/outlines";
+import { tellPanels } from "../lib/panel-messages";
 import { askWhereToSave, nodeSystem, type NodeSystem } from "../lib/system";
 import { useIllustratorTheme } from "../lib/use-illustrator-theme";
 import { useStableCallback } from "../lib/use-stable-callback";
 import { useStudio } from "../state/project-store";
+import { ChecksPage } from "./export/ChecksPage";
 import { Checkbox } from "./export/Checkbox";
 import { ALL_CHARACTERS, characterOptions, EXTENSIONS, formatOptions, isSource, isVariable, OWN_CHARACTERS, subsetOf, type ExportFormat } from "./export/formats";
+import { MetadataPage } from "./export/MetadataPage";
 import { ALL_STYLES, fontOf, fontsOfStyles, prepared } from "./export/make-fonts";
 import { versionOf } from "./export/release-folder";
 import { download, exportProblem, saveFile, saveFolder, type Export } from "./export/save";
@@ -48,8 +52,12 @@ function reveal({ os }: NodeSystem, target: string): void {
 const closeDialog = () => window.__adobe_cep__?.closeExtension?.();
 const counted = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 
-export function ExportView({ standalone = false }: { standalone?: boolean }) {
-  const { project } = useStudio().state;
+const PAGES = ["Format", "Metadata", "Checks"] as const;
+
+/** `onShowGlyph` goes to a letter. A window of its own asks the main panel, and closes. */
+export function ExportView({ standalone = false, onShowGlyph }: { standalone?: boolean; onShowGlyph?: (name: string) => void }) {
+  const { state, dispatch } = useStudio();
+  const { project } = state;
   useIllustratorTheme();
 
   const styles = useMemo(() => sortedStyles(project.instances ?? []), [project.instances]);
@@ -63,6 +71,7 @@ export function ExportView({ standalone = false }: { standalone?: boolean }) {
   const [wantsFolder, setWantsFolder] = useState(false);
   const [showsWhenDone, setShowsWhenDone] = useState(true);
   const [status, setStatus] = useState<string | null>(null);
+  const [page, setPage] = useState<(typeof PAGES)[number]>("Format");
   const isExporting = useRef(false);
   const platform = nodeSystem()?.os.platform() ?? null;
 
@@ -82,7 +91,8 @@ export function ExportView({ standalone = false }: { standalone?: boolean }) {
   const isInColor = useMemo(() => isColorFont(project), [project]);
   const glyphCount = useMemo(() => Object.keys(project.glyphs).filter((name) => name !== ".notdef" && name !== "space").length, [project.glyphs]);
   const findings = useAudit(project);
-  const errorCount = useMemo(() => findings.filter(({ severity }) => severity === "error").length, [findings]);
+  const checks = useMemo(() => exportChecks(project, findings), [project, findings]);
+  const errorCount = checks.filter(({ level }) => level === "critical").length;
   const canExport = glyphCount > 0 && (isForEditors || characters !== OWN_CHARACTERS || ownCharacters.trim() !== "");
 
   /** The name of the font, or of what all styles share, without that of a style. */
@@ -117,7 +127,7 @@ export function ExportView({ standalone = false }: { standalone?: boolean }) {
 
   const exportFont = async () => {
     setStatus(null);
-    if (errorCount > 0 && !(await askUser(`The Font Has ${counted(errorCount, "Error")}`, "Letters with errors may look wrong or be missing in other programs. The Problems list of the panel shows which ones. Do you want to export anyway?"))) return;
+    if (errorCount > 0 && !(await askUser(`The Font Has ${counted(errorCount, "Critical Problem")}`, "Letters may look wrong or be missing in other programs. Checks shows which ones, and leads to them. Do you want to export anyway?"))) return;
     const system = nodeSystem();
     if (!system) return download(wantedExport(baseName()));
     const saved = save(system);
@@ -152,60 +162,87 @@ export function ExportView({ standalone = false }: { standalone?: boolean }) {
       if (event.defaultPrevented) return;
       const { key, target } = event;
       if (key === "Escape") closeDialog();
-      if (key === "Enter" && !(target as Element | null)?.closest?.("button")) void startExport();
+      // In a field of the metadata it ends the edit, and the next one exports
+      const isInField = page === "Metadata" && (target as Element | null)?.localName === "input";
+      if (key === "Enter" && !isInField && !(target as Element | null)?.closest?.("button")) void startExport();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [standalone, startExport]);
+  }, [standalone, startExport, page]);
 
-  const about = [`${project.familyName}${hasVariations ? "" : ` ${project.styleName}`}`, `${glyphCount} glyphs`, ...(errorCount > 0 ? [counted(errorCount, "error")] : [])].join(" · ");
+  const changeInfo = (fields: Partial<FontProject>) => {
+    dispatch({ type: "COMMIT_PROJECT", project: { ...project, ...fields } });
+    // The panel that has the font stands still while this window is open, and hears of it then
+    if (standalone) tellPanels({ type: "fontInfo", fields });
+  };
+  const showGlyph = (name: string) => {
+    if (!standalone) return onShowGlyph?.(name);
+    tellPanels({ type: "showGlyph", name });
+    window.setTimeout(closeDialog, 100);
+  };
+  const styleName = isVariable(format) || isForEditors || isAll ? (hasVariations ? `All ${styles.length || project.masters.length}` : project.styleName) : (styleMenu.find(({ value }) => value === style)?.label ?? project.styleName);
+
+  const about = [`${project.familyName}${hasVariations ? "" : ` ${project.styleName}`}`, `${glyphCount} glyphs`, ...(errorCount > 0 ? [`${errorCount} critical`] : [])].join(" · ");
 
   return (
     <div className="ai-dialog">
-      <div className="ai-dialog-body">
-        <div className="ai-dialog-row">
-          <span className="ai-dialog-label">Format:</span>
-          <MenuSelect className="ai-menu-select--dialog" width={MENU_WIDTH} value={format} options={formats} onChange={(value) => setFormat(value as ExportFormat)} />
-        </div>
-        {!isSingle && (
+      <div className="ai-dialog-tabs" role="tablist">
+        {PAGES.map((name) => (
+          <button key={name} type="button" role="tab" aria-selected={page === name} className={page === name ? "is-active" : ""} onClick={() => setPage(name)}>
+            {name === "Checks" && checks.length > 0 ? `Checks (${checks.length})` : name}
+          </button>
+        ))}
+      </div>
+      <div className={`ai-dialog-body ${page === "Format" ? "" : "is-list"}`} role="tabpanel" aria-label={page}>
+        {page === "Metadata" && <MetadataPage project={project} style={styleName} onChange={changeInfo} />}
+        {page === "Checks" && <ChecksPage checks={checks} onShowGlyph={showGlyph} />}
+        {page === "Format" && (
+          <>
           <div className="ai-dialog-row">
-            <span className="ai-dialog-label">Style:</span>
-            <MenuSelect className="ai-menu-select--dialog" width={MENU_WIDTH} value={style} options={styleMenu} onChange={setStyle} />
+            <span className="ai-dialog-label">Format:</span>
+            <MenuSelect className="ai-menu-select--dialog" width={MENU_WIDTH} value={format} options={formats} onChange={(value) => setFormat(value as ExportFormat)} />
           </div>
-        )}
-        {!isForEditors && (
-          <div className="ai-dialog-row">
-            <span className="ai-dialog-label">Set:</span>
-            <MenuSelect className="ai-menu-select--dialog" width={MENU_WIDTH} value={characters} options={characterMenu} onChange={setCharacters} />
-            {characters === OWN_CHARACTERS && <input className="ai-dialog-input" autoFocus placeholder="Letters to keep" aria-label="Characters to Keep" value={ownCharacters} onChange={(e) => setOwnCharacters(e.target.value)} />}
-          </div>
-        )}
-
-        <fieldset className="ai-dialog-group">
-          <legend>Options</legend>
-          <Checkbox label="Include Kerning and Marks" isChecked={includeKerningAndMarks || isForEditors} isDisabled={isForEditors} onChange={setIncludeKerningAndMarks} />
-          <Checkbox
-            label="Autohint"
-            title="Sets heads, feet and bars of letters on whole pixels at small sizes. Zones and stems are in the Masters panel."
-            isChecked={autohint && !isForEditors}
-            isDisabled={isForEditors}
-            onChange={(isOn) => {
-              setAutohint(isOn);
-              window.localStorage.setItem(AUTOHINT_KEY, isOn ? "on" : "off");
-            }}
-          />
-          {isInColor && (
-            <Checkbox
-              label="Include Fill Colors (Color Font)"
-              title="Colors of the fills as layers (COLR). Programs without color fonts show the letters in one color."
-              isChecked={includeColor && !isForEditors}
-              isDisabled={isForEditors}
-              onChange={setIncludeColor}
-            />
+          {!isSingle && (
+            <div className="ai-dialog-row">
+              <span className="ai-dialog-label">Style:</span>
+              <MenuSelect className="ai-menu-select--dialog" width={MENU_WIDTH} value={style} options={styleMenu} onChange={setStyle} />
+            </div>
           )}
-          <Checkbox label="Release Folder with Metadata, License and Specimen" isChecked={isFolder} isDisabled={format === "bundle" || isAll || isForEditors} onChange={setWantsFolder} />
-          {platform && <Checkbox label={platform === "win32" ? "Show in Explorer When Done" : "Show in Finder When Done"} isChecked={showsWhenDone} onChange={setShowsWhenDone} />}
-        </fieldset>
+          {!isForEditors && (
+            <div className="ai-dialog-row">
+              <span className="ai-dialog-label">Set:</span>
+              <MenuSelect className="ai-menu-select--dialog" width={MENU_WIDTH} value={characters} options={characterMenu} onChange={setCharacters} />
+              {characters === OWN_CHARACTERS && <input className="ai-dialog-input" autoFocus placeholder="Letters to keep" aria-label="Characters to Keep" value={ownCharacters} onChange={(e) => setOwnCharacters(e.target.value)} />}
+            </div>
+          )}
+  
+          <fieldset className="ai-dialog-group">
+            <legend>Options</legend>
+            <Checkbox label="Include Kerning and Marks" isChecked={includeKerningAndMarks || isForEditors} isDisabled={isForEditors} onChange={setIncludeKerningAndMarks} />
+            <Checkbox
+              label="Autohint"
+              title="Sets heads, feet and bars of letters on whole pixels at small sizes. Zones and stems are in the Masters panel."
+              isChecked={autohint && !isForEditors}
+              isDisabled={isForEditors}
+              onChange={(isOn) => {
+                setAutohint(isOn);
+                window.localStorage.setItem(AUTOHINT_KEY, isOn ? "on" : "off");
+              }}
+            />
+            {isInColor && (
+              <Checkbox
+                label="Include Fill Colors (Color Font)"
+                title="Colors of the fills as layers (COLR). Programs without color fonts show the letters in one color."
+                isChecked={includeColor && !isForEditors}
+                isDisabled={isForEditors}
+                onChange={setIncludeColor}
+              />
+            )}
+            <Checkbox label="Release Folder with Metadata, License and Specimen" isChecked={isFolder} isDisabled={format === "bundle" || isAll || isForEditors} onChange={setWantsFolder} />
+            {platform && <Checkbox label={platform === "win32" ? "Show in Explorer When Done" : "Show in Finder When Done"} isChecked={showsWhenDone} onChange={setShowsWhenDone} />}
+          </fieldset>
+          </>
+        )}
       </div>
 
       <footer className="ai-dialog-footer">

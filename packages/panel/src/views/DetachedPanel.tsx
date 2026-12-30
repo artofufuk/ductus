@@ -79,6 +79,8 @@ export function DetachedPanel({ view }: { view: PanelView | "stage" }) {
       showInStage("hinting");
       tellPanels({ type: "openStage" });
     },
+    // The last edit has to be in the font that is exported
+    exportFont: () => void window.setTimeout(() => tellPanels({ type: "exportFont" }), BROADCAST_INTERVAL_MS + 100),
     chosenNames: stage.chosenNames,
     // The master may be new, too
     master: (action, masterId) => void window.setTimeout(() => tellPanels({ type: "master", action, masterId }), BROADCAST_INTERVAL_MS + 100),

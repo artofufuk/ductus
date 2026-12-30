@@ -32,6 +32,8 @@ export interface PanelActions {
   master: (action: MasterAction, masterId: string) => void;
   /** Shows the letters of the stage with their hints, and opens it. */
   openHinting: () => void;
+  /** Opens the export dialog, as the button of the main panel does. */
+  exportFont: () => void;
   /** Letters chosen in the sheet, whose pairs the kerning list shows. */
   chosenNames?: string[];
 }
@@ -56,7 +58,7 @@ export const PANELS = {
   proof: { title: "Proof", render: () => <ProofView /> },
   masters: { title: "Masters", render: ({ master, openHinting }) => <MastersView onMaster={master} onOpenHinting={openHinting} />, worksWithoutGlyphs: true },
   features: { title: "OpenType Features", render: () => <OpenTypeView />, worksWithoutGlyphs: true },
-  info: { title: "Metadata", render: () => <FeaturesView />, worksWithoutGlyphs: true },
+  info: { title: "Metadata", render: ({ exportFont }) => <FeaturesView onExport={exportFont} />, worksWithoutGlyphs: true },
   problems: { title: "Problems", render: ({ showGlyph, openGlyph }) => <DiagnosticsView onSelectGlyph={showGlyph} onOpenGlyph={openGlyph} />, worksWithoutGlyphs: true },
   notes: { title: "Notes", render: ({ showGlyph }) => <NotesView onSelectGlyph={showGlyph} /> }
 } satisfies Record<string, Panel>;

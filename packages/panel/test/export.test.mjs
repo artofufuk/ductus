@@ -8,7 +8,7 @@ import { after, afterEach, describe, it } from "node:test";
 import { dialogs, loadViews, show } from "./dom.mjs";
 import { smallFont, withMasters } from "./letters-for-tests.mjs";
 
-const [{ createBlankProject }, engine, { ExportView }] = await loadViews("@ductus/font-engine", "/src/views/ExportView.tsx");
+const [{ createBlankProject }, engine, { ExportView }, { StudioShell }, { takeOver }, { FeaturesView }] = await loadViews("@ductus/font-engine", "/src/views/ExportView.tsx", "/src/components/StudioShell.tsx", "/src/lib/handover.ts", "/src/views/FeaturesView.tsx");
 const one = smallFont(createBlankProject());
 const three = withMasters(engine, one);
 
@@ -19,8 +19,9 @@ after(() => rmSync(folder, { recursive: true }));
 const save = { asked: [], answer: undefined };
 const revealed = [];
 const require = createRequire(import.meta.url);
+const { act } = require("react");
 Object.assign(globalThis, {
-  cep_node: { require: (id) => (id === "child_process" ? { execFile: (...command) => revealed.push(command) } : require(id)) },
+  cep_node: { require: (id) => (id === "child_process" ? { execFile: (...command) => revealed.push(command) } : id === "os" ? { ...require("node:os"), homedir: () => folder } : require(id)) },
   cep: {
     fs: {
       showSaveDialogEx: (_title, _start, types, name) => {
@@ -138,7 +139,7 @@ describe("the export dialog", () => {
     const view = await open({ ...one, glyphs: { ...one.glyphs, V: { ...one.glyphs.V, contours: [contour] } } });
     dialogs.answers.push(false);
     await view.press("Export…");
-    assert.match(dialogs.shown[0], /^The Font Has 1 Error\n/);
+    assert.match(dialogs.shown[0], /^The Font Has 1 Critical Problem\n/);
     assert.equal(save.asked.length, 0);
     save.answer = join("missing", "Font.otf");
     await view.press("Export…");
@@ -389,5 +390,160 @@ describe("the export dialog", () => {
     save.answer = "Notes.ttf";
     await view.press("Export…");
     assert.match(dialogs.shown.join("\n"), /anchor 'top' has no position/);
+  });
+});
+
+describe("the pages of the export dialog", () => {
+  const broken = { ...one, glyphs: { ...one.glyphs, V: { ...one.glyphs.V, contours: [{ ...one.glyphs.V.contours[0], closed: false }] }, e: { ...one.glyphs.e, contours: one.glyphs.e.contours.map(engine.reverseContour) } } };
+
+  it("save names and credits in the font, which the file then has", async () => {
+    const view = await open({ ...one, postscriptName: "MyFont-Regular" });
+    await view.press("Metadata");
+    assert.match(view.text(), /Style:Regular/);
+    await view.fill("Family", "Kesit Şık");
+    await view.fill("Version", "2.5");
+    await view.fill("Designer", "Somebody");
+    await view.fill("License", "OFL-1.1");
+    const { familyName, postscriptName, versionMajor, versionMinor, designer, license } = view.font();
+    assert.deepEqual([familyName, postscriptName, versionMajor, versionMinor, designer, license], ["Kesit Şık", "KesitSik-Regular", 2, 500, "Somebody", "OFL-1.1"]);
+    await view.fill("Version", "two");
+    assert.equal(view.field("Version").value, "2.500");
+    assert.equal(view.font().versionMajor, 2);
+    save.answer = "Named.otf";
+    await view.press("Export…");
+    const written = fontIn("Named.otf");
+    assert.deepEqual([written.familyName, written.postscriptName, written.versionMajor, written.designer], ["Kesit Şık", "KesitSik-Regular", 2, "Somebody"]);
+  });
+
+  it("keep a name of somebody's own when the family gets another one", async () => {
+    const view = await open({ ...one, postscriptName: "Own-Name" });
+    await view.press("Metadata");
+    await view.fill("Family", "Other");
+    assert.equal(view.font().postscriptName, "Own-Name");
+  });
+
+  it("tell what is critical before what is not, and lead to the letter", async () => {
+    const went = [];
+    const view = await open(broken, { onShowGlyph: (name) => went.push(name) });
+    await view.press(/^Checks/);
+    const rows = view.rows().map((row) => row.textContent);
+    assert.match(rows[0], /^CriticalVThe path is open/);
+    assert.ok(rows.some((text) => /^Suggestione?The path runs the wrong way|^Suggestione/.test(text)), rows.join("|"));
+    assert.equal(rows.findLastIndex((text) => text.startsWith("Critical")), rows.findIndex((text) => text.startsWith("Suggestion")) - 1);
+    await view.pressOn(view.rows()[0]);
+    assert.deepEqual(went, ["V"]);
+    assert.equal(save.asked.length, 0);
+  });
+
+  it("leave out letters that are not in the font", async () => {
+    const view = await open({ ...broken, glyphs: { ...broken.glyphs, V: { ...broken.glyphs.V, export: false } } });
+    await view.press(/^Checks/);
+    assert.ok(!view.rows().some((row) => row.textContent.startsWith("Critical")));
+    assert.ok(view.rows().some((row) => /1 letter left out of the font/.test(row.textContent)));
+  });
+});
+
+describe("a font that is opened again", () => {
+  const withFeature = (font) => ({
+    ...font,
+    kerningClasses: { left: { "@MMK_L_A": ["A", "Aacute"] }, right: { "@MMK_R_V": ["V"] } },
+    kerning: [{ left: "@MMK_L_A", right: "@MMK_R_V", value: -44 }, { left: "A", right: "V", value: -60, exception: true }],
+    glyphs: { ...font.glyphs, "A.ss01": { ...font.glyphs.A, name: "A.ss01", unicode: null, character: undefined, advanceWidth: 640 } },
+    features: [...(font.features ?? []).filter(({ tag }) => tag !== "ss01"), { tag: "ss01", title: "Set 1", enabled: true, autoGenerate: false, code: "sub A by A.ss01;" }]
+  });
+  const code = (font) => JSON.stringify([font.features, font.rawFeaHeader]);
+
+  for (const [label, file, isVariable] of [["TrueType (.ttf)", "r.ttf"], ["OpenType (.otf)", "r.otf"], ["Web Font (.woff2)", "r.woff2"], ["Variable TrueType (.ttf)", "v.ttf", true], ["Variable Web Font (.woff2)", "v.woff2", true]]) {
+    it(`has its letters, metrics, kerning and features: ${label}`, async () => {
+      const source = withFeature(isVariable ? three : one);
+      const view = await open(source);
+      if (label !== "OpenType (.otf)") await view.choose("OpenType (.otf)", label);
+      save.answer = file;
+      await view.press("Export…");
+      const zlib = require("node:zlib");
+      const written = engine.openFont(join(folder, file), { readBytes: (path) => new Uint8Array(readFileSync(path)), decompress: (data) => new Uint8Array(zlib.brotliDecompressSync(data)), brotliDecompress: (data) => new Uint8Array(zlib.brotliDecompressSync(data)) }).project;
+      for (const name of ["A", "V", "O", "e", "Aacute"]) {
+        assert.equal(written.glyphs[name].advanceWidth, source.glyphs[name].advanceWidth, name);
+        assert.equal(written.glyphs[name].unicode, source.glyphs[name].unicode, name);
+        const [before, after] = [source, written].map((font) => engine.contoursBounds(engine.decomposeGlyph(font, name)));
+        for (const side of ["xMin", "yMin", "xMax", "yMax"]) assert.ok(Math.abs(before[side] - after[side]) <= 1, `${name} ${side}`);
+      }
+      const { unitsPerEm, ascender, descender, capHeight, xHeight } = source.metrics;
+      assert.deepEqual([written.metrics.unitsPerEm, written.metrics.ascender, written.metrics.descender, written.metrics.capHeight, written.metrics.xHeight], [unitsPerEm, ascender, descender, capHeight, xHeight]);
+      assert.deepEqual([engine.getKerningValue(written, "A", "V").value, engine.getKerningValue(written, "Aacute", "V").value], [-60, -44]);
+      assert.match(code(written), /ss01/);
+      assert.match(code(written), /sub A by A\.ss01/);
+      assert.equal(written.axes.length, isVariable ? 2 : 0);
+      if (isVariable) assert.equal(written.masters.length, 3);
+    });
+  }
+
+  it("takes the place of the file that was there, whole, and Cancel leaves that alone", async () => {
+    const path = join(folder, "again.otf");
+    writeFileSync(path, "an older and much longer file ".repeat(5000));
+    const view = await open(one);
+    save.answer = null;
+    await view.press("Export…");
+    assert.ok(readFileSync(path, "utf8").startsWith("an older"));
+    save.answer = "again.otf";
+    await view.press("Export…");
+    assert.equal(fontIn("again.otf").glyphs.A.advanceWidth, 600);
+    assert.ok(readFileSync(path).length < 20000, "nothing is left of the longer file");
+    assert.deepEqual(readdirSync(folder).filter((name) => name.includes("again") && name !== "again.otf"), []);
+  });
+});
+
+describe("the export window of Illustrator", () => {
+  afterEach(() => void delete window.__adobe_cep__);
+
+  /** Presses Export where a window opens, or does not, and waits until the panel has looked. */
+  async function press(t, opens) {
+    delete window.__adobe_cep__;
+    shown = await show(StudioShell, one);
+    const asked = [];
+    const said = [];
+    window.__adobe_cep__ = {
+      addEventListener() {}, removeEventListener() {}, dispatchEvent() {}, getSystemPath: () => "",
+      requestOpenExtension: (id) => (asked.push(id), opens(id)),
+      evalScript(script, done) {
+        const [, name, json] = /DuctusHost\.(\w+)\((.*)\)/s.exec(script) ?? [];
+        if (name === "showAlert") said.push(JSON.parse(json).title);
+        done?.(JSON.stringify({ ok: true, result: {} }));
+      }
+    };
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    await shown.press("Export");
+    await act(async () => t.mock.timers.tick(1));
+    await act(async () => t.mock.timers.tick(9000));
+    t.mock.timers.reset();
+    return { asked: asked.filter((id) => id.endsWith(".export")), said };
+  }
+
+  it("says nothing when it opens and takes the font", async (t) => {
+    let taken = null;
+    const { asked, said } = await press(t, (id) => id.endsWith(".export") && (taken = takeOver()));
+    assert.deepEqual([asked.length, said], [1, []]);
+    assert.equal(taken.glyphs.A.advanceWidth, 600);
+  });
+
+  it("is missed when it does not open, or cannot", async (t) => {
+    assert.deepEqual((await press(t, () => {})).said, ["The Export Window Did Not Open"]);
+    assert.equal(takeOver(), null, "the font does not stay behind");
+    await shown.close();
+    assert.deepEqual((await press(t, () => { throw new Error("no"); })).said, ["The Export Window Did Not Open"]);
+  });
+
+  it("opens from the metadata as well", async () => {
+    let pressed = 0;
+    shown = await show(FeaturesView, one, { props: { onExport: () => pressed++ } });
+    await shown.press("Export Font");
+    assert.equal(pressed, 1);
+    await shown.close();
+    shown = await show(StudioShell, one);
+    await shown.press("Metadata");
+    await shown.settle(300);
+    await shown.press("Export Font");
+    await shown.settle(300);
+    assert.ok(shown.all(".ai-dialog").length === 1);
   });
 });

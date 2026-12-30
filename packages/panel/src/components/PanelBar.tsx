@@ -130,7 +130,7 @@ export function PanelBar({
       <button
         className={`ai-flat-icon-btn ${isExporting ? "is-active" : ""}`}
         onClick={onExport}
-        title="Export Font…"
+        title="Export Font… Makes font files. Save Project in the menu keeps your work"
         aria-label="Export"
       >
         <Icon name="export" />

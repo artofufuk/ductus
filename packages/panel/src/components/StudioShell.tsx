@@ -3,7 +3,7 @@ import { hasOutline } from "@ductus/font-engine";
 import { askUser, messageOf, showAlert } from "../lib/alert";
 import { isRunningInIllustrator, openExportExtension, readAutoFitSetting, writeAutoFitSetting } from "../lib/cep";
 import { focusExistingGlyphArtboardInIllustrator, setAutoFitInIllustrator } from "../lib/illustrator";
-import { handOver } from "../lib/handover";
+import { handOver, takeBack, wasTakenOver } from "../lib/handover";
 import { tellKernMaster } from "../lib/kern-master";
 import { slotOf, withGlyphFor } from "../lib/new-glyph";
 import { useFindings } from "../lib/outlines";
@@ -39,6 +39,8 @@ const BottomStage = lazy(() => import("./BottomStage").then((m) => ({ default: m
 
 const FIRST_SLOT: GlyphSlot = { name: "A", unicode: 0x0041, char: "A", drawn: true };
 /** After the panel has come up. */
+/** So long the export window may take to open. While it is open this panel stands still, and looks after that. */
+const EXPORT_OPENS_MS = 8000;
 const LOAD_PANELS_AFTER_MS = 1000;
 /** For an edit in another panel to arrive before the masters change. */
 const EDIT_ARRIVES_MS = 60;
@@ -129,13 +131,21 @@ export function StudioShell() {
     void activateSlot({ ...slot, drawn: Boolean(existing && isDrawn(project, existing)) });
   };
 
+  const openExportWindow = () => {
+    const sayWhy = () => {
+      takeBack();
+      void showAlert("The Export Window Did Not Open", "Illustrator has not opened it. Close other windows of Illustrator that wait for an answer, and choose Export Font… again. If that does not help, quit Illustrator and open it again. The font is as it was.");
+    };
+    if (!openExportExtension()) return sayWhy();
+    window.setTimeout(() => wasTakenOver() || sayWhy(), EXPORT_OPENS_MS);
+  };
   const exportFont = () => {
     if (!hasLetters) return void showAlert("There Is Nothing to Export", "Draw a letter on an artboard first, or open a font.", false);
     if (!handOver(session.font) && isRunningInIllustrator()) {
       return void showAlert("The Font Cannot Be Exported Now", "Ductus could not leave it for the export window in its folder Ductus/Temporary. The disk may be full, or the folder may belong to another account.");
     }
     // Not before the click is over: the panel stands still while the dialog is open
-    if (isRunningInIllustrator()) window.setTimeout(openExportExtension, 0);
+    if (isRunningInIllustrator()) window.setTimeout(openExportWindow, 0);
     else setExporting(true);
   };
 
@@ -208,6 +218,7 @@ export function StudioShell() {
     // After the edit that may have made it
     master: (action, masterId) =>
       void window.setTimeout(() => void (action === "delete" ? session.deleteMaster(masterId) : session.showMaster(masterId, action === "redraw")), EDIT_ARRIVES_MS),
+    exportFont: () => exportFont(),
     chosenNames
   };
 
@@ -218,6 +229,12 @@ export function StudioShell() {
         return actions.openGlyph(message.name, message.character, message.unicode);
       case "selectPair":
         return sequence.showPair(message.left, message.right);
+      case "exportFont":
+        return exportFont();
+      case "showGlyph":
+        return actions.showGlyph(message.name);
+      case "fontInfo":
+        return dispatch({ type: "COMMIT_PROJECT", project: { ...session.font, ...message.fields } });
       case "openStage":
         return void openStage();
       case "master":
@@ -316,7 +333,7 @@ export function StudioShell() {
             </div>
             <div className="ai-main" style={{ borderTop: "none", borderBottom: "none" }}>
               <Suspense fallback={null}>
-                <ExportView />
+                <ExportView onShowGlyph={actions.showGlyph} />
               </Suspense>
             </div>
           </aside>

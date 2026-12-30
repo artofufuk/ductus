@@ -74,6 +74,9 @@
 - Points on half a unit between two TrueType curves are no problem, and neither are spaces and control characters without a drawing. Liberation Serif Italic had 5,243 notes about such points and has none now.
 - Labels have a mark as well as a color: a check mark, a cross and an exclamation mark. The letter that is selected has a frame, so that nobody takes one for the other.
 - `Notes` is a panel for what the team says about a letter. Each note has the name of who wrote it and the time, can be answered, resolved and opened again, and is kept in the project file. The tile of the letter shows how many are open. Nothing is sent anywhere, and no exported font or source has the notes.
+- The export dialog has three pages at its usual size. `Format` is as before; `Metadata` has names, version and credits, and an edit is kept in the font at once; `Checks` lists what was found, critical things before suggestions, and a click leads to the letter.
+- When Illustrator does not open the export window the panel says so and what to do. `Export Font…` is in the Metadata panel, too.
+- In the web test the lists for the text, the width and the style look and work alike in every browser, with the keyboard, too. Going back to `Sample text` shows that text, where the first language came before. An axis has a field for any value, and the style reads `Custom` between two styles.
 - The faint letter to draw over becomes smaller where it would reach out of its artboard, as `ffi` did. The artboard and the letter keep their width.
 - The weight fields of the Outline panel make letters with counters heavier, such as `O`. Both sides of a stroke moved the same way, so that it stayed as wide as it was.
 - The Unicode list has a table as its icon, which nobody takes for the plus beside it. In Proof the figures and the sample in all sizes have icons of their own, and a sample is marked only as long as its text is there.
