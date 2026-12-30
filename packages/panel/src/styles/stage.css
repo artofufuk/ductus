@@ -386,7 +386,8 @@
   left: 0;
   right: 0;
   bottom: 0;
-  height: 3px;
+  height: 5px;
+  pointer-events: none;
 }
 
 .ai-glyph-tile.is-left-out .ai-glyph-tile-stage > svg {
