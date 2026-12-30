@@ -11,6 +11,10 @@ export type PanelMessage =
   | { type: "choose"; names: string[] }
   /** The master to kern, see ./kern-master. */
   | { type: "kernMaster"; masterId: string }
+  /** What the stage shows, see ./stage-mode. */
+  | { type: "stageMode"; mode: "kerning" | "hinting" }
+  /** The main panel opens the stage, if it is closed. */
+  | { type: "openStage" }
   /** What to do with a master on the artboards, see PanelActions. */
   | { type: "master"; action: MasterAction; masterId: string }
   /** Back into a drawer of the main panel. */

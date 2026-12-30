@@ -8,42 +8,45 @@ import { useKernMaster } from "../lib/kern-master";
 import { useStableCallback } from "../lib/use-stable-callback";
 import { useStudio } from "../state/project-store";
 import { NewPair, PairSearch } from "./kerning/PairForms";
+import { PairHead } from "./kerning/PairHead";
 import { PairList } from "./kerning/PairList";
 import { displayPairs, kernedGlyphs, matchingPairs, pairKey, shortLabel, sideOf } from "./kerning/pairs";
 import { PairTools } from "./kerning/PairTools";
-
-const TABS = [["pairs", "Pairs"], ["classes", "Classes"]] as const;
-type Tab = (typeof TABS)[number][0];
 
 interface KerningViewProps {
   selectedSequence?: string[];
   onSelectPair?: (left: string, right: string) => void;
 }
 
-/** The pairs and the classes of the master that is kerned. */
+/** The pairs of the master that is kerned. The classes are behind a button of the toolbar. */
 export function KerningView(props: KerningViewProps) {
   const { state } = useStudio();
   const { project } = state;
   const { masterId } = useKernMaster(project);
-  const [tab, setTab] = useState<Tab>("pairs");
+  const [showsClasses, setShowsClasses] = useState(false);
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", minWidth: 0 }}>
       <KernMasterSelect className="ai-kern-master" />
-      <div className="ai-subtabs ai-subtabs--list" role="tablist">
-        {TABS.map(([id, label]) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} className={`ai-subtab ${tab === id ? "is-active" : ""}`} onClick={() => setTab(id)}>
-            {label}
+      {showsClasses ? (
+        <>
+          <button type="button" className="ai-disclosure-title ai-back-row" aria-label="Pairs" title="Back to the Pairs" onClick={() => setShowsClasses(false)}>
+            <svg width="7" height="7" viewBox="0 0 7 7" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
+              <path d="M5 .8L2 3.5l3 2.7" />
+            </svg>
+            <span>Classes</span>
           </button>
-        ))}
-      </div>
-      {tab === "classes" ? <KerningClasses key={state.openedFonts} masterId={masterId} /> : <Pairs key={state.openedFonts} {...props} />}
+          <KerningClasses key={state.openedFonts} masterId={masterId} />
+        </>
+      ) : (
+        <Pairs key={state.openedFonts} {...props} onShowClasses={() => setShowsClasses(true)} />
+      )}
     </div>
   );
 }
 
 const NOBODY: string[] = [];
 
-function Pairs({ selectedSequence = NOBODY, onSelectPair }: KerningViewProps) {
+function Pairs({ selectedSequence = NOBODY, onSelectPair, onShowClasses }: KerningViewProps & { onShowClasses: () => void }) {
   const { state, dispatch } = useStudio();
   const { project, selectedGlyphName } = state;
   const { masterId, view } = useKernMaster(project);
@@ -106,6 +109,7 @@ function Pairs({ selectedSequence = NOBODY, onSelectPair }: KerningViewProps) {
 
   return (
     <>
+      {active && <PairHead view={view} pair={active} kerned={kerned} onKern={(value) => kern(active.left, active.right, value)} />}
       {search !== null && <PairSearch query={search} onChange={setSearch} onClose={() => setSearch(null)} />}
       {isAdding && <NewPair onAdd={addPair} onClose={() => setAdding(false)} />}
       <PairList pairs={pairs} activeKey={activeKey} query={query} onActivate={setChosenKey} onKern={(pair, value) => kern(pair.left, pair.right, value)} />
@@ -118,6 +122,7 @@ function Pairs({ selectedSequence = NOBODY, onSelectPair }: KerningViewProps) {
         onToggleAdding={() => setAdding((v) => !v)}
         onAutoKern={autoKern}
         onToggleException={toggleException}
+        onShowClasses={onShowClasses}
         onCopy={copyCode}
         onRemove={removePair}
       />

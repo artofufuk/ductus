@@ -12,11 +12,12 @@ interface PairToolsProps {
   onToggleAdding: () => void;
   onAutoKern: () => void;
   onToggleException: () => void;
+  onShowClasses: () => void;
   onCopy: () => void;
   onRemove: () => void;
 }
 
-export function PairTools({ isSearching, isAdding, hasPair, kerned, onToggleSearch, onToggleAdding, onAutoKern, onToggleException, onCopy, onRemove }: PairToolsProps) {
+export function PairTools({ isSearching, isAdding, hasPair, kerned, onToggleSearch, onToggleAdding, onAutoKern, onToggleException, onShowClasses, onCopy, onRemove }: PairToolsProps) {
   const isException = kerned?.isException ?? false;
   return (
     <ToolbarFooter>
@@ -38,6 +39,9 @@ export function PairTools({ isSearching, isAdding, hasPair, kerned, onToggleSear
         onClick={onToggleException}
       >
         <Icon name={isException ? "unlock" : "lock"} />
+      </button>
+      <button type="button" className="ai-flat-icon-btn" title="Classes: Letters That Are Kerned Alike" aria-label="Classes" onClick={onShowClasses}>
+        <Icon name="classes" />
       </button>
       <button type="button" className="ai-flat-icon-btn" title="Copy Kerning FEA Rules" aria-label="Copy FEA" onClick={onCopy}>
         <Icon name="copy" />

@@ -32,14 +32,13 @@ function sampleAt(project: FontProject, at: Record<string, number>): { letters: 
 }
 
 /** Letters at a place of the axes, and the list of the styles that have a name. */
-export function StylesTab({ project, styles: { styles, at, chosen, goTo, rename } }: { project: FontProject; styles: Styles }) {
+export function StyleList({ project, styles: { styles, at, chosen, goTo, rename } }: { project: FontProject; styles: Styles }) {
   const { axes, metrics } = project;
   const sample = useMemo(() => sampleAt(project, at), [project, at]);
   const [renamed, setRenamed] = useState<FontInstance | null>(null);
   return (
     <>
-      <div className="ai-char-panel" style={{ flexShrink: 0 }}>
-        {sample.letters.length > 0 && (
+      {sample.letters.length > 0 && (
           <svg className="ai-style-sample" viewBox={`0 0 ${sample.width} ${metrics.ascender - metrics.descender}`} preserveAspectRatio="xMidYMid meet" aria-label={chosen?.name ?? styleNameAt(at)}>
             {sample.letters.map((letter, i) => (
               <path key={i} d={letter.path} transform={`translate(${letter.x} 0)`} />
@@ -51,8 +50,7 @@ export function StylesTab({ project, styles: { styles, at, chosen, goTo, rename 
             <PlaceFields only={new Set(axes.map(({ tag }) => tag))} place={{ wght: at.wght ?? 400, wdth: at.wdth ?? 100, slnt: at.slnt ?? 0 }} onChange={(tag, value) => goTo({ ...at, [tag]: value })} />
           </div>
         )}
-      </div>
-      <div style={{ flex: 1, minHeight: 0, display: "flex", borderTop: "1px solid var(--ai-border)" }}>
+      <div className="ai-style-list">
         <div className="ai-term-box ai-mono">
           {styles.length === 0 && (
             <div className="ai-empty-note" style={{ fontFamily: "inherit", paddingLeft: 28 }}>
@@ -83,14 +81,14 @@ export function StylesTab({ project, styles: { styles, at, chosen, goTo, rename 
   );
 }
 
-interface StylesToolsProps {
+interface StyleToolsProps {
   styles: Styles;
   hasAxes: boolean;
   showsPreview: boolean;
   onTogglePreview: () => void;
 }
 
-export function StylesTools({ styles: { absent, chosen, addMissing, addHere, remove }, hasAxes, showsPreview, onTogglePreview }: StylesToolsProps) {
+export function StyleTools({ styles: { absent, chosen, addMissing, addHere, remove }, hasAxes, showsPreview, onTogglePreview }: StyleToolsProps) {
   return (
     <>
       <button type="button" className={`ai-flat-icon-btn ${showsPreview ? "is-active" : ""}`} title="Preview the Style on the Artboard" aria-label="Preview Style" onClick={onTogglePreview}>

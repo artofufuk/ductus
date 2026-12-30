@@ -5,11 +5,12 @@ import { onPanelMenu, setPanelMenu } from "../lib/panel-menu";
 import { onPanelMessage, tellPanels } from "../lib/panel-messages";
 import { settlePanel } from "../lib/panel-window";
 import { useIllustratorTheme } from "../lib/use-illustrator-theme";
+import { showInStage } from "../lib/stage-mode";
 import { useStageSequence } from "../lib/use-stage-sequence";
 import { PanelContent, type PanelActions, type PanelView } from "../panels";
 import { BROADCAST_INTERVAL_MS, useStudio } from "../state/project-store";
 
-const KerningStage = lazy(() => import("../components/KerningStage").then((m) => ({ default: m.KerningStage })));
+const BottomStage = lazy(() => import("../components/BottomStage").then((m) => ({ default: m.BottomStage })));
 
 const closePanel = () => {
   if (window.__adobe_cep__) window.__adobe_cep__.closeExtension?.();
@@ -51,7 +52,7 @@ export function DetachedPanel({ view }: { view: PanelView | "stage" }) {
     return (
       <div className="ai-root-col is-stage-only">
         <Suspense fallback={null}>
-          <KerningStage
+          <BottomStage
             sequence={stage.sequence}
             activePairIndex={stage.pairIndex}
             typeMode={stage.isTyping}
@@ -74,6 +75,10 @@ export function DetachedPanel({ view }: { view: PanelView | "stage" }) {
     // The glyph may be new, and has to be there first
     openGlyph: (name, character, unicode) => void window.setTimeout(() => tellPanels({ type: "openGlyph", name, character, unicode }), BROADCAST_INTERVAL_MS + 100),
     selectPair: (left, right) => tellPanels({ type: "selectPair", left, right }),
+    openHinting: () => {
+      showInStage("hinting");
+      tellPanels({ type: "openStage" });
+    },
     chosenNames: stage.chosenNames,
     // The master may be new, too
     master: (action, masterId) => void window.setTimeout(() => tellPanels({ type: "master", action, masterId }), BROADCAST_INTERVAL_MS + 100),

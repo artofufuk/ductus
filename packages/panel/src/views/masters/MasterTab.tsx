@@ -1,6 +1,6 @@
-import { autoKernProject, autoSpaceProject, checkCompatibility, defaultMasterId, draftGlyphs, masterPlace, masterStem, renameMaster, restyleMaster, setMaster, setMasterPlace, setUnitsPerEm, sortedStyles, undrawnGlyphs } from "@ductus/font-engine";
+import { autoKernProject, autoSpaceProject, checkCompatibility, defaultMasterId, draftGlyphs, masterLayer, masterPlace, masterStem, renameMaster, restyleMaster, setMaster, setMasterPlace, setUnitsPerEm, sortedStyles, styleNameAt, undrawnGlyphs } from "@ductus/font-engine";
 import type { FontMaster, FontProject, FontVerticalMetrics } from "@ductus/shared";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { FieldIcon, Icon } from "../../components/Icons";
 import { MenuSelect, type MenuOption } from "../../components/MenuSelect";
 import { StepperField } from "../../components/StepperField";
@@ -11,6 +11,7 @@ import { syncGuidesInIllustrator } from "../../lib/illustrator";
 import { NameInput } from "./NameInput";
 import { PlaceFields } from "./PlaceFields";
 import { METRIC_FIELDS, type Place } from "./places";
+import { SlantChoice } from "./SlantChoice";
 
 /** `isDrawnAnew`: letters changed, and the artboards have to show it. */
 export type Commit = (next: FontProject, message: string, isDrawnAnew?: boolean) => void;
@@ -22,38 +23,43 @@ const MOST_NAMED = { letters: 40, misfits: 8 };
 interface MasterTabProps {
   project: FontProject;
   master: FontMaster;
-  /** Another italic angle slants the letters, too. */
-  slantsLetters: boolean;
   commit: Commit;
 }
 
-/** The place, the heights and the letters of one master. */
-export function MasterTab({ project, master, slantsLetters, commit }: MasterTabProps) {
+/** What the name of a master says, and where it comes from. */
+function nameNote(name: string, place: Place): string {
+  const usual = styleNameAt(place);
+  const shape = [`weight ${place.wght}`, ...(place.wdth !== 100 ? [`width ${place.wdth}%`] : []), ...(place.slnt !== 0 ? [`angle ${-place.slnt}°`] : [])].join(", ");
+  return name === usual ? `Named after ${shape}. Another place gives another name.` : `The name was typed or came with the font. By ${shape} it would be ${usual}.`;
+}
+
+/** The name of a master, its place among the others and the letters that it lacks. */
+export function MasterFields({ project, master, commit, onAddSlanted }: MasterTabProps & { /** Adds a master like this one at another angle. */ onAddSlanted: (place: Place) => void }) {
   const place = useMemo(() => masterPlace(project, master.id), [project, master.id]);
   const stem = useMemo(() => masterStem(project, master.id), [project, master.id]);
-  const { unitsPerEm } = project.metrics;
+  /** An angle that somebody has typed, until it is clear what it means. */
+  const [angle, setAngle] = useState<number | null>(null);
+  useEffect(() => setAngle(null), [master.id, place.slnt]);
+  const hasLetters = useMemo(() => Object.keys(project.glyphs).some((name) => (masterLayer(project, name, master.id)?.contours.length ?? 0) > 0), [project, master.id]);
 
-  const movePlace = (tag: keyof Place, value: number) => {
+  const movePlace = (tag: keyof Place, value: number, slants = false) => {
     try {
       const moved = setMasterPlace(project, master.id, tag, value);
-      const slants = tag === "slnt" && slantsLetters;
       const next = slants ? restyleMaster(moved, master.id, { slant: place.slnt - value }) : moved;
-      commit(next, `${master.name}: ${tag === "slnt" ? `${-value}°` : value}`, slants);
-      if (tag === "slnt" && !slants && isRunningInIllustrator()) syncGuidesInIllustrator(master.metrics).catch(() => {});
+      commit(next, `${master.name}: ${tag === "slnt" ? `${value === 0 ? 0 : -value}°` : value}`, slants);
+      if (tag === "slnt" && !slants && isRunningInIllustrator()) syncGuidesInIllustrator({ ...master.metrics, ...(next.masters.find(({ id }) => id === master.id)?.metrics ?? {}) }).catch(() => {});
     } catch (error) {
       void showAlert("The Master Cannot Be There", reasonOf(error));
     }
   };
-  const changeMetrics = (metrics: Partial<Omit<FontVerticalMetrics, "unitsPerEm">>) => {
-    commit(setMaster(project, master.id, { metrics }), Object.values(metrics).join());
-    if (isRunningInIllustrator()) syncGuidesInIllustrator({ ...master.metrics, ...metrics }).catch(() => {});
-  };
+  const chooseAngle = (value: number) => (hasLetters && value !== place.slnt ? setAngle(value) : movePlace("slnt", value));
 
   return (
-    <div className="ai-char-panel" style={{ flex: 1, overflowY: "auto" }}>
+    <>
       <NameInput title="Name of the Master" value={master.name} onCommit={(name) => commit(renameMaster(project, master.id, name), name)} />
+      <p className="ai-master-note">{nameNote(master.name, place)}</p>
       <div className="ai-char-grid">
-        <PlaceFields place={place} onChange={movePlace} />
+        <PlaceFields place={angle === null ? place : { ...place, slnt: angle }} onChange={(tag, value) => (tag === "slnt" ? chooseAngle(value) : movePlace(tag, value))} />
         {stem !== null && (
           <StepperField
             icon={<FieldIcon name="stemsVertical" width={21} height={19} />}
@@ -66,35 +72,59 @@ export function MasterTab({ project, master, slantsLetters, commit }: MasterTabP
           />
         )}
       </div>
-      <div className="ai-char-divider" />
-      <div className="ai-char-grid">
-        {METRIC_FIELDS.map(([field, icon, title, min, max, step, presets]) => (
-          <StepperField
-            key={field}
-            icon={<FieldIcon name={icon} width={21} height={19} />}
-            title={title}
-            value={master.metrics[field]}
-            min={min}
-            max={max}
-            step={step}
-            presets={presetsOf(presets)}
-            onChange={(value) => changeMetrics({ [field]: value })}
-          />
-        ))}
-        <StepperField
-          icon={<FieldIcon name="em" width={21} height={19} />}
-          title="Units per Em, of All Masters"
-          value={unitsPerEm}
-          min={256}
-          max={4096}
-          step={100}
-          presets={presetsOf(EM_PRESETS)}
-          // On the artboards nothing moves: letters and guides have other numbers, and the same size
-          onChange={(value) => commit(setUnitsPerEm(project, value), String(value))}
+      {angle !== null && (
+        <SlantChoice
+          masterName={master.name}
+          from={place.slnt === 0 ? 0 : -place.slnt}
+          to={angle === 0 ? 0 : -angle}
+          canAdd={angle !== 0}
+          onCancel={() => setAngle(null)}
+          onChoose={(way) => {
+            setAngle(null);
+            if (way === "master") onAddSlanted({ ...place, slnt: angle });
+            else movePlace("slnt", angle, way === "slant");
+          }}
         />
-      </div>
+      )}
       <BehindMenu masters={sortedStyles(project.masters).filter(({ id }) => id !== master.id)} />
       <LettersToDraw project={project} master={master} commit={commit} />
+    </>
+  );
+}
+
+/** The heights of the letters of a master, and the em that all of them share. */
+export function HeightFields({ project, master, commit }: MasterTabProps) {
+  const { unitsPerEm } = project.metrics;
+  const changeMetrics = (metrics: Partial<Omit<FontVerticalMetrics, "unitsPerEm">>) => {
+    commit(setMaster(project, master.id, { metrics }), Object.values(metrics).join());
+    if (isRunningInIllustrator()) syncGuidesInIllustrator({ ...master.metrics, ...metrics }).catch(() => {});
+  };
+  return (
+    <div className="ai-char-grid">
+      {METRIC_FIELDS.map(([field, icon, title, min, max, step, presets]) => (
+        <StepperField
+          key={field}
+          icon={<FieldIcon name={icon} width={21} height={19} />}
+          title={title}
+          value={master.metrics[field]}
+          min={min}
+          max={max}
+          step={step}
+          presets={presetsOf(presets)}
+          onChange={(value) => changeMetrics({ [field]: value })}
+        />
+      ))}
+      <StepperField
+        icon={<FieldIcon name="em" width={21} height={19} />}
+        title="Units per Em, of All Masters"
+        value={unitsPerEm}
+        min={256}
+        max={4096}
+        step={100}
+        presets={presetsOf(EM_PRESETS)}
+        // On the artboards nothing moves: letters and guides have other numbers, and the same size
+        onChange={(value) => commit(setUnitsPerEm(project, value), String(value))}
+      />
     </div>
   );
 }
@@ -140,18 +170,14 @@ function LettersToDraw({ project, master, commit }: { project: FontProject; mast
 }
 
 interface MasterToolsProps extends MasterTabProps {
-  onToggleSlanting: () => void;
   onAdd: () => void;
   onDelete: () => void;
 }
 
-/** The buttons below the tabs of the master and of the axes. */
-export function MasterTools({ project, master, slantsLetters, commit, onToggleSlanting, onAdd, onDelete }: MasterToolsProps) {
+/** The buttons below the masters. */
+export function MasterTools({ project, master, commit, onAdd, onDelete }: MasterToolsProps) {
   return (
     <>
-      <button type="button" className={`ai-flat-icon-btn ${slantsLetters ? "is-active" : ""}`} title="Slant the Letters with the Italic Angle" aria-label="Slant Letters" onClick={onToggleSlanting}>
-        <Icon name="slantLetters" />
-      </button>
       <button
         type="button"
         className="ai-flat-icon-btn"

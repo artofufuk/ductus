@@ -29,6 +29,8 @@ export interface PanelActions {
   selectPair: (left: string, right: string) => void;
   /** Puts the letters of a master on the artboards, draws them again, or deletes it. */
   master: (action: MasterAction, masterId: string) => void;
+  /** Shows the letters of the stage with their hints, and opens it. */
+  openHinting: () => void;
   /** Letters chosen in the sheet, whose pairs the kerning list shows. */
   chosenNames?: string[];
 }
@@ -51,7 +53,7 @@ export const PANELS = {
   metrics: { title: "Metrics", render: () => <MetricsView /> },
   kerning: { title: "Kerning", render: ({ chosenNames, selectPair }) => <KerningView selectedSequence={chosenNames} onSelectPair={selectPair} /> },
   proof: { title: "Proof", render: () => <ProofView /> },
-  masters: { title: "Masters", render: ({ master }) => <MastersView onMaster={master} />, worksWithoutGlyphs: true },
+  masters: { title: "Masters", render: ({ master, openHinting }) => <MastersView onMaster={master} onOpenHinting={openHinting} />, worksWithoutGlyphs: true },
   features: { title: "OpenType Features", render: () => <OpenTypeView />, worksWithoutGlyphs: true },
   info: { title: "Metadata", render: () => <FeaturesView />, worksWithoutGlyphs: true },
   problems: { title: "Problems", render: ({ showGlyph }) => <DiagnosticsView onSelectGlyph={showGlyph} />, worksWithoutGlyphs: true }

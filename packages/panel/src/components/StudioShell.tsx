@@ -13,6 +13,7 @@ import { openPanel, watchOpenedPanels } from "../lib/panel-window";
 import { useShellMenu, type ShellCommand } from "../lib/shell-menu";
 import { checkForUpdates, dismissUpdate, type ReleaseNote } from "../lib/updates";
 import { useBottomStage } from "../lib/use-bottom-stage";
+import { showInStage, tellStageMode } from "../lib/stage-mode";
 import { SIDES, useDrawers } from "../lib/use-drawers";
 import { useIllustratorTheme } from "../lib/use-illustrator-theme";
 import { useStableCallback } from "../lib/use-stable-callback";
@@ -33,7 +34,7 @@ import { SideDrawer } from "./SideDrawer";
 import { TopBar } from "./TopBar";
 
 const ExportView = lazy(() => import("../views/ExportView").then((m) => ({ default: m.ExportView })));
-const KerningStage = lazy(() => import("./KerningStage").then((m) => ({ default: m.KerningStage })));
+const BottomStage = lazy(() => import("./BottomStage").then((m) => ({ default: m.BottomStage })));
 
 const FIRST_SLOT: GlyphSlot = { name: "A", unicode: 0x0041, char: "A", drawn: true };
 /** After the panel has come up. */
@@ -88,6 +89,7 @@ export function StudioShell() {
   const openStage = () => (drawers.isStageOut ? openPanel("stage") : stage.open());
   const toggleStage = () => (stage.isOpen ? stage.close() : openStage());
   const toggleTyping = () => {
+    showInStage("kerning");
     sequence.setTyping(!isTypingInStage);
     if (!stage.isOpen) openStage();
   };
@@ -195,6 +197,10 @@ export function StudioShell() {
       // The stage may be a panel of its own
       tellPanels({ type: "selectPair", left, right });
     },
+    openHinting: () => {
+      showInStage("hinting");
+      openStage();
+    },
     // After the edit that may have made it
     master: (action, masterId) =>
       void window.setTimeout(() => void (action === "delete" ? session.deleteMaster(masterId) : session.showMaster(masterId, action === "redraw")), EDIT_ARRIVES_MS),
@@ -208,12 +214,15 @@ export function StudioShell() {
         return actions.openGlyph(message.name, message.character, message.unicode);
       case "selectPair":
         return sequence.showPair(message.left, message.right);
+      case "openStage":
+        return void openStage();
       case "master":
         return actions.master(message.action, message.masterId);
       case "opened": {
         tellPanels({ type: "choose", names: chosenNames });
         const [left, right] = sequence.sequence.slice(sequence.pairIndex);
         if (chosenNames.length < 2 && right) tellPanels({ type: "selectPair", left, right });
+        tellStageMode();
         return tellKernMaster();
       }
       case "dock":
@@ -313,7 +322,7 @@ export function StudioShell() {
 
       {stage.isOpen && (
         <Suspense fallback={null}>
-          <KerningStage
+          <BottomStage
             sequence={sequence.sequence}
             activePairIndex={sequence.pairIndex}
             typeMode={sequence.isTyping}

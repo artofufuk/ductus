@@ -1,34 +1,32 @@
 import { defaultMasterId, sortedStyles } from "@ductus/font-engine";
 import { useState } from "react";
-import { HintingEditor } from "../components/HintingEditor";
+import { Disclosure } from "../components/Disclosure";
+import { Icon } from "../components/Icons";
 import { MenuSelect, type MenuOption } from "../components/MenuSelect";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import { askUser, reasonOf, showAlert } from "../lib/alert";
 import type { PanelActions } from "../panels";
 import { useStudio } from "../state/project-store";
-import { AxesTab } from "./masters/AxesTab";
-import { HintingTools } from "./masters/HintingTools";
-import { MasterTab, MasterTools, type Commit } from "./masters/MasterTab";
+import { AxisFields } from "./masters/AxisFields";
+import { HeightFields, MasterFields, MasterTools, type Commit } from "./masters/MasterTab";
+import { NameInput } from "./masters/NameInput";
 import { NewMaster, withMaster } from "./masters/NewMaster";
 import type { Place } from "./masters/places";
-import { StylesTab, StylesTools } from "./masters/StylesTab";
+import { StyleList, StyleTools } from "./masters/StyleList";
 import { useStylePreview, useStyles } from "./masters/use-styles";
 
-const TABS = [["master", "Master"], ["axes", "Axes"], ["styles", "Styles"], ["hinting", "Hinting"]] as const;
-type Tab = (typeof TABS)[number][0];
-
 const ADD = "__add__";
+const counted = (count: number, one: string, many: string) => (count === 0 ? "None" : `${count} ${count === 1 ? one : many}`);
 
-/** The masters of the font, with their axes, styles and hints. */
-export function MastersView({ onMaster }: { onMaster: PanelActions["master"] }) {
+/** The family, the master that is worked on, and below them the axes and styles of the font. */
+export function MastersView({ onMaster, onOpenHinting }: { onMaster: PanelActions["master"]; onOpenHinting: () => void }) {
   const { state, dispatch } = useStudio();
   const { project, selectedGlyphName } = state;
   const { axes, masters } = project;
   const master = masters.find(({ id }) => id === project.activeMasterId) ?? masters.find(({ id }) => id === defaultMasterId(project)) ?? masters[0];
 
-  const [tab, setTab] = useState<Tab>("master");
   const [isAdding, setAdding] = useState(false);
-  const [slantsLetters, setSlantsLetters] = useState(true);
+  const [showsStyles, setShowsStyles] = useState(false);
   const [showsPreview, setShowsPreview] = useState(true);
 
   const commit: Commit = (next, message, isDrawnAnew = false) => {
@@ -37,7 +35,7 @@ export function MastersView({ onMaster }: { onMaster: PanelActions["master"] }) 
     if (isDrawnAnew) onMaster("redraw", next.activeMasterId);
   };
   const styles = useStyles(project, commit);
-  useStylePreview(project, selectedGlyphName, styles.at, tab === "styles" && showsPreview);
+  useStylePreview(project, selectedGlyphName, styles.at, showsStyles && showsPreview && !isAdding);
 
   const createMaster = (wanted: Place, source: string) => {
     try {
@@ -45,7 +43,6 @@ export function MastersView({ onMaster }: { onMaster: PanelActions["master"] }) 
       commit(added.project, `Added ${added.project.masters.at(-1)!.name}`);
       onMaster("show", added.masterId);
       setAdding(false);
-      setTab("master");
     } catch (error) {
       void showAlert("The Master Cannot Be Added", reasonOf(error));
     }
@@ -64,34 +61,36 @@ export function MastersView({ onMaster }: { onMaster: PanelActions["master"] }) 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
       <div className="ai-char-panel" style={{ flexShrink: 0, paddingBottom: 0 }}>
+        <NameInput title="Font Family" value={project.familyName} onCommit={(familyName) => commit({ ...project, familyName }, familyName)} />
         <MenuSelect className="ai-menu-select--char" width="100%" value={isAdding ? ADD : master.id} options={masterOptions} onChange={chooseMaster} />
-        {!isAdding && (
-          <div className="ai-subtabs" role="tablist">
-            {TABS.map(([id, label]) => (
-              <button key={id} type="button" role="tab" aria-selected={tab === id} className={`ai-subtab ${tab === id ? "is-active" : ""}`} onClick={() => setTab(id)}>
-                {label}
-              </button>
-            ))}
-          </div>
-        )}
       </div>
 
       {isAdding ? (
         <NewMaster project={project} onCancel={() => setAdding(false)} onAdd={createMaster} />
       ) : (
         <>
-          {tab === "master" && <MasterTab {...common} slantsLetters={slantsLetters} />}
-          {tab === "axes" && <AxesTab project={project} commit={commit} />}
-          {tab === "styles" && <StylesTab project={project} styles={styles} />}
-          {tab === "hinting" && <HintingEditor project={project} master={master} onChange={commit} />}
+          <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+            <div className="ai-char-panel">
+              <MasterFields {...common} onAddSlanted={(place) => createMaster(place, `draft:${master.id}`)} />
+            </div>
+            <Disclosure title="Heights" isOpenAtFirst>
+              <HeightFields {...common} />
+            </Disclosure>
+            <Disclosure title="Axes" note={axes.length === 0 ? "None" : axes.map(({ name }) => name).join(", ")}>
+              <AxisFields project={project} commit={commit} />
+            </Disclosure>
+            <Disclosure title="Styles" note={counted(styles.styles.length, "style", "styles")} onToggle={setShowsStyles}>
+              <StyleList project={project} styles={styles} />
+              <div className="ai-section-tools">
+                <StyleTools styles={styles} hasAxes={axes.length > 0} showsPreview={showsPreview} onTogglePreview={() => setShowsPreview((v) => !v)} />
+              </div>
+            </Disclosure>
+          </div>
           <ToolbarFooter>
-            {tab === "styles" ? (
-              <StylesTools styles={styles} hasAxes={axes.length > 0} showsPreview={showsPreview} onTogglePreview={() => setShowsPreview((v) => !v)} />
-            ) : tab === "hinting" ? (
-              <HintingTools {...common} />
-            ) : (
-              <MasterTools {...common} slantsLetters={slantsLetters} onToggleSlanting={() => setSlantsLetters((v) => !v)} onAdd={() => setAdding(true)} onDelete={() => void deleteMaster()} />
-            )}
+            <button type="button" className="ai-flat-icon-btn" title="Hinting, in the Stage below the Letters" aria-label="Hinting" onClick={onOpenHinting}>
+              <Icon name="hinting" />
+            </button>
+            <MasterTools {...common} onAdd={() => setAdding(true)} onDelete={() => void deleteMaster()} />
           </ToolbarFooter>
         </>
       )}

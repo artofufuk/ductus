@@ -1,4 +1,5 @@
 import type { ContextMode, StageAlign } from "./types";
+import { showInStage } from "../../lib/stage-mode";
 import { Icon } from "../Icons";
 import { ToolbarFooter } from "../ToolbarFooter";
 import React from "react";
@@ -45,6 +46,9 @@ export function StageTools({ activeLeft, activeRight, align, bypassKerning, clam
     <ToolbarFooter style={{ justifyContent: "space-between" }}>
       {/* Left: Live Type, Pair Navigation & Visual Proofing Modes */}
       <div className="ai-row is-joined">
+        <button type="button" className="ai-flat-icon-btn" onClick={() => showInStage("hinting")} title="Hinting of These Letters" aria-label="Show Hinting">
+          <Icon name="hinting" />
+        </button>
         {onToggleTypeMode && (
           <button
             type="button"

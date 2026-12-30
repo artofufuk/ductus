@@ -707,13 +707,90 @@ describe("the masters panel", () => {
     assert.ok(names().includes("Medium"));
   });
 
-  it("adds a zone and measures again", async () => {
-    const view = await openMasters(three);
-    await view.press("Hinting");
-    await view.press("Add Zone");
-    assert.ok(view.font().masters[0].hinting.zones.length > 1);
-    await view.press("Measure Hinting");
-    assert.equal(view.font().masters[0].hinting, undefined);
+  it("asks what another angle means, and slants the letters once", async () => {
+    const view = await openMasters(one);
+    const isSlanted = () => {
+      const [first, , third] = view.font().glyphs.A.contours[0].nodes;
+      return third.x - 550 - (first.x - 50);
+    };
+    await view.fill("Italic Angle", "12");
+    assert.match(view.text(), /shapes of its own/);
+    assert.deepEqual([view.font() === one, isSlanted()], [false, 0]);
+    await view.press("Cancel");
+    assert.equal(view.field("Italic Angle").value, "0°");
+    await view.fill("Italic Angle", "12");
+    await view.press("Apply");
+    const by12 = isSlanted();
+    assert.equal(by12, Math.round(700 * Math.tan((12 * Math.PI) / 180)));
+    assert.deepEqual(view.asked, [["redraw", view.font().activeMasterId]]);
+    // From there on only the difference
+    await view.fill("Italic Angle", "14");
+    assert.match(view.text(), /by 2°/);
+    await view.press("Apply");
+    assert.ok(Math.abs(isSlanted() - 700 * Math.tan((14 * Math.PI) / 180)) <= 2, `${isSlanted()}`);
+    // The angle of letters that are drawn so already
+    await view.fill("Italic Angle", "13");
+    await view.press("Set the angle only");
+    const before = view.font().glyphs.A.contours;
+    await view.press("Apply");
+    assert.equal(view.font().glyphs.A.contours, before);
+    assert.equal(view.font().metrics.italicAngle, -13);
+  });
+
+  it("keeps the upright letters when a slanted master is wanted beside them", async () => {
+    const view = await openMasters(one);
+    await view.fill("Italic Angle", "12");
+    await view.press("Keep Regular, and add a slanted master");
+    await view.press("Apply");
+    const { masters, glyphs } = view.font();
+    assert.deepEqual(masters.map(({ name }) => name), ["Regular", "Italic"]);
+    assert.deepEqual(glyphs.A.contours, one.glyphs.A.contours);
+    assert.notDeepEqual(glyphs.A.layers[masters[1].id].contours, one.glyphs.A.contours);
+    assert.deepEqual(view.asked, [["show", masters[1].id]]);
+  });
+
+  it("says where the name of a master comes from", async () => {
+    const view = await openMasters({ ...three, activeMasterId: three.masters[1].id });
+    assert.match(view.text(), /Named after weight 700/);
+    await view.fill("Name of the Master", "Schwer");
+    assert.match(view.text(), /typed or came with the font\. By weight 700 it would be Bold/);
+    await view.fill("Font Family", "Kesit");
+    assert.equal(view.font().familyName, "Kesit");
+  });
+});
+
+describe("the stage", () => {
+  it("shows the hints of the letters that are kerned, and goes back to the same place", async () => {
+    shown = await show(StudioShell, three);
+    await shown.settle(30);
+    await shown.press("Masters");
+    await shown.settle(300);
+    await shown.press("Hinting");
+    for (let tries = 0; tries < 50 && shown.all(".ai-hint-stage").length === 0; tries++) await shown.settle(50);
+    const layer = (name) => shown.all(".ai-stage-layer").find((own) => own.querySelector(name === "kerning" ? ".ai-bottom-kern-stage" : ".ai-hint-stage"));
+    const isShown = (name) => layer(name) !== undefined && !layer(name).hasAttribute("hidden");
+    assert.deepEqual(["kerning", "hinting"].map(isShown), [false, true]);
+    await shown.press("Add Zone");
+    assert.ok(shown.font().masters[0].hinting.zones.length > 1);
+    await shown.press("Measure Hinting");
+    assert.equal(shown.font().masters[0].hinting, undefined);
+
+    await shown.press("Show Kerning");
+    await shown.press("Live Type in Stage");
+    await shown.typeIn(shown.all(".ai-bottom-kern")[0].querySelector("input"), "AVO");
+    await shown.press("Zoom In");
+    await shown.press("Next Pair");
+    const box = () => layer("kerning").querySelector(".ai-bottom-kern-stage").querySelector("svg").getAttribute("viewBox");
+    const text = () => shown.all(".ai-bottom-kern")[0].querySelector("input").value;
+    const before = [box(), text()];
+    await shown.press("Show Hinting");
+    assert.deepEqual(["kerning", "hinting"].map(isShown), [false, true]);
+    await shown.fill("Size in Pixels", "22");
+    await shown.press("Show Kerning");
+    assert.deepEqual([box(), text()], before);
+    await shown.press("Show Hinting");
+    assert.equal(shown.field("Size in Pixels").value, "22");
+    await shown.press("Show Kerning");
   });
 });
 
@@ -1251,5 +1328,36 @@ describe("the proof", () => {
     await view.press("Kerning");
     assert.deepEqual([view.button("Kerning").getAttribute("aria-pressed"), view.button("Kerning").title], ["false", "Kerning (Off)"]);
     assert.match(view.elements().find(({ style }) => style.fontFeatureSettings).style.fontFeatureSettings, /"kern" 0/);
+  });
+});
+
+describe("the pair that is kerned", () => {
+  const inClasses = { ...one, kerningClasses: { left: { "@MMK_L_A": ["A", "Aacute"] }, right: { "@MMK_R_V": ["V"] } }, kerning: [] };
+  const valueOf = (font, left, right) => getKerningValue(font, left, right).value;
+
+  it("is shown first, with a value that goes to its classes, or to it alone", async () => {
+    const view = await open("Kerning", inClasses, { props: { selectedSequence: ["A", "V", "Aacute", "V"], onSelectPair: nothing } });
+    const list = view.all(".ai-term-box")[0];
+    const head = view.all(".ai-pair-head")[0];
+    assert.ok(view.elements().indexOf(head) < view.elements().indexOf(list));
+    assert.match(head.textContent, /All letters of their classes/);
+    await view.fill("Kerning of A V (UPM)", "-70");
+    assert.deepEqual([valueOf(view.font(), "A", "V"), valueOf(view.font(), "Aacute", "V")], [-70, -70]);
+    // One pair of its own, and the others as before
+    await view.press("Kerning Exception");
+    assert.match(head.textContent, /only, apart from their classes/);
+    await view.fill("Kerning of A V (UPM)", "-90");
+    assert.deepEqual([valueOf(view.font(), "A", "V"), valueOf(view.font(), "Aacute", "V")], [-90, -70]);
+    await view.press("Kerning Exception");
+    assert.deepEqual([valueOf(view.font(), "A", "V"), valueOf(view.font(), "Aacute", "V")], [-70, -70]);
+  });
+
+  it("is there again after a look at the classes", async () => {
+    const view = await open("Kerning", inClasses, { props: { selectedSequence: ["A", "V"], onSelectPair: nothing } });
+    await view.press("Classes");
+    assert.equal(view.all(".ai-pair-head").length, 0);
+    assert.match(view.text(), /First Letter/);
+    await view.press("Pairs");
+    assert.equal(view.all(".ai-pair-head").length, 1);
   });
 });

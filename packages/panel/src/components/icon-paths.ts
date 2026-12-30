@@ -136,6 +136,10 @@ export const TOOL_ICONS = {
   textLeft: { line: "M1 2.5h11M1 4.5h7M1 6.5h11M1 8.5h7M1 10.5h11" },
   textCenter: { line: "M1 2.5h11M3 4.5h7M1 6.5h11M3 8.5h7M1 10.5h11" },
   textRight: { line: "M1 2.5h11M5 4.5h7M1 6.5h11M5 8.5h7M1 10.5h11" },
+  // letters that belong together
+  classes: { line: "M1.5 1.5h10v10h-10z", fill: "M3 4h2v5H3zM6 4h1v5H6zM8 4h2v5H8z" },
+  // a letter in whole pixels
+  hinting: { fill: "M1 1h3v11H1zM5 1h3v3H5zM9 5h3v7H9z", dash: "M8.5 1.5h3v3" },
   guides: { line: "M0 9.5h13", dash: "M1 3.5h11M8.5 1v11" },
   zoomOut: { line: `${LENS}M3 5.5h5`, fill: LENS_HANDLE },
   zoomIn: { line: `${LENS}M3 5.5h5M5.5 3v5`, fill: LENS_HANDLE },
@@ -197,6 +201,7 @@ export const FIELD_ICONS = {
   // the shape of the outline
   stemsVertical: { fill: "M3 3h3v11H3zM11 3h3v11h-3zM6 8h5v1H6z" },
   stemsHorizontal: { fill: "M3 3h1v11H3zM13 3h1v11h-1zM4 7h9v3H4z" },
+  kerning: { line: "M10.4 .7L6.4 10.8", fill: `${V(0, 1, 7.4, 9, 1.7)}${A(9.6, 10, 7.4, 9, 1.7)}M2 14L6 11.5v5zM15 14L11 11.5v5zM6 13.5h5v1H6z` },
   // what was measured: the arrows show from where to where
   stemWidth: { line: "M6.5 11v5M10.5 11v5", fill: "M6 1h5v8H6zM5 13.5L2 11v5zM12 13.5L15 11v5z" },
   stemHeight: { line: "M11 6.5h5M11 10.5h5", fill: "M1 6h8v5H1zM13.5 5L11 2h5zM13.5 12L11 15h5z" },

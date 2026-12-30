@@ -6,8 +6,6 @@ import { Icon } from "./Icons";
 import { NumberInput, TextInput } from "./NumberInput";
 
 const SAMPLE = "Hamburgefonstiv";
-/** The letter in large has as many pixels across, at least. */
-const LARGE_HEIGHT = 190;
 
 function trace(context: CanvasRenderingContext2D, rings: HintedLetter["hinted"], x: number, baseline: number, scale = 1): void {
   context.beginPath();
@@ -27,25 +25,39 @@ function trace(context: CanvasRenderingContext2D, rings: HintedLetter["hinted"],
   }
 }
 
+interface HintPreviewProps {
+  project: FontProject;
+  master: FontMaster;
+  /** The letters to show until somebody types others. */
+  sample: readonly string[];
+  /** The one of them to show large, until somebody clicks another. */
+  glyphName: string;
+  /** How high the letter in large is, in pixels, at least. */
+  height: number;
+  onChange: (project: FontProject, message: string) => void;
+}
+
 /**
  * Letters as the TrueType font has them at a size: the panel runs the same
  * instructions as the screen of a reader. A height of the letter in large can
  * be moved by a pixel at this size alone.
  */
-export function HintPreview({ project, master, onChange }: { project: FontProject; master: FontMaster; onChange: (project: FontProject, message: string) => void }) {
+export function HintPreview({ project, master, sample, glyphName, height, onChange }: HintPreviewProps) {
   const [size, setSize] = useState(16);
   const [text, setText] = useState("");
   const [isHinted, setHinted] = useState(true);
   const [chosen, setChosen] = useState("");
+  useEffect(() => setChosen(""), [glyphName]);
   const word = useRef<HTMLCanvasElement | null>(null);
   const large = useRef<HTMLCanvasElement | null>(null);
 
   const byCharacter = useMemo(() => new Map(Object.values(project.glyphs).flatMap(({ character, name }) => (character ? [[character, name] as const] : []))), [project.glyphs]);
-  const isDrawn = (name: string | undefined): name is string => name !== undefined && (project.glyphs[name].contours.length > 0 || project.glyphs[name].components.length > 0);
-  const drawn = [...(text || SAMPLE)].map((character) => byCharacter.get(character)).filter(isDrawn);
+  const isDrawn = (name: string | undefined): name is string => name !== undefined && project.glyphs[name] !== undefined && (project.glyphs[name].contours.length > 0 || project.glyphs[name].components.length > 0);
+  const typed = text ? [...text].map((character) => byCharacter.get(character)) : sample.length > 2 ? sample : [...sample, ...[...SAMPLE].map((character) => byCharacter.get(character))];
+  const drawn = typed.filter(isDrawn);
   // A new font has few letters, and not those of the sample
   const names = drawn.length > 0 ? drawn : Object.keys(project.glyphs).filter(isDrawn).slice(0, 12);
-  const name = names.includes(chosen) ? chosen : names[0];
+  const name = names.includes(chosen) ? chosen : names.includes(glyphName) ? glyphName : names[0];
 
   const letters = useMemo(() => {
     const own = masterProject(project, master.id);
@@ -63,7 +75,7 @@ export function HintPreview({ project, master, onChange }: { project: FontProjec
   const { unitsPerEm, ascender, descender } = master.metrics;
   const above = Math.ceil((ascender * size) / unitsPerEm) + 2;
   const below = Math.ceil((-descender * size) / unitsPerEm) + 2;
-  const cell = Math.max(2, Math.floor(LARGE_HEIGHT / (above + below)));
+  const cell = Math.max(2, Math.floor(height / (above + below)));
 
   useEffect(() => {
     const canvas = word.current;

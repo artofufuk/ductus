@@ -10,7 +10,7 @@ import type { Commit } from "./MasterTab";
 const ENDS = ["min", "default", "max"] as const;
 
 /** The axes of a variable font, and how far each goes. */
-export function AxesTab({ project, commit }: { project: FontProject; commit: Commit }) {
+export function AxisFields({ project, commit }: { project: FontProject; commit: Commit }) {
   const { axes, masters } = project;
   const missing = STANDARD_AXES.filter(({ tag }) => !axes.some((axis) => axis.tag === tag));
 
@@ -26,7 +26,7 @@ export function AxesTab({ project, commit }: { project: FontProject; commit: Com
   };
 
   return (
-    <div className="ai-char-panel" style={{ flex: 1, overflowY: "auto" }}>
+    <>
       {axes.length > 0 && (
         <div className="ai-axis-row ai-axis-head">
           <span />
@@ -58,6 +58,6 @@ export function AxesTab({ project, commit }: { project: FontProject; commit: Com
           onChange={(tag) => tag && commit(addAxis(project, tag), tag)}
         />
       )}
-    </div>
+    </>
   );
 }

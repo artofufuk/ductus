@@ -2,7 +2,6 @@ import { privateHints, type Hinting } from "@ductus/compiler";
 import { hintingOf, setHinting } from "@ductus/font-engine";
 import type { AlignmentZone, FontMaster, FontProject, MasterHinting } from "@ductus/shared";
 import { useMemo } from "react";
-import { HintPreview } from "./HintPreview";
 import { Icon } from "./Icons";
 import { NumberInput, TextInput } from "./NumberInput";
 
@@ -33,8 +32,6 @@ export function HintingEditor({ project, master, onChange }: { project: FontProj
   const setZones = (next: AlignmentZone[], message: string) => set({ zones: next }, message);
   return (
     <div className="ai-char-panel" style={{ flex: 1, overflowY: "auto" }}>
-      <HintPreview project={project} master={master} onChange={onChange} />
-      {zones.length > 0 && <div className="ai-char-divider" />}
       {zones.length > 0 && (
         <div className="ai-axis-row ai-zone-row ai-axis-head">
           <span />
