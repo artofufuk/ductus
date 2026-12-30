@@ -233,7 +233,7 @@ export function masterProjects(project: FontProject, space: DesignSpace, toleran
         };
       } else if (subModel) {
         const weights = subModel.masterScalars(masters[i].location);
-        const interpolated = interpolateLayerData(base, presentLayers, presentContours, weights);
+        const interpolated = interpolateLayerData({ ...base, contours: contours[defaultIndex]! }, presentLayers, presentContours, weights);
         glyphs[i][name] = {
           ...glyph,
           ...verticalFields(interpolated),
@@ -261,28 +261,14 @@ export function masterProjects(project: FontProject, space: DesignSpace, toleran
     if (mustDecompose) decomposed.add(name);
   }
 
-  // Propagate transitive component presence for glyphs that will be decomposed into outlines.
-  if (decomposed.size > 0) {
-    let changed = true;
-    while (changed) {
-      changed = false;
-      for (const name of decomposed) {
-        const own = present.get(name);
-        const refs = componentRefs.get(name);
-        if (!own || !refs) continue;
-        for (const ref of refs) {
-          const refPresent = present.get(ref);
-          if (!refPresent) continue;
-          for (let i = 0; i < own.length; i++) {
-            if (!own[i] && refPresent[i]) {
-              own[i] = true;
-              changed = true;
-            }
-          }
-        }
-      }
-    }
-  }
+  // A glyph that is drawn out needs a master wherever anything in it has one, also when a part between them stays a composite
+  const presenceOf = (name: string): boolean[] => {
+    const parts = new Set([name]);
+    for (const part of parts) for (const ref of componentRefs.get(part) ?? []) if (present.has(ref)) parts.add(ref);
+    return masters.map((_, i) => [...parts].some((part) => present.get(part)?.[i] === true));
+  };
+  const drawnOut = [...decomposed].map((name) => [name, presenceOf(name)] as const);
+  for (const [name, own] of drawnOut) present.set(name, own);
 
   // A glyph whose component transforms differ between masters (or must be flattened) is drawn as outlines instead.
   if (tolerance !== null) {
