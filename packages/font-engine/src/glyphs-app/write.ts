@@ -6,7 +6,7 @@ import { outlineOf } from "../packed-glyph.js";
 import { featureSources } from "../features/index.js";
 import { defaultMasterId, kerningOfMaster, masterLayer } from "../interpolation/index.js";
 import { isLeftClass, isRightClass } from "../kerning.js";
-import { designValue } from "../ufo/axis-map.js";
+import { denormalize, designValue } from "../ufo/axis-map.js";
 import { Tuple, writeOpenStep, type Writable } from "./plist.js";
 
 const round = (v: number) => Math.round(v * 1000) / 1000 + 0;
@@ -108,12 +108,10 @@ export function serializeGlyphs(project: FontProject): string {
   const defaultId = defaultMasterId(project);
   const only: FontMaster = { id: defaultId, name: project.styleName || "Regular", location: {}, metrics: project.metrics };
   const all = project.masters.length > 0 ? project.masters : [only];
-  // The first master is the default one, unless a parameter names another
-  const drawnBy = (id: string) => Object.values(project.glyphs).filter((glyph) => id === defaultId || glyph.layers?.[id]).length;
-  // A master that only some glyphs have is an intermediate layer of those glyphs
-  const isBetween = ({ id }: FontMaster) => axes.length > 0 && drawnBy(id) < Object.keys(project.glyphs).length / 2;
-  const own = all.filter((master) => !isBetween(master));
-  const between = all.filter(isBetween);
+  // Keep every real master in fontMaster regardless of glyph count; only explicit brace layers stay as layers.
+  const isBraceLayer = ({ id, name }: FontMaster) => axes.length > 0 && id.startsWith("layer-") && /^\{[-\d., ]+\}$/.test(name);
+  const own = all.filter((master) => !isBraceLayer(master));
+  const between = all.filter(isBraceLayer);
   const masters = [...own.filter(({ id }) => id === defaultId), ...own.filter(({ id }) => id !== defaultId)];
   const uuids = new Map(masters.map(({ id }, i) => [id, masterUuid(id, i)]));
   const placeOf = (location: Record<string, number>) => new Tuple(axes.map((axis) => round(designValue(axis, location[axis.tag] ?? axis.default))));
@@ -130,8 +128,12 @@ export function serializeGlyphs(project: FontProject): string {
   groups("kernRight", project.kerningClasses.left);
   groups("kernLeft", project.kerningClasses.right);
 
-  /** Pairs from right to left are kept apart, and their classes named by the other side. */
+  /** Pairs from right to left are kept apart, and their classes named by the other side. Cached per master. */
+  const kerningCache = new Map<string, Record<string, Record<string, number>>>();
   const kerningOf = (master: FontMaster, ofRightToLeft = false): Record<string, Record<string, number>> => {
+    const cacheKey = `${master.id}\0${ofRightToLeft ? 1 : 0}`;
+    const cached = kerningCache.get(cacheKey);
+    if (cached) return cached;
     const kerning: Record<string, Record<string, number>> = {};
     for (const { left, right, value } of kerningOfMaster(project, master.id)) {
       if (isRightToLeft(left, right) !== ofRightToLeft) continue;
@@ -139,6 +141,7 @@ export function serializeGlyphs(project: FontProject): string {
       const second = isRightClass(right) ? `@MMK_${ofRightToLeft ? "L" : "R"}_${plainGroup(right)}` : right;
       (kerning[first] ??= {})[second] = round(value);
     }
+    kerningCache.set(cacheKey, kerning);
     return kerning;
   };
 
@@ -156,6 +159,12 @@ export function serializeGlyphs(project: FontProject): string {
       width: round(layer.advanceWidth),
     };
   };
+  const missingLayer = (masterId: string): Record<string, Writable> => ({
+    layerId: uuids.get(masterId)!,
+    shapes: [],
+    userData: { "com.artofufuk.ductus.missing": 1 },
+    width: 0,
+  });
   const order = [...new Set([...(project.glyphOrder ?? []), ...Object.keys(project.glyphs)])].filter((name) => project.glyphs[name]);
   const axesOf = (name: string) => smartAxes(project.glyphs, name);
   const extremes = new Set(order.flatMap((name) => axesOf(name).map((axis) => `${name}.${axis}`)));
@@ -164,11 +173,16 @@ export function serializeGlyphs(project: FontProject): string {
     const cps = [glyph.unicode, ...(glyph.unicodes ?? [])].filter((cp) => cp !== null && cp !== undefined);
     const key = (value: string | undefined) => value || undefined;
     return {
+      ...(glyph.label !== undefined && { color: glyph.label }),
       ...(glyph.export === false && { export: 0 }),
       glyphname: name,
       ...groupOf.get(name),
       layers: [
-        ...masters.map(({ id }) => ({ ...writeLayer(glyph, masterLayer(project, name, id) ?? glyph, id), ...(axesOf(name).length > 0 && { partSelection: Object.fromEntries(axesOf(name).map((axis) => [axis, 1])) }) })),
+        ...masters.map(({ id }) => {
+          const layer = id === defaultId ? glyph : glyph.layers?.[id];
+          if (!layer) return missingLayer(id);
+          return { ...writeLayer(glyph, layer, id), ...(axesOf(name).length > 0 && { partSelection: Object.fromEntries(axesOf(name).map((axis) => [axis, 1])) }) };
+        }),
         // The extremes of a smart part are further layers of it
         ...axesOf(name).flatMap((extreme) =>
           masters.map(({ id }): Writable => {
@@ -193,14 +207,40 @@ export function serializeGlyphs(project: FontProject): string {
     };
   });
 
+  const mappedAxes = axes.filter((axis) => axis.map && axis.map.length > 0);
+  const axisMappings = mappedAxes.length > 0
+    ? Object.fromEntries(
+        mappedAxes.map((axis) => [
+          axis.tag,
+          Object.fromEntries(
+            axis.map!.map(([from, to]) => [String(round(denormalize(axis, from))), round(denormalize(axis, to))])
+          ),
+        ])
+      )
+    : null;
+  const fontParams: Writable[] = [
+    ...(axisMappings ? [{ name: "Axis Mappings", value: axisMappings }] : []),
+    ...(project.panose && project.panose.length > 0 ? [{ name: "panose", value: project.panose }] : []),
+    ...(project.embedding !== undefined ? [{ name: "fsType", value: project.embedding }] : []),
+  ];
+  const fontUserData: Record<string, Writable> = {
+    ...(axes.length > 0 && {
+      "com.artofufuk.ductus.axisBounds": Object.fromEntries(axes.map((axis) => [axis.tag, [round(axis.min), round(axis.max)]])),
+    }),
+    ...(project.weightClass !== undefined && { "com.artofufuk.ductus.weightClass": project.weightClass }),
+    ...(project.widthClass !== undefined && { "com.artofufuk.ductus.widthClass": project.widthClass }),
+  };
+
   const { header, features } = featureSources(project);
   const font: Writable = {
     ".appVersion": "3300",
     ".formatVersion": 3,
     ...(axes.length > 0 && { axes: axes.map(({ name, tag }) => ({ name, tag })) }),
+    ...(fontParams.length > 0 && { customParameters: fontParams }),
     ...(header && { featurePrefixes: [{ code: header, name: "Ductus" }] }),
     ...(features.length > 0 && { features: features.map(({ tag, code, enabled }) => ({ code: `${code}\n`, ...(!enabled && { disabled: 1 }), tag })) }),
     familyName: project.familyName,
+    ...(project.note && { note: project.note }),
     fontMaster: masters.map((master) => {
       const lines = master.metrics.lines;
       const params: Writable[] = [
@@ -222,7 +262,7 @@ export function serializeGlyphs(project: FontProject): string {
           { name: "winAscent", value: round(lines.win.ascent) },
           { name: "winDescent", value: round(lines.win.descent) },
         ] : []),
-        ...(lines?.useTypo === false ? [{ name: "Use Typo Metrics", value: 0 }] : []),
+        ...(lines?.useTypo !== undefined ? [{ name: "Use Typo Metrics", value: lines.useTypo ? 1 : 0 }] : []),
       ];
       return {
         ...(axes.length > 0 && { axesValues: placeOf(master.location) }),
@@ -234,6 +274,7 @@ export function serializeGlyphs(project: FontProject): string {
           return value === 0 ? {} : { pos: value };
         }),
         name: master.name,
+        ...(master.hinting && { userData: { "com.artofufuk.ductus.hinting": master.hinting as unknown as Writable } }),
       };
     }),
     glyphs,
@@ -241,8 +282,10 @@ export function serializeGlyphs(project: FontProject): string {
       (project.instances ?? []).length > 0 && {
         instances: project.instances!.map(({ name, postscriptName, location }) => ({
           axesValues: placeOf(location),
+          customParameters: [{ name: "Axis Location", value: axes.map((axis) => ({ Axis: axis.name, Location: round(location[axis.tag] ?? axis.default) })) }],
           name,
           ...(location.wght && { weightClass: Math.round(location.wght) }),
+          ...(location.wdth && { widthClass: Math.round(location.wdth) }),
           ...(postscriptName && { properties: [{ key: "postscriptFontName", value: postscriptName }] }),
         })),
       }),
@@ -258,7 +301,9 @@ export function serializeGlyphs(project: FontProject): string {
       if (!value) return [];
       return [isLocal ? { key, values: [{ language: "dflt", value }] } : { key, value }];
     }),
+    ...(project.postscriptName && { postscriptFontName: project.postscriptName }),
     unitsPerEm: project.metrics.unitsPerEm,
+    ...(Object.keys(fontUserData).length > 0 && { userData: fontUserData }),
     versionMajor: project.versionMajor,
     versionMinor: project.versionMinor,
   };
