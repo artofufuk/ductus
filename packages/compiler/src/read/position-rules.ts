@@ -16,7 +16,7 @@ const TYPE = { single: 1, pair: 2, cursive: 3, markToBase: 4, markToLigature: 5,
 const AS_DATA: Readonly<Record<string, (lookup: Lookup) => boolean>> = {
   kern: isKerning,
   dist: isKerning,
-  mark: ({ type }) => type === TYPE.markToBase,
+  mark: ({ type }) => type === TYPE.markToBase || type === TYPE.markToLigature,
   mkmk: ({ type }) => type === TYPE.markToMark,
 };
 /** Features that are built from the kerning and the anchors when a font is compiled. */

@@ -6,7 +6,7 @@ import { encodeLayoutTable, encodeUniformLayoutTable } from "../otl/features.js"
 import { encodeGdef } from "../otl/gdef.js";
 import type { LayoutLookup } from "../otl/layout.js";
 import { kerningLookups } from "./kerning.js";
-import { glyphClassesFromAnchors, markLookups, markSubtables, type LayoutVariations } from "./marks.js";
+import { glyphClassesFromAnchors, ligatureSubtables, markLookups, markSubtables, type LayoutVariations } from "./marks.js";
 
 export type { LayoutVariations } from "./marks.js";
 
@@ -52,7 +52,11 @@ export function buildPositioning(
   const kerning = sources.kern ? kerningLookups(project, glyphIds, variations?.kerningIndex) : [];
   const kern = kerning.map(({ subtables, ignoresMarks }): LayoutLookup => ({ type: 2, flag: attaches && ignoresMarks ? IGNORE_MARKS : 0, subtables }));
   const onBases = sources.mark ? markSubtables(glyphs, variations) : [];
-  const mark: LayoutLookup[] = onBases.length > 0 ? [{ type: 4, flag: 0, subtables: onBases }] : [];
+  const onLigatures = sources.mark ? ligatureSubtables(glyphs, variations) : [];
+  const mark: LayoutLookup[] = [
+    ...(onBases.length > 0 ? [{ type: 4, flag: 0, subtables: onBases }] : []),
+    ...(onLigatures.length > 0 ? [{ type: 5, flag: 0, subtables: onLigatures }] : []),
+  ];
   const mkmk = markToMark.lookups.map(({ subtables, filterSet }): LayoutLookup => ({ type: 6, flag: USE_MARK_FILTERING_SET, subtables, markFilteringSet: filterSet }));
 
   // Letters are joined and moved before marks go on them, and a mark on another after both have a place

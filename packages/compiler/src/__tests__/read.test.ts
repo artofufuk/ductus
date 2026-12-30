@@ -168,8 +168,9 @@ table GDEF { GlyphClassDef [A o], [f_i], [acutecomb V],; } GDEF;`;
     const first = readFont(compileTTF(font, { features: code, includeKerning: false, includeMarks: false }).bytes);
     assert.deepEqual(first.warnings, []);
     const { rawFeaHeader = "", features } = first.project;
-    for (const rule of [/pos cursive o <anchor 0 10> <anchor 500 20>;/, /pos base A <anchor 300 700> mark @\w+;/, /pos ligature f_i <anchor 90 700> mark @\w+ ligComponent <anchor NULL>;/, /pos A' lookup pos_\d+ o' V;|pos A' o' lookup|pos A' lookup/, /lookupflag RightToLeft IgnoreMarks;/, /GlyphClassDef [^;]*\[(V acutecomb|acutecomb V)\]/])
+    for (const rule of [/pos cursive o <anchor 0 10> <anchor 500 20>;/, /pos base A <anchor 300 700> mark @\w+;/, /pos A' lookup pos_\d+ o' V;|pos A' o' lookup|pos A' lookup/, /lookupflag RightToLeft IgnoreMarks;/, /GlyphClassDef [^;]*\[(V acutecomb|acutecomb V)\]/])
       assert.match(rawFeaHeader, rule);
+    assert.deepEqual(first.project.glyphs.f_i.anchors.map((a) => [a.name, a.x, a.y]), [["top_1", 90, 700]]);
     assert.deepEqual(features.map(({ tag }) => tag).sort(), ["abvm", "curs", "dist"]);
     const again = (source: FontProject) => {
       const own = source.features.map(({ tag, code: rules }) => `feature ${tag} { ${rules} } ${tag};`).join("\n");
@@ -482,5 +483,55 @@ describe("license fields", () => {
     assert.equal(pairView.has(0, -1), false);
     assert.throws(() => pairView.part(NaN, 4), OutOfBounds);
     assert.throws(() => pairView.checkCount(0, 100, 1), OutOfBounds);
+  });
+
+  it("round-trips mark-to-ligature anchors (MarkLigPos type 5) including variable anchors", () => {
+    const font = sample();
+    font.glyphs.f_i = glyph("f_i", null, [rect(0, 0, 400, 700)], {
+      advanceWidth: 420,
+      anchors: [
+        { name: "top_1", x: 100, y: 710 },
+        { name: "top_2", x: 320, y: 710 },
+      ],
+    });
+    font.glyphs.lam_alef_ar = glyph("lam_alef-ar", null, [rect(0, 0, 500, 700)], {
+      advanceWidth: 520,
+      anchors: [{ name: "top_2", x: 380, y: 720 }],
+    });
+    const staticOut = compileTTF(font);
+    assert.equal(staticOut.report.validation?.ok, true);
+    const { project: back } = readFont(staticOut.bytes);
+    assert.deepEqual(
+      back.glyphs.f_i.anchors.map((a) => [a.name, a.x, a.y]),
+      [["top_1", 100, 710], ["top_2", 320, 710]]
+    );
+    assert.deepEqual(
+      back.glyphs["lam_alef-ar"].anchors.map((a) => [a.name, a.x, a.y]),
+      [["top_2", 380, 720]]
+    );
+
+    // Variable font ligature anchor deltas round-trip.
+    font.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }];
+    font.masters = [400, 700].map((wght) => ({ id: `w${wght}`, name: `W${wght}`, location: { wght }, metrics: font.metrics }));
+    for (const g of Object.values(font.glyphs)) {
+      g.layers = {
+        w700: {
+          advanceWidth: g.advanceWidth,
+          contours: g.name === "A" ? [rect(50, 0, 580, 700)] : g.contours,
+          anchors: g.name === "f_i"
+            ? [{ name: "top_1", x: 120, y: 740 }, { name: "top_2", x: 360, y: 740 }]
+            : g.anchors,
+          components: g.components,
+        },
+      };
+    }
+    const vfOut = compileVariableTTF(font);
+    assert.equal(vfOut.report.validation?.ok, true);
+    const { project: vfBack } = readFont(vfOut.bytes);
+    const bold = vfBack.masters.find((m) => m.location.wght === 700)!;
+    assert.deepEqual(
+      vfBack.glyphs.f_i.layers![bold.id].anchors.map((a) => [a.name, a.x, a.y]),
+      [["top_1", 120, 740], ["top_2", 360, 740]]
+    );
   });
 });

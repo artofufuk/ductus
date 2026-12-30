@@ -130,4 +130,15 @@ print("FEA_OK")
     ]);
     assert.ok(stdout.includes("FEA_OK"));
   });
+
+  it("emits pos ligature rules for numbered ligature anchors with null placeholders", () => {
+    const project = makeBaseProject({
+      acutecomb: { ...makeGlyph("acutecomb", 0x0301, 0, []), anchors: [{ name: "_top", x: 0, y: 500 }] },
+      f_i: { ...makeGlyph("f_i", null, 400, []), anchors: [{ name: "top_1", x: 100, y: 710 }, { name: "top_2", x: 300, y: 710 }] },
+      "lam_alef-ar": { ...makeGlyph("lam_alef-ar", null, 500, []), anchors: [{ name: "top_2", x: 380, y: 720 }] },
+    });
+    const fea = generateFeatures(project);
+    assert.ok(fea.includes("pos ligature f_i <anchor 100 710> mark @MC_top ligComponent <anchor 300 710> mark @MC_top;"), fea);
+    assert.ok(fea.includes("pos ligature lam_alef-ar <anchor NULL> ligComponent <anchor 380 720> mark @MC_top;"), fea);
+  });
 });

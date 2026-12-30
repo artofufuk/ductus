@@ -95,7 +95,9 @@ export function AnchorsView() {
     const bounds = contoursBounds(activeLayer.contours);
     const cx = bounds ? Math.round((bounds.xMin + bounds.xMax) / 2) : Math.round(activeLayer.advanceWidth / 2);
     const topY = bounds ? Math.round(bounds.yMax + 20) : project.metrics.capHeight + 20;
-    const isMark = activeGlyph.unicode !== null && activeGlyph.unicode >= 0x02b0 && activeGlyph.unicode <= 0x036f;
+    const isMark =
+      (activeGlyph.character !== undefined && /\p{Mn}/u.test(activeGlyph.character)) ||
+      (activeGlyph.unicode !== null && ((activeGlyph.unicode >= 0x02b0 && activeGlyph.unicode <= 0x036f) || (activeGlyph.unicode >= 0x064b && activeGlyph.unicode <= 0x065f) || activeGlyph.unicode === 0x0670));
     const topName = isMark ? "_top" : "top";
     const botName = isMark ? "_bottom" : "bottom";
     const others = anchors.filter((a) => a.name !== topName && a.name !== botName);
@@ -149,7 +151,7 @@ export function AnchorsView() {
           <input
             className="ai-form-input ai-mono"
             autoFocus
-            placeholder="top, bottom, _top..."
+            placeholder="top, top_1, bottom, _top..."
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             onKeyDown={(e) => {

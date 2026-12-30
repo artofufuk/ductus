@@ -2,7 +2,7 @@
 import type { GlyphAnchor } from "@ductus/shared";
 import type { CompiledGlyph } from "../glyphs/extents.js";
 import type { Anchor, AnchorVariation } from "../otl/anchors.js";
-import { encodeMarkAttachment } from "../otl/attachment.js";
+import { encodeMarkAttachment, encodeMarkLigature } from "../otl/attachment.js";
 import { encodeCoverageList } from "../otl/coverage.js";
 import { GLYPH_CLASS } from "../otl/gdef.js";
 
@@ -21,6 +21,22 @@ export interface LayoutVariations {
 
 /** An anchor named `_x` makes its glyph a mark of class x. */
 const isMarkAnchor = (anchor: GlyphAnchor) => anchor.name.startsWith("_");
+const LIGATURE_ANCHOR = /^([^_].*)_(\d+)$/;
+
+/** Parses `top_2` into `["top", 1]` (0-based component index), or null for non-ligature anchors. */
+export function ligatureAnchorPart(name: string): [base: string, component: number] | null {
+  const match = LIGATURE_ANCHOR.exec(name);
+  if (!match) return null;
+  const index = Number(match[2]);
+  return index >= 1 ? [match[1], index - 1] : null;
+}
+
+/** Number of components implied by a glyph name such as `f_i` or `lam_alef-ar`. */
+export function ligatureComponentCount(name: string, maxAnchorIndex: number): number {
+  const stem = name.split(/[.-]/)[0] ?? name;
+  const parts = stem.startsWith("_") ? 1 : stem.split("_").filter(Boolean).length;
+  return Math.max(parts, maxAnchorIndex);
+}
 
 /** Class -> glyph -> anchor. */
 type AnchorsByClass = Map<string, Map<number, Anchor>>;
@@ -55,7 +71,7 @@ function anchorsOf(glyphs: CompiledGlyph[], target: "base" | "mark", variations?
       const anchor: Anchor = { x: source.x, y: source.y, ...(vary && { vary }) };
       if (isMarkAnchor(source)) {
         if (source.name !== "_") record(marks, source.name.slice(1), gid, anchor);
-      } else if (isMark === (target === "mark")) {
+      } else if (isMark === (target === "mark") && ligatureAnchorPart(source.name) === null) {
         record(bases, source.name, gid, anchor);
       }
     }
@@ -75,6 +91,60 @@ function subtablesOf(classes: string[], marks: AnchorsByClass, bases: AnchorsByC
 export function markSubtables(glyphs: CompiledGlyph[], variations?: LayoutVariations): Uint8Array[] {
   const { marks, bases, usable } = anchorsOf(glyphs, "base", variations);
   return groupClasses(usable, marks).flatMap((classes) => subtablesOf(classes, marks, bases));
+}
+
+/** MarkLigPos subtables for glyphs with numbered ligature anchors such as `top_1`, `top_2`. */
+export function ligatureSubtables(glyphs: CompiledGlyph[], variations?: LayoutVariations): Uint8Array[] {
+  const marks: AnchorsByClass = new Map();
+  const ligatures = new Map<number, { name: string; count: number; byClass: Map<string, Map<number, Anchor>> }>();
+  const usedClasses = new Set<string>();
+  for (const { gid, name, glyph } of glyphs) {
+    const anchors = glyph.anchors ?? [];
+    if (anchors.some(isMarkAnchor)) {
+      for (const source of anchors) {
+        if (!isMarkAnchor(source) || source.name === "_") continue;
+        const vary = variations?.anchorIndices?.(name, source.name);
+        record(marks, source.name.slice(1), gid, { x: source.x, y: source.y, ...(vary && { vary }) });
+      }
+      continue;
+    }
+    let maxIdx = 0;
+    const parts: { cls: string; component: number; anchor: Anchor }[] = [];
+    for (const source of anchors) {
+      const part = ligatureAnchorPart(source.name);
+      if (!part) continue;
+      const [cls, component] = part;
+      maxIdx = Math.max(maxIdx, component + 1);
+      const vary = variations?.anchorIndices?.(name, source.name);
+      parts.push({ cls, component, anchor: { x: source.x, y: source.y, ...(vary && { vary }) } });
+    }
+    if (parts.length === 0) continue;
+    const byClass = new Map<string, Map<number, Anchor>>();
+    for (const { cls, component, anchor } of parts) {
+      usedClasses.add(cls);
+      let compMap = byClass.get(cls);
+      if (!compMap) {
+        compMap = new Map();
+        byClass.set(cls, compMap);
+      }
+      compMap.set(component, anchor);
+    }
+    ligatures.set(gid, { name, count: ligatureComponentCount(name, maxIdx), byClass });
+  }
+  const usable = [...marks.keys()].filter((cls) => usedClasses.has(cls)).sort();
+  if (usable.length === 0 || ligatures.size === 0) return [];
+  const byGid = (a: { gid: number }, b: { gid: number }) => a.gid - b.gid;
+  return groupClasses(usable, marks).flatMap((classes) => {
+    const markRows = classes.flatMap((clsName, cls) => [...marks.get(clsName)!].map(([gid, anchor]) => ({ gid, cls, anchor }))).sort(byGid);
+    const ligRows = [...ligatures]
+      .filter(([, entry]) => classes.some((clsName) => entry.byClass.has(clsName)))
+      .map(([gid, { count, byClass }]) => ({
+        gid,
+        components: Array.from({ length: count }, (_, component) => classes.map((clsName) => byClass.get(clsName)?.get(component) ?? null)),
+      }))
+      .sort(byGid);
+    return encodeMarkLigature(classes.length, markRows, ligRows);
+  });
 }
 
 /**

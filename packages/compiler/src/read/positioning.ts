@@ -9,7 +9,7 @@ export interface Kerning {
   kerningClasses: KerningClasses;
 }
 
-const LOOKUP = { pair: 2, markToBase: 4, markToMark: 6 } as const;
+const LOOKUP = { pair: 2, cursive: 3, markToBase: 4, markToLigature: 5, markToMark: 6 } as const;
 /** Fonts of Indic scripts have the same kerning as dist, which programs do not let people switch off. */
 const KERNING_TAGS = ["kern", "dist"];
 /** Bits of a value format before the x advance, which is where kerning stands. */
@@ -330,6 +330,22 @@ export function readAnchors(gpos: LayoutTable, codepointOf: (gid: number) => num
     }
   }
   for (const { marks, bases } of attachments) attach(marks, bases);
+  // Decode MarkLigPos (GPOS Type 5) into numbered ligature anchors (`top_1`, `top_2`, ...).
+  const ligAttachments = lookupsOf(gpos, ["mark"], LOOKUP.markToLigature).reverse().flatMap(({ subtables }) => subtables.flatMap(ligatureAttachmentsOf));
+  for (const { marks, ligatures } of ligAttachments) {
+    const cps = marks.flatMap(([gid]) => codepointOf(gid) ?? []);
+    const count = (test: (cp: number) => boolean) => cps.filter(test).length;
+    const base = cps.length === 0 ? "mark" : count(isAttached) * 2 > cps.length ? "ogonek" : count(isBelow) * 2 > cps.length ? "bottom" : "top";
+    const here = new Set(marks.map(([gid]) => gid));
+    const existing = [...classes.entries()].find(([own, known]) => own.startsWith(base) && [...here].every((gid) => known.has(gid)));
+    let name = existing?.[0] ?? base;
+    if (!existing) {
+      for (let n = 1; classes.has(name); n++) name = `${base}${n <= 26 ? String.fromCharCode(64 + n) : `X${n}`}`;
+      classes.set(name, here);
+    }
+    for (const [gid, at] of marks) add(gid, `_${name}`, at);
+    for (const { gid, component, at } of ligatures) add(gid, `${name}_${component + 1}`, at);
+  }
   return anchors;
 }
 
@@ -356,7 +372,7 @@ function attachmentsOf(t: View): { marks: Placed[]; bases: Placed[] }[] {
   const [marksAt, basesAt] = [t.u16(8), t.u16(10)];
   const variation = (at: number, field: number): VariationRow | null => {
     const device = t.u16(at + 6 + field * 2);
-    return device !== 0 && t.u16(at + device + 4) === 0x8000 ? [t.u16(at + device), t.u16(at + device + 2)] : null;
+    return device !== 0 && t.has(at + device, 6) && t.u16(at + device + 4) === 0x8000 ? [t.u16(at + device), t.u16(at + device + 2)] : null;
   };
   const placeAt = (at: number): Place => {
     const vary: Movement | null = t.u16(at) === 3 ? [variation(at, 0), variation(at, 1)] : null;
@@ -369,4 +385,34 @@ function attachmentsOf(t: View): { marks: Placed[]; bases: Placed[] }[] {
       return offset === 0 ? [] : [[gid, placeAt(basesAt + offset)]];
     }),
   })).filter((own) => own.marks.length > 0 && own.bases.length > 0);
+}
+
+/** The marks and ligature component anchors of each mark class of a MarkLigPos subtable. */
+function ligatureAttachmentsOf(t: View): { marks: Placed[]; ligatures: { gid: number; component: number; at: Place }[] }[] {
+  const [marks, ligs] = [readCoverage(t, t.u16(2)), readCoverage(t, t.u16(4))];
+  const classCount = t.u16(6);
+  const [marksAt, ligsAt] = [t.u16(8), t.u16(10)];
+  const variation = (at: number, field: number): VariationRow | null => {
+    const device = t.u16(at + 6 + field * 2);
+    return device !== 0 && t.has(at + device, 6) && t.u16(at + device + 4) === 0x8000 ? [t.u16(at + device), t.u16(at + device + 2)] : null;
+  };
+  const placeAt = (at: number): Place => {
+    const vary: Movement | null = t.u16(at) === 3 ? [variation(at, 0), variation(at, 1)] : null;
+    return [t.i16(at + 2), t.i16(at + 4), vary?.some(Boolean) ? vary : null];
+  };
+  return Array.from({ length: classCount }, (_, cls) => {
+    const ownMarks = marks.flatMap((gid, i): Placed[] => (t.u16(marksAt + 2 + i * 4) === cls ? [[gid, placeAt(marksAt + t.u16(marksAt + 4 + i * 4))]] : []));
+    const ligatures: { gid: number; component: number; at: Place }[] = [];
+    ligs.forEach((gid, i) => {
+      const attachOffset = t.u16(ligsAt + 2 + i * 2);
+      if (attachOffset === 0) return;
+      const attach = ligsAt + attachOffset;
+      const compCount = t.u16(attach);
+      for (let c = 0; c < compCount; c++) {
+        const offset = t.u16(attach + 2 + (c * classCount + cls) * 2);
+        if (offset !== 0) ligatures.push({ gid, component: c, at: placeAt(attach + offset) });
+      }
+    });
+    return { marks: ownMarks, ligatures };
+  }).filter((own) => own.marks.length > 0 && own.ligatures.length > 0);
 }
