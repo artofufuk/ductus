@@ -44,13 +44,23 @@ export function LettersMenu({ names, onDeleted }: { names: readonly string[]; on
       </button>
       {isOpen && (
         <div className="ai-flyout-popover" role="menu">
-          <div className="ai-label-row">
-            {LABELS.map(({ id, name, color }) => (
-              <button key={id} type="button" role="menuitem" className={`ai-label-dot ${label === id ? "is-selected" : ""}`} style={{ background: color }} title={name} aria-label={`Label ${name}`} onClick={() => run(() => commit(labelLetters(project, letters, id), `${count}: ${name}`))} />
-            ))}
-          </div>
+          {LABELS.map(({ id, name, color }) => (
+            <button
+              key={id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={label === id}
+              className="ai-flyout-item"
+              style={{ display: "flex", alignItems: "center", gap: 8 }}
+              onClick={() => run(() => commit(labelLetters(project, letters, id), `${count}: ${name}`))}
+            >
+              <span className="ai-label-dot" aria-hidden="true" style={{ background: color }} />
+              {name}
+              {label === id && <Icon name="check" style={{ marginLeft: "auto" }} />}
+            </button>
+          ))}
           <button type="button" role="menuitem" className="ai-flyout-item" disabled={!letters.some((name) => project.glyphs[name].label)} onClick={() => run(() => commit(labelLetters(project, letters, undefined), `${count}: no label`))}>
-            No Label
+            Clear Label
           </button>
           <div className="ai-menu-divider" />
           <button type="button" role="menuitem" className="ai-flyout-item" onClick={() => run(() => commit(exportLetters(project, letters, !isExported), `${count}: ${isExported ? "not exported" : "exported"}`))}>
