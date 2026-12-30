@@ -187,11 +187,24 @@ export function ProofView() {
 
         {tags.length > 0 && (
           <div className="ai-feature-row" role="group" aria-label="OpenType Features">
-            {tags.map((tag) => (
-              <button key={tag} type="button" className={`ai-feature-tag ai-mono ${isOn(tag) ? "is-active" : ""}`} aria-pressed={isOn(tag)} title={`${isOn(tag) ? "Switch off" : "Switch on"} ${tag}`} onClick={() => setSwitched((own) => ({ ...own, [tag]: !isOn(tag) }))}>
-                {tag}
-              </button>
-            ))}
+            {tags.map((tag) => {
+              const icon = tag === "kern" ? "kerning" : tag === "dlig" ? "alternates" : null;
+              const label = tag === "kern" ? "Kerning" : tag === "dlig" ? "Discretionary Ligatures" : tag;
+              const active = isOn(tag);
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  className={`${icon ? "ai-flat-icon-btn" : "ai-feature-tag ai-mono"} ${active ? "is-active" : ""}`}
+                  aria-label={label}
+                  aria-pressed={active}
+                  title={`${label} (${active ? "On" : "Off"})`}
+                  onClick={() => setSwitched((own) => ({ ...own, [tag]: !isOn(tag) }))}
+                >
+                  {icon ? <Icon name={icon} /> : tag}
+                </button>
+              );
+            })}
           </div>
         )}
 
@@ -200,7 +213,7 @@ export function ProofView() {
           style={{
             flex: 1,
             minHeight: 190,
-            borderRadius: 4,
+            borderRadius: 0,
             border: "1px solid var(--line-57)",
             background: inverted ? "#1b1b1b" : "#ffffff",
             color: inverted ? "#f2f2f2" : "#111111",
