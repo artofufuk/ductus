@@ -45,7 +45,7 @@ export function StudioShell() {
   const { state, dispatch } = useStudio();
   const { project } = state;
   useIllustratorTheme();
-  const { session } = useArtboardSession(state, dispatch);
+  const { session, files } = useArtboardSession(state, dispatch);
   const { report } = session;
 
   const [blockId, setBlockId] = useState(ENTIRE_FONT);
@@ -150,6 +150,11 @@ export function StudioShell() {
     { hasLetters, checked: checks.flatMap(([command, isOn]) => (isOn ? [command] : [])) },
     {
       open: () => void openFontFile(session),
+      openProject: () => void files.open(),
+      saveProject: () => void files.save(),
+      saveProjectAs: () => void files.save(true),
+      openVersion: () => void files.openVersion(),
+      recoverProject: () => void files.openRecovered(),
       export: exportFont,
       add: () => setAdding(true),
       sync: () => void session.sync(),

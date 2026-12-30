@@ -4,6 +4,15 @@
 
 - The release workflow builds nothing for a release that is published with both installers already. It built them again, and failed when GitHub had no Mac for it.
 
+### projects
+
+- `Save Project`, `Save Project As…` and `Open Project…` in the menu of the panel keep a font as a `.ductus` file: letters, masters, axes, styles, kerning with its classes and exceptions, OpenType code, hints, names, labels and the notes of the team. The format is in [docs/project-file.md](docs/project-file.md).
+  - What was drawn last is read before a project is saved. When it cannot be read nothing is saved, and the message says why.
+  - A file takes the place of the last one only after it was read back from the disk. The last ten files of a project are kept, and `Open Earlier Version…` opens one of them in a document of its own.
+  - A file that somebody else has saved meanwhile is not replaced without a question.
+  - A damaged file, or one of a later version, is not opened, and the font in the panel stays.
+- After a crash the panel offers the copy of work that was in no project file. `Recover Project…` opens any of the copies. The copy has the last edits, too: it was made only with an edit that came 15 seconds after the last one.
+
 ### documents and letters
 
 - A letter that was deleted and brought back with `Undo` has its artboard, outline and kerning again, and `Redo` deletes it again.

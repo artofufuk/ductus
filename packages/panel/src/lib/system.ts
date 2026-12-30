@@ -11,10 +11,13 @@ export interface NodeFs {
   openSync(path: string, flags: string, mode?: number): number;
   writeSync(file: number, data: string): number;
   closeSync(file: number): void;
+  /** Waits until what was written is on the disk itself. */
+  fsyncSync(file: number): void;
+  copyFileSync(from: string, to: string): void;
   chmodSync(path: string, mode: number): void;
   mkdirSync(path: string, options?: { recursive?: boolean; mode?: number }): void;
   readdirSync(path: string): string[];
-  statSync(path: string): { isDirectory(): boolean; isFile(): boolean; mtimeMs: number };
+  statSync(path: string): { isDirectory(): boolean; isFile(): boolean; mtimeMs: number; size: number };
   /** Of the entry itself, and not of what a link leads to. `uid` is 0 on Windows. */
   lstatSync(path: string): { isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean; mode: number; uid: number; mtimeMs: number };
   realpathSync(path: string): string;
@@ -86,15 +89,24 @@ const pathOf = (data: unknown): string | null => {
 };
 
 /** Asks with the open dialog of the system; null when it was cancelled. */
-export function askWhatToOpen(title: string, directory: string, types: readonly string[]): string | null {
+export function askWhatToOpen(title: string, directory: string, types: readonly string[], kind = "Font"): string | null {
   const { showOpenDialogEx } = dialogs();
   if (!showOpenDialogEx) throw new Error("The open dialog needs Illustrator");
-  return pathOf(showOpenDialogEx(false, false, title, directory, [...types], "Font", "Open").data);
+  return pathOf(showOpenDialogEx(false, false, title, directory, [...types], kind, "Open").data);
 }
 
+/** What the save dialog says. */
+interface SaveWords {
+  title: string;
+  /** What the files are called in its list of kinds. */
+  kind: string;
+  button: string;
+}
+const EXPORT_WORDS: SaveWords = { title: "Export Font", kind: "Font", button: "Export" };
+
 /** Asks with the save dialog of the system; null when it was cancelled. */
-export function askWhereToSave(directory: string, name: string, extension: string | null): string | null {
+export function askWhereToSave(directory: string, name: string, extension: string | null, { title, kind, button } = EXPORT_WORDS): string | null {
   const { showSaveDialogEx } = dialogs();
   if (!showSaveDialogEx) throw new Error("The save dialog needs Illustrator");
-  return pathOf(showSaveDialogEx("Export Font", directory, extension ? [extension] : [], name, "Font", "Export", "Save As:").data);
+  return pathOf(showSaveDialogEx(title, directory, extension ? [extension] : [], name, kind, button, "Save As:").data);
 }

@@ -4,7 +4,7 @@ import { onPanelMenu, setPanelMenu, type MenuItem } from "./panel-menu";
 import { useStableCallback } from "./use-stable-callback";
 import { BUILD } from "./version";
 
-export type ShellCommand = "open" | "export" | "add" | "sync" | "autofit" | "spacing" | "stageType" | "languages" | "problems" | "info" | "removeLiveFonts" | "updates";
+export type ShellCommand = "open" | "openProject" | "saveProject" | "saveProjectAs" | "openVersion" | "recoverProject" | "export" | "add" | "sync" | "autofit" | "spacing" | "stageType" | "languages" | "problems" | "info" | "removeLiveFonts" | "updates";
 
 export interface ShellMenuState {
   hasLetters: boolean;
@@ -12,9 +12,15 @@ export interface ShellMenuState {
   checked: readonly ShellCommand[];
 }
 
-const NEEDS_LETTERS = new Set<ShellCommand>(["export", "sync", "spacing", "stageType"]);
+const NEEDS_LETTERS = new Set<ShellCommand>(["saveProject", "saveProjectAs", "export", "sync", "spacing", "stageType"]);
 
 const MENU: readonly ({ id: ShellCommand; label: string } | null)[] = [
+  { id: "openProject", label: "Open Project…" },
+  { id: "saveProject", label: "Save Project" },
+  { id: "saveProjectAs", label: "Save Project As…" },
+  { id: "openVersion", label: "Open Earlier Version…" },
+  { id: "recoverProject", label: "Recover Project…" },
+  null,
   { id: "open", label: "Open Font…" },
   { id: "export", label: "Export Font…" },
   null,

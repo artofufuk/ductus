@@ -41,12 +41,14 @@ Each package uses only the ones above it in this list, through their entry point
 | | `ufo/`, `node/` | UFO and designspace as text, and on disk with the exporters |
 | | `import/` | Font files and sources from disk: which files belong to them, how far links may lead, and what was left out |
 | | `packed-glyph`, `outline-text`, `storage` | Outlines of large fonts as text until their points are needed, and fonts as text for documents and other panels |
+| | `project-file` | Whole projects as [files](project-file.md) with checksums |
 | | `transform`, `sync` | Scaling and slanting of whole letters, and drawings that come from artboards |
 | | `audit` | Preflight checks |
 | `mcp-server` | `bridge`, `project`, `tools/` | The WebSocket to the panel, the active project, the tools |
-| `panel` | `session/` | The main panel and its document: `artboard-session` draws, reads and changes masters, `artboard-reading` is one reading in parts, `font-keeper` saves, `live-font` installs the font to type with |
+| `panel` | `session/` | The main panel and its document: `artboard-session` draws, reads and changes masters, `artboard-reading` is one reading in parts, `font-keeper` saves in the document, `project-files` saves and opens projects and brings them back after a crash, `live-font` installs the font to type with |
 | | `lib/cep`, `lib/illustrator`, `lib/bridge` | What CEP does for a panel, the calls into Illustrator, and the WebSocket to the MCP server |
 | | `lib/private-files`, `lib/project-file` | Fonts on their way to another panel and the page of the web test, in a folder that only the user can open |
+| | `lib/saved-project`, `lib/backup` | Project files with their earlier versions, and copies for recovery |
 | | `lib/write-back`, `lib/merge-reading` | Edits of all panels on their way to the artboards, one after the other, and what was read meanwhile |
 | | `state/`, `lib/history` | The project, and what undo and redo go back to |
 | | `views/`, `components/`, `data/` | The parts of the panel, character ranges |

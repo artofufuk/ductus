@@ -88,12 +88,15 @@ export class ArtboardSession {
   private isLoading = false;
   private isSwitching = false;
   private lastSignature = "";
-  private openDocuments: string[] = [];
+  /** What all open documents are known by, as of the last look. */
+  openDocuments: string[] = [];
   /** What the artboard of a glyph looked like when the glyph was read from it; a changed glyph has none. */
   private readonly artboardKeys = new WeakMap<GlyphData, string>();
   /** The artboards that are being read, and the timer for the next part of them. */
   private reading: ArtboardReading | null = null;
   private nextPart = 0;
+  /** Why the last reading did not bring all that is on the artboards, or null. */
+  private missed: string | null = null;
   /** Somebody wanted to have a document read that is not in front any more, or was saved under another name. */
   private isCutOff = false;
 
@@ -115,6 +118,23 @@ export class ArtboardSession {
   save = async (): Promise<void> => {
     while (this.isSyncing || this.reading) await pause(100);
     await this.keeper.save();
+  };
+
+  /**
+   * Waits until the font has everything: edits of the panel are on the artboards,
+   * and what was drawn there is read. Throws when Illustrator does not let it
+   * be read, for whoever would save half of it.
+   */
+  upToDate = async (): Promise<void> => {
+    if (!isRunningInIllustrator()) return;
+    await this.settle();
+    // Somebody may have gone on to another document since the last look
+    const look = await this.look();
+    if (look) await this.follow(look);
+    await this.settle();
+    await this.sync(true);
+    await this.settle();
+    if (this.missed !== null) throw new Error(this.missed);
   };
 
   /** Shows a font that differs from the last one only in what the artboards have. */
@@ -389,12 +409,14 @@ export class ArtboardSession {
       return this.goOnIn(retryMs);
     }
     this.reading = null;
-    if (reading.isAsked || reading.isUnderWay) this.report(messageOf(error));
+    this.missed = messageOf(error);
+    if (reading.isAsked || reading.isUnderWay) this.report(this.missed);
   }
 
   private async tellRead(reading: ArtboardReading, drawnCount: number): Promise<void> {
     if (drawnCount > 0 && !reading.isAsked) this.liveFont.installLater();
     const [first] = reading.unread;
+    this.missed = reading.isCutShort ? "Another document came to the front before all artboards were read" : first ? `${first[0]} could not be read: ${reasonOf(first[1])}` : null;
     if (first) this.report(`${reading.unread.size === 1 ? `${first[0]} was` : `${first[0]} and ${reading.unread.size - 1} more were`} not read: ${reasonOf(first[1])}`);
     if (!reading.isAsked) return;
     const note = namingNote(reading, this.font);
@@ -433,6 +455,7 @@ export class ArtboardSession {
     if (part.isElsewhere) {
       // The next look finds the font of the document that is in front now
       this.lastSignature = "";
+      reading.isCutShort = true;
       this.takeIn(reading);
       if (reading.names) this.report(`Read ${reading.count} of ${reading.names.length}. Sync goes on`);
       this.isCutOff = reading.isAsked;

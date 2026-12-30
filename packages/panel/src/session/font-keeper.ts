@@ -37,6 +37,7 @@ export class FontKeeper {
   private parts: FontParts | null = null;
   private saving: Promise<void> | null = null;
   private copiedAt = 0;
+  private copyTimer = 0;
   /** When to try once more what could not be saved, and how long that was put off. */
   private retry: { at: number; delayMs: number } | null = null;
 
@@ -99,14 +100,7 @@ export class FontKeeper {
     this.savedFont = font;
     if (data === this.savedData) return;
     this.savedData = data;
-    if (Date.now() - this.copiedAt > BACKUP_INTERVAL_MS) {
-      this.copiedAt = Date.now();
-      try {
-        keepBackup(document, encodeProject(font));
-      } catch {
-        // Backup failures must not prevent saving in the document
-      }
-    }
+    this.copySoon(document);
     const forget = () => {
       if (this.document === document) [this.savedData, this.savedFont] = ["", null];
     };
@@ -119,6 +113,25 @@ export class FontKeeper {
       forget();
       keepBackup(document, encodeProject(this.currentFont()));
       this.putOff(document, error);
+    }
+  }
+
+  /** Copies the font now, or once the last copy is old enough: the last edits before a crash are those that somebody misses. */
+  private copySoon(document: string): void {
+    window.clearTimeout(this.copyTimer);
+    const wait = this.copiedAt + BACKUP_INTERVAL_MS - Date.now();
+    if (wait > 0) {
+      this.copyTimer = window.setTimeout(() => {
+        // A font of another document has copies of its own, and a large one is copied with its parts
+        if (this.document === document && !isLargeFont(this.currentFont())) this.copySoon(document);
+      }, wait);
+      return;
+    }
+    this.copiedAt = Date.now();
+    try {
+      keepBackup(document, encodeProject(this.currentFont()));
+    } catch {
+      // Backup failures must not prevent saving in the document
     }
   }
 

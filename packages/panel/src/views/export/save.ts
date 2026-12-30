@@ -2,7 +2,7 @@
 import { serializeGlyphs, serializeUfoSources, uniqueStyleFonts } from "@ductus/font-engine";
 import type { FontProject } from "@ductus/shared";
 import { reasonOf } from "../../lib/alert";
-import { writeFileAtomically, type AtomicWriteError } from "../../lib/atomic-write";
+import { diskProblem, writeFileAtomically } from "../../lib/atomic-write";
 import type { NodeSystem } from "../../lib/system";
 import { isSource, isVariable, type ExportFormat } from "./formats";
 import { fontFilesOf, type FontFile, type FontOptions } from "./make-fonts";
@@ -125,11 +125,8 @@ export function download(wanted: Export): void {
 
 /** Errors of the system and of the compiler in words that say what to do. */
 export function exportProblem(error: unknown): string {
-  const { code, isOldFileKept } = error as AtomicWriteError;
-  if (code === "EBUSY" || isOldFileKept) return "The old file could not be replaced. It is locked or open in another program. Close it there, or save under another name.";
-  if (code === "EACCES" || code === "EPERM" || code === "EROFS") return "You do not have permission to save there. Choose another folder.";
-  if (code === "ENOSPC") return "The disk is full. Free some space or choose another disk.";
-  if (code === "ENOENT") return "The folder is gone. Choose another one.";
+  const ofDisk = diskProblem(error);
+  if (ofDisk) return ofDisk;
   const reason = reasonOf(error);
   if (reason.startsWith("Masters are not compatible")) return `The masters do not fit together, so no variable font can be made from them. Letters need the same contours and points in every master.\n\n${reason.split("\n").slice(1, 5).join("\n")}`;
   return reason;

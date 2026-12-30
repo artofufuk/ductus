@@ -6,14 +6,31 @@ import { isRunningInIllustrator } from "../lib/cep";
 import { onCrowdedCanvas } from "../lib/write-back";
 import type { StudioAction, StudioState } from "../state/project-store";
 import { ArtboardSession } from "./artboard-session";
+import { ProjectFiles } from "./project-files";
+
+/** Illustrator is about to end, as somebody wants it to. */
+const BEFORE_QUIT = "applicationBeforeQuit";
 
 /** What connects the font of the main panel with Illustrator, as long as the panel is open. */
-export function useArtboardSession({ project }: StudioState, dispatch: React.Dispatch<StudioAction>): { session: ArtboardSession; isMcpConnected: boolean } {
+export function useArtboardSession({ project }: StudioState, dispatch: React.Dispatch<StudioAction>): { session: ArtboardSession; files: ProjectFiles; isMcpConnected: boolean } {
   const [session] = useState(() => new ArtboardSession(project, dispatch));
   session.font = project;
+  const [files] = useState(() => new ProjectFiles(session));
   const [isMcpConnected, setMcpConnected] = useState(false);
 
+  // Before the first font of this start is noted as work
+  useEffect(() => (isRunningInIllustrator() ? files.offerRecovery() : undefined), [files]);
   useEffect(() => (isRunningInIllustrator() ? session.watch() : undefined), [session]);
+  useEffect(() => files.noteWork(project), [files, project]);
+  useEffect(() => {
+    if (!isRunningInIllustrator()) return;
+    window.addEventListener("pagehide", files.leave);
+    window.__adobe_cep__!.addEventListener(BEFORE_QUIT, files.leave);
+    return () => {
+      window.removeEventListener("pagehide", files.leave);
+      window.__adobe_cep__?.removeEventListener?.(BEFORE_QUIT, files.leave);
+    };
+  }, [files]);
   useSavedFont(session, project);
   useOutlinesBehind(project, session.isBusyNow);
   useEffect(() => onCrowdedCanvas(() => session.report("The canvas is full: some artboards lie on others. A smaller scale makes room again")), [session]);
@@ -31,7 +48,7 @@ export function useArtboardSession({ project }: StudioState, dispatch: React.Dis
       }),
     [session, dispatch]
   );
-  return { session, isMcpConnected };
+  return { session, files, isMcpConnected };
 }
 
 /** Kerning, features and names are kept in the document, a moment after the last edit. */

@@ -35,6 +35,9 @@ export class ArtboardReading {
   /** The letters that could not be read were tried once more. */
   isRepeated = false;
 
+  /** Another document came to the front in the middle of it. */
+  isCutShort = false;
+
   private shownAt = 0;
   private failures = 0;
   private busy = 0;

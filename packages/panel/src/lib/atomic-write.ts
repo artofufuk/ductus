@@ -26,3 +26,14 @@ export function writeFileAtomically({ fs, path }: Pick<NodeSystem, "fs" | "path"
     throw error;
   }
 }
+
+/** What the system has against writing a file, in words that say what to do. Null for any other error. */
+export function diskProblem(error: unknown): string | null {
+  const { code, isOldFileKept } = (error ?? {}) as AtomicWriteError;
+  if (code === "EBUSY" || isOldFileKept) return "The old file could not be replaced. It is locked or open in another program. Close it there, or save under another name.";
+  if (code === "EACCES" || code === "EPERM" || code === "EROFS") return "You do not have permission to save there. Choose another folder.";
+  if (code === "ENOSPC" || code === "EDQUOT") return "The disk is full. Free some space or choose another disk.";
+  if (code === "ENOENT") return "The folder is gone. Choose another one.";
+  if (code === "ENAMETOOLONG") return "The name or the path is too long for this disk. Choose a shorter one.";
+  return null;
+}

@@ -1,6 +1,7 @@
 /** What is done with several letters at once: color labels, leaving them out of the font, deleting them. */
-import { deleteLetters, isPart } from "@ductus/font-engine";
+import { deleteLetters, hasOutline, isPart } from "@ductus/font-engine";
 import type { FontProject, GlyphData } from "@ductus/shared";
+import { activeDrawing } from "../state/project-store";
 
 export { deleteLetters };
 
@@ -28,6 +29,9 @@ export const MOST_ARTBOARDS = 1000;
 
 /** Latin with its accents, punctuation and currency signs. */
 const isCommonCharacter = (cp: number) => (cp > 0x20 && cp <= 0x17f) || (cp >= 0x2010 && cp <= 0x203a) || (cp >= 0x20a0 && cp <= 0x20bf);
+
+/** Letters that have an outline in the master that is worked on. */
+export const drawableLetters = (font: FontProject): GlyphData[] => Object.values(font.glyphs).filter((glyph) => hasOutline(activeDrawing(font, glyph)));
 
 /** Fill the first document, prioritizing common characters and then other encoded glyphs. */
 export function lettersToBeginWith(drawable: readonly GlyphData[]): string[] {

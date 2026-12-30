@@ -20,7 +20,7 @@ export { serializeGlyphs } from "./glyphs-app/write.js";
 export { parseGlyphs, parseGlyphsPackage } from "./glyphs-app/read.js";
 export { FONT_EXTENSIONS, openFont, openFontInSteps } from "./import/open.js";
 export type { FontFiles } from "./import/open.js";
-export type { OpenedFont } from "./import/opened.js";
+export { drained, type OpenedFont } from "./import/opened.js";
 export { filesOfSource } from "./import/source-files.js";
 export * from "./glyph-names.js";
 

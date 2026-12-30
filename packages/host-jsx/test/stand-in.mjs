@@ -111,61 +111,84 @@ function slowed(object, clock, callMs) {
  */
 export function illustrator(source, { hasIds = true, callMs = 0 } = {}) {
   const ids = hasIds ? { next: 1 } : null;
-  const layers = [];
-  const newLayer = (name) => {
-    const layer = { name, visible: true, locked: false, list: [], zOrder() {}, remove: () => layers.splice(layers.indexOf(layer), 1) };
-    const added = (item) => {
-      if (layer.locked || !layer.visible) throw new Error("Target layer cannot be modified");
-      layer.list.unshift(item);
-      return item;
+  const documentOf = (name, xmp) => {
+    const layers = [];
+    const newLayer = (name) => {
+      const layer = { name, visible: true, locked: false, list: [], zOrder() {}, remove: () => layers.splice(layers.indexOf(layer), 1) };
+      const added = (item) => {
+        if (layer.locked || !layer.visible) throw new Error("Target layer cannot be modified");
+        layer.list.unshift(item);
+        return item;
+      };
+      layer.pageItems = layer.list;
+      Object.defineProperty(layer, "pathItems", { get: () => Object.assign(layer.list.filter(({ typename }) => typename === "PathItem"), { add: () => added(new PathItem("PathItem", layer, layer, ids)) }) });
+      layer.compoundPathItems = { add: () => added(new CompoundPathItem(layer, layer, ids)) };
+      layer.groupItems = { add: () => added(new GroupItem(layer, layer, ids)) };
+      return layer;
     };
-    layer.pageItems = layer.list;
-    Object.defineProperty(layer, "pathItems", { get: () => Object.assign(layer.list.filter(({ typename }) => typename === "PathItem"), { add: () => added(new PathItem("PathItem", layer, layer, ids)) }) });
-    layer.compoundPathItems = { add: () => added(new CompoundPathItem(layer, layer, ids)) };
-    layer.groupItems = { add: () => added(new GroupItem(layer, layer, ids)) };
-    return layer;
-  };
-  const canvas = [-CANVAS / 2, CANVAS / 2, CANVAS / 2, -CANVAS / 2];
-  const artboards = [];
-  const newArtboard = (rect, name = "") => {
-    let own;
-    const board = {
-      name,
-      get artboardRect() { return [...own]; },
-      set artboardRect(value) {
-        if (value[0] < canvas[0] || value[1] > canvas[1] || value[2] > canvas[2] || value[3] < canvas[3]) throw new Error("an Illustrator error occurred: 1346458189 ('PARM')");
-        own = [...value];
-      },
-      remove: () => artboards.splice(artboards.indexOf(board), 1),
+    const canvas = [-CANVAS / 2, CANVAS / 2, CANVAS / 2, -CANVAS / 2];
+    const artboards = [];
+    const newArtboard = (rect, name = "") => {
+      let own;
+      const board = {
+        name,
+        get artboardRect() { return [...own]; },
+        set artboardRect(value) {
+          if (value[0] < canvas[0] || value[1] > canvas[1] || value[2] > canvas[2] || value[3] < canvas[3]) throw new Error("an Illustrator error occurred: 1346458189 ('PARM')");
+          own = [...value];
+        },
+        remove: () => artboards.splice(artboards.indexOf(board), 1),
+      };
+      board.artboardRect = rect;
+      return board;
     };
-    board.artboardRect = rect;
-    return board;
+    Object.assign(artboards, { add: (rect) => (artboards.push(newArtboard(rect)), artboards.at(-1)), getActiveArtboardIndex: () => 0, setActiveArtboardIndex() {} });
+    artboards.push(newArtboard([0, 0, 119, -180], "Artboard 1"));
+    layers.push(newLayer("Layer 1"));
+    layers.add = () => (layers.unshift(newLayer("")), layers[0]);
+    const document = {
+        name, XMPString: xmp, artboards, layers, views: [], selection: null,
+        activate: () => (app.activeDocument = document),
+        close() {
+          app.documents.splice(app.documents.indexOf(document), 1);
+          if (app.activeDocument === document) app.activeDocument = app.documents.at(-1) ?? null;
+        },
+      };
+    Object.defineProperty(document, "pageItems", { get: () => layers.flatMap(({ list }) => list) });
+    document.pathItems = [];
+    return document;
   };
-  Object.assign(artboards, { add: (rect) => (artboards.push(newArtboard(rect)), artboards.at(-1)), getActiveArtboardIndex: () => 0, setActiveArtboardIndex() {} });
-  artboards.push(newArtboard([0, 0, 119, -180], "Artboard 1"));
-  layers.push(newLayer("Layer 1"));
-  layers.add = () => (layers.unshift(newLayer("")), layers[0]);
-  const document = { name: "Font.ai", XMPString: "", artboards, layers, activate() {}, views: [], selection: null };
-  Object.defineProperty(document, "pageItems", { get: () => layers.flatMap(({ list }) => list) });
-  document.pathItems = [];
-  const app = { version: "30.0", documents: [document], activeDocument: document, executeMenuCommand() {}, redraw() {} };
+  const app = { version: "30.0", documents: [], activeDocument: null, executeMenuCommand() {}, redraw() {} };
+  const open = (name, xmp = "") => {
+    app.documents.push(documentOf(name, xmp));
+    app.activeDocument = app.documents.at(-1);
+    return app.activeDocument;
+  };
+  let opened = 0;
+  app.documents.addDocument = (_kind, { title }) => open(`${title}-${++opened}`, `<xmpMM:DocumentID>new-${opened}</xmpMM:DocumentID>`);
+  open("Font.ai");
   const clock = { now: 0 };
+  /** What windows have said, and the answers to the next questions; "yes" when there is none. */
+  const dialogs = { shown: [], answers: [] };
   const context = {
+    alert: (text, title) => void dialogs.shown.push(`${title}\n\n${text}`),
+    confirm: (text) => (dialogs.shown.push(text), dialogs.answers.shift() ?? true),
     app: callMs > 0 ? slowed(app, clock, callMs) : app,
     ...(callMs > 0 && { Date: class { getTime() { return clock.now; } } }),
     PointType: { SMOOTH: "smooth", CORNER: "corner" },
     RGBColor: class {}, GrayColor: class {}, CMYKColor: class {}, GradientColor: class {}, NoColor: class {},
-    DocumentColorSpace: { RGB: "rgb" }, UserInteractionLevel: {}, ZOrderMethod: {}, ElementPlacement: {},
+    DocumentColorSpace: { RGB: "rgb" }, DocumentPreset: class {}, RulerUnits: {}, UserInteractionLevel: {}, ZOrderMethod: {}, ElementPlacement: {},
   };
   vm.runInNewContext(`JSON = undefined;${source}`, context);
 
-  /** Everything that Edit > Undo brings back. */
-  const snapshot = () => ({
+  /** Everything that Edit > Undo brings back in the document in front. */
+  const snapshot = ({ artboards, layers } = app.activeDocument) => ({
     boards: artboards.map((board) => [board, board.artboardRect, board.name]),
     layers: layers.map((layer) => [layer, layer.visible, layer.locked, layer.list.map(stateOf)]),
   });
   const stateOf = (item) => [item, item.note, item.list ? item.list.map(stateOf) : item.pathPoints.map((point) => ({ ...point }))];
   const restore = (state) => {
+    const { artboards, layers } = app.activeDocument;
     artboards.splice(0, Infinity, ...state.boards.map(([board, rect, name]) => ((board.artboardRect = rect), (board.name = name), board)));
     layers.splice(0, Infinity, ...state.layers.map(([layer, visible, locked, items]) => (Object.assign(layer, { visible, locked }), layer.list.splice(0, Infinity, ...items.map(restoreItem)), layer)));
   };
@@ -175,21 +198,29 @@ export function illustrator(source, { hasIds = true, callMs = 0 } = {}) {
     else item.pathPoints.splice(0, Infinity, ...content.map((point) => ({ ...point })));
     return item;
   };
-  const past = [];
-  const future = [];
+  const histories = new WeakMap();
+  /** Every document has a history of its own. */
+  const history = () => {
+    const own = app.activeDocument;
+    if (!histories.has(own)) histories.set(own, { past: [], future: [] });
+    return histories.get(own);
+  };
   /** One step of the history: what a script or the user does at once. */
   const step = (action) => {
     const before = snapshot();
     const result = action();
+    const { past, future } = history();
     past.push(before);
     future.length = 0;
     return result;
   };
   return {
     app,
-    document,
+    /** The document in front. */
+    get document() { return app.activeDocument; },
     clock,
-    layer: (name) => layers.find((layer) => layer.name === name),
+    dialogs,
+    layer: (name) => app.activeDocument.layers.find((layer) => layer.name === name),
     call(name, opts) {
       if (callMs > 0) {
         const answer = JSON.parse(context.DuctusHost[name](opts));
@@ -198,14 +229,16 @@ export function illustrator(source, { hasIds = true, callMs = 0 } = {}) {
       }
       const before = JSON.stringify(plain(snapshot()));
       const state = snapshot();
+      const { past, future } = history();
+      const own = app.activeDocument;
       const answer = JSON.parse(context.DuctusHost[name](opts));
       if (!answer.ok) throw new Error(`${name}: ${answer.error}`);
-      if (JSON.stringify(plain(snapshot())) !== before) (past.push(state), (future.length = 0));
+      if (own === app.activeDocument && JSON.stringify(plain(snapshot())) !== before) (past.push(state), (future.length = 0));
       return answer.result;
     },
     edit: step,
-    undo() { future.push(snapshot()); restore(past.pop()); },
-    redo() { past.push(snapshot()); restore(future.pop()); },
+    undo() { const { past, future } = history(); future.push(snapshot()); restore(past.pop()); },
+    redo() { const { past, future } = history(); past.push(snapshot()); restore(future.pop()); },
   };
 }
 

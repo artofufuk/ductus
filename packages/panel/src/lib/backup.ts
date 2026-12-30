@@ -3,7 +3,7 @@
  * document, which is only as safe as the last time that was saved: after a
  * crash the copy brings back kerning, features and names.
  */
-import { nodeSystem, type NodeFs } from "./system";
+import { nodeSystem, type NodeFs, type NodeSystem } from "./system";
 
 const KEPT = 20;
 const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
@@ -14,11 +14,8 @@ export function appDataBase(path: { join: (...parts: string[]) => string }, os: 
   return env?.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
 }
 
-function backupFile(document: string): { directory: string; file: string } | null {
-  const system = nodeSystem();
-  if (!system || !document) return null;
-  const { path, os } = system;
-  const directory = path.join(appDataBase(path, os), "Ductus", "Recovery");
+/** What the copy of a document is called, "" for one without a name. The same for the document that Illustrator recovers. */
+export function backupName(document: string): string {
   // By the name of the document, which Illustrator adds to when it recovers one. Documents of the same kind share their ID
   const isPath = /[\\/]/.test(document);
   const rawName = (isPath ? document : document.split("#")[0]).split(/[\\/]/).pop() ?? "";
@@ -32,9 +29,18 @@ function backupFile(document: string): { directory: string; file: string } | nul
     }
   }
   const rawId = name.replace(/\.ait?$/i, "").replace(/\s*\[[^\]]*\]/g, "").replace(/[^\p{L}\p{N}.-]+/gu, "_").slice(0, 80);
-  if (!rawId) return null;
-  const id = RESERVED_NAME.test(rawId.split(".")[0]) ? `_${rawId}` : rawId;
-  return { directory, file: path.join(directory, `${id}.ductus`) };
+  return RESERVED_NAME.test(rawId.split(".")[0]) ? `_${rawId}` : rawId;
+}
+
+/** The folder with the copies. */
+export const recoveryFolder = ({ path, os }: Pick<NodeSystem, "path" | "os">): string => path.join(appDataBase(path, os), "Ductus", "Recovery");
+
+function backupFile(document: string): { directory: string; file: string } | null {
+  const system = nodeSystem();
+  const name = backupName(document);
+  if (!system || !name) return null;
+  const directory = recoveryFolder(system);
+  return { directory, file: system.path.join(directory, `${name}.ductus`) };
 }
 
 function remove(fs: NodeFs, file: string): void {

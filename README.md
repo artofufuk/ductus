@@ -12,6 +12,7 @@ Every tool sits in a drawer beside the glyph grid, from masters, axes and styles
 - [Architecture](docs/architecture.md)
 - [Engine API](docs/engine-api.md)
 - [Native core](docs/native-core.md)
+- [Project files](docs/project-file.md)
 - [MCP server](docs/mcp.md)
 - [UI kit](docs/ui-kit.md)
 - [Changes](CHANGELOG.md) and [contributing](CONTRIBUTING.md)
