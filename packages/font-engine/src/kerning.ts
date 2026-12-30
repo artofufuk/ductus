@@ -11,15 +11,40 @@ export function isRightClass(name: string): boolean {
   return name.startsWith("@MMK_R_") || name.startsWith("public.kern2.");
 }
 
+const classIndexCache = new WeakMap<Record<string, string[]>, Map<string, string>>();
+const pairIndexCache = new WeakMap<readonly KerningPair[], Map<string, number>>();
+
+function classIndexOf(classes: Record<string, string[]>): Map<string, string> {
+  let index = classIndexCache.get(classes);
+  if (index) return index;
+  index = new Map();
+  for (const [name, members] of Object.entries(classes)) {
+    for (const glyph of members) {
+      if (!index.has(glyph)) index.set(glyph, name);
+    }
+  }
+  classIndexCache.set(classes, index);
+  return index;
+}
+
+function pairIndexOf(kerning: readonly KerningPair[]): Map<string, number> {
+  let index = pairIndexCache.get(kerning);
+  if (index) return index;
+  index = new Map();
+  for (const pair of kerning) index.set(`${pair.left}\0${pair.right}`, pair.value);
+  pairIndexCache.set(kerning, index);
+  return index;
+}
+
 export function classOfGlyph(project: FontProject, side: "left" | "right", glyphName: string): string | null {
-  const classes = Object.entries(project.kerningClasses[side]);
-  return classes.find(([, members]) => members.includes(glyphName))?.[0] ?? null;
+  return classIndexOf(project.kerningClasses[side]).get(glyphName) ?? null;
 }
 
 export type KerningSource = "glyph-glyph" | "glyph-class" | "class-glyph" | "class-class" | "none";
 
 export function getKerningValue(project: FontProject, left: string, right: string, masterId?: string): { value: number; source: KerningSource } {
   const kerning = masterId === undefined ? project.kerning : kerningOfMaster(project, masterId);
+  const index = pairIndexOf(kerning);
   const leftGlyph = isLeftClass(left) ? null : left;
   const rightGlyph = isRightClass(right) ? null : right;
   const leftClass = leftGlyph === null ? left : classOfGlyph(project, "left", left);
@@ -31,9 +56,9 @@ export function getKerningValue(project: FontProject, left: string, right: strin
     ["class-class", leftClass, rightClass],
   ];
   for (const [source, first, second] of lookups) {
-    // Of two entries for the same pair, the later one counts.
-    const [pair] = kerning.filter((candidate) => candidate.left === first && candidate.right === second).slice(-1);
-    if (pair) return { value: pair.value, source };
+    if (first === null || second === null) continue;
+    const value = index.get(`${first}\0${second}`);
+    if (value !== undefined) return { value, source };
   }
   return { value: 0, source: "none" };
 }

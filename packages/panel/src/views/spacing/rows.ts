@@ -83,7 +83,10 @@ export function pairRows(glyphs: FontProject["glyphs"], view: Parameters<typeof 
   for (const { left, right, value } of view.kerning) if (left === name || right === name) add({ left, right, value, isExplicit: true });
   for (const other of Object.keys(glyphs)) {
     if (!isLetter(other)) continue;
-    for (const [left, right] of [[name, other], [other, name]]) add({ left, right, value: getKerningValue(view, left, right).value, isExplicit: false });
+    for (const [left, right] of [[name, other], [other, name]]) {
+      const key = `${left}/${right}`;
+      if (!rows.has(key)) rows.set(key, { left, right, value: getKerningValue(view, left, right).value, isExplicit: false });
+    }
   }
   return [...rows.values()];
 }
