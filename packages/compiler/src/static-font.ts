@@ -65,7 +65,7 @@ export function buildStaticFont<O extends CompiledOutlines>(
   const isCff = outlines.tables.some(({ tag }) => tag === "CFF ");
   const isHinted = outlines.tables.some(({ tag }) => tag === "cvt ");
   const codepoints = collectCodepointMap(outlines.glyphs, warnings);
-  const variationSequences = collectVariationSequences(project, outlines.glyphs, outlines.glyphIds, warnings);
+  const variationSequences = collectVariationSequences(project, outlines.glyphs, outlines.glyphIds, codepoints, warnings);
   const maxContext = Math.max(gpos ? 2 : 0, layout?.maxContext ?? 0);
   const layoutTables = { GDEF: gdef, GPOS: gpos, GSUB: layout?.gsub ?? null };
   return {

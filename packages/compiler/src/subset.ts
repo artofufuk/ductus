@@ -15,7 +15,7 @@ import type { FontProject, GlyphData, KerningClasses } from "@ductus/shared";
 import { compileFeaLayout } from "./fea/index.js";
 import { mapValue, normalizeValue } from "./variable/model.js";
 import { resolveOrderedGlyphs } from "./glyphs/order.js";
-import { codepointsOf } from "./tables/cmap.js";
+import { codepointsOf, namedVariationSequences } from "./tables/cmap.js";
 
 export interface SubsetOptions {
   /** Unicode code points to keep, with the glyphs they map to. */
@@ -233,7 +233,7 @@ export function subsetProject(project: FontProject, subset: SubsetOptions, featu
     project.glyphs,
     request.names,
     substitutions.map(({ input, output }) => ({ input: input.map((gid) => names[gid]), output: output.map((gid) => names[gid]) })),
-    project.variationSequences,
+    [...(project.variationSequences ?? []), ...namedVariationSequences(Object.keys(project.glyphs))],
     keptCodepoints
   );
   const prunedGlyphs = pruneGlyphs(project, kept, subset);

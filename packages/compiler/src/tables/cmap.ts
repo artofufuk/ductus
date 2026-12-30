@@ -38,6 +38,7 @@ export function collectVariationSequences(
   project: Pick<FontProject, "variationSequences">,
   glyphs: readonly CompiledGlyph[],
   glyphIds: ReadonlyMap<string, number>,
+  codepoints: ReadonlyMap<number, number>,
   warnings: string[]
 ): ResolvedVariationSequence[] {
   const seen = new Set<string>();
@@ -54,6 +55,11 @@ export function collectVariationSequences(
       return;
     }
     if (glyph === undefined || glyph === null) {
+      // The usual form of a character that the font does not have: programs would take .notdef for it, and no other font
+      if (!codepoints.has(base)) {
+        warnings.push(`Variation sequence ${hex(base)} ${hex(selector)} has no glyph for its character; skipped`);
+        return;
+      }
       seen.add(key);
       resolved.push({ base, selector, gid: null });
       return;
@@ -67,15 +73,18 @@ export function collectVariationSequences(
     resolved.push({ base, selector, gid });
   };
   for (const entry of project.variationSequences ?? []) add(entry, true);
-  for (const { name } of glyphs) {
-    const match = UVS_NAME_RE.exec(name);
-    if (!match) continue;
-    const base = parseInt(match[1] ?? match[2], 16);
-    const selector = parseInt(match[3], 16);
-    if (!isCodepoint(base) || !isVariationSelector(selector)) continue;
-    add({ base, selector, glyph: name }, false);
-  }
+  for (const entry of namedVariationSequences(glyphs.map(({ name }) => name))) add(entry, false);
   return resolved.sort((a, b) => a.selector - b.selector || a.base - b.base);
+}
+
+/** The sequences that glyphs are named after, such as `uni845B_uE0101`. */
+export function namedVariationSequences(names: readonly string[]): VariationSequence[] {
+  return names.flatMap((name) => {
+    const match = UVS_NAME_RE.exec(name);
+    if (!match) return [];
+    const [base, selector] = [parseInt(match[1] ?? match[2], 16), parseInt(match[3], 16)];
+    return isCodepoint(base) && isVariationSelector(selector) ? [{ base, selector, glyph: name }] : [];
+  });
 }
 
 /** Code point -> glyph ID; the first glyph that claims a code point has it, and the others are reported. */
