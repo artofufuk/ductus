@@ -10,7 +10,7 @@ import { useFindings } from "../lib/outlines";
 import { onPanelMessage, tellPanels, type PanelMessage } from "../lib/panel-messages";
 import { openPanel, watchOpenedPanels } from "../lib/panel-window";
 import { useShellMenu, type ShellCommand } from "../lib/shell-menu";
-import { checkForUpdates } from "../lib/updates";
+import { checkForUpdates, dismissUpdate } from "../lib/updates";
 import { useBottomStage } from "../lib/use-bottom-stage";
 import { SIDES, useDrawers } from "../lib/use-drawers";
 import { useIllustratorTheme } from "../lib/use-illustrator-theme";
@@ -49,6 +49,12 @@ export function StudioShell() {
   const { report } = session;
 
   const [blockId, setBlockId] = useState(ENTIRE_FONT);
+  const [update, setUpdate] = useState("");
+  useEffect(() => {
+    if (!isRunningInIllustrator()) return;
+    const timer = window.setTimeout(() => void checkForUpdates(setUpdate), 5000);
+    return () => window.clearTimeout(timer);
+  }, []);
   const [isExporting, setExporting] = useState(false);
   const [isAdding, setAdding] = useState(false);
   const [addedText, setAddedText] = useState("");
@@ -219,6 +225,19 @@ export function StudioShell() {
   return (
     <div className="ai-root-col">
       <StatusNotice />
+      {update && (
+        <div className="ai-inline-add-bar" role="status">
+          <button type="button" className="ai-flyout-item" style={{ flex: 1, minWidth: 0 }} onClick={() => void checkForUpdates()}>
+            Ductus {update} available…
+          </button>
+          <button type="button" className="ai-flat-icon-btn" aria-label="Dismiss this version" onClick={() => {
+            dismissUpdate(update);
+            setUpdate("");
+          }}>
+            <Icon name="close" width={10} />
+          </button>
+        </div>
+      )}
       <div className={`ai-split-shell ${drawers.resizing ? "is-dragging" : ""} ${drawerOnly ? "is-drawer-only" : ""}`}>
         {!(isExporting && drawers.compact) && <SideDrawer side="left" drawers={drawers} actions={actions} />}
 
