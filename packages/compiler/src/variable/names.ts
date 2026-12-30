@@ -6,7 +6,10 @@ import { sanitizePostScriptName, type NameRecord } from "../tables/name.js";
 const FIRST_OWN_NAME_ID = 256;
 const VARIATION_PS_PREFIX_ID = 25;
 const ELIDABLE_AXIS_VALUE_NAME = 0x0002;
-const OLDER_SIBLING_FONT_ATTRIBUTE = 0x0001;
+/** What style names leave out: "Bold" is the Regular made bold, and "Condensed" is no "Condensed Regular". */
+const ELIDED_NAMES = new Set(["Regular", "Normal", "Roman", "Upright"]);
+/** Where the parts of a style name stand: "Display Condensed Bold Italic". Axes of a font's own come before all but the size. */
+const NAME_ORDER = ["opsz", "", "wdth", "wght", "slnt", "ital"];
 
 const STANDARD_VALUES: Readonly<Record<string, readonly [value: number, name: string][]>> = {
   wght: [
@@ -41,7 +44,11 @@ const STANDARD_VALUES: Readonly<Record<string, readonly [value: number, name: st
 const standardValueName = (tag: string, value: number): string | undefined =>
   STANDARD_VALUES[tag]?.find(([at]) => Math.abs(at - value) < 1e-3)?.[1];
 
-/** Name IDs for strings that the standard ones do not cover; equal strings share one and reuse existing standard IDs. */
+/**
+ * Name IDs for strings that the standard ones do not cover; equal strings share
+ * one. Of the standard IDs only the two for names of styles may stand for one
+ * here: a style called as the family is has an ID of its own all the same.
+ */
 class NameIds {
   private readonly ids = new Map<string, number>();
   private readonly standard = new Map<string, number>();
@@ -50,7 +57,7 @@ class NameIds {
 
   constructor(existing: readonly NameRecord[] = []) {
     for (const { nameID, value } of existing) {
-      if (nameID >= 1 && nameID <= 255 && !this.standard.has(value)) this.standard.set(value, nameID);
+      if ((nameID === 2 || nameID === 17) && !this.standard.has(value)) this.standard.set(value, nameID);
     }
   }
 
@@ -232,16 +239,21 @@ export function buildAxisTables(
   const psPrefix = (meta.familyName || "Font").replace(/[^A-Za-z0-9]/g, "").slice(0, 63) || "Font";
   names.setFixed(VARIATION_PS_PREFIX_ID, psPrefix);
 
-  const axes = designAxes.map((axis): NamedAxis => ({ ...axis, nameID: names.id(axis.name || axis.tag) }));
-  const statAxes: StatAxis[] = axes.map(({ tag, nameID }, ordering) => ({ tag, nameID, ordering }));
+  const axes = designAxes.map((axis): NamedAxis => ({ ...axis, nameID: names.ownId(axis.name || axis.tag) }));
+  const statAxes: StatAxis[] = axes.map(({ tag, nameID }) => ({ tag, nameID, ordering: 0 }));
   const hasItalAxis = axes.some(({ tag }) => tag === "ital");
   const extraItalAxis = !hasItalAxis && Boolean(meta.isItalic);
   if (extraItalAxis) {
-    statAxes.push({ tag: "ital", nameID: names.id("Italic"), ordering: statAxes.length });
+    statAxes.push({ tag: "ital", nameID: names.ownId("Italic"), ordering: 0 });
   }
+  const placeOf = (tag: string) => NAME_ORDER.indexOf(NAME_ORDER.includes(tag) ? tag : "");
+  // Programs go by the ordering, and fontTools by the place in the list
+  const sortedAxes = [...statAxes].sort((a, b) => placeOf(a.tag) - placeOf(b.tag)).map((axis, ordering) => ({ ...axis, ordering }));
+  const statIndex = statAxes.map(({ tag }) => sortedAxes.findIndex((axis) => axis.tag === tag));
 
   const singleAxisNames = new Map<string, string>(); // `${axis}:${value}` -> label
-  const defaultElidable = new Map<number, boolean>();
+  /** Defaults that are only called as their axis is. */
+  const unnamed = new Set<string>();
   const instances: NamedInstance[] = [];
   const usedPsNames = new Set<string>();
   const keptInstances: { name: string; nameID: number; coords: number[]; moved: number[] }[] = [];
@@ -274,10 +286,10 @@ export function buildAxisTables(
     const axis = axes[i];
     const key = `${i}:${axis.default}`;
     if (!singleAxisNames.has(key)) {
-      const fallback = standardValueName(axis.tag, axis.default) ?? (axis.tag === "wght" ? "Regular" : axis.tag === "wdth" ? "Normal" : axis.tag === "ital" ? "Roman" : axis.name || axis.tag);
-      singleAxisNames.set(key, fallback);
+      const own = standardValueName(axis.tag, axis.default) ?? (axis.tag === "wght" ? "Regular" : axis.tag === "wdth" ? "Normal" : axis.tag === "ital" ? "Roman" : undefined);
+      if (own === undefined) unnamed.add(key);
+      singleAxisNames.set(key, own ?? (axis.name || axis.tag));
     }
-    defaultElidable.set(i, true);
   }
 
   // Build single-axis STAT entries (Format 1, or Format 3 for style-linked defaults).
@@ -304,7 +316,7 @@ export function buildAxisTables(
     const axisIndex = Number(axisStr);
     const value = Number(valStr);
     const isDefault = Math.abs(value - axes[axisIndex].default) < 1e-3;
-    addSingle(axisIndex, value, label, isDefault && Boolean(defaultElidable.get(axisIndex)));
+    addSingle(axisIndex, value, label, isDefault && (unnamed.has(key) || ELIDED_NAMES.has(label)));
   }
 
   // Handle multi-axis instances: decompose when parts are known, otherwise emit Format 4.
@@ -335,7 +347,7 @@ export function buildAxisTables(
       axis: statAxes.length - 1,
       value: 1,
       nameID: names.id("Italic"),
-      flags: OLDER_SIBLING_FONT_ATTRIBUTE,
+      flags: 0,
     });
   }
 
@@ -344,7 +356,11 @@ export function buildAxisTables(
 
   return {
     fvar: encodeFvar(axes, instances),
-    stat: encodeStat(statAxes, statValues, elidedFallbackNameID),
+    stat: encodeStat(
+      sortedAxes,
+      statValues.map((entry) => (entry.format === 4 ? { ...entry, coords: entry.coords.map(({ axis, value }) => ({ axis: statIndex[axis], value })).sort((a, b) => a.axis - b.axis) } : { ...entry, axis: statIndex[entry.axis] })),
+      elidedFallbackNameID
+    ),
     avar: encodeAvar(axes),
     names: names.records,
     instanceCount: instances.length,

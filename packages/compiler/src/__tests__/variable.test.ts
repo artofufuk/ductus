@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FontProject } from "@ductus/shared";
 import { compileTTF, compileVariableTTF, IncompatibleMastersError, readSfntTables, VariationModel } from "../index.js";
-import { needsFontTools, needsHarfBuzz, variableProject } from "./helpers.js";
+import { glyph, needsFontTools, needsHarfBuzz, project, rect, variableProject } from "./helpers.js";
 
 /** One master of `p` on its own, as a static project. */
 function staticMaster(p: FontProject, id: string): FontProject {
@@ -458,8 +458,40 @@ print("VF_OK")
       else if (format === 4) values.push({ format, flags: sv.getUint16(at + 4), name: decoded.get(sv.getUint16(at + 6))! });
     }
     assert.ok(values.some((v) => v.format === 3 && v.val === 400 && v.linked === 700 && (v.flags & 2) !== 0));
-    assert.ok(values.some((v) => v.format === 1 && v.axis === 1 && v.val === 100 && v.name === "Normal" && (v.flags & 2) !== 0));
+    assert.ok(values.some((v) => v.format === 1 && v.axis === 0 && v.val === 100 && v.name === "Normal" && (v.flags & 2) !== 0));
     assert.ok(values.some((v) => v.format === 4 && v.name === "Hairline Display"));
+  });
+
+  it("gives the styles the names that a program puts together from STAT", needsFontTools, () => {
+    const styles: [string, number, number][] = [["Light", 300, 100], ["Regular", 400, 100], ["Bold", 700, 100], ["Condensed", 300, 75], ["Condensed Bold", 700, 75]];
+    const p = project([glyph("A", 0x41, [rect(0, 0, 400, 500)], { layers: Object.fromEntries(["bold", "narrow"].map((id) => [id, { advanceWidth: 520, contours: [rect(0, 0, 420, 500)], anchors: [] }])) })]);
+    p.kerning = [];
+    // A family that is called as one of its axes, and a default style that is not the Regular
+    p.familyName = "Weight";
+    p.styleName = "Light";
+    p.axes = [{ tag: "wght", name: "Weight", min: 300, default: 300, max: 700 }, { tag: "wdth", name: "Width", min: 75, default: 100, max: 100 }];
+    p.masters = [["light", 300, 100], ["bold", 700, 100], ["narrow", 300, 75]].map(([id, wght, wdth]) => ({ id: id as string, name: id as string, location: { wght: wght as number, wdth: wdth as number }, metrics: p.metrics }));
+    p.instances = styles.map(([name, wght, wdth]) => ({ name, location: { wght, wdth } }));
+    const dir = mkdtempSync(join(tmpdir(), "ductus-stat-"));
+    try {
+      writeFileSync(join(dir, "font.ttf"), compileVariableTTF(p).bytes);
+      const script = `
+import sys, json
+from fontTools.ttLib import TTFont
+from fontTools.varLib import instancer
+font = TTFont(sys.argv[1])
+ids = [axis.axisNameID for axis in font["fvar"].axes] + [axis.AxisNameID for axis in font["STAT"].table.DesignAxisRecord.Axis]
+names = []
+for style in font["fvar"].instances:
+    name = instancer.instantiateVariableFont(TTFont(sys.argv[1]), style.coordinates, updateFontNames=True)["name"]
+    names.append(name.getDebugName(17) or name.getDebugName(2))
+print(json.dumps([min(ids), names]))`;
+      const [lowest, names] = JSON.parse(execFileSync("python3", ["-c", script, join(dir, "font.ttf")], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })) as [number, string[]];
+      assert.ok(lowest > 255, `axis name ${lowest}`);
+      assert.deepEqual(names, ["Light", "Regular", "Bold", "Condensed Light", "Condensed Bold"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("adds a STAT-only ital axis for italic variable fonts", () => {
