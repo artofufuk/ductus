@@ -5,11 +5,6 @@ import type { ConditionalFeatures } from "./features.js";
 type Box = Map<number, [min: number, max: number]>;
 type FeatureLookupMap = Map<string, Map<string, number[]>>;
 
-interface Region {
-  box: Box;
-  features: FeatureLookupMap;
-}
-
 const EPS = 1e-6;
 
 function normalizeRanges(ranges: readonly AxisRange[]): Box {
@@ -72,112 +67,54 @@ function mergeFeatures(a: FeatureLookupMap, b: ReadonlyMap<string, ReadonlyMap<s
   return out;
 }
 
-function featuresKey(features: FeatureLookupMap): string {
-  const parts: string[] = [];
-  for (const tag of [...features.keys()].sort()) {
-    const langs = features.get(tag)!;
-    const langParts: string[] = [];
-    for (const key of [...langs.keys()].sort()) {
-      langParts.push(`${key}=${langs.get(key)!.join(",")}`);
-    }
-    parts.push(`${tag}:{${langParts.join(";")}}`);
-  }
-  return parts.join("|");
-}
+const boxKey = (box: Box): string =>
+  [...box]
+    .sort(([a], [b]) => a - b)
+    .map(([axis, [lo, hi]]) => `${axis}:${lo.toFixed(6)}..${hi.toFixed(6)}`)
+    .join(",");
 
-function sameBoxExcept(a: Box, b: Box): number | null | "same" {
-  const axes = new Set([...a.keys(), ...b.keys()]);
-  let diffAxis: number | null = null;
-  for (const axis of axes) {
-    const [aMin, aMax] = a.get(axis) ?? [-1, 1];
-    const [bMin, bMax] = b.get(axis) ?? [-1, 1];
-    if (Math.abs(aMin - bMin) <= EPS && Math.abs(aMax - bMax) <= EPS) continue;
-    if (diffAxis !== null) return null;
-    diffAxis = axis;
+function contains(outer: Box, inner: Box): boolean {
+  for (const [axis, [min, max]] of outer) {
+    const [lo, hi] = inner.get(axis) ?? [-1, 1];
+    if (lo < min - EPS || hi > max + EPS) return false;
   }
-  return diffAxis === null ? "same" : diffAxis;
-}
-
-function mergeAdjacent(regions: Region[]): Region[] {
-  const out: Region[] = [];
-  for (const region of regions) {
-    const key = featuresKey(region.features);
-    let merged = false;
-    for (const existing of out) {
-      if (featuresKey(existing.features) !== key) continue;
-      const diff = sameBoxExcept(existing.box, region.box);
-      if (diff === "same") {
-        merged = true;
-        break;
-      }
-      if (diff === null) continue;
-      const [eMin, eMax] = existing.box.get(diff) ?? [-1, 1];
-      const [rMin, rMax] = region.box.get(diff) ?? [-1, 1];
-      if (Math.max(eMin, rMin) <= Math.min(eMax, rMax) + EPS) {
-        const lo = Math.min(eMin, rMin);
-        const hi = Math.max(eMax, rMax);
-        if (lo <= -1 && hi >= 1) existing.box.delete(diff);
-        else existing.box.set(diff, [lo, hi]);
-        merged = true;
-        break;
-      }
-    }
-    if (!merged) out.push(region);
-  }
-  return out;
+  return true;
 }
 
 /**
- * Overlays FeatureVariations records so overlapping conditions on different
- * axes compose instead of shadowing each other. Single-axis inputs keep their
- * original order so single-axis fonts remain byte-identical.
+ * Overlays FeatureVariations records: a font shows its features by the first
+ * record that fits and ignores the rest, so entries that hold at the same time
+ * get a record for the place that they share, with the lookups of all of them.
+ *
+ * `covers` tells whether the lookups of an entry leave nothing to do for those
+ * of a later one. Where that is so for all that overlap, as in the records
+ * generated for a single axis, the entries are right as they stand.
  */
-export function overlayConditionalFeatures(entries: readonly ConditionalFeatures[]): ConditionalFeatures[] {
-  const nonEmpty = entries.filter(({ features }) =>
-    [...features.values()].some((langs) => [...langs.values()].some((lookups) => lookups.length > 0))
-  );
-  if (nonEmpty.length <= 1) return nonEmpty;
-  const axes = new Set(nonEmpty.flatMap(({ ranges }) => ranges.map(({ axis }) => axis)));
-  if (axes.size <= 1) return nonEmpty;
+export function overlayConditionalFeatures(
+  entries: readonly ConditionalFeatures[],
+  covers: (first: ConditionalFeatures, later: ConditionalFeatures) => boolean = () => false
+): ConditionalFeatures[] {
+  const nonEmpty = entries.filter(({ features }) => [...features.values()].some((langs) => [...langs.values()].some((lookups) => lookups.length > 0)));
+  const own = nonEmpty.map((entry) => ({ box: normalizeRanges(entry.ranges), features: entry.features }));
+  const isRightAsItStands = own.every(({ box }, i) => own.slice(i + 1).every((later, k) => !intersectBox(box, later.box) || covers(nonEmpty[i], nonEmpty[i + 1 + k])));
+  if (isRightAsItStands) return nonEmpty;
 
-  const regions: Region[] = [];
-  for (const entry of nonEmpty) {
-    const box = normalizeRanges(entry.ranges);
-    const features = cloneFeatures(entry.features);
-    if (features.size === 0) continue;
-    // Compute intersections with every existing region; intersections inherit both sets of lookups.
-    const overlaps: Region[] = [];
-    for (const existing of regions) {
-      const overlap = intersectBox(existing.box, box);
-      if (!overlap) continue;
-      overlaps.push({ box: overlap, features: mergeFeatures(existing.features, features) });
+  // Every box in which some of the entries hold together. Kept once each: the ways to get to one double with every entry.
+  const boxes = new Map<string, Box>();
+  for (const { box } of own) {
+    for (const other of [box, ...[...boxes.values()].flatMap((existing) => intersectBox(existing, box) ?? [])]) {
+      const key = boxKey(other);
+      if (!boxes.has(key)) boxes.set(key, other);
     }
-    regions.unshift(...overlaps);
-    regions.push({ box, features });
   }
 
-  // Deduplicate identical boxes/features and merge touching boxes with identical substitutions.
-  const deduped = new Map<string, Region>();
-  for (const region of regions) {
-    const boxKey = [...region.box].sort(([a], [b]) => a - b).map(([axis, [lo, hi]]) => `${axis}:${lo.toFixed(6)}..${hi.toFixed(6)}`).join(",");
-    const prev = deduped.get(boxKey);
-    if (!prev) deduped.set(boxKey, region);
-    else prev.features = mergeFeatures(prev.features, region.features);
-  }
-
-  const ordered = [...deduped.values()].sort((a, b) => {
-    if (b.box.size !== a.box.size) return b.box.size - a.box.size;
-    // Within equal specificity, tighter lower bounds come first.
-    const aAxes = [...a.box.keys()].sort((x, y) => x - y);
-    const bAxes = [...b.box.keys()].sort((x, y) => x - y);
-    for (let i = 0; i < Math.min(aAxes.length, bAxes.length); i++) {
-      if (aAxes[i] !== bAxes[i]) return aAxes[i] - bAxes[i];
-      const d = (b.box.get(bAxes[i])![0]) - (a.box.get(aAxes[i])![0]);
-      if (Math.abs(d) > EPS) return d;
-    }
-    return 0;
-  });
-
-  const merged = mergeAdjacent(ordered);
-  return merged.map(({ box, features }) => ({ ranges: boxToRanges(box), features }));
+  // The first record that fits is the one that counts. The entries that hold at a place all hold in the box they
+  // have in common, and in no box around it do more of them hold: so the boxes with the most entries come first.
+  return [...boxes.values()]
+    .map((box) => ({ box, holding: own.filter((entry) => contains(entry.box, box)) }))
+    .sort((a, b) => b.holding.length - a.holding.length)
+    .map(({ box, holding }) => ({
+      ranges: boxToRanges(box),
+      features: holding.reduce<FeatureLookupMap>((all, { features }) => mergeFeatures(all, features), new Map()),
+    }));
 }

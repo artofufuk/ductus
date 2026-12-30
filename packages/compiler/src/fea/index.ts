@@ -209,13 +209,29 @@ export function compileFeaLayout(fea: string, glyphIds: ReadonlyMap<string, numb
   }
   blocks.finish();
 
-  // Overlay multi-axis condition boxes so independent axes compose instead of shadowing each other.
   const rawConditional = [...conditionSets].flatMap(([name, ranges]) => {
     const features = builder.conditional.get(name);
     return features ? [{ ranges, features }] : [];
   });
-  const conditional = overlayConditionalFeatures(rawConditional);
   const { GSUB, GPOS } = builder.lookups;
+  /** The letters that some lookups replace one by one, or null where they do anything else. */
+  const replaced = (indices: readonly number[] = []) => {
+    const letters = new Set<string>();
+    for (const index of indices) {
+      const lookup = GSUB[index];
+      if (lookup.kind !== "subst" || lookup.flags.bits !== 0 || [...lookup.rules.values()].some(({ input }) => input.length !== 1)) return null;
+      for (const letter of lookup.rules.keys()) letters.add(letter);
+    }
+    return letters;
+  };
+  const conditional = overlayConditionalFeatures(rawConditional, (first, later) =>
+    [...later.features].every(([tag, systems]) =>
+      [...systems].every(([system, indices]) => {
+        const [own, other] = [replaced(first.features.get(tag)?.get(system)), replaced(indices)];
+        return own !== null && other !== null && [...other].every((letter) => own.has(letter));
+      })
+    )
+  );
   const all = [...GSUB, ...GPOS];
   const { attachClasses: markAttachClasses, filterSets: markFilterSets } = blocks.markSets;
   const glyphClasses = glyphClassesExplicit ? declaredClasses : inferGlyphClasses(GPOS, glyphs.markGlyphIds());

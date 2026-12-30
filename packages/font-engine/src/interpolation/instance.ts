@@ -1,8 +1,8 @@
 /** Glyphs and whole projects at a location between the masters. */
 import { masterKerning, resolvedKerning, verticalFields } from "@ductus/compiler";
-import type { FontMaster, FontProject, FontVerticalMetrics, Gradient, GlyphData, GlyphLayer, KerningPair } from "@ductus/shared";
+import type { FontMaster, FontProject, FontVerticalMetrics, Gradient, GlyphData, GlyphLayer, KerningClasses, KerningPair } from "@ductus/shared";
 import { defaultLayer, defaultMasterId, masterLayer, normalizeLocation } from "./masters.js";
-import { parseConditionalForms } from "../features/variations.js";
+import { conditionalEntries } from "../features/index.js";
 import { postscriptNameOf } from "../postscript-name.js";
 import { masterWeights } from "./weights.js";
 
@@ -222,6 +222,62 @@ export function kerningOfMaster(project: FontProject, masterId: string): Kerning
 }
 
 /**
+ * The letters that a variable font would show at `location`: those with a form
+ * for it, like `A.wght600` from 600 upwards, trade places with that form. All
+ * that names either of them follows, so that a composite keeps the drawing it
+ * has in the variable font and the form keeps its own kerning.
+ */
+function withConditionalForms(project: FontProject, location: Location, instance: FontProject): FontProject {
+  const active = conditionalEntries(project)
+    .filter(({ conditions }) => conditions.every(({ axis, from }) => (location[axis.tag] ?? axis.default) >= from))
+    .sort((a, b) => {
+      if (b.conditions.length !== a.conditions.length) return b.conditions.length - a.conditions.length;
+      for (let i = 0; i < a.conditions.length; i++) {
+        const [one, other] = [a.conditions[i], b.conditions[i]];
+        if (one.axis !== other.axis) return one.axis.tag < other.axis.tag ? -1 : 1;
+        if (one.from !== other.from) return other.from - one.from;
+      }
+      return 0;
+    });
+  const places = new Map<string, string>();
+  for (const { base, target } of active) {
+    if (places.has(base) || places.has(target)) continue;
+    places.set(base, target).set(target, base);
+  }
+  if (places.size === 0) return instance;
+
+  const placeOf = (name: string) => places.get(name) ?? name;
+  const classes = ({ left, right }: KerningClasses): KerningClasses => {
+    const moved = (side: Record<string, string[]>) => Object.fromEntries(Object.entries(side).map(([name, members]) => [name, members.map(placeOf)]));
+    return { left: moved(left), right: moved(right) };
+  };
+  const pairs = (kerning: KerningPair[]) => kerning.map((pair) => ({ ...pair, left: placeOf(pair.left), right: placeOf(pair.right) }));
+  const glyphs = Object.entries(instance.glyphs).map(([name, glyph]): [string, GlyphData] => {
+    const { advanceWidth, contours, anchors, components, ...drawing } = instance.glyphs[placeOf(name)];
+    const { advanceHeight: _height, verticalOrigin: _origin, ...rest } = glyph;
+    return [
+      name,
+      {
+        ...rest,
+        ...verticalFields(drawing),
+        advanceWidth,
+        contours,
+        anchors,
+        components: components.map((component) => ({ ...component, baseGlyph: placeOf(component.baseGlyph) })),
+      },
+    ];
+  });
+  return {
+    ...instance,
+    kerning: pairs(instance.kerning),
+    kerningClasses: classes(instance.kerningClasses),
+    ...(instance.verticalKerning && { verticalKerning: pairs(instance.verticalKerning) }),
+    ...(instance.verticalKerningClasses && { verticalKerningClasses: classes(instance.verticalKerningClasses) }),
+    glyphs: Object.fromEntries(glyphs),
+  };
+}
+
+/**
  * Instantiates a static single-master FontProject at the specified design-space location.
  */
 export function instantiateProject(project: FontProject, location: Location, styleName = project.styleName): FontProject {
@@ -232,40 +288,8 @@ export function instantiateProject(project: FontProject, location: Location, sty
     const { advanceWidth, contours, anchors, components = [] } = layer;
     return [name, { ...glyph, ...verticalFields(layer), advanceWidth: Math.round(advanceWidth), contours, anchors, components, layers: undefined }];
   });
-  const glyphMap = Object.fromEntries(glyphs);
-  // Apply active conditional alternate forms (e.g. A.wght600, A.wdth120, A.wght600.wdth120) so static instances match variable fonts.
-  if (project.axes.length > 0) {
-    const active = parseConditionalForms(new Set(Object.keys(glyphMap)), project.axes)
-      .filter(({ conditions }) => conditions.every(({ axis, from }) => (location[axis.tag] ?? axis.default) >= from))
-      .sort((a, b) => {
-        if (b.conditions.length !== a.conditions.length) return b.conditions.length - a.conditions.length;
-        for (let i = 0; i < Math.min(a.conditions.length, b.conditions.length); i++) {
-          const at = a.conditions[i].axis.tag;
-          const bt = b.conditions[i].axis.tag;
-          if (at !== bt) return at < bt ? -1 : 1;
-          if (b.conditions[i].from !== a.conditions[i].from) return b.conditions[i].from - a.conditions[i].from;
-        }
-        return 0;
-      });
-    const applied = new Set<string>();
-    for (const { base, target } of active) {
-      if (applied.has(base)) continue;
-      applied.add(base);
-      const src = glyphMap[target];
-      const dst = glyphMap[base];
-      if (!src || !dst) continue;
-      glyphMap[base] = {
-        ...dst,
-        ...verticalFields(src),
-        advanceWidth: src.advanceWidth,
-        contours: src.contours,
-        anchors: src.anchors,
-        components: src.components,
-      };
-    }
-  }
   const verticalKerning = interpolateVerticalKerning(project, location);
-  return {
+  return withConditionalForms(project, location, {
     ...project,
     styleName,
     postscriptName: postscriptNameOf(project.familyName, styleName, location.wght),
@@ -276,6 +300,6 @@ export function instantiateProject(project: FontProject, location: Location, sty
     instances: undefined,
     kerning: interpolateKerning(project, location),
     ...(verticalKerning && { verticalKerning }),
-    glyphs: glyphMap,
-  };
+    glyphs: Object.fromEntries(glyphs),
+  });
 }

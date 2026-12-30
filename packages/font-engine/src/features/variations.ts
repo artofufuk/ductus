@@ -13,38 +13,31 @@ export interface ConditionalEntry {
   conditions: { axis: DesignAxis; from: number }[];
 }
 
-/** Parses alternate glyph names like `A.wght600` or `A.wght600.wdth120`. */
+/**
+ * Parses alternate glyph names like `A.wght600`, `A.wght600.wdth120` or
+ * `a.sc.wght600`: the conditions are the last parts of the name, as many as
+ * leave the name of a glyph in front of them.
+ */
 export function parseConditionalForms(glyphs: ReadonlySet<string>, axes: readonly DesignAxis[]): ConditionalEntry[] {
   const axisByTag = new Map(axes.map((axis) => [axis.tag, axis]));
   const entries: ConditionalEntry[] = [];
   for (const name of glyphs) {
-    const dot = name.indexOf(".");
-    if (dot <= 0) continue;
-    const base = name.slice(0, dot);
-    if (!glyphs.has(base)) continue;
-    const segments = name.slice(dot + 1).split(".");
-    const conditions: { axis: DesignAxis; from: number }[] = [];
-    const seen = new Set<string>();
-    let valid = segments.length > 0;
-    for (const seg of segments) {
-      const match = PART.exec(seg);
-      if (!match) {
-        valid = false;
-        break;
-      }
-      const [, tag, rawValue] = match;
-      const axis = axisByTag.get(tag);
-      const value = Number(rawValue);
-      if (!axis || seen.has(tag) || value <= axis.min || value > axis.max) {
-        valid = false;
-        break;
-      }
-      seen.add(tag);
-      conditions.push({ axis, from: value });
+    const conditions: ConditionalEntry["conditions"] = [];
+    let base = name;
+    let found: ConditionalEntry | undefined;
+    for (;;) {
+      const dot = base.lastIndexOf(".");
+      const [, tag, rawValue] = (dot > 0 && PART.exec(base.slice(dot + 1))) || [];
+      const axis = tag === undefined ? undefined : axisByTag.get(tag);
+      const from = Number(rawValue);
+      if (!axis || conditions.some((own) => own.axis === axis) || from <= axis.min || from > axis.max) break;
+      conditions.push({ axis, from });
+      base = base.slice(0, dot);
+      if (glyphs.has(base)) found = { base, target: name, conditions: [...conditions] };
     }
-    if (!valid || conditions.length === 0) continue;
-    conditions.sort((a, b) => (a.axis.tag < b.axis.tag ? -1 : a.axis.tag > b.axis.tag ? 1 : 0));
-    entries.push({ base, target: name, conditions });
+    if (!found) continue;
+    found.conditions.sort((a, b) => (a.axis.tag < b.axis.tag ? -1 : a.axis.tag > b.axis.tag ? 1 : 0));
+    entries.push(found);
   }
   return entries;
 }

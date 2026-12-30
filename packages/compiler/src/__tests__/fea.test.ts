@@ -805,6 +805,71 @@ print("FEA_OK", checked, skipped, changed)
     assert.equal(v.getUint16(firstCondsAt), 3);
   });
 
+  it("applies every condition set that holds, in any order and with upper bounds, in as few records as there are places", () => {
+    const letters = ["A", "B", "C", "D"];
+    const ids = new Map([".notdef", ...letters, ...letters.flatMap((letter) => Array.from({ length: 12 }, (_, i) => `${letter}.${i}`))].map((name, gid) => [name, gid]));
+    const axes = [100, 100, 100].map((max, i) => ({ tag: `AX0${i}`, min: 0, max, normalize: (v: number) => v / max }));
+    /** Which form each letter gets at a place: that of the first record that fits. */
+    const shape = (gsub: Uint8Array, at: number[]) => {
+      const v = new DataView(gsub.buffer, gsub.byteOffset, gsub.byteLength);
+      const [lookupsAt, varAt] = [v.getUint16(8), v.getUint32(10)];
+      const forms = [...letters];
+      for (let r = 0; r < v.getUint32(varAt + 4); r++) {
+        const conditionsAt = varAt + v.getUint32(varAt + 8 + r * 8);
+        const fits = Array.from({ length: v.getUint16(conditionsAt) }, (_, c) => conditionsAt + v.getUint32(conditionsAt + 2 + c * 4)).every((c) => {
+          const value = at[v.getUint16(c + 2)] / 100;
+          return value >= v.getInt16(c + 4) / 0x4000 - 1e-4 && value <= v.getInt16(c + 6) / 0x4000 + 1e-4;
+        });
+        if (!fits) continue;
+        const substitutionAt = varAt + v.getUint32(varAt + 12 + r * 8);
+        const featureAt = substitutionAt + v.getUint32(substitutionAt + 8);
+        for (let l = 0; l < v.getUint16(featureAt + 2); l++) {
+          const lookupAt = lookupsAt + v.getUint16(lookupsAt + 2 + v.getUint16(featureAt + 4 + l * 2) * 2);
+          const subtableAt = lookupAt + v.getUint16(lookupAt + 6);
+          const coverageAt = subtableAt + v.getUint16(subtableAt + 2);
+          const count = v.getUint16(coverageAt + 2);
+          const covered =
+            v.getUint16(coverageAt) === 1
+              ? Array.from({ length: count }, (_, g) => v.getUint16(coverageAt + 4 + g * 2))
+              : Array.from({ length: count }, (_, g) => coverageAt + 4 + g * 6).flatMap((range) => Array.from({ length: v.getUint16(range + 2) - v.getUint16(range) + 1 }, (_, k) => v.getUint16(range) + k));
+          for (const [g, from] of covered.entries()) {
+            const to = v.getUint16(subtableAt) === 1 ? from + v.getInt16(subtableAt + 4) : v.getUint16(subtableAt + 6 + g * 2);
+            forms.forEach((form, i) => {
+              if (ids.get(form) === from) forms[i] = [...ids.keys()][to];
+            });
+          }
+        }
+        break;
+      }
+      return forms;
+    };
+    const rand = rng(69);
+    for (let trial = 0; trial < 60; trial++) {
+      const sets = Array.from({ length: 2 + Math.floor(rand() * 4) }, (_, i) => {
+        const conditions = [0, 1].flatMap((axis) => {
+          if (rand() < 0.4 && axis === 0) return [];
+          const from = Math.floor(rand() * 9) * 10;
+          return [{ axis, from, to: from + 10 + Math.floor((rand() * (100 - from)) / 10) * 10 }];
+        });
+        return { name: `s${i}`, i, conditions: conditions.map((c) => ({ ...c, to: Math.min(100, c.to) })), letters: letters.filter((_, l) => l === i % 4 || rand() < 0.4) };
+      });
+      const fea = sets.map(({ name, i, conditions, letters: own }) => `conditionset ${name} { ${conditions.map(({ axis, from, to }) => `AX0${axis} ${from} ${to};`).join(" ")} } ${name};\nvariation rvrn ${name} { ${own.map((letter) => `sub ${letter} by ${letter}.${i};`).join(" ")} } rvrn;`).join("\n");
+      const { gsub } = compileFeaLayout(fea, ids, { axes });
+      for (let x = 5; x < 100; x += 10) {
+        for (let y = 5; y < 100; y += 10) {
+          const holding = sets.filter(({ conditions }) => conditions.every(({ axis, from, to }) => [x, y][axis] >= from && [x, y][axis] <= to));
+          const expected = letters.map((letter) => { const set = holding.find(({ letters: own }) => own.includes(letter)); return set ? `${letter}.${set.i}` : letter; });
+          assert.deepEqual(shape(gsub!, [x, y, 0]), expected, `${fea}\nat ${x} ${y}`);
+        }
+      }
+    }
+    // Six steps on each of three axes: 7 x 7 x 7 places, one of them without a record
+    const steps = [0, 1, 2].flatMap((axis) => [1, 2, 3, 4, 5, 6].map((step) => `conditionset c${axis}${step} { AX0${axis} ${step * 12} 100; } c${axis}${step};\nvariation rvrn c${axis}${step} { sub ${letters[axis]} by ${letters[axis]}.${step}; } rvrn;`));
+    const { gsub } = compileFeaLayout(steps.join("\n"), ids, { axes });
+    const v = new DataView(gsub!.buffer, gsub!.byteOffset, gsub!.byteLength);
+    assert.equal(v.getUint32(v.getUint32(10) + 4), 342);
+  });
+
   it("supports contextual alternates, class deletion, class-to-sequence, required languages, and GDEF Attach", () => {
     const ids = new Map([[".notdef", 0], ["a", 1], ["b", 2], ["c", 3], ["d", 4], ["x", 5], ["y", 6]]);
     const fea = [

@@ -220,4 +220,40 @@ print("FEA_OK")
     assert.equal(inst(700, 150).glyphs.A.advanceWidth, 720);
     assert.equal(inst(700, 150).glyphs.a.advanceWidth, 600);
   });
+
+  it("gives a static instance what the variable font shows, in composites and kerning too", () => {
+    const letters = (extra: Record<string, ReturnType<typeof makeGlyph>> = {}) => {
+      const project = makeBaseProject({
+        A: makeGlyph("A", 0x41, 600, [rectCCW(0, 0, 500, 700)]),
+        "A.wght600": makeGlyph("A.wght600", null, 650, [rectCCW(0, 0, 550, 700)]),
+        Aacute: { ...makeGlyph("Aacute", 0xc1, 600, []), components: [{ baseGlyph: "A", xOffset: 0, yOffset: 0 }] },
+        V: makeGlyph("V", 0x56, 600, [rectCCW(0, 0, 500, 700)]),
+        ...extra,
+      });
+      project.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 800 }];
+      project.masters = [400, 800].map((wght) => ({ id: `m${wght}`, name: `${wght}`, location: { wght }, metrics: project.metrics }));
+      project.kerning = [{ left: "A", right: "V", value: -50 }, { left: "A.wght600", right: "V", value: -90 }, { left: "V", right: "@A", value: -30 }];
+      project.kerningClasses = { left: {}, right: { "@A": ["A"] } };
+      return project;
+    };
+    const bold = instantiateProject(letters(), { wght: 700 });
+    assert.equal(bold.glyphs.A.advanceWidth, 650);
+    const [part] = bold.glyphs.Aacute.components;
+    assert.equal(bold.glyphs[part.baseGlyph].advanceWidth, 600, "the variable font draws Aacute with the A that it names");
+    assert.equal(bold.kerning.find(({ left, right }) => left === "A" && right === "V")?.value, -90);
+    assert.deepEqual(bold.kerningClasses.right["@A"], ["A.wght600"]);
+
+    // Not where the variable font has no such rule
+    const switchedOff = letters();
+    switchedOff.features = [{ tag: "rvrn", title: "", enabled: false, autoGenerate: true, code: "" }];
+    assert.equal(instantiateProject(switchedOff, { wght: 700 }).glyphs.A.advanceWidth, 600);
+    const heldBack = letters();
+    heldBack.glyphs["A.wght600"].export = false;
+    assert.equal(instantiateProject(heldBack, { wght: 700 }).glyphs.A.advanceWidth, 600);
+
+    // A form of a letter that has a dot in its name itself
+    const small = letters({ "a.sc": makeGlyph("a.sc", null, 400, [rectCCW(0, 0, 300, 500)]), "a.sc.wght600": makeGlyph("a.sc.wght600", null, 450, [rectCCW(0, 0, 350, 500)]) });
+    assert.match(generateFeatures(small), /sub a\.sc by a\.sc\.wght600;/);
+    assert.equal(instantiateProject(small, { wght: 700 }).glyphs["a.sc"].advanceWidth, 450);
+  });
 });

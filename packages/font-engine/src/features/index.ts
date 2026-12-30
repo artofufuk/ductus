@@ -3,7 +3,7 @@ import type { FontProject, OpenTypeFeatureSpec } from "@ductus/shared";
 import { kerningRules } from "./kerning.js";
 import { markRules } from "./marks.js";
 import { languageSystems } from "./systems.js";
-import { conditionalForms } from "./variations.js";
+import { conditionalForms, parseConditionalForms, type ConditionalEntry } from "./variations.js";
 import { dottedITarget, SUBSTITUTIONS } from "./substitutions.js";
 
 /** Lines and an empty one after them, or nothing when there are no lines. */
@@ -34,6 +34,18 @@ function manualFeature({ tag, code }: OpenTypeFeatureSpec): string[] {
   if (/^\s*feature\s+\w+\s*\{/.test(source)) return section([source]);
   return section([`feature ${tag} {`, ...source.split(/\r?\n/).map((line) => `  ${line}`), `} ${tag};`]);
 }
+
+/** Whether a project leaves a feature to its generator: no code of its own for it, and not switched off. */
+function isLeftToGenerator(project: FontProject, tag: string): boolean {
+  const spec = project.features.find((feature) => feature.tag === tag);
+  return !spec || (spec.enabled && spec.autoGenerate);
+}
+
+const hasConditionalForms = (project: FontProject) => isLeftToGenerator(project, "rvrn") && !/\bvariation\s+rvrn\b/.test(project.rawFeaHeader ?? "");
+
+/** The forms that the generated features of a variable font put in at a place of its axes. */
+export const conditionalEntries = (project: FontProject): ConditionalEntry[] =>
+  hasConditionalForms(project) ? parseConditionalForms(exportedGlyphs(project), project.axes) : [];
 
 const exportedGlyphs = ({ glyphs }: FontProject): ReadonlySet<string> => new Set(Object.keys(glyphs).filter((name) => glyphs[name].export !== false));
 
@@ -75,10 +87,7 @@ export function featureSources(project: FontProject): { header: string; features
  */
 export function generateFeatures(project: FontProject): string {
   const exported = exportedGlyphs(project);
-  const isGenerated = (tag: string) => {
-    const spec = project.features.find((feature) => feature.tag === tag);
-    return !spec || (spec.enabled && spec.autoGenerate);
-  };
+  const isGenerated = (tag: string) => isLeftToGenerator(project, tag);
   const generated = (tag: string, rules: string[]) => (isGenerated(tag) ? featureBlock(tag, rules) : []);
 
   const hasLocalForms = isGenerated("locl") && dottedITarget(exported) !== undefined;
@@ -97,7 +106,7 @@ export function generateFeatures(project: FontProject): string {
     ...generated("kern", kerning.kern),
     ...generated("vkrn", kerning.vkrn),
     ...project.features.filter(({ enabled, autoGenerate }) => enabled && !autoGenerate).flatMap(manualFeature),
-    ...(isGenerated("rvrn") && !/\bvariation\s+rvrn\b/.test(project.rawFeaHeader ?? "") ? conditionalForms(exported, project.axes) : []),
+    ...(hasConditionalForms(project) ? conditionalForms(exported, project.axes) : []),
   ];
   return `${lines.join("\n").trimEnd()}\n`;
 }
