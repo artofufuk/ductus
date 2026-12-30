@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef } from "react";
+import { StatusNotice } from "../components/StatusNotice";
 import { focusExistingGlyphArtboardInIllustrator } from "../lib/illustrator";
 import { onPanelMenu, setPanelMenu } from "../lib/panel-menu";
 import { onPanelMessage, tellPanels } from "../lib/panel-messages";
@@ -83,6 +84,7 @@ export function DetachedPanel({ view }: { view: PanelView | "stage" }) {
   };
   return (
     <div className="ai-root-col">
+      <StatusNotice />
       <PanelContent view={view} actions={actions} />
     </div>
   );

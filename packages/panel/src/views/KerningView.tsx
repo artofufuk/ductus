@@ -36,7 +36,7 @@ export function KerningView(props: KerningViewProps) {
           </button>
         ))}
       </div>
-      {tab === "classes" ? <KerningClasses masterId={masterId} /> : <Pairs {...props} />}
+      {tab === "classes" ? <KerningClasses key={state.openedFonts} masterId={masterId} /> : <Pairs key={state.openedFonts} {...props} />}
     </div>
   );
 }

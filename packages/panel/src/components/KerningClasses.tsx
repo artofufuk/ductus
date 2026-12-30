@@ -18,16 +18,17 @@ export function KerningClasses({ masterId }: { masterId: string }) {
   const [chosen, setChosen] = useState("");
   const [isAdding, setAdding] = useState(false);
   const classes = Object.entries(project.kerningClasses[side]).sort(([a], [b]) => a.localeCompare(b));
+  const hasGlyph = (name: string) => Object.prototype.hasOwnProperty.call(project.glyphs, name);
   const letterOf = (name: string) => {
     const character = project.glyphs[name]?.character;
-    return character && !/[,\s]/.test(character) && glyphNameForChar(project, character) === name ? character : name;
+    if (!character || /[,\s]/.test(character) || hasGlyph(character)) return name;
+    return glyphNameForChar(project, character) === name ? character : name;
   };
-  /** Spaces separate names or runs of letters. A comma is itself a letter. */
+  /** Exact names take precedence, even if another glyph encodes the same letter. */
   const glyphsIn = (text: string) => {
     const members = new Set<string>();
-    const hasGlyph = (name: string) => Object.prototype.hasOwnProperty.call(project.glyphs, name);
     for (const word of text.split(/\s+/)) {
-      if (word.length > 1 && hasGlyph(word)) {
+      if (hasGlyph(word)) {
         members.add(word);
         continue;
       }

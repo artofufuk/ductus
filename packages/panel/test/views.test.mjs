@@ -8,7 +8,10 @@ import { smallFont, withMasters } from "./letters-for-tests.mjs";
 
 const NAMES = ["Accents", "Alternates", "Anchors", "Diagnostics", "Features", "Glyphs", "Kerning", "Languages", "Masters", "Metrics", "OpenType", "Outline", "Proof", "Spacing", "Unicode", "Export"];
 const { act, createElement, useState } = createRequire(import.meta.url)("react");
-const [{ createBlankProject }, engine, { StudioShell }, { placeOfList, widestList }, { MenuSelect }, { KerningStage }, ...modules] = await loadViews("@ductus/font-engine", "/src/components/StudioShell.tsx", "/src/lib/menu-place.ts", "/src/components/MenuSelect.tsx", "/src/components/KerningStage.tsx", ...NAMES.map((name) => `/src/views/${name}View.tsx`));
+const [{ createBlankProject }, engine, { StudioShell }, { placeOfList, widestList }, { MenuSelect }, { KerningStage }, { DetachedPanel }, ...modules] = await loadViews(
+  "@ductus/font-engine", "/src/components/StudioShell.tsx", "/src/lib/menu-place.ts", "/src/components/MenuSelect.tsx",
+  "/src/components/KerningStage.tsx", "/src/views/DetachedPanel.tsx", ...NAMES.map((name) => `/src/views/${name}View.tsx`)
+);
 const views = Object.fromEntries(NAMES.map((name, i) => [name, modules[i][`${name}View`]]));
 const { contoursBounds, decomposeGlyph, generateFeatures, getKerningValue, getSidebearings, transformContours } = engine;
 const one = smallFont(createBlankProject());
@@ -20,6 +23,27 @@ const open = async (name, font = one, options = {}) => (shown = await show(views
 afterEach(async () => {
   await shown?.close();
   shown = null;
+});
+
+it("shows class validation errors in a detached kerning panel", async () => {
+  shown = await show(DetachedPanel, one, { props: { view: "kerning" } });
+  await shown.settle(300);
+  await shown.press("Classes");
+  await shown.press("New Class");
+  await shown.fill("Letters of the New Class", "A Q");
+  assert.equal(shown.all(".ai-status-notice")[0]?.textContent, "The font has no Q");
+});
+
+it("shows an identical notice again after the first one expires", async (t) => {
+  shown = await show(StudioShell, one);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const notice = { type: "SET_STATUS", message: "The font has no Q" };
+  await shown.run(notice);
+  assert.equal(shown.all(".ai-status-notice")[0].textContent, notice.message);
+  await act(() => { t.mock.timers.tick(4001); });
+  assert.equal(shown.all(".ai-status-notice").length, 0);
+  await shown.run(notice);
+  assert.equal(shown.all(".ai-status-notice")[0]?.textContent, notice.message);
 });
 
 it("keeps the dock, full notices and both kinds of drawers accessible at narrow widths", async () => {
@@ -102,6 +126,31 @@ describe("automatic outline fixes", () => {
     const letters = shown.all(".ai-warning-letter");
     assert.deepEqual(letters.map((el) => el.textContent), ["V", "0"]);
     assert.equal(letters[1].title, "zero");
+  });
+
+  it("blocks edits and copying from a pending audit until the new findings arrive", async (t) => {
+    const view = await problems(reversed("V"));
+    await select(view, "W101");
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    // Exhaust the first slice before the first new outline can be checked.
+    let now = performance.now();
+    const clock = t.mock.method(performance, "now", () => (now += 100));
+    await view.run({ type: "LOAD_PROJECT", project: reversed("A") });
+    clock.mock.restore();
+    for (const name of ["Auto-Fix Selected", "Auto-Fix All", "Copy Log"]) assert.ok(view.button(name).disabled, name);
+    assert.ok(!view.rows().some((row) => row.textContent.includes("W101")));
+    await act(() => { t.mock.timers.tick(100); });
+    assert.ok(!view.button("Auto-Fix All").disabled);
+    assert.ok(!view.button("Copy Log").disabled);
+    assert.equal(view.rows().find((row) => row.textContent.includes("W101")).childNodes[3].textContent, "A");
+  });
+
+  it("requires a fresh selection for the same warning in another font", async () => {
+    const view = await problems(reversed("V"));
+    await select(view, "W101");
+    assert.ok(!view.button("Auto-Fix Selected").disabled);
+    await view.run({ type: "LOAD_PROJECT", project: reversed("V") });
+    assert.ok(view.button("Auto-Fix Selected").disabled);
   });
 
   it("drops a hidden selection and never fixes the next row or the letter on the sheet", async () => {
@@ -212,6 +261,16 @@ describe("the kerning value on the stage", () => {
   const field = "Pair Kerning";
   const stage = async () => (shown = await show(KerningStage, one, { props: { sequence: ["A", "V"], activePairIndex: 0, onSelectPairIndex: nothing } }));
   const value = () => getKerningValue(shown.font(), "A", "V").value;
+
+  it("discards a pending value for the same pair in another font", async () => {
+    const view = await stage();
+    await view.fill(field, "-125", null);
+    await view.run({ type: "LOAD_PROJECT", project: { ...one, kerning: [{ left: "A", right: "V", value: -40 }] } });
+    assert.equal(view.field(field).value, "-40");
+    await view.leave();
+    assert.equal(value(), -40);
+    assert.equal(view.state().past.newest, null);
+  });
 
   it("keeps the minus and commits a whole value as one undo step", async () => {
     const view = await stage();
@@ -371,6 +430,32 @@ describe("the kerning panel", () => {
     kerningClasses: { left: { "@MMK_L_punct": ["comma", "A.alt"] }, right: { "@MMK_R_gap": ["space", "A"] } },
     kerning: [{ left: "@MMK_L_punct", right: "V", value: -90 }, { left: "V", right: "@MMK_R_gap", value: -40 }],
   };
+
+  it("discards an unfinished class when opening another font", async () => {
+    const view = await open("Kerning");
+    await view.press("Classes");
+    await view.press("New Class");
+    await view.fill("Letters of the New Class", "AÁ", null);
+    await view.run({ type: "LOAD_PROJECT", project: { ...one } });
+    await view.leave();
+    assert.deepEqual(view.font().kerningClasses, one.kerningClasses);
+    assert.equal(view.state().past.newest, null);
+  });
+
+  it("keeps both glyphs when an alternate maps to a single-letter glyph name", async () => {
+    const font = {
+      ...classFont,
+      glyphOrder: ["A.alt", "A"],
+      kerningClasses: { ...classFont.kerningClasses, left: { "@MMK_L_punct": ["A", "A.alt", "comma"] } },
+    };
+    const view = await open("Kerning", font);
+    await view.press("Classes");
+    await view.pressOn(view.rows()[0]);
+    const label = "Letters of @punct";
+    await view.fill(label, view.field(label).value + " e");
+    assert.deepEqual(view.font().kerningClasses.left["@MMK_L_punct"], ["A", "A.alt", "comma", "e"]);
+    assert.equal(getKerningValue(view.font(), "A", "V").value, -90);
+  });
 
   it("keeps commas, spaces and alternates in edited classes on both sides", async () => {
     const view = await open("Kerning", classFont);

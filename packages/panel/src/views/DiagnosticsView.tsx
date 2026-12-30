@@ -5,7 +5,7 @@ import { Windowed } from "../components/Windowed";
 import { Icon, SeverityIcon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import { diagnosticErrorCode } from "../lib/diagnostic-codes";
-import { useAudit } from "../lib/outlines";
+import { useCurrentAudit } from "../lib/outlines";
 import { canFix, fixWarnings, warningLetter } from "../lib/warnings";
 import { copyText } from "../lib/clipboard";
 import { useStudio } from "../state/project-store";
@@ -25,9 +25,11 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
   const [showFilter, setShowFilter] = useState(false);
   const [filter, setFilter] = useState("");
   const [chosen, setChosen] = useState<QADiagnostic | null>(null);
+  useEffect(() => setChosen(null), [state.openedFonts]);
 
-  const findings = useAudit(project);
+  const findings = useCurrentAudit(project);
   const issues = useMemo(() => {
+    if (!findings) return [];
     const raw = findings.filter((i) => i.code !== "EMPTY_GLYPH");
     return raw.sort(
       (a, b) => (SEVERITY_RANK[a.severity] ?? 3) - (SEVERITY_RANK[b.severity] ?? 3)
@@ -117,7 +119,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
             >
               <span className="ai-term-ln">1</span>
               <span className="ai-term-label" style={{ color: "var(--ink-88)" }}>
-                0 problems detected
+                {findings ? "0 problems detected" : "Checking outlines…"}
               </span>
             </div>
           ) : (
@@ -240,6 +242,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
           className="ai-flat-icon-btn"
           title="Copy Diagnostics Log"
           aria-label="Copy Log"
+          disabled={!findings}
           onClick={handleCopyLog}
         >
           <Icon name="copy" />

@@ -42,6 +42,11 @@
 
 ### panels
 
+- On a narrow panel, drawers can use its full width, the buttons wrap and long notices have room of their own ([#54](https://github.com/artofufuk/ductus/issues/54)).
+- `Auto-Fix` checks every master before changing a letter and reports how many it left alone to keep the masters compatible. One `Undo` takes back the whole fix ([#56](https://github.com/artofufuk/ductus/issues/56)).
+- `Problems` and the warnings menu show the affected letter. The copied log includes the glyph name. Filtering out a selection or opening another font clears it ([#57](https://github.com/artofufuk/ductus/issues/57)).
+- Kerning classes keep punctuation, spaces and alternate glyphs when edited. Empty input or an unknown letter leaves the class and its kerning in place ([#58](https://github.com/artofufuk/ductus/issues/58)).
+- The kerning stage accepts a leading minus. Press `Return` or leave the field to set the pair in one step, or press `Escape` to cancel ([#59](https://github.com/artofufuk/ductus/issues/59)).
 - A click on a ligature or an alternate opens the letter and changes nothing. A switch in the row turns its rule on and off, and only a suffix that is a real feature has one.
 - Menus, and the rows of `Diacritics`, work with the keyboard: arrow keys, `Home`, `End`, letters, `Return` and `Escape`.
 - The fields of `Metadata` and `Anchors` count when they are left or with `Return`, as one step of `Undo`. A version of `1.5` is 1.500, and an anchor can have a negative place.

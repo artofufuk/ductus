@@ -172,6 +172,7 @@ function reducer(state: StudioState, action: StudioAction): StudioState {
         past: NO_HISTORY,
         future: NO_HISTORY,
         selectedNodes: [],
+        statusMessage: "",
         openedFonts: state.openedFonts + 1,
         selectedGlyphName: chosenIn(action.project, state.selectedGlyphName)
       };

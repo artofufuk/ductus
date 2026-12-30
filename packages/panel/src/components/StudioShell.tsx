@@ -6,7 +6,7 @@ import { focusExistingGlyphArtboardInIllustrator, setAutoFitInIllustrator } from
 import { handOver } from "../lib/handover";
 import { tellKernMaster } from "../lib/kern-master";
 import { openArtboardOf, slotOf, withGlyphFor } from "../lib/new-glyph";
-import { useAudit } from "../lib/outlines";
+import { useCurrentAudit } from "../lib/outlines";
 import { onPanelMessage, tellPanels, type PanelMessage } from "../lib/panel-messages";
 import { openPanel, watchOpenedPanels } from "../lib/panel-window";
 import { useShellMenu, type ShellCommand } from "../lib/shell-menu";
@@ -24,7 +24,8 @@ import { isDrawn, useStudio } from "../state/project-store";
 import { GlyphsView, type GlyphSlot } from "../views/GlyphsView";
 import { ENTIRE_FONT } from "../data/unicode-blocks";
 import { AddCharacterBar } from "./AddCharacterBar";
-import { StatusNotice, type HoverListener } from "./CodepointReadout";
+import type { HoverListener } from "./CodepointReadout";
+import { StatusNotice } from "./StatusNotice";
 import { Icon } from "./Icons";
 import { PanelBar } from "./PanelBar";
 import { SideDrawer } from "./SideDrawer";
@@ -62,8 +63,8 @@ export function StudioShell() {
   const stage = useBottomStage(drawers, () => setChosenNames([]));
   const isTypingInStage = stage.isOpen && sequence.isTyping;
 
-  const findings = useAudit(project);
-  const warnings = useMemo(() => warningsOf(findings), [findings]);
+  const findings = useCurrentAudit(project);
+  const warnings = useMemo(() => findings ? warningsOf(findings) : [], [findings]);
   const hasLetters = useMemo(() => Object.keys(project.glyphs).some((name) => name !== ".notdef" && name !== "space"), [project.glyphs]);
 
   // Drawers that say nothing about a font without letters close
@@ -215,7 +216,7 @@ export function StudioShell() {
   const drawerOnly = drawers.compact && (isExporting || drawers.open.left !== null || drawers.open.right !== null);
   return (
     <div className="ai-root-col">
-      <StatusNotice message={state.statusMessage} />
+      <StatusNotice />
       <div className={`ai-split-shell ${drawers.resizing ? "is-dragging" : ""} ${drawerOnly ? "is-drawer-only" : ""}`}>
         {!isExporting && <SideDrawer side="left" drawers={drawers} actions={actions} />}
 

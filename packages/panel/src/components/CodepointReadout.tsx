@@ -9,8 +9,6 @@ function slotLabel(slot: GlyphSlot | null): string {
   return slot?.name ?? "";
 }
 
-const MESSAGE_MS = 4000;
-
 export type HoverListener = (slot: GlyphSlot | null) => void;
 
 /** The code point under the pointer. It holds the hover itself, so that moving over the sheet redraws only this. */
@@ -44,16 +42,4 @@ export function CodepointReadout({
       {slotLabel(hoveredSlot ?? selectedSlot)}
     </span>
   );
-}
-
-/** The whole panel is available for notices, even with a drawer covering the sheet. */
-export function StatusNotice({ message }: { message: string }) {
-  const [shown, setShown] = useState("");
-  useEffect(() => {
-    setShown(message);
-    if (!message) return;
-    const id = window.setTimeout(() => setShown(""), MESSAGE_MS);
-    return () => window.clearTimeout(id);
-  }, [message]);
-  return shown ? <div className="ai-status-notice" role="status" title={shown}>{shown}</div> : null;
 }

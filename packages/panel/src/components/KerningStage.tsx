@@ -382,6 +382,7 @@ export function KerningStage({
 
       {/* Glyphs / FontLab-style Info Strip: Left Spacer | Centered Glyph Info (LSB/W/RSB/Unicode) | Right Pair Stepper */}
       <StageInfo
+        key={state.openedFonts}
         activeKern={activeKern}
         activeKernVal={activeKernVal}
         activeLeft={activeLeft}
