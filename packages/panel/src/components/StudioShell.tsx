@@ -10,7 +10,7 @@ import { useFindings } from "../lib/outlines";
 import { onPanelMessage, tellPanels, type PanelMessage } from "../lib/panel-messages";
 import { openPanel, watchOpenedPanels } from "../lib/panel-window";
 import { useShellMenu, type ShellCommand } from "../lib/shell-menu";
-import { checkForUpdates, dismissUpdate } from "../lib/updates";
+import { checkForUpdates, dismissUpdate, type ReleaseNote } from "../lib/updates";
 import { useBottomStage } from "../lib/use-bottom-stage";
 import { SIDES, useDrawers } from "../lib/use-drawers";
 import { useIllustratorTheme } from "../lib/use-illustrator-theme";
@@ -49,7 +49,7 @@ export function StudioShell() {
   const { report } = session;
 
   const [blockId, setBlockId] = useState(ENTIRE_FONT);
-  const [update, setUpdate] = useState("");
+  const [update, setUpdate] = useState<ReleaseNote | null>(null);
   useEffect(() => {
     if (!isRunningInIllustrator()) return;
     const timer = window.setTimeout(() => void checkForUpdates(setUpdate), 5000);
@@ -228,11 +228,11 @@ export function StudioShell() {
       {update && (
         <div className="ai-inline-add-bar" role="status">
           <button type="button" className="ai-flyout-item" style={{ flex: 1, minWidth: 0 }} onClick={() => void checkForUpdates()}>
-            Ductus {update} available…
+            Ductus {update.version} available…
           </button>
           <button type="button" className="ai-flat-icon-btn" aria-label="Dismiss this version" onClick={() => {
-            dismissUpdate(update);
-            setUpdate("");
+            dismissUpdate(update.version);
+            setUpdate(null);
           }}>
             <Icon name="close" width={10} />
           </button>
