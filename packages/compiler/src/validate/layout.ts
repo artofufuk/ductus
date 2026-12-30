@@ -79,7 +79,7 @@ export function checkGdef(v: Validation): void {
   };
   const [glyphClasses, attachList, ligatureCarets, attachClasses] = [t.u16(4), t.u16(6), t.u16(8), t.u16(10)];
   if (present(glyphClasses, "GlyphClassDef")) checkClassDef(v, table, glyphClasses);
-  present(attachList, "AttachList");
+  if (present(attachList, "AttachList")) checkAttachList(v, table, attachList);
   present(ligatureCarets, "LigCaretList");
   if (present(attachClasses, "MarkAttachClassDef")) checkClassDef(v, table, attachClasses);
   if (minor >= 2) {
@@ -92,6 +92,22 @@ export function checkGdef(v: Validation): void {
     }
   }
   if (minor >= 3) present(t.u32(14), "ItemVariationStore");
+}
+
+function checkAttachList(v: Validation, table: Table, at: number): void {
+  const { tag, t } = table;
+  const coverage = at + t.u16(at);
+  const count = t.u16(at + 2);
+  v.tick(count);
+  if (coverage >= t.length) return v.error(tag, `AttachList coverage offset is outside the table`);
+  checkCoverage(v, table, coverage);
+  for (let i = 0; i < count; i++) {
+    const pointAt = at + t.u16(at + 4 + i * 2);
+    if (pointAt >= t.length) return v.error(tag, `AttachPoint ${i} offset is outside the table`);
+    const pointCount = t.u16(pointAt);
+    v.tick(pointCount);
+    if (pointAt + 2 + pointCount * 2 > t.length) return v.error(tag, `AttachPoint ${i} runs past the end of the table`);
+  }
 }
 
 export function checkLayout(v: Validation, tag: LayoutTag): void {

@@ -108,17 +108,21 @@ export function lookupsUsed({ uses }: LayoutTable, has: (tag: string) => boolean
 
 /** The lookups of a feature, for every script and language that has it. */
 export function featureCode(uses: FeatureUse[], call: Call): string {
-  const systems = uses.flatMap(({ script, language, lookups }) => {
+  const systems = uses.flatMap(({ script, language, lookups, required }) => {
     const calls = [...lookups].sort((a, b) => a - b).flatMap(call);
-    return calls.length > 0 ? [{ script, language, calls }] : [];
+    return calls.length > 0 ? [{ script, language, calls, required }] : [];
   });
   const lines: string[] = [];
   const scripts = [...new Set(systems.map(({ script }) => script))].sort((a, b) => (a === "DFLT" ? -1 : b === "DFLT" ? 1 : a < b ? -1 : 1));
   for (const script of scripts) {
     const own = systems.filter((system) => system.script === script);
     lines.push(`script ${script.trim()};`);
-    for (const { language, calls } of [...own].sort((a, b) => Number(b.language === "dflt") - Number(a.language === "dflt"))) {
-      if (language !== "dflt") lines.push(`language ${language.trim()} exclude_dflt;`);
+    for (const { language, calls, required } of [...own].sort((a, b) => Number(b.language === "dflt") - Number(a.language === "dflt"))) {
+      if (required) {
+        lines.push(language !== "dflt" ? `language ${language.trim()} exclude_dflt required;` : `language dflt required;`);
+      } else if (language !== "dflt") {
+        lines.push(`language ${language.trim()} exclude_dflt;`);
+      }
       lines.push(...calls.map((name) => `lookup ${name};`));
     }
   }

@@ -71,7 +71,7 @@ describe("the anchors panel", () => {
     await pointer("mouseup", window, 10, 10);
     assert.deepEqual([view.rows().length, view.field("Anchor Name").value], [2, "top"]);
     await view.press("Add Anchor");
-    await view.typeIn(view.field("top, bottom, _top..."), "ogonek");
+    await view.typeIn(view.field("top, top_1, bottom, _top..."), "ogonek");
     await view.key("Enter");
     assert.equal(view.field("Anchor Name").value, "ogonek");
     await view.press("Delete Selected Anchor");

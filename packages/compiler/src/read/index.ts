@@ -5,7 +5,7 @@
  */
 import { styleFlags } from "../tables/style.js";
 import { standardPlace } from "../tables/vertical.js";
-import type { FontMaster, FontProject, FontVerticalMetrics, GlyphComponent, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
+import type { FontMaster, FontProject, FontVerticalMetrics, GlyphComponent, GlyphContour, GlyphData, GlyphLayer, VariationSequence } from "@ductus/shared";
 import { OutOfBounds, View } from "../validate/context.js";
 import { decomposedContours, transformContour } from "../glyphs/components.js";
 import { cffOutlines } from "./cff.js";
@@ -13,9 +13,9 @@ import { readColorLayers } from "./color.js";
 import { fontTables, type FontDecoders } from "./container.js";
 import { trueTypeOutlines, type OutlineReader } from "./glyf.js";
 import { list16, membersOf, readClasses, readCoverage, readLayout } from "./layout.js";
-import { nameFields, readCmap, readNames, readPostNames } from "./names.js";
+import { nameFields, readCmap, readNames, readPostNames, readVariationSequences } from "./names.js";
 import { at as itemAt } from "./present.js";
-import { anchorAt, kerningVaries, readAnchors, readKerning, type ReadAnchor } from "./positioning.js";
+import { anchorAt, kerningVaries, readAnchors, readKerning, readVerticalKerning, verticalKerningVaries, type ReadAnchor } from "./positioning.js";
 import { GLYPH_CLASS } from "../otl/gdef.js";
 import { isMarkCharacter } from "../positioning/kerning-parts.js";
 import { readPositionRules } from "./position-rules.js";
@@ -93,9 +93,18 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
   for (const what of lost) warnings.push(`The font's ${what} were not read`);
 
   // Characters and names
-  const cmap = readCmap(table("cmap"));
+  const cmapTable = table("cmap");
+  const cmap = readCmap(cmapTable);
+  const rawVariationSequences = readVariationSequences(cmapTable);
   const codepoints = new Map<number, number[]>();
-  for (const [cp, gid] of [...cmap].sort(([a], [b]) => a - b)) codepoints.set(gid, [...(codepoints.get(gid) ?? []), cp]);
+  for (const [cp, gid] of [...cmap].sort(([a], [b]) => a - b)) {
+    let list = codepoints.get(gid);
+    if (!list) {
+      list = [];
+      codepoints.set(gid, list);
+    }
+    list.push(cp);
+  }
   const postNames = readPostNames(table("post"));
   const outlines = cff || cff2 ? cffOutlines((cff2 ?? cff)!, cff2 !== undefined) : null;
   const glyphCount = Math.min(needed("maxp").u16(4), outlines?.glyphCount ?? Infinity);
@@ -115,6 +124,13 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
 
   // Metrics
   const metrics = readMetrics(table, head);
+  const vheaTable = table("vhea");
+  if (vheaTable && vheaTable.has(4, 6)) {
+    metrics.lines = {
+      ...metrics.lines,
+      vhea: { ascender: vheaTable.i16(4), descender: vheaTable.i16(6), lineGap: vheaTable.i16(8) },
+    };
+  }
   const mvar = table("MVAR");
   const metricDelta = mvar ? metricDeltas(mvar) : null;
   const hmtx = needed("hmtx");
@@ -138,8 +154,18 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
   };
 
   // Layout
-  const gpos = readLayout(table("GPOS"), "GPOS");
-  const anchors = readAnchors(gpos, (gid) => codepoints.get(gid)?.[0]);
+  let gpos = { lookups: [], uses: [], conditional: [] } as ReturnType<typeof readLayout>;
+  try {
+    gpos = readLayout(table("GPOS"), "GPOS");
+  } catch {
+    warnings.push("The font's positioning table (GPOS) is damaged and was skipped");
+  }
+  let anchors = new Map<number, ReadAnchor[]>();
+  try {
+    anchors = readAnchors(gpos, (gid) => codepoints.get(gid)?.[0]);
+  } catch {
+    warnings.push("The font's anchors are damaged and were skipped");
+  }
   const markClasses = gdef ? membersOf(readClasses(gdef, gdef.u16(10))) : new Map<number, number[]>();
   const setsAt = gdef && gdef.u32(0) >= 0x00010002 ? gdef.u16(12) : 0;
   const ruleNames: GlyphNames = {
@@ -149,8 +175,18 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
     markSet: (index) => (setsAt === 0 ? [] : readCoverage(gdef!.part(setsAt, gdef!.length - setsAt), gdef!.u32(setsAt + 4 + index * 4))),
   };
   const classNames = new ClassNames(nameOf);
-  const substitutions = readSubstitutions(readLayout(table("GSUB"), "GSUB"), ruleNames, classNames, space ? (axis, normalized) => ({ tag: itemAt(space.axes, axis).tag, value: plainValue(space.userValue(axis, normalized)) }) : undefined);
-  const positions = readPositionRules(gpos, ruleNames, classNames);
+  let substitutions: ReturnType<typeof readSubstitutions> = { header: "", features: [], warnings: [] };
+  try {
+    substitutions = readSubstitutions(readLayout(table("GSUB"), "GSUB"), ruleNames, classNames, space ? (axis, normalized) => ({ tag: itemAt(space.axes, axis).tag, value: plainValue(space.userValue(axis, normalized)) }) : undefined);
+  } catch {
+    warnings.push("The font's substitution table (GSUB) is damaged and was skipped");
+  }
+  let positions: ReturnType<typeof readPositionRules> = { header: "", features: [], warnings: [] };
+  try {
+    positions = readPositionRules(gpos, ruleNames, classNames);
+  } catch {
+    warnings.push("The font's positioning rules are damaged and were skipped");
+  }
   warnings.push(...substitutions.warnings, ...positions.warnings);
   let featureHeader = [substitutions.header, positions.header].filter(Boolean).join("\n\n");
   // Some tags are in both tables, and are one feature here
@@ -258,21 +294,56 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
   }
   if (damaged.length > 0) warnings.push(`Outlines that could not be read: ${[...new Set(damaged)].slice(0, 8).join(", ")}`);
 
-  const { kerning, kerningClasses } = readKerning(gpos, table("kern"), nameOf, isMark);
-  if (store && kerningVaries(gpos)) {
-    places.slice(1).forEach((place, i) => {
-      const own = readKerning(gpos, undefined, nameOf, isMark, (outer, inner) => store.delta(outer, inner, place));
-      itemAt(masters, i + 1).kerning = own.kerning;
-      // A class that this master alone kerns
-      Object.assign(kerningClasses.left, { ...own.kerningClasses.left, ...kerningClasses.left });
-      Object.assign(kerningClasses.right, { ...own.kerningClasses.right, ...kerningClasses.right });
-    });
+  let kerning: ReturnType<typeof readKerning>["kerning"] = [];
+  let kerningClasses: ReturnType<typeof readKerning>["kerningClasses"] = { left: {}, right: {} };
+  try {
+    const read = readKerning(gpos, table("kern"), nameOf, isMark);
+    kerning = read.kerning;
+    kerningClasses = read.kerningClasses;
+    if (store && kerningVaries(gpos)) {
+      places.slice(1).forEach((place, i) => {
+        const own = readKerning(gpos, undefined, nameOf, isMark, (outer, inner) => store.delta(outer, inner, place));
+        itemAt(masters, i + 1).kerning = own.kerning;
+        // A class that this master alone kerns
+        Object.assign(kerningClasses.left, { ...own.kerningClasses.left, ...kerningClasses.left });
+        Object.assign(kerningClasses.right, { ...own.kerningClasses.right, ...kerningClasses.right });
+      });
+    }
+  } catch {
+    warnings.push("The font's kerning is damaged and was skipped");
+    kerning = [];
+    kerningClasses = { left: {}, right: {} };
+  }
+
+  let verticalKerning: ReturnType<typeof readVerticalKerning>["kerning"] = [];
+  let verticalKerningClasses: ReturnType<typeof readVerticalKerning>["kerningClasses"] = { left: {}, right: {} };
+  try {
+    const vread = readVerticalKerning(gpos, nameOf, isMark);
+    verticalKerning = vread.kerning;
+    verticalKerningClasses = vread.kerningClasses;
+    if (store && verticalKerningVaries(gpos)) {
+      places.slice(1).forEach((place, i) => {
+        const own = readVerticalKerning(gpos, nameOf, isMark, (outer, inner) => store.delta(outer, inner, place));
+        itemAt(masters, i + 1).verticalKerning = own.kerning;
+        Object.assign(verticalKerningClasses.left, { ...own.kerningClasses.left, ...verticalKerningClasses.left });
+        Object.assign(verticalKerningClasses.right, { ...own.kerningClasses.right, ...verticalKerningClasses.right });
+      });
+    }
+  } catch {
+    verticalKerning = [];
+    verticalKerningClasses = { left: {}, right: {} };
   }
 
   const revision = head.u32(4);
   const os2 = table("OS/2");
   // Letters that stand where they would anyway say nothing
   if (vertical) withoutStandardPlaces(glyphs, metrics);
+  const variationSequences: VariationSequence[] = rawVariationSequences.flatMap(({ base, selector, gid }) => {
+    if (gid === null) return [{ base, selector }];
+    if (gid >= glyphCount) return [];
+    const target = nameOf(gid);
+    return glyphs[target] ? [{ base, selector, glyph: target }] : [];
+  });
   const project: FontProject = {
     schemaVersion: "1.0",
     id: `${familyName}-${styleName}`.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
@@ -295,7 +366,10 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
     glyphs,
     kerning,
     kerningClasses,
+    ...(verticalKerning.length > 0 && { verticalKerning }),
+    ...((Object.keys(verticalKerningClasses.left).length > 0 || Object.keys(verticalKerningClasses.right).length > 0) && { verticalKerningClasses }),
     features,
+    ...(variationSequences.length > 0 && { variationSequences }),
     ...(featureHeader && { rawFeaHeader: featureHeader }),
   };
   if (project.metrics.capHeight === 0) project.metrics.capHeight = topOf(glyphs.H) ?? 700;
@@ -304,8 +378,12 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
 }
 
 function topOf(glyph: Pick<GlyphData, "contours"> | undefined): number | undefined {
-  const ys = glyph?.contours.flatMap(({ nodes }) => nodes.map(({ y }) => y)) ?? [];
-  return ys.length > 0 ? Math.round(Math.max(...ys)) : undefined;
+  if (!glyph) return undefined;
+  let max = -Infinity;
+  for (const contour of glyph.contours) {
+    for (const node of contour.nodes) if (node.y > max) max = node.y;
+  }
+  return max > -Infinity ? Math.round(max) : undefined;
 }
 
 /** One name per glyph: that of the font, one by the character, or a number. */
@@ -384,6 +462,13 @@ function masterAt(
                   ...metrics.lines.win,
                   ascent: Math.round(metrics.lines.win.ascent + metricDelta("hcla", place)),
                   descent: Math.round(metrics.lines.win.descent + metricDelta("hcld", place)),
+                },
+              }),
+              ...(metrics.lines.vhea && {
+                vhea: {
+                  ascender: Math.round(metrics.lines.vhea.ascender + metricDelta("vasc", place)),
+                  descender: Math.round(metrics.lines.vhea.descender + metricDelta("vdsc", place)),
+                  lineGap: Math.round(metrics.lines.vhea.lineGap + metricDelta("vlgp", place)),
                 },
               }),
             },

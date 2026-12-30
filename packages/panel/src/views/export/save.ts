@@ -3,6 +3,7 @@ import { serializeGlyphs, serializeUfoSources, uniqueStyleFonts } from "@ductus/
 import type { FontProject } from "@ductus/shared";
 import { reasonOf } from "../../lib/alert";
 import { diskProblem, writeFileAtomically } from "../../lib/atomic-write";
+import { pause } from "../../lib/slices";
 import type { NodeSystem } from "../../lib/system";
 import { isSource, isVariable, type ExportFormat } from "./formats";
 import { fontFilesOf, type FontFile, type FontOptions } from "./make-fonts";
@@ -16,6 +17,23 @@ export interface Export {
   format: ExportFormat;
   options: FontOptions;
 }
+
+export interface ExportControl {
+  signal?: AbortSignal;
+  onProgress?: (fraction: number, label: string) => void;
+}
+
+/** Thrown when an in-progress export is cancelled by the user or by closing the panel. */
+export class ExportCancelledError extends Error {
+  constructor() {
+    super("Export cancelled");
+    this.name = "ExportCancelledError";
+  }
+}
+
+const throwIfCancelled = (signal?: AbortSignal) => {
+  if (signal?.aborted) throw new ExportCancelledError();
+};
 
 const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
@@ -31,6 +49,27 @@ function filesOf({ fonts, name, format, options }: Export, zlib: NodeSystem["zli
   return { files: made.flatMap(({ files }) => files), notes: made.flatMap(({ notes }) => notes) };
 }
 
+async function filesOfInSlices({ fonts, name, format, options }: Export, zlib: NodeSystem["zlib"] = null, control: ExportControl = {}): Promise<{ files: FontFile[]; notes: string[] }> {
+  const { signal, onProgress } = control;
+  throwIfCancelled(signal);
+  const compress = zlib && ((data: Uint8Array) => new Uint8Array(zlib.brotliCompressSync(data)));
+  const named = fonts.length > 1 ? uniqueStyleFonts(fonts) : fonts;
+  const files: FontFile[] = [];
+  const notes: string[] = [];
+  for (let i = 0; i < named.length; i++) {
+    throwIfCancelled(signal);
+    const font = named[i];
+    const fileName = named.length > 1 ? safeFileBase(font.postscriptName) : name;
+    onProgress?.(i / named.length, named.length > 1 ? `Exporting ${i + 1}/${named.length}: ${fileName}` : `Exporting ${fileName}…`);
+    await pause(0);
+    throwIfCancelled(signal);
+    const made = fontFilesOf(font, fileName, format, options, compress);
+    files.push(...made.files);
+    notes.push(...made.notes);
+  }
+  return { files, notes };
+}
+
 /** Writes a single file, and returns what was left out. */
 export function saveFile(system: NodeSystem, target: string, wanted: Export): string[] {
   if (wanted.format === "glyphs") {
@@ -39,6 +78,29 @@ export function saveFile(system: NodeSystem, target: string, wanted: Export): st
   }
   const { files, notes } = filesOf(wanted, system.zlib);
   writeFileAtomically(system, target, files[0].bytes);
+  return notes;
+}
+
+/** Writes a single file in slices so the UI stays responsive and can cancel. */
+export async function saveFileInSlices(system: NodeSystem, target: string, wanted: Export, control: ExportControl = {}): Promise<string[]> {
+  const { signal, onProgress } = control;
+  throwIfCancelled(signal);
+  if (wanted.format === "glyphs") {
+    onProgress?.(0, `Exporting ${wanted.name}…`);
+    await pause(0);
+    throwIfCancelled(signal);
+    const text = serializeGlyphs(wanted.fonts[0]);
+    throwIfCancelled(signal);
+    onProgress?.(0.9, `Writing ${wanted.name}…`);
+    writeFileAtomically(system, target, text);
+    onProgress?.(1, `Exported ${wanted.name}`);
+    return [];
+  }
+  const { files, notes } = await filesOfInSlices(wanted, system.zlib, control);
+  throwIfCancelled(signal);
+  onProgress?.(0.95, `Writing ${wanted.name}…`);
+  writeFileAtomically(system, target, files[0].bytes);
+  onProgress?.(1, `Exported ${wanted.name}`);
   return notes;
 }
 
@@ -113,10 +175,98 @@ export function saveFolder(system: NodeSystem, target: string, wanted: Export): 
   return notes;
 }
 
+/**
+ * Writes a folder in slices so the UI stays responsive. It can be cancelled
+ * until the first file is written: from there on it is finished, because a
+ * folder with files of two exports in it is worse than either.
+ */
+export async function saveFolderInSlices(system: NodeSystem, target: string, wanted: Export, control: ExportControl = {}): Promise<string[]> {
+  const { signal, onProgress } = control;
+  throwIfCancelled(signal);
+  const { fs, path, zlib } = system;
+  const write = (name: string, content: string | Uint8Array) => {
+    const file = path.join(target, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    writeFileAtomically(system, file, content);
+  };
+  const [first] = wanted.fonts;
+  if (isSource(wanted.format)) {
+    onProgress?.(0, `Preparing ${wanted.name}…`);
+    await pause(0);
+    throwIfCancelled(signal);
+    const ufoFiles = serializeUfoSources(first);
+    const ufoDirs = new Set<string>();
+    const writtenGlifs = new Map<string, Set<string>>();
+    for (const rel of ufoFiles.keys()) {
+      const slash = rel.indexOf("/");
+      if (slash <= 0) continue;
+      const dir = rel.slice(0, slash);
+      ufoDirs.add(dir);
+      if (rel.startsWith(`${dir}/glyphs/`) && rel.endsWith(".glif")) {
+        const set = writtenGlifs.get(dir) ?? new Set<string>();
+        set.add(rel.slice(`${dir}/glyphs/`.length).toLowerCase());
+        writtenGlifs.set(dir, set);
+      }
+    }
+    const ownDirs = [...ufoDirs].filter((dir) => isDuctusUfo(fs, path.join(target, dir, "metainfo.plist")));
+    const entries = [...ufoFiles.entries()];
+    for (let i = 0; i < entries.length; i++) {
+      if (i > 0 && i % 64 === 0) {
+        onProgress?.(i / entries.length, `Writing ${i}/${entries.length} files…`);
+        await pause(0);
+      }
+      const [name, content] = entries[i];
+      write(name, content);
+    }
+    for (const dir of ownDirs) {
+      const glyphsDir = path.join(target, dir, "glyphs");
+      const keep = writtenGlifs.get(dir) ?? new Set<string>();
+      try {
+        for (const entry of fs.readdirSync(glyphsDir)) {
+          if (entry.endsWith(".glif") && !keep.has(entry.toLowerCase())) {
+            try {
+              fs.unlinkSync(path.join(glyphsDir, entry));
+            } catch {
+              // Ignore stale file removal failure.
+            }
+          }
+        }
+      } catch {
+        // No existing glyphs directory.
+      }
+    }
+    onProgress?.(1, `Exported ${wanted.name}`);
+    return [];
+  }
+  const { files, notes } = await filesOfInSlices(wanted, zlib, {
+    signal,
+    onProgress: (fraction, label) => onProgress?.(fraction * 0.85, label),
+  });
+  throwIfCancelled(signal);
+  for (let i = 0; i < files.length; i++) {
+    const { name, bytes } = files[i];
+    onProgress?.(0.85 + (0.1 * (i + 1)) / Math.max(1, files.length), `Writing ${name}…`);
+    write(path.join("fonts", name), bytes);
+  }
+  const companions = [...companionsOf(first, files.map(({ name }) => name), isVariable(wanted.format))];
+  for (const [name, content] of companions) write(name, content);
+  try {
+    const writtenNames = new Set(files.map(({ name }) => name));
+    const leftover = fs.readdirSync(path.join(target, "fonts")).filter((name) => !writtenNames.has(name) && !isOfSystem(name)).sort();
+    if (leftover.length > 0) notes.push(`Other files already in fonts/: ${leftover.join(", ")}`);
+  } catch {
+    // Nothing extra to report.
+  }
+  onProgress?.(1, `Exported ${wanted.name}`);
+  return notes;
+}
+
 /** In a browser there is no save dialog: the files are downloaded. */
-export function download(wanted: Export): void {
+export async function download(wanted: Export, control: ExportControl = {}): Promise<void> {
   if (isSource(wanted.format)) throw new Error("Sources can be exported in Illustrator only");
-  for (const { name, bytes, mime } of filesOf(wanted).files) {
+  const { files } = await filesOfInSlices(wanted, null, control);
+  for (const { name, bytes, mime } of files) {
+    throwIfCancelled(control.signal);
     const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mime }));
     Object.assign(document.createElement("a"), { href: url, download: name }).click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);

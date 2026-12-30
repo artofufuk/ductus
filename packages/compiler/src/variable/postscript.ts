@@ -1,6 +1,7 @@
 /** The CFF2 table of a variable font with PostScript outlines. */
 import type { FontProject, GlyphContour, GlyphData } from "@ductus/shared";
 import { buildVariableCharstring, drawableContours } from "../glyphs/charstring2.js";
+import { subroutinizeCharstrings } from "../glyphs/cff-subr.js";
 import { decomposedContours } from "../glyphs/components.js";
 import type { CompiledOutlines } from "../glyphs/extents.js";
 import { hintsInMasters } from "../hinting/masters.js";
@@ -27,7 +28,11 @@ export interface Cff2Source {
 }
 
 /** Gives the table and how many glyphs vary. */
-export function buildVariableCff({ projects, defaultIndex, model, present, outlines, glyphIn, hinting, unhinted }: Cff2Source, problems: string[]): { table: Uint8Array; varied: number } {
+export function buildVariableCff(
+  { projects, defaultIndex, model, present, outlines, glyphIn, hinting, unhinted }: Cff2Source,
+  problems: string[],
+  subroutinize = true
+): { table: Uint8Array; varied: number } {
   const unitsPerEm = unitsPerEmOf(projects[defaultIndex].metrics);
   const lookups = projects.map((project) => new Map<string, GlyphData>(Object.entries(project.glyphs)));
   // Glyphs that some masters leave out blend the regions of the others
@@ -48,9 +53,13 @@ export function buildVariableCff({ projects, defaultIndex, model, present, outli
     if (hasOtherOutline(items, origin)) varied++;
     return buildVariableCharstring(masters, own, models.get(own)!, chosen && hintsInMasters(chosen, masters, origin));
   });
-  const regions = encodeRegionStore([...models.keys()].map(({ supports }) => supports.slice(1)), model.axisOrder);
+  const regionList = [...models.keys()].map(({ supports }) => supports.slice(1));
+  const regions = encodeRegionStore(regionList, model.axisOrder);
+  const subr = subroutinize
+    ? subroutinizeCharstrings(charstrings, true, regionList.map((r) => r.length))
+    : { charstrings, globalSubrs: [] };
   const hints = hinting && { masters: hinting.map(privateHints), defaultIndex, blend: (values: number[][]) => model.getDeltas(values) };
-  return { table: buildCff2Table({ unitsPerEm, charstrings, regions, hints }), varied };
+  return { table: buildCff2Table({ unitsPerEm, charstrings: subr.charstrings, globalSubrs: subr.globalSubrs, regions, hints }), varied };
 }
 
 function sameNode(a: GlyphContour["nodes"][number], b: GlyphContour["nodes"][number]): boolean {

@@ -34,12 +34,21 @@ export class View {
   }
 
   has(offset: number, size: number): boolean {
-    return offset >= 0 && offset + size <= this.length;
+    return offset >= 0 && size >= 0 && offset + size <= this.length;
+  }
+
+  /** Verifies that `count` records of `itemSize` bytes fit starting at `offset`. */
+  checkCount(offset: number, count: number, itemSize: number): void {
+    if (!Number.isInteger(count) || count < 0 || !Number.isFinite(itemSize) || itemSize < 0) throw new OutOfBounds();
+    if (count > 0 && (itemSize > 0 ? count > Math.floor((this.length - offset) / itemSize) : offset < 0 || offset > this.length)) {
+      throw new OutOfBounds();
+    }
+    if (offset < 0 || offset > this.length) throw new OutOfBounds();
   }
 
   /** The bytes from `offset` on as a view of their own. */
   part(offset: number, length: number): View {
-    if (offset < 0 || length < 0 || offset + length > this.length) throw new OutOfBounds();
+    if (!(offset >= 0 && length >= 0 && offset + length <= this.length)) throw new OutOfBounds();
     return new View(this.data, this.start + offset, length);
   }
 

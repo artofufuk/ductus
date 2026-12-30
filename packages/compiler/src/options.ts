@@ -7,6 +7,10 @@ export interface CompileOTFOptions {
   includeMarks?: boolean;
   /** GPOS mkmk (mark-to-mark) from anchors on mark glyphs; defaults to includeMarks. */
   includeMarkToMark?: boolean;
+  /** Cursive attachment from the anchors `entry` and `exit`. By default with includeMarks, unless `features` has a `curs` of its own. */
+  includeCursive?: boolean;
+  /** Vertical kerning. By default the same as includeKerning. */
+  includeVerticalKerning?: boolean;
   /**
    * OpenType feature source (FEA), for example from @ductus/font-engine
    * generateFeatures(). Its substitutions are compiled into GSUB and its pair
@@ -23,12 +27,15 @@ export interface CompileOTFOptions {
   subset?: SubsetOptions | undefined;
   /** Write the fills of contours as layers of a color font (COLR and CPAL). Default true. */
   includeColor?: boolean;
-  /**
-   * Hint the letters: stem hints in CFF outlines, instructions for the height of
+  /** Hint the letters: stem hints in CFF outlines, instructions for the height of
    * letters in TrueType ones. Default false. In a variable font the hints follow
    * its masters.
    */
   autohint?: boolean;
+  /** Share repeated charstring sequences through CFF / CFF2 global subroutines. Default true. */
+  subroutinize?: boolean;
+  /** Remove overlapping contours with exact cubic-Bezier nonzero-winding union on static fonts. Default false. */
+  removeOverlaps?: boolean;
   /** Check the compiled font with validateFont(); see CompileReport.validation. Default true. */
   validate?: boolean;
   /** Leave `line N:` prefixes out of feature diagnostics when compiled features differ from the editor. */
@@ -39,7 +46,6 @@ export interface CompileOptions extends CompileOTFOptions {
   format?: "ttf";
   /** How far, in font units, quadratic curves may stray from the cubic ones drawn. Default 1. */
   quadraticTolerance?: number;
-  removeOverlaps?: false;
 }
 
 const DEFAULT_TOLERANCE = 1;

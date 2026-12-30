@@ -1,6 +1,6 @@
 /** UFO v3 directories, as maps from file path to text. */
-import { styleFlags, verticalFields, type StyleFlags } from "@ductus/compiler";
-import type { FontMaster, FontProject, FontVerticalMetrics, GlyphData, KerningPair, MasterHinting } from "@ductus/shared";
+import { styleFlags, verticalFields, type StyleFlags, isDrawnElsewhereOnly } from "@ductus/compiler";
+import type { FontMaster, FontProject, FontVerticalMetrics, GlyphData, KerningPair, MasterHinting, VariationSequence } from "@ductus/shared";
 import { generateFeatures } from "../features/index.js";
 import { parseFeatureCode } from "../features/parse.js";
 import { asOpened } from "../import/opened.js";
@@ -122,7 +122,11 @@ function fontInfo(project: FontProject, master: FontMaster, isDefault: boolean):
     ...hintInfo(master),
     // Bits of fsType by their numbers
     ...(project.embedding !== undefined && { openTypeOS2Type: Array.from({ length: 16 }, (_, bit) => bit).filter((bit) => (project.embedding! >> bit) & 1) }),
-    ...(project.verticalText && { openTypeVheaVertTypoAscender: Math.round(master.metrics.unitsPerEm / 2), openTypeVheaVertTypoDescender: -Math.round(master.metrics.unitsPerEm / 2), openTypeVheaVertTypoLineGap: master.metrics.lineGap || 0 }),
+    ...(project.verticalText && {
+      openTypeVheaVertTypoAscender: Math.round(master.metrics.lines?.vhea?.ascender ?? master.metrics.unitsPerEm / 2),
+      openTypeVheaVertTypoDescender: Math.round(master.metrics.lines?.vhea?.descender ?? -master.metrics.unitsPerEm / 2),
+      openTypeVheaVertTypoLineGap: Math.round(master.metrics.lines?.vhea?.lineGap ?? (master.metrics.lineGap || 0)),
+    }),
     ...(project.panose && { openTypeOS2Panose: project.panose }),
     openTypeOS2WeightClass: weightClass,
     openTypeOS2WidthClass: widthClass,
@@ -137,15 +141,60 @@ function allGlyphNames({ glyphs, glyphOrder = [] }: FontProject): string[] {
 
 const featureSettings = ({ features, rawFeaHeader = "" }: Pick<FontProject, "features" | "rawFeaHeader">) => JSON.stringify({ features, rawFeaHeader });
 
+const UVS_LIB_KEY = "public.unicodeVariationSequences";
+const hexKey = (cp: number) => cp.toString(16).toUpperCase().padStart(4, "0");
+
+function writeUvsLib(project: FontProject): PlistDict | undefined {
+  const seqs = project.variationSequences;
+  if (!seqs || seqs.length === 0) return undefined;
+  const byCodepoint = new Map<number, string>();
+  for (const glyph of Object.values(project.glyphs)) {
+    for (const cp of [glyph.unicode, ...(glyph.unicodes ?? [])]) {
+      if (typeof cp === "number" && !byCodepoint.has(cp)) byCodepoint.set(cp, glyph.name);
+    }
+  }
+  const out: Record<string, Record<string, string>> = {};
+  for (const { base, selector, glyph } of seqs) {
+    const sel = hexKey(selector);
+    const baseHex = hexKey(base);
+    (out[sel] ??= {})[baseHex] = glyph ?? byCodepoint.get(base) ?? "";
+  }
+  return out;
+}
+
+function readUvsLib(raw: PlistValue | undefined, glyphs: Record<string, GlyphData>): VariationSequence[] {
+  if (!isDict(raw)) return [];
+  const byCodepoint = new Map<number, string>();
+  for (const glyph of Object.values(glyphs)) {
+    for (const cp of [glyph.unicode, ...(glyph.unicodes ?? [])]) {
+      if (typeof cp === "number" && !byCodepoint.has(cp)) byCodepoint.set(cp, glyph.name);
+    }
+  }
+  const out: VariationSequence[] = [];
+  for (const [selHex, map] of Object.entries(raw)) {
+    const selector = parseInt(selHex, 16);
+    if (!Number.isInteger(selector) || selector < 0 || !isDict(map)) continue;
+    for (const [baseHex, target] of Object.entries(map)) {
+      const base = parseInt(baseHex, 16);
+      if (!Number.isInteger(base) || base < 0) continue;
+      if (typeof target !== "string" || target === "" || target === byCodepoint.get(base)) out.push({ base, selector });
+      else out.push({ base, selector, glyph: target });
+    }
+  }
+  return out.sort((a, b) => a.selector - b.selector || a.base - b.base);
+}
+
 function lib(project: FontProject, glyphOrder: string[]): PlistDict {
   const metricsKeys = glyphOrder.flatMap((name) => {
     const keys = present(METRICS_KEY_FIELDS.map(([side, field]) => [side, project.glyphs[name][field]]));
     return Object.keys(keys).length > 0 ? [[name, keys] as const] : [];
   });
   const skipExport = glyphOrder.filter((name) => project.glyphs[name]?.export === false);
+  const uvs = writeUvsLib(project);
   return {
     "public.glyphOrder": glyphOrder,
     ...(skipExport.length > 0 && { "public.skipExportGlyphs": skipExport }),
+    ...(uvs && { [UVS_LIB_KEY]: uvs }),
     [FEATURES]: featureSettings(project),
     ...(metricsKeys.length > 0 && { [METRICS_KEYS]: Object.fromEntries(metricsKeys) }),
   };
@@ -177,7 +226,8 @@ function glyphFileNames(names: string[]): Map<string, string> {
 /** The UFO of one master, with paths relative to its directory. */
 export function serializeMasterUfo(project: FontProject, master: FontMaster, isDefault: boolean): Map<string, string> {
   const glyphOrder = allGlyphNames(project);
-  const fileNames = glyphFileNames(glyphOrder);
+  // A letter that the default master does not have stays out of its UFO, or it would be a blank one there
+  const fileNames = glyphFileNames(glyphOrder.filter((name) => !isDefault || !isDrawnElsewhereOnly(project.glyphs[name])));
   const files = new Map([
     ["metainfo.plist", serializePlist({ creator: "com.artofufuk.ductus", formatVersion: 3 })],
     ["fontinfo.plist", serializePlist(fontInfo(project, master, isDefault))],
@@ -308,9 +358,18 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
   const useTypo = selection ? selection.includes(7) : undefined;
   const sameAsBase = (l: { ascender: number; descender: number; lineGap: number }) =>
     l.ascender === metrics.ascender && l.descender === metrics.descender && l.lineGap === metrics.lineGap;
+  const hasVhea = info.openTypeVheaVertTypoAscender !== undefined || info.openTypeVheaVertTypoDescender !== undefined || info.openTypeVheaVertTypoLineGap !== undefined;
+  const vheaLine = hasVhea
+    ? {
+        ascender: numberOr(info.openTypeVheaVertTypoAscender, Math.round(metrics.unitsPerEm / 2)),
+        descender: numberOr(info.openTypeVheaVertTypoDescender, -Math.round(metrics.unitsPerEm / 2)),
+        lineGap: numberOr(info.openTypeVheaVertTypoLineGap, metrics.lineGap),
+      }
+    : undefined;
   const preservedLines = {
     ...(hheaLine && !sameAsBase(hheaLine) && { hhea: hheaLine }),
     ...(typoLine && !sameAsBase(typoLine) && { typo: typoLine }),
+    ...(vheaLine && { vhea: vheaLine }),
     // Also where they are those of the font: without them they would follow the tallest letter
     ...(winLine && { win: winLine }),
     ...(useTypo === false && { useTypo: false }),
@@ -318,8 +377,8 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
   if (Object.keys(preservedLines).length > 0) metrics.lines = preservedLines;
 
   const libDict = plist("lib.plist");
-  const { "public.glyphOrder": order, "public.skipExportGlyphs": skipExport, [METRICS_KEYS]: metricsKeys, [FEATURES]: settings } = libDict;
-  const knownLibKeys = new Set(["public.glyphOrder", "public.skipExportGlyphs", METRICS_KEYS, FEATURES]);
+  const { "public.glyphOrder": order, "public.skipExportGlyphs": skipExport, [UVS_LIB_KEY]: rawUvs, [METRICS_KEYS]: metricsKeys, [FEATURES]: settings } = libDict;
+  const knownLibKeys = new Set(["public.glyphOrder", "public.skipExportGlyphs", UVS_LIB_KEY, METRICS_KEYS, FEATURES]);
   if (Object.keys(libDict).some((key) => !knownLibKeys.has(key))) skipped.add("Data of other tools");
   const glyphs = parseGlyphs(files, "glyphs", skipped);
   if (Array.isArray(skipExport)) {
@@ -341,8 +400,13 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
   );
   const extraGroups = groupEntries.filter(([name]) => !isLeftClass(name) && !isRightClass(name)).map(([name]) => name);
   if (extraGroups.length > 0) skipped.add(`Groups besides kerning classes: ${extraGroups.join(", ")}`);
-  const feaCode = files.get("features.fea");
-  if (feaCode && /\binclude\s*\([^)]+\)/i.test(feaCode)) skipped.add("Included feature files (include(...))");
+  const rawFeaCode = files.get("features.fea");
+  let feaCode = rawFeaCode;
+  if (rawFeaCode && /\binclude\s*\([^)]+\)/i.test(rawFeaCode)) {
+    const { text, missing } = expandIncludes(rawFeaCode, files);
+    feaCode = text;
+    if (missing.length > 0) skipped.add(`Included feature files: ${missing.slice(0, 5).join(", ")}${missing.length > 5 ? ` and ${missing.length - 5} more` : ""}`);
+  }
   const masterId = fileSegment(styleName);
   const hinting = readHinting(info);
   // Only what the name of the style does not say, or a style with another name would keep the weight of the old one
@@ -353,6 +417,7 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
   };
   const weightClass = classIn("openTypeOS2WeightClass", 1000, named.weightClass);
   const widthClass = classIn("openTypeOS2WidthClass", 9, named.widthClass);
+  const variationSequences = readUvsLib(rawUvs, glyphs);
   const project: FontProject = {
     schemaVersion: "1.0",
     id: fileSegment(`${familyName}-${styleName}`).toLowerCase(),
@@ -377,12 +442,56 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
       left: Object.fromEntries(groupEntries.filter(([name]) => isLeftClass(name))),
       right: Object.fromEntries(groupEntries.filter(([name]) => isRightClass(name))),
     },
+    ...(variationSequences.length > 0 && { variationSequences }),
     features: [],
   };
   if (options.warnings) {
     for (const item of skipped) options.warnings.push(item);
   }
   return withFeatures(project, feaCode, settings);
+}
+
+const MAX_INCLUDE_DEPTH = 50;
+
+function resolveIncludePath(fromPath: string, target: string): string | null {
+  const cleaned = target.trim().replace(/\\/g, "/");
+  if (!cleaned || cleaned.startsWith("/") || /^[A-Za-z]:/.test(cleaned)) return null;
+  const dirParts = fromPath.replace(/\\/g, "/").split("/").slice(0, -1);
+  const parts = [...dirParts, ...cleaned.split("/")];
+  const resolved: string[] = [];
+  for (const part of parts) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (resolved.length === 0) return null;
+      resolved.pop();
+    } else {
+      resolved.push(part);
+    }
+  }
+  return resolved.length > 0 ? resolved.join("/") : null;
+}
+
+/** More than any font includes: a file that names another twice, which does the same, would fill the memory. */
+const MOST_INCLUDES = 2000;
+const MOST_INCLUDED_CHARACTERS = 20_000_000;
+
+/** The code with the files that it includes, and the names of those that are not there, or not in the UFO. */
+function expandIncludes(code: string, files: ReadonlyMap<string, string>): { text: string; missing: string[] } {
+  const missing = new Set<string>();
+  let includes = 0;
+  let characters = 0;
+  const expand = (text: string, from: string, stack: readonly string[]): string =>
+    text.replace(/#[^\r\n]*|"[^"]*"|\binclude\s*\(\s*([^)]*?)\s*\)\s*;?/g, (match, name: string | undefined) => {
+      if (name === undefined) return match;
+      const target = resolveIncludePath(from, name);
+      const content = target === null || stack.includes(target) || stack.length > MAX_INCLUDE_DEPTH ? undefined : files.get(target);
+      if (target === null || content === undefined || ++includes > MOST_INCLUDES || (characters += content.length) > MOST_INCLUDED_CHARACTERS) {
+        missing.add(name);
+        return match;
+      }
+      return expand(content, target, [...stack, target]);
+    });
+  return { text: expand(code, "features.fea", ["features.fea"]), missing: [...missing] };
 }
 
 /**

@@ -1,6 +1,7 @@
 /** Kerning classes and which pair wins. */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import type { FontProject } from "@ductus/shared";
 import { autoKernProject, classOfGlyph, flattenKerning, getKerningValue, hasFeature, instantiateProject, isLeftClass, isRightClass, kerningOfMaster, parseGlyphs, serializeGlyphs, setGlyphClass, setKerningPair, withoutKerningOf } from "../index.js";
 import { makeBaseProject, makeGlyph, rectCCW } from "./helpers.js";
 
@@ -100,5 +101,86 @@ describe("kerning of each master", () => {
     const project = setKerningPair(setKerningPair(threeMasters(), "A", "V", -100, "black"), "A", "V", -40, "medium");
     const { project: read } = parseGlyphs(serializeGlyphs(project));
     assert.deepEqual(read.masters.map(({ id }) => getKerningValue(read, "A", "V", id).value), [-40, -40, -100]);
+  });
+
+  it("matches the unindexed lookup across classes, exceptions, and duplicate entries", () => {
+    const legacyClassOf = (project: ReturnType<typeof threeMasters>, side: "left" | "right", glyphName: string): string | null =>
+      Object.entries(project.kerningClasses[side]).find(([, members]) => members.includes(glyphName))?.[0] ?? null;
+    const legacyGet = (project: ReturnType<typeof threeMasters>, left: string, right: string) => {
+      const leftGlyph = isLeftClass(left) ? null : left;
+      const rightGlyph = isRightClass(right) ? null : right;
+      const leftClass = leftGlyph === null ? left : legacyClassOf(project, "left", left);
+      const rightClass = rightGlyph === null ? right : legacyClassOf(project, "right", right);
+      const lookups = [
+        ["glyph-glyph", leftGlyph, rightGlyph],
+        ["glyph-class", leftGlyph, rightClass],
+        ["class-glyph", leftClass, rightGlyph],
+        ["class-class", leftClass, rightClass],
+      ] as const;
+      for (const [source, first, second] of lookups) {
+        const [pair] = project.kerning.filter((c) => c.left === first && c.right === second).slice(-1);
+        if (pair) return { value: pair.value, source };
+      }
+      return { value: 0, source: "none" as const };
+    };
+    let seed = 1337;
+    const next = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 0x100000000);
+    const glyphs = Array.from({ length: 24 }, (_, i) => `g${i}`);
+    const leftClasses: Record<string, string[]> = { "@MMK_L_A": glyphs.slice(0, 8), "@MMK_L_B": glyphs.slice(8, 16) };
+    const rightClasses: Record<string, string[]> = { "@MMK_R_X": glyphs.slice(0, 6), "@MMK_R_Y": glyphs.slice(6, 14) };
+    const leftKeys = [...glyphs, ...Object.keys(leftClasses)];
+    const rightKeys = [...glyphs, ...Object.keys(rightClasses)];
+    const kerning = Array.from({ length: 200 }, () => ({
+      left: leftKeys[Math.floor(next() * leftKeys.length)],
+      right: rightKeys[Math.floor(next() * rightKeys.length)],
+      value: Math.round((next() - 0.5) * 200),
+      exception: true,
+    }));
+    // Force explicit duplicate entries where the later entry must win.
+    kerning.push({ left: "g0", right: "g1", value: -15, exception: true });
+    kerning.push({ left: "g0", right: "g1", value: -45, exception: true });
+    const project = { ...threeMasters(), kerning, kerningClasses: { left: leftClasses, right: rightClasses } };
+    for (let i = 0; i < 1000; i++) {
+      const left = leftKeys[Math.floor(next() * leftKeys.length)];
+      const right = rightKeys[Math.floor(next() * rightKeys.length)];
+      assert.deepEqual(getKerningValue(project, left, right), legacyGet(project, left, right));
+    }
+  });
+
+  it("indexes 100,000 pairs and interpolated master kerning once per array", () => {
+    const rawPairs = Array.from({ length: 100_000 }, (_, i) => ({
+      left: `L${i % 500}`,
+      right: `R${Math.floor(i / 500)}`,
+      value: -(i % 120),
+      exception: true,
+    }));
+    let reads = 0;
+    const watched = new Proxy(rawPairs, {
+      get(target, prop, receiver) {
+        if (typeof prop === "string" && /^\d+$/.test(prop)) reads++;
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    const project = { ...threeMasters(), kerning: watched };
+    for (let i = 0; i < 500; i++) {
+      assert.equal(getKerningValue(project, `L${i}`, `R${i % 200}`).value, -((i + (i % 200) * 500) % 120));
+    }
+    assert.equal(reads, 100_000);
+
+    const blackSet = setKerningPair(threeMasters(), "A", "V", -100, "black");
+    const first = kerningOfMaster(blackSet, "medium");
+    const second = kerningOfMaster(blackSet, "medium");
+    assert.equal(first, second);
+    assert.equal(kerningOfMaster({ ...blackSet, glyphs: { ...blackSet.glyphs } }, "medium"), first, "an edit of a letter is none of the kerning");
+
+    // An edit looks at each pair once for the new list, and not again for its index
+    reads = 0;
+    let edited: FontProject = project;
+    for (let step = 1; step <= 20; step++) edited = setKerningPair(edited, "L3", "R4", -200 - step);
+    const [value, other, gone] = [getKerningValue(edited, "L3", "R4").value, getKerningValue(edited, "L5", "R0").value, getKerningValue(setKerningPair(edited, "L3", "R4", 0), "L3", "R4")];
+    assert.deepEqual([value, other, gone], [-220, -5, { value: 0, source: "none" }]);
+    assert.ok(reads <= 100_000, `${reads} reads`);
+    // The font before the edits, as after an undo
+    assert.equal(getKerningValue(project, "L3", "R4").value, -(2003 % 120));
   });
 });

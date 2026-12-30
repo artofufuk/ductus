@@ -11,7 +11,12 @@ import { join } from "node:path";
 import type { GlyphAnchor } from "@ductus/shared";
 import { compileFeaLayout, compileOTF, compileTTF, glyphRange } from "../index.js";
 import { encodeChainRules } from "../otl/chain.js";
+import { readLayout } from "../read/layout.js";
+import { featureCode } from "../read/rules.js";
+import { View as ValidationView } from "../validate/context.js";
 import { glyph, needsHarfBuzz, project, rect, rng } from "./helpers.js";
+
+const createView = (bytes: Uint8Array) => new ValidationView(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), 0, bytes.byteLength);
 
 const NAMES = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
 const ids = new Map([...NAMES, "m1", "m2"].map((g, i) => [g, i + 2]));
@@ -122,7 +127,6 @@ describe("feature code compiler", () => {
     const lines = res.unsupported.map((u) => u.replace(/^line \d+: /, ""));
     assert.deepEqual(lines, [
       "pos a b 10;",
-      "sub [a b] by f i;",
       "sub a' b' by f i;",
       "sub [a-cc] by d;",
       "sub a' lookup NOPE b;",
@@ -225,10 +229,33 @@ describe("feature code compiler", () => {
     assert.equal(res.maxContext, 2);
   });
 
-  it("leaves vertical positioning to a full compiler", () => {
-    const res = compileFeaLayout("feature vkrn { pos a b -40; } vkrn;", ids);
-    assert.equal(res.gposLookups, 0);
-    assert.deepEqual(res.unsupported, ["line 1: pos a b -40;"]);
+  it("compiles vertical positioning features with YAdvance bare values and 4-field records", () => {
+    const res = compileFeaLayout(
+      [
+        "feature vkrn { pos a b -40; pos [a b] [c d] -20; } vkrn;",
+        "feature vpal { pos a <0 100 0 -200>; } vpal;",
+        "feature vhal { pos a -300; } vhal;",
+        "feature valt { pos c a' -50 d; } valt;",
+      ].join("\n"),
+      ids
+    );
+    assert.deepEqual(res.unsupported, []);
+    assert.equal(res.gposLookups, 5); // vkrn pair, vpal single, vhal single, valt chainpos + chained singlepos
+    const encoded = res.gpos.encode((i) => i);
+    // vkrn pair subtables use Y_ADVANCE (0x08).
+    for (const sub of encoded[0].subtables) {
+      const v = new DataView(sub.buffer, sub.byteOffset, sub.byteLength);
+      assert.equal(v.getUint16(4), 0x0008);
+    }
+    // vpal single uses Y_PLACEMENT | Y_ADVANCE (0x0a).
+    const vpal = new DataView(encoded[1].subtables[0].buffer, encoded[1].subtables[0].byteOffset, encoded[1].subtables[0].byteLength);
+    assert.equal(vpal.getUint16(4), 0x000a);
+    // vhal single uses Y_ADVANCE (0x08).
+    const vhal = new DataView(encoded[2].subtables[0].buffer, encoded[2].subtables[0].byteOffset, encoded[2].subtables[0].byteLength);
+    assert.equal(vhal.getUint16(4), 0x0008);
+    // valt chained single uses Y_ADVANCE (0x08).
+    const valt = new DataView(encoded[4].subtables[0].buffer, encoded[4].subtables[0].byteOffset, encoded[4].subtables[0].byteLength);
+    assert.equal(valt.getUint16(4), 0x0008);
   });
 });
 
@@ -490,7 +517,8 @@ describe("mark and cursive attachment from feature code", () => {
       markIds
     );
     const g = (n: string) => markIds.get(n)!;
-    assert.deepEqual(res.unsupported.map((u) => u.replace(/^line \d+: /, "")), ["lookupflag MarkAttachmentType [m2 m3];", "Attach a 1;"]);
+    assert.deepEqual(res.unsupported.map((u) => u.replace(/^line \d+: /, "")), ["lookupflag MarkAttachmentType [m2 m3];"]);
+    assert.deepEqual([...res.attachList], [[g("a"), [1]]]);
     assert.deepEqual([...res.markAttachClasses], [[g("m1"), 1], [g("m2"), 1]]);
     assert.deepEqual(res.markFilterSets, [[g("m3")], [g("m1"), g("m2")]]);
     assert.ok(res.glyphClassesExplicit);
@@ -744,5 +772,164 @@ print("FEA_OK", checked, skipped, changed)
     const out = compileFeaLayout("feature liga { sub a b by c; sub a by NULL; } liga;", ids);
     assert.deepEqual(out.unsupported, []);
     assert.equal(out.gsubLookups, 2);
+  });
+
+  it("overlays multi-axis feature variations and avoids leaking rejected GPOS lookups", () => {
+    const ids = new Map([[".notdef", 0], ["A", 1], ["A.bold", 2], ["a", 3], ["a.wide", 4], ["b", 5], ["b.opt", 6]]);
+    const axes = [
+      { tag: "wght", min: 400, max: 800, normalize: (v: number) => (v - 400) / 400 },
+      { tag: "wdth", min: 100, max: 150, normalize: (v: number) => (v - 100) / 50 },
+      { tag: "opsz", min: 8, max: 72, normalize: (v: number) => (v - 8) / 64 },
+    ];
+    const fea = [
+      "conditionset c_w { wght 600 800; } c_w;",
+      "conditionset c_d { wdth 120 150; } c_d;",
+      "conditionset c_o { opsz 40 72; } c_o;",
+      "variation rvrn c_w { sub A by A.bold; } rvrn;",
+      "variation rvrn c_d { sub a by a.wide; } rvrn;",
+      "variation rvrn c_o { sub b by b.opt; } rvrn;",
+      "variation cpsp c_w { pos A a -20; } cpsp;",
+    ].join("\n");
+    const out = compileFeaLayout(fea, ids, { axes });
+    assert.equal(out.gposLookups, 0, "rejected GPOS variation must not leak lookups");
+    assert.ok(out.unsupported.some((u) => u.includes("variation cpsp c_w")));
+    assert.ok(out.gsub !== null);
+    const v = new DataView(out.gsub.buffer, out.gsub.byteOffset, out.gsub.byteLength);
+    const varAt = v.getUint32(10);
+    assert.ok(varAt > 0);
+    const recordCount = v.getUint32(varAt + 4);
+    // 3 single-axis + 3 two-axis + 1 three-axis = 7 overlaid condition records.
+    assert.equal(recordCount, 7);
+    // First record must be the 3-axis intersection so all three apply together.
+    const firstCondsAt = varAt + v.getUint32(varAt + 8);
+    assert.equal(v.getUint16(firstCondsAt), 3);
+  });
+
+  it("applies every condition set that holds, in any order and with upper bounds, in as few records as there are places", () => {
+    const letters = ["A", "B", "C", "D"];
+    const ids = new Map([".notdef", ...letters, ...letters.flatMap((letter) => Array.from({ length: 12 }, (_, i) => `${letter}.${i}`))].map((name, gid) => [name, gid]));
+    const axes = [100, 100, 100].map((max, i) => ({ tag: `AX0${i}`, min: 0, max, normalize: (v: number) => v / max }));
+    /** Which form each letter gets at a place: that of the first record that fits. */
+    const shape = (gsub: Uint8Array, at: number[]) => {
+      const v = new DataView(gsub.buffer, gsub.byteOffset, gsub.byteLength);
+      const [lookupsAt, varAt] = [v.getUint16(8), v.getUint32(10)];
+      const forms = [...letters];
+      for (let r = 0; r < v.getUint32(varAt + 4); r++) {
+        const conditionsAt = varAt + v.getUint32(varAt + 8 + r * 8);
+        const fits = Array.from({ length: v.getUint16(conditionsAt) }, (_, c) => conditionsAt + v.getUint32(conditionsAt + 2 + c * 4)).every((c) => {
+          const value = at[v.getUint16(c + 2)] / 100;
+          return value >= v.getInt16(c + 4) / 0x4000 - 1e-4 && value <= v.getInt16(c + 6) / 0x4000 + 1e-4;
+        });
+        if (!fits) continue;
+        const substitutionAt = varAt + v.getUint32(varAt + 12 + r * 8);
+        const featureAt = substitutionAt + v.getUint32(substitutionAt + 8);
+        for (let l = 0; l < v.getUint16(featureAt + 2); l++) {
+          const lookupAt = lookupsAt + v.getUint16(lookupsAt + 2 + v.getUint16(featureAt + 4 + l * 2) * 2);
+          const subtableAt = lookupAt + v.getUint16(lookupAt + 6);
+          const coverageAt = subtableAt + v.getUint16(subtableAt + 2);
+          const count = v.getUint16(coverageAt + 2);
+          const covered =
+            v.getUint16(coverageAt) === 1
+              ? Array.from({ length: count }, (_, g) => v.getUint16(coverageAt + 4 + g * 2))
+              : Array.from({ length: count }, (_, g) => coverageAt + 4 + g * 6).flatMap((range) => Array.from({ length: v.getUint16(range + 2) - v.getUint16(range) + 1 }, (_, k) => v.getUint16(range) + k));
+          for (const [g, from] of covered.entries()) {
+            const to = v.getUint16(subtableAt) === 1 ? from + v.getInt16(subtableAt + 4) : v.getUint16(subtableAt + 6 + g * 2);
+            forms.forEach((form, i) => {
+              if (ids.get(form) === from) forms[i] = [...ids.keys()][to];
+            });
+          }
+        }
+        break;
+      }
+      return forms;
+    };
+    const rand = rng(69);
+    for (let trial = 0; trial < 60; trial++) {
+      const sets = Array.from({ length: 2 + Math.floor(rand() * 4) }, (_, i) => {
+        const conditions = [0, 1].flatMap((axis) => {
+          if (rand() < 0.4 && axis === 0) return [];
+          const from = Math.floor(rand() * 9) * 10;
+          return [{ axis, from, to: from + 10 + Math.floor((rand() * (100 - from)) / 10) * 10 }];
+        });
+        return { name: `s${i}`, i, conditions: conditions.map((c) => ({ ...c, to: Math.min(100, c.to) })), letters: letters.filter((_, l) => l === i % 4 || rand() < 0.4) };
+      });
+      const fea = sets.map(({ name, i, conditions, letters: own }) => `conditionset ${name} { ${conditions.map(({ axis, from, to }) => `AX0${axis} ${from} ${to};`).join(" ")} } ${name};\nvariation rvrn ${name} { ${own.map((letter) => `sub ${letter} by ${letter}.${i};`).join(" ")} } rvrn;`).join("\n");
+      const { gsub } = compileFeaLayout(fea, ids, { axes });
+      for (let x = 5; x < 100; x += 10) {
+        for (let y = 5; y < 100; y += 10) {
+          const holding = sets.filter(({ conditions }) => conditions.every(({ axis, from, to }) => [x, y][axis] >= from && [x, y][axis] <= to));
+          const expected = letters.map((letter) => { const set = holding.find(({ letters: own }) => own.includes(letter)); return set ? `${letter}.${set.i}` : letter; });
+          assert.deepEqual(shape(gsub!, [x, y, 0]), expected, `${fea}\nat ${x} ${y}`);
+        }
+      }
+    }
+    // Six steps on each of three axes: 7 x 7 x 7 places, one of them without a record
+    const steps = [0, 1, 2].flatMap((axis) => [1, 2, 3, 4, 5, 6].map((step) => `conditionset c${axis}${step} { AX0${axis} ${step * 12} 100; } c${axis}${step};\nvariation rvrn c${axis}${step} { sub ${letters[axis]} by ${letters[axis]}.${step}; } rvrn;`));
+    const { gsub } = compileFeaLayout(steps.join("\n"), ids, { axes });
+    const v = new DataView(gsub!.buffer, gsub!.byteOffset, gsub!.byteLength);
+    assert.equal(v.getUint32(v.getUint32(10) + 4), 342);
+  });
+
+  it("reads code with spaces of any kind, as it comes from a web page or another editor", () => {
+    const ids = new Map([[".notdef", 0], ["a", 1], ["b", 2]]);
+    for (const space of ["\u00a0", "\u3000", "\u2003", "\f", "\v", "\ufeff"]) {
+      const out = compileFeaLayout(`${space}feature${space}liga {${space}sub a by${space}b; } liga;${space}`, ids);
+      assert.deepEqual([out.unsupported, out.gsubLookups], [[], 1]);
+    }
+  });
+
+  it("supports contextual alternates, class deletion, class-to-sequence, required languages, and GDEF Attach", () => {
+    const ids = new Map([[".notdef", 0], ["a", 1], ["b", 2], ["c", 3], ["d", 4], ["x", 5], ["y", 6]]);
+    const fea = [
+      "languagesystem DFLT dflt;",
+      "languagesystem latn dflt;",
+      "languagesystem latn TRK;",
+      "feature locl {",
+      "  script latn;",
+      "  language TRK exclude_dflt required;",
+      "  sub a by b;",
+      "} locl;",
+      "feature salt {",
+      "  sub x a' y from [b c];",
+      "} salt;",
+      "feature ccmp {",
+      "  sub [a b] by NULL;",
+      "  sub [c d] by [a b] x;",
+      "  sub x [c d]' y by [a b] x;",
+      "} ccmp;",
+      "table GDEF { Attach a 3 1 3; } GDEF;",
+    ].join("\n");
+    const out = compileFeaLayout(fea, ids);
+    assert.deepEqual(out.unsupported, []);
+    assert.equal(out.requiredGsub.get("latn/TRK "), "locl");
+    assert.deepEqual([...out.attachList], [[1, [1, 3]]]);
+    assert.ok(out.gsub !== null);
+    // Verify TRK LangSys stores a valid requiredFeatureIndex instead of 0xffff.
+    const v = new DataView(out.gsub.buffer, out.gsub.byteOffset, out.gsub.byteLength);
+    const scriptsAt = v.getUint16(4);
+    const scriptCount = v.getUint16(scriptsAt);
+    let trkRequired = 0xffff;
+    for (let i = 0; i < scriptCount; i++) {
+      const recAt = scriptsAt + 2 + i * 6;
+      const tag = String.fromCharCode(v.getUint8(recAt), v.getUint8(recAt + 1), v.getUint8(recAt + 2), v.getUint8(recAt + 3));
+      if (tag !== "latn") continue;
+      const scriptAt = scriptsAt + v.getUint16(recAt + 4);
+      const langCount = v.getUint16(scriptAt + 2);
+      for (let l = 0; l < langCount; l++) {
+        const lRec = scriptAt + 4 + l * 6;
+        const lTag = String.fromCharCode(v.getUint8(lRec), v.getUint8(lRec + 1), v.getUint8(lRec + 2), v.getUint8(lRec + 3));
+        if (lTag === "TRK ") {
+          const langAt = scriptAt + v.getUint16(lRec + 4);
+          trkRequired = v.getUint16(langAt + 2);
+        }
+      }
+    }
+    assert.notEqual(trkRequired, 0xffff);
+    // Round-trip via readLayout preserves required flag and featureCode re-emits it.
+    const read = readLayout(createView(out.gsub), "GSUB");
+    const trkUse = read.uses.find((u) => u.script === "latn" && u.language === "TRK " && u.tag === "locl");
+    assert.equal(trkUse?.required, true);
+    const emitted = featureCode([trkUse!], () => ["L_0"]);
+    assert.match(emitted, /language TRK exclude_dflt required;/);
   });
 });

@@ -1,4 +1,5 @@
 /** What every compiled font shares: one master's outlines, layout and metadata as SFNT tables. */
+import { withoutUndrawn } from "./undrawn.js";
 import type { FontProject } from "@ductus/shared";
 import { colorLayers, colorTables, type ColorLayers } from "./color.js";
 import { compileFeaLayout, type FeaLayout, type LayoutAxis } from "./fea/index.js";
@@ -10,7 +11,7 @@ import { exportNotesOf, type CompileOTFOptions, type CompileReport } from "./opt
 import { buildPositioning, type LayoutVariations, type PositioningSources } from "./positioning/index.js";
 import type { TableEntry } from "./sfnt.js";
 import { subsetProject, type SubsetResult } from "./subset.js";
-import { buildCmapTable, collectCodepointMap } from "./tables/cmap.js";
+import { buildCmapTable, collectCodepointMap, collectVariationSequences } from "./tables/cmap.js";
 import { buildHeadTable, buildHheaTable } from "./tables/metrics.js";
 import { buildNameTable } from "./tables/name.js";
 import { buildOS2Table } from "./tables/os2.js";
@@ -50,20 +51,21 @@ export function buildStaticFont<O extends CompiledOutlines>(
   const subset = options.subsetResult ?? requestedSubset(source, options);
   const features = subset ? subset.features : options.features;
   const warnings = [...(subset?.warnings ?? [])];
-  const plain = withinLimits(withSmartParts(subset?.project ?? source), warnings);
+  const plain = withinLimits(withSmartParts(withoutUndrawn(subset?.project ?? source, warnings)), warnings);
   const colors = options.colors !== undefined ? options.colors : options.includeColor === false ? null : colorLayers(plain);
   const project = options.colors ? plain : (colors?.project ?? plain);
 
   // The layers of a color glyph have to fit each other, and hints would move them apart
   const unhinted = new Set([...(colors?.layers ?? [])].flatMap(([name, layers]) => [name, ...layers.map(({ glyph }) => glyph)]));
   const outlines = compileOutlines(project, warnings, options.autohint ? resolveHinting(plain) : null, unhinted);
-  const sources = positioningSources(options);
+  const sources = positioningSources(options, project);
   const layout = compileFeatures(features, outlines, sources, subset?.omitted ?? [], warnings, options.axes, options.omitFeatureLineNumbers);
   const { gdef, gpos, kerningPairs } = buildPositioning(project, outlines, sources, layout, options.layoutVariations);
 
   const isCff = outlines.tables.some(({ tag }) => tag === "CFF ");
   const isHinted = outlines.tables.some(({ tag }) => tag === "cvt ");
   const codepoints = collectCodepointMap(outlines.glyphs, warnings);
+  const variationSequences = collectVariationSequences(project, outlines.glyphs, outlines.glyphIds, codepoints, warnings);
   const maxContext = Math.max(gpos ? 2 : 0, layout?.maxContext ?? 0);
   const layoutTables = { GDEF: gdef, GPOS: gpos, GSUB: layout?.gsub ?? null };
   return {
@@ -75,7 +77,7 @@ export function buildStaticFont<O extends CompiledOutlines>(
       { tag: "hmtx", data: outlines.hmtx },
       ...(project.verticalText ? verticalTables(project, outlines.glyphs, isCff) : []),
       { tag: "OS/2", data: buildOS2Table(project, outlines, codepoints, maxContext) },
-      { tag: "cmap", data: buildCmapTable(codepoints, warnings) },
+      { tag: "cmap", data: buildCmapTable(codepoints, warnings, variationSequences) },
       { tag: "name", data: buildNameTable(project, warnings) },
       { tag: "post", data: buildPostTable(project, outlines.glyphs, isCff && !options.keepPostNames) },
       // Clip boxes have the size of the default master, and would cut off the bolder ones of a variable font
@@ -95,9 +97,11 @@ export function buildStaticFont<O extends CompiledOutlines>(
   };
 }
 
-function positioningSources(options: CompileOTFOptions): PositioningSources {
+function positioningSources(options: CompileOTFOptions, project: FontProject): PositioningSources {
   const mark = options.includeMarks ?? true;
-  return { kern: options.includeKerning ?? true, mark, mkmk: options.includeMarkToMark ?? mark };
+  const kern = options.includeKerning ?? true;
+  const vkrn = (options.includeVerticalKerning ?? kern) && (project.verticalKerning?.length ?? 0) > 0;
+  return { kern, vkrn, mark, mkmk: options.includeMarkToMark ?? mark, curs: options.includeCursive };
 }
 
 /** Compiles `features`, leaving out positioning that project data provides. */

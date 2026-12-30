@@ -5,16 +5,19 @@ import type { CompiledGlyph, CompiledOutlines } from "../glyphs/extents.js";
 import { encodeLayoutTable, encodeUniformLayoutTable } from "../otl/features.js";
 import { encodeGdef } from "../otl/gdef.js";
 import type { LayoutLookup } from "../otl/layout.js";
-import { kerningLookups } from "./kerning.js";
-import { glyphClassesFromAnchors, markLookups, markSubtables, type LayoutVariations } from "./marks.js";
+import { kerningLookups, verticalKerningLookups } from "./kerning.js";
+import { cursiveSubtables, glyphClassesFromAnchors, ligatureSubtables, markLookups, markSubtables, type LayoutVariations } from "./marks.js";
 
 export type { LayoutVariations } from "./marks.js";
 
 /** Which features project data provides. */
 export interface PositioningSources {
   kern: boolean;
+  vkrn?: boolean;
   mark: boolean;
   mkmk: boolean;
+  /** Left open, the anchors make it where the feature code has none. */
+  curs?: boolean | undefined;
 }
 
 export interface PositioningTables {
@@ -24,6 +27,7 @@ export interface PositioningTables {
 }
 
 /** Lookup flag: glyphs that GDEF calls marks are not there for the lookup. */
+const RIGHT_TO_LEFT = 0x0001;
 const IGNORE_MARKS = 0x0008;
 
 /** Lookup flag: of the marks, only those of a set in GDEF are there. */
@@ -35,6 +39,15 @@ const DIST_SCRIPTS = new Set(
 );
 const isDist = (system: string) => DIST_SCRIPTS.has(system.slice(0, 4));
 
+/** How many letters the rules turn into each ligature. */
+function lettersOfLigatures(layout: FeaLayout | null): Map<number, number> {
+  const letters = new Map<number, number>();
+  for (const { input, output } of layout?.substitutions ?? []) {
+    if (output.length === 1) letters.set(output[0], Math.max(letters.get(output[0]) ?? 0, input.length));
+  }
+  return letters;
+}
+
 export function buildPositioning(
   project: FontProject,
   { glyphs, glyphIds }: CompiledOutlines,
@@ -44,26 +57,37 @@ export function buildPositioning(
 ): PositioningTables {
   // Feature code that neither positions nor skips glyphs by class adds nothing here.
   const fea = layout && (layout.gpos.count > 0 || layout.needsGlyphClasses) ? layout : null;
-  const attaches = sources.mark || sources.mkmk;
-  const varies = attaches || (sources.kern && variations?.kerningIndex !== undefined);
+  const attaches = sources.mark || sources.mkmk || sources.curs === true;
+  const hasVertKern = Boolean(sources.vkrn && (project.verticalKerning?.length ?? 0) > 0);
+  const varies = attaches || (sources.kern && variations?.kerningIndex !== undefined) || (hasVertKern && variations?.verticalKerningIndex !== undefined);
   const markToMark = sources.mkmk ? markLookups(glyphs, fea?.markFilterSets ?? [], variations) : { lookups: [], filterSets: fea?.markFilterSets ?? [] };
   const gdef = varies || fea?.needsGlyphClasses ? buildGdef(glyphs, fea, markToMark.filterSets, varies ? variations?.varStore : undefined) : null;
 
   const kerning = sources.kern ? kerningLookups(project, glyphIds, variations?.kerningIndex) : [];
+  const vertKerning = hasVertKern ? verticalKerningLookups(project, glyphIds, variations?.verticalKerningIndex) : [];
   const kern = kerning.map(({ subtables, ignoresMarks }): LayoutLookup => ({ type: 2, flag: attaches && ignoresMarks ? IGNORE_MARKS : 0, subtables }));
+  const vkrn = vertKerning.map(({ subtables }): LayoutLookup => ({ type: 2, flag: 0, subtables }));
   const onBases = sources.mark ? markSubtables(glyphs, variations) : [];
-  const mark: LayoutLookup[] = onBases.length > 0 ? [{ type: 4, flag: 0, subtables: onBases }] : [];
+  const onLigatures = sources.mark ? ligatureSubtables(glyphs, lettersOfLigatures(layout), variations) : [];
+  const mark: LayoutLookup[] = [
+    ...(onBases.length > 0 ? [{ type: 4, flag: 0, subtables: onBases }] : []),
+    ...(onLigatures.length > 0 ? [{ type: 5, flag: 0, subtables: onLigatures }] : []),
+  ];
+  const cursive = sources.curs ?? (sources.mark && !fea?.gpos.features.has("curs")) ? cursiveSubtables(glyphs, variations) : [];
+  const curs = cursive.map(({ subtables, isRtl }): LayoutLookup => ({ type: 3, flag: (isRtl ? RIGHT_TO_LEFT : 0) | IGNORE_MARKS, subtables }));
   const mkmk = markToMark.lookups.map(({ subtables, filterSet }): LayoutLookup => ({ type: 6, flag: USE_MARK_FILTERING_SET, subtables, markFilteringSet: filterSet }));
 
   // Letters are joined and moved before marks go on them, and a mark on another after both have a place
   // on their letter, a ligature of the code included. What the code adds to these features comes after them
   const ofCode = fea && fea.gpos.count > 0 ? fea.gpos : null;
   const usedBy = (...tags: string[]) => new Set(tags.flatMap((tag) => [...(ofCode?.features.get(tag)?.values() ?? [])].flat()));
-  const [attaching, adding] = [usedBy("mark"), usedBy("kern", "mkmk")];
+  const [attaching, adding] = [usedBy("mark"), usedBy("kern", "vkrn", "mkmk")];
   const own = Array.from({ length: ofCode?.count ?? 0 }, (_, i) => i);
   const inOrder: (LayoutLookup | number)[] = [
     ...own.filter((i) => !attaching.has(i) && !adding.has(i)),
+    ...curs,
     ...kern,
+    ...vkrn,
     ...mark,
     ...own.filter((i) => attaching.has(i)),
     ...mkmk,
@@ -72,15 +96,15 @@ export function buildPositioning(
   const placeOf = new Map(inOrder.map((lookup, place) => [lookup, place]));
   const encoded = ofCode?.encode((i) => placeOf.get(i)!) ?? [];
   const lookups = inOrder.map((lookup) => (typeof lookup === "number" ? encoded[lookup] : lookup));
-  const features = Object.entries({ kern, mark, mkmk }).flatMap(([tag, made]) => (made.length > 0 ? [{ tag, lookups: made.map((lookup) => placeOf.get(lookup)!) }] : []));
+  const features = Object.entries({ curs, kern, vkrn, mark, mkmk }).flatMap(([tag, made]) => (made.length > 0 ? [{ tag, lookups: made.map((lookup) => placeOf.get(lookup)!) }] : []));
 
   let gpos: Uint8Array | null = null;
   if (lookups.length > 0) {
     // Programs may want the script itself in the table: without hebr, HarfBuzz sets no Hebrew marks at all
     const others = layout?.languageSystems.some((key) => !/^(DFLT|latn)\//.test(key));
-    gpos = layout && (ofCode || others) ? encodeLayoutTable(lookups, mergeFeatures(features, layout, (i) => placeOf.get(i)!), "GPOS") : encodeUniformLayoutTable(lookups, features, "GPOS");
+    gpos = layout && (ofCode || others) ? encodeLayoutTable(lookups, mergeFeatures(features, layout, (i) => placeOf.get(i)!), "GPOS", [], fea?.requiredGpos) : encodeUniformLayoutTable(lookups, features, "GPOS");
   }
-  return { gdef, gpos, kerningPairs: kerning.reduce((sum, { pairCount }) => sum + pairCount, 0) };
+  return { gdef, gpos, kerningPairs: [...kerning, ...vertKerning].reduce((sum, { pairCount }) => sum + pairCount, 0) };
 }
 
 /**
@@ -108,6 +132,7 @@ function buildGdef(glyphs: CompiledGlyph[], fea: FeaLayout | null, markFilterSet
   const fromCode = fea?.glyphClasses ?? new Map<number, number>();
   return encodeGdef({
     glyphClasses: new Map(fea?.glyphClassesExplicit ? [...fromAnchors, ...fromCode] : [...fromCode, ...fromAnchors]),
+    ...(fea && fea.attachList.size > 0 && { attachList: fea.attachList }),
     ...(fea && { markAttachClasses: fea.markAttachClasses }),
     markFilterSets,
     ...(variationStore && { variationStore }),

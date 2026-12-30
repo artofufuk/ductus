@@ -54,7 +54,12 @@ export interface TrueTypeHinter {
    * font it has to hold for the other masters, too, whose points are `others`.
    * `onLine` hears of the heights that are set, by one of their points.
    */
-  instruct(rings: readonly TTPoint[][], others?: readonly (readonly TTPoint[][])[], nudges?: readonly HintNudge[], onLine?: (at: number, ring: number, point: number) => void): Uint8Array | null;
+  instruct(
+    rings: readonly TTPoint[][],
+    others?: readonly (readonly TTPoint[][])[] | (() => readonly (readonly TTPoint[][])[]),
+    nudges?: readonly HintNudge[],
+    onLine?: (at: number, ring: number, point: number) => void
+  ): Uint8Array | null;
 }
 
 /** The cvt table for zones and stems, as the programs refer to it. */
@@ -105,7 +110,17 @@ export function trueTypeHinter(hinting: Hinting, { unitsPerEm, xHeight }: { unit
   return {
     cvt,
     prep: Uint8Array.from(prep.bytes),
-    instruct(rings, others = [], nudges = [], onLine) {
+    instruct(rings, othersInput = [], nudges = [], onLine) {
+      const offsets: number[] = [];
+      let count = 0;
+      for (const ring of rings) {
+        offsets.push(count);
+        count += ring.length;
+      }
+      // TrueType outlines have the ink on their right
+      const edges = findEdges(rings, 0, false, shortestEdge(unitsPerEm));
+      if (edges.length === 0) return null;
+      const others = typeof othersInput === "function" ? othersInput() : othersInput;
       /** The point that an edge is set by: in a variable font the one that stands out most in all masters. */
       const pointFor = ({ points, isLower }: Edge): [number, number] => {
         if (others.length === 0) return points.find(([r, p]) => rings[r][p].onCurve) ?? points[0];
@@ -121,19 +136,11 @@ export function trueTypeHinter(hinting: Hinting, { unitsPerEm, xHeight }: { unit
           const { y } = own[r][p];
           return y >= Math.min(position, position + overshoot) - slack && y <= Math.max(position, position + overshoot) + slack;
         });
-      const offsets: number[] = [];
-      let count = 0;
-      for (const ring of rings) {
-        offsets.push(count);
-        count += ring.length;
-      }
-      // TrueType outlines have the ink on their right
-      const edges = findEdges(rings, 0, false, shortestEdge(unitsPerEm));
-      if (edges.length === 0) return null;
       const stems = findStems(edges, widestStem(unitsPerEm));
 
       /** Edges at one height are one line, set together. */
       interface Line {
+        id: number;
         at: number;
         isLower: boolean;
         points: number[];
@@ -142,26 +149,97 @@ export function trueTypeHinter(hinting: Hinting, { unitsPerEm, xHeight }: { unit
       }
       const lines: Line[] = [];
       const lineOf = new Map<Edge, Line>();
-      for (const edge of [...edges].sort((a, b) => a.at - b.at)) {
+      const sortedEdges = [...edges].sort((a, b) => a.at - b.at);
+      for (const edge of sortedEdges) {
         const [ring, point] = pointFor(edge);
         const index = offsets[ring] + point;
         const found = zoneIndex(edge);
         const zone = isInZoneElsewhere([ring, point], found) ? found : null;
-        const known = lines.find((line) => line.isLower === edge.isLower && line.zone === zone && Math.abs(line.at - edge.at) <= 1 && isLevelElsewhere(line.first, [ring, point]));
+        let known: Line | undefined;
+        for (let i = lines.length - 1; i >= 0; i--) {
+          const line = lines[i];
+          if (edge.at - line.at > 1) break;
+          if (line.isLower === edge.isLower && line.zone === zone && Math.abs(line.at - edge.at) <= 1 && isLevelElsewhere(line.first, [ring, point])) {
+            known = line;
+            break;
+          }
+        }
         if (known) known.points.push(index);
-        else lines.push({ at: edge.at, isLower: edge.isLower, points: [index], zone, first: [ring, point] });
-        lineOf.set(edge, known ?? lines[lines.length - 1]);
+        else {
+          known = { id: lines.length, at: edge.at, isLower: edge.isLower, points: [index], zone, first: [ring, point] };
+          lines.push(known);
+        }
+        lineOf.set(edge, known);
       }
 
       const program = new Program().op(OP.SVTCA_Y);
       const placed = new Set<Line>();
+      const placedSorted: Line[] = [];
       const place = (line: Line, set: (point: number) => void) => {
-        const [first, ...others] = line.points;
+        const [first, ...rest] = line.points;
         set(first);
         placed.add(line);
-        if (others.length === 0) return;
+        let lo = 0;
+        let hi = placedSorted.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (placedSorted[mid].at <= line.at) lo = mid + 1;
+          else hi = mid;
+        }
+        placedSorted.splice(lo, 0, line);
+        if (rest.length === 0) return;
         program.push(first).op(OP.SRP0);
-        for (const other of others) program.push(other).op(OP.ALIGNRP);
+        for (const other of rest) program.push(other).op(OP.ALIGNRP);
+      };
+      const nearestBelow = (at: number): Line | undefined => {
+        let lo = 0;
+        let hi = placedSorted.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (placedSorted[mid].at < at) lo = mid + 1;
+          else hi = mid;
+        }
+        return lo > 0 ? placedSorted[lo - 1] : undefined;
+      };
+      const nearestAbove = (at: number): Line | undefined => {
+        let lo = 0;
+        let hi = placedSorted.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (placedSorted[mid].at <= at) lo = mid + 1;
+          else hi = mid;
+        }
+        return lo < placedSorted.length ? placedSorted[lo] : undefined;
+      };
+      const nearestWithin = (at: number, maxDist: number, match?: (line: Line) => boolean): Line | undefined => {
+        let lo = 0;
+        let hi = placedSorted.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (placedSorted[mid].at < at) lo = mid + 1;
+          else hi = mid;
+        }
+        let best: Line | undefined;
+        let bestDist = maxDist + 1;
+        for (let i = lo - 1; i >= 0; i--) {
+          const line = placedSorted[i];
+          const dist = at - line.at;
+          if (dist > maxDist) break;
+          if (dist <= bestDist && (!match || match(line))) {
+            best = line;
+            bestDist = dist;
+          }
+        }
+        for (let i = lo; i < placedSorted.length; i++) {
+          const line = placedSorted[i];
+          const dist = line.at - at;
+          if (dist > maxDist) break;
+          if (dist < bestDist && (!match || match(line))) {
+            best = line;
+            bestDist = dist;
+          }
+        }
+        return best;
       };
       const setStroke = (from: Line, to: Line) => {
         const width = Math.abs(to.at - from.at);
@@ -174,10 +252,11 @@ export function trueTypeHinter(hinting: Hinting, { unitsPerEm, xHeight }: { unit
       };
 
       for (const line of lines) if (line.zone !== null) place(line, (point) => program.push(point, line.zone!).op(OP.MIAP_ROUND));
-      const strokes = new Map<string, [Line, Line]>();
+      const strokes = new Map<number, [Line, Line]>();
       for (const { lower, upper } of stems) {
-        const pair: [Line, Line] = [lineOf.get(lower)!, lineOf.get(upper)!];
-        strokes.set(pair.map((line) => lines.indexOf(line)).join(" "), pair);
+        const a = lineOf.get(lower)!;
+        const b = lineOf.get(upper)!;
+        strokes.set(a.id * lines.length + b.id, [a, b]);
       }
       const ordered = [...strokes.values()].sort((a, b) => a[0].at - b[0].at);
       for (const [lower, upper] of ordered) {
@@ -190,8 +269,8 @@ export function trueTypeHinter(hinting: Hinting, { unitsPerEm, xHeight }: { unit
           else if (placed.has(upper) && !placed.has(lower)) setStroke(upper, lower);
           continue;
         }
-        const below = [...placed].filter((line) => line.at < lower.at).sort((a, b) => b.at - a.at)[0];
-        const above = [...placed].filter((line) => line.at > upper.at).sort((a, b) => a.at - b.at)[0];
+        const below = nearestBelow(lower.at);
+        const above = nearestAbove(upper.at);
         if (below && above) {
           // Where it is between them, on the nearest line of pixels
           place(lower, (point) => program.push(below.points[0]).op(OP.SRP1).push(above.points[0]).op(OP.SRP2).push(point).op(OP.IP).push(point).op(OP.MDAP_ROUND));
@@ -211,31 +290,46 @@ export function trueTypeHinter(hinting: Hinting, { unitsPerEm, xHeight }: { unit
       // Where parts of a letter meet, like a leg and the bar above it, both edges go together
       for (const line of lines) {
         if (placed.has(line)) continue;
-        const other = [...placed].filter(({ at, first }) => Math.abs(at - line.at) <= 2 && isLevelElsewhere(first, line.first)).sort((x, y) => Math.abs(x.at - line.at) - Math.abs(y.at - line.at))[0];
+        const other = nearestWithin(line.at, 2, (candidate) => isLevelElsewhere(candidate.first, line.first));
         if (other) place(line, (point) => program.push(other.points[0]).op(OP.SRP0).push(point).op(OP.ALIGNRP));
       }
       for (const { size, at, by } of nudges) {
-        const line = [...placed].filter((own) => Math.abs(own.at - at) <= 3).sort((x, y) => Math.abs(x.at - at) - Math.abs(y.at - at))[0];
+        const line = nearestWithin(at, 3);
         const amount = Math.max(-512, Math.min(512, Math.round(by * 64)));
         if (!line || amount === 0) continue;
         program.op(OP.MPPEM).push(size).op(OP.EQ, OP.IF);
         for (const point of line.points) program.push(point, amount).op(OP.SHPIX);
         program.op(OP.EIF);
       }
-      if (onLine) for (const { at, first } of placed) onLine(at, ...first);
+      if (onLine) for (const { at, first } of placedSorted) onLine(at, ...first);
       // The ends of contours that are no edge, like the counters of an 8 where they meet, keep their share of the height
-      const heights = [...placed].sort((x, y) => x.at - y.at);
+      const ringHasLine = new Array<boolean>(rings.length).fill(false);
+      const ringLineAts: number[][] = Array.from({ length: rings.length }, () => []);
+      for (const line of placedSorted) {
+        for (const point of line.points) {
+          let r = 0;
+          let hi = rings.length;
+          while (r + 1 < hi) {
+            const mid = (r + hi) >> 1;
+            if (offsets[mid] <= point) r = mid;
+            else hi = mid;
+          }
+          if (!ringHasLine[r]) ringHasLine[r] = true;
+          ringLineAts[r].push(line.at);
+        }
+      }
       rings.forEach((ring, r) => {
-        const touched = heights.filter(({ points }) => points.some((point) => point >= offsets[r] && point < offsets[r] + ring.length));
+        if (!ringHasLine[r]) return;
+        const ats = ringLineAts[r];
         for (const top of [true, false]) {
           let end = 0;
           ring.forEach((point, i) => {
             if (point.onCurve && (!ring[end].onCurve || (top ? point.y > ring[end].y : point.y < ring[end].y))) end = i;
           });
           const { y } = ring[end];
-          if (touched.length === 0 || touched.some(({ at }) => Math.abs(at - y) <= 2)) continue;
-          const below = heights.filter(({ at }) => at < y).pop();
-          const above = heights.find(({ at }) => at > y);
+          if (ats.some((at) => Math.abs(at - y) <= 2)) continue;
+          const below = nearestBelow(y);
+          const above = nearestAbove(y);
           if (below && above) program.push(below.points[0]).op(OP.SRP1).push(above.points[0]).op(OP.SRP2).push(offsets[r] + end).op(OP.IP);
         }
       });

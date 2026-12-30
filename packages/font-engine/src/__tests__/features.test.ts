@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { describe, it } from "node:test";
 import { promisify } from "node:util";
-import { generateFeatures } from "../index.js";
+import { generateFeatures, instantiateProject } from "../index.js";
 import { makeBaseProject, makeGlyph, needsFontTools, rectCCW } from "./helpers.js";
 
 const execFileAsync = promisify(execFile);
@@ -129,5 +129,139 @@ print("FEA_OK")
       fea
     ]);
     assert.ok(stdout.includes("FEA_OK"));
+  });
+
+  it("emits pos ligature rules for numbered ligature anchors with null placeholders", () => {
+    const project = makeBaseProject({
+      acutecomb: { ...makeGlyph("acutecomb", 0x0301, 0, []), anchors: [{ name: "_top", x: 0, y: 500 }] },
+      f_i: { ...makeGlyph("f_i", null, 400, []), anchors: [{ name: "top_1", x: 100, y: 710 }, { name: "top_2", x: 300, y: 710 }] },
+      "lam_alef-ar": { ...makeGlyph("lam_alef-ar", null, 500, []), anchors: [{ name: "top_2", x: 380, y: 720 }] },
+    });
+    const fea = generateFeatures(project);
+    assert.ok(fea.includes("pos ligature f_i <anchor 100 710> mark @MC_top ligComponent <anchor 300 710> mark @MC_top;"), fea);
+    assert.ok(fea.includes("pos ligature lam_alef-ar <anchor NULL> ligComponent <anchor 380 720> mark @MC_top;"), fea);
+  });
+
+  it("generates Arabic and Syriac joining, rlig, and curs features without affecting Latin", () => {
+    const project = makeBaseProject({
+      a: makeGlyph("a", 0x61, 500, []),
+      "a.fina": makeGlyph("a.fina", null, 500, []),
+      "beh-ar": { ...makeGlyph("beh-ar", 0x0628, 600, []), anchors: [{ name: "entry", x: 550, y: 50 }, { name: "exit", x: 50, y: 0 }] },
+      "beh-ar.isol": makeGlyph("beh-ar.isol", null, 600, []),
+      "beh-ar.init": makeGlyph("beh-ar.init", null, 500, []),
+      "beh-ar.medi": makeGlyph("beh-ar.medi", null, 400, []),
+      "beh-ar.fina": makeGlyph("beh-ar.fina", null, 550, []),
+      "lam-ar": makeGlyph("lam-ar", 0x0644, 500, []),
+      "lam-ar.init": makeGlyph("lam-ar.init", null, 400, []),
+      "lam-ar.medi": makeGlyph("lam-ar.medi", null, 400, []),
+      "alef-ar": makeGlyph("alef-ar", 0x0627, 300, []),
+      "alef-ar.fina": makeGlyph("alef-ar.fina", null, 300, []),
+      "lam_alef-ar": makeGlyph("lam_alef-ar", null, 600, []),
+      "lam_alef-ar.fina": makeGlyph("lam_alef-ar.fina", null, 600, []),
+      "uni0633": makeGlyph("uni0633", 0x0633, 700, []),
+      "uni0633.init": makeGlyph("uni0633.init", null, 600, []),
+      "alaph-syr": makeGlyph("alaph-syr", 0x0710, 400, []),
+      "alaph-syr.fin2": makeGlyph("alaph-syr.fin2", null, 400, []),
+      "alaph-syr.fin3": makeGlyph("alaph-syr.fin3", null, 400, []),
+      "alaph-syr.med2": makeGlyph("alaph-syr.med2", null, 400, []),
+    });
+    const fea = generateFeatures(project);
+    assert.ok(fea.includes("languagesystem arab dflt;"), fea);
+    assert.ok(fea.includes("languagesystem syrc dflt;"), fea);
+    assert.ok(fea.includes("sub beh-ar by beh-ar.isol;"), fea);
+    assert.ok(fea.includes("sub beh-ar by beh-ar.init;"), fea);
+    assert.ok(fea.includes("sub beh-ar by beh-ar.medi;"), fea);
+    assert.ok(fea.includes("sub beh-ar by beh-ar.fina;"), fea);
+    assert.ok(fea.includes("sub uni0633 by uni0633.init;"), fea);
+    assert.ok(!fea.includes("sub a by a.fina;"), "Latin a.fina must not join fina");
+    assert.ok(fea.includes("sub alaph-syr by alaph-syr.fin2;"), fea);
+    assert.ok(fea.includes("sub alaph-syr by alaph-syr.fin3;"), fea);
+    assert.ok(fea.includes("sub alaph-syr by alaph-syr.med2;"), fea);
+    assert.ok(fea.includes("sub lam-ar.init alef-ar.fina by lam_alef-ar;"), fea);
+    assert.ok(fea.includes("sub lam-ar.medi alef-ar.fina by lam_alef-ar.fina;"), fea);
+    assert.ok(fea.includes("lookupflag RightToLeft IgnoreMarks;"), fea);
+    assert.ok(fea.includes("pos cursive beh-ar <anchor 550 50> <anchor 50 0>;"), fea);
+
+    // Verify OpenType shaping feature order: isol < fina < medi < init < rlig.
+    const idx = (tag: string) => fea.indexOf(`feature ${tag} {`);
+    assert.ok(idx("isol") > 0 && idx("isol") < idx("fina") && idx("fina") < idx("medi") && idx("medi") < idx("init") && idx("init") < idx("rlig"), fea);
+  });
+
+  it("generates multi-axis conditional forms and matches static instances", () => {
+    const project = makeBaseProject({
+      A: makeGlyph("A", 0x41, 600, [rectCCW(0, 0, 500, 700)]),
+      "A.wght600": makeGlyph("A.wght600", null, 650, [rectCCW(0, 0, 550, 700)]),
+      "A.wght600.wdth120": makeGlyph("A.wght600.wdth120", null, 720, [rectCCW(0, 0, 620, 700)]),
+      a: makeGlyph("a", 0x61, 500, [rectCCW(0, 0, 400, 500)]),
+      "a.wdth120": makeGlyph("a.wdth120", null, 600, [rectCCW(0, 0, 500, 500)]),
+    });
+    project.axes = [
+      { tag: "wght", name: "Weight", min: 400, default: 400, max: 800 },
+      { tag: "wdth", name: "Width", min: 100, default: 100, max: 150 },
+    ];
+    project.masters = [
+      { id: "r", name: "Regular", location: { wght: 400, wdth: 100 }, metrics: project.metrics },
+      { id: "b", name: "Bold", location: { wght: 800, wdth: 100 }, metrics: project.metrics },
+    ];
+    const fea = generateFeatures(project);
+    assert.ok(fea.includes("conditionset from_wdth_120_wght_600 {"), fea);
+    assert.ok(fea.includes("sub A by A.wght600.wdth120;"), fea);
+    assert.ok(fea.includes("sub A by A.wght600;"), fea);
+    assert.ok(fea.includes("sub a by a.wdth120;"), fea);
+
+    // Static instance parity across the 2-axis grid.
+    const inst = (wght: number, wdth: number) => instantiateProject(project, { wght, wdth });
+    assert.equal(inst(400, 100).glyphs.A.advanceWidth, 600);
+    assert.equal(inst(400, 100).glyphs.a.advanceWidth, 500);
+    assert.equal(inst(700, 100).glyphs.A.advanceWidth, 650);
+    assert.equal(inst(700, 100).glyphs.a.advanceWidth, 500);
+    assert.equal(inst(400, 150).glyphs.A.advanceWidth, 600);
+    assert.equal(inst(400, 150).glyphs.a.advanceWidth, 600);
+    assert.equal(inst(700, 150).glyphs.A.advanceWidth, 720);
+    assert.equal(inst(700, 150).glyphs.a.advanceWidth, 600);
+  });
+
+  it("gives a static instance what the variable font shows, in composites and kerning too", () => {
+    const letters = (extra: Record<string, ReturnType<typeof makeGlyph>> = {}) => {
+      const project = makeBaseProject({
+        A: makeGlyph("A", 0x41, 600, [rectCCW(0, 0, 500, 700)]),
+        "A.wght600": makeGlyph("A.wght600", null, 650, [rectCCW(0, 0, 550, 700)]),
+        Aacute: { ...makeGlyph("Aacute", 0xc1, 600, []), components: [{ baseGlyph: "A", xOffset: 0, yOffset: 0 }] },
+        V: makeGlyph("V", 0x56, 600, [rectCCW(0, 0, 500, 700)]),
+        ...extra,
+      });
+      project.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 800 }];
+      project.masters = [400, 800].map((wght) => ({ id: `m${wght}`, name: `${wght}`, location: { wght }, metrics: project.metrics }));
+      project.kerning = [{ left: "A", right: "V", value: -50 }, { left: "A.wght600", right: "V", value: -90 }, { left: "V", right: "@A", value: -30 }];
+      project.kerningClasses = { left: {}, right: { "@A": ["A"] } };
+      return project;
+    };
+    const bold = instantiateProject(letters(), { wght: 700 });
+    assert.equal(bold.glyphs.A.advanceWidth, 650);
+    const [part] = bold.glyphs.Aacute.components;
+    assert.equal(bold.glyphs[part.baseGlyph].advanceWidth, 600, "the variable font draws Aacute with the A that it names");
+    assert.equal(bold.kerning.find(({ left, right }) => left === "A" && right === "V")?.value, -90);
+    assert.deepEqual(bold.kerningClasses.right["@A"], ["A.wght600"]);
+
+    // Not where the variable font has no such rule
+    const switchedOff = letters();
+    switchedOff.features = [{ tag: "rvrn", title: "", enabled: false, autoGenerate: true, code: "" }];
+    assert.equal(instantiateProject(switchedOff, { wght: 700 }).glyphs.A.advanceWidth, 600);
+    const heldBack = letters();
+    heldBack.glyphs["A.wght600"].export = false;
+    assert.equal(instantiateProject(heldBack, { wght: 700 }).glyphs.A.advanceWidth, 600);
+
+    // A form of a letter that has a dot in its name itself
+    const small = letters({ "a.sc": makeGlyph("a.sc", null, 400, [rectCCW(0, 0, 300, 500)]), "a.sc.wght600": makeGlyph("a.sc.wght600", null, 450, [rectCCW(0, 0, 350, 500)]) });
+    assert.match(generateFeatures(small), /sub a\.sc by a\.sc\.wght600;/);
+    assert.equal(instantiateProject(small, { wght: 700 }).glyphs["a.sc"].advanceWidth, 450);
+  });
+
+  it("writes the kerning from top to bottom with its classes, exceptions first", () => {
+    const tall = (name: string, unicode: number) => makeGlyph(name, unicode, 1000, [rectCCW(100, 0, 900, 800)]);
+    const project = makeBaseProject({ one: tall("one", 0x4e00), two: tall("two", 0x4e8c), three: tall("three", 0x4e09) });
+    project.verticalKerning = [{ left: "@MMK_L_flat", right: "two", value: -50 }, { left: "one", right: "two", value: -10, exception: true }];
+    project.verticalKerningClasses = { left: { "@MMK_L_flat": ["one", "three"] }, right: {} };
+    assert.match(generateFeatures(project), /@V_MMK_L_flat = \[one three\];[\s\S]*feature vkrn \{\n {2}pos one two <0 0 0 -10>;\n {2}enum pos @V_MMK_L_flat two <0 0 0 -50>;\n\} vkrn;/);
   });
 });

@@ -107,6 +107,9 @@ describe("composites and Turkish diacritics", () => {
     assert.deepEqual(contoursBounds(decomposeGlyph(after, "Aacute", "regular")), regBefore);
     assert.deepEqual(contoursBounds(decomposeGlyph(after, "Aacute", "bold")), boldBefore);
 
+    // Nor is anything left that names it: a letter that is drawn under this name later would have it again
+    const named = deleteLetters({ ...project, verticalKerning: [{ left: "A", right: "A", value: -20 }], variationSequences: [{ base: 0x41, selector: 0xfe00, glyph: "A" }, { base: 0x41, selector: 0xfe01 }] }, ["A"]);
+    assert.deepEqual([named.verticalKerning, named.variationSequences], [[], [{ base: 0x41, selector: 0xfe01 }]]);
     const both = deleteLetters(project, ["A", "Aacute"]);
     assert.equal(both.glyphs.A, undefined);
     assert.equal(both.glyphs.Aacute, undefined);

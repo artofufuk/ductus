@@ -25,6 +25,7 @@
  * points move with gvar, and the heights and strokes they refer to with cvar.
  * Fonts with PostScript outlines keep their cubic curves and blend them in CFF2.
  */
+import { withoutUndrawn } from "../undrawn.js";
 import type { FontProject, GlyphData } from "@ductus/shared";
 import { compileCffOutlines } from "../glyphs/cff.js";
 import { decomposedContours } from "../glyphs/components.js";
@@ -42,10 +43,11 @@ import { withinLimits } from "../limits.js";
 import { compileResult, curveTolerance, exportNotesOf, type CompileOptions, type CompileReport, type CompileResult } from "../options.js";
 import { assembleSfnt, SFNT_VERSION, type TableEntry } from "../sfnt.js";
 import { buildStaticFont, requestedSubset } from "../static-font.js";
-import { buildNameTable } from "../tables/name.js";
+import { buildNameTable, projectNames } from "../tables/name.js";
+import { styleFlags } from "../tables/style.js";
 import { verticalPlace, type VerticalPlace } from "../tables/vertical.js";
 import { anchorVariations } from "./anchors.js";
-import { varyingKerning } from "./kerning.js";
+import { varyingKerning, varyingVerticalKerning } from "./kerning.js";
 import { VariationRows } from "./variation-rows.js";
 import { advanceOf, readGlyphPoints, type GlyphPoints } from "./glyph-points.js";
 import { encodeCvar, encodeGvar, optimizeTuple, type TupleVariation } from "./gvar.js";
@@ -88,7 +90,7 @@ export function compileVariableOTF(source: FontProject, options: Omit<VariableCo
 function compileVariable(source: FontProject, options: VariableCompileOptions, isPostScript: boolean): CompileResult<VariableCompileReport> {
   const subset = requestedSubset(source, options);
   const inputWarnings: string[] = [];
-  const plain = withinLimits(withSmartParts(subset?.project ?? source), inputWarnings);
+  const plain = withinLimits(withSmartParts(withoutUndrawn(subset?.project ?? source, inputWarnings)), inputWarnings);
   const colors = options.includeColor === false ? null : colorLayers(plain);
   const project = colors?.project ?? plain;
   const space = resolveDesignSpace(project);
@@ -96,7 +98,7 @@ function compileVariable(source: FontProject, options: VariableCompileOptions, i
   const model = variationModel(space);
   const tolerance = curveTolerance(options, inputWarnings);
   const problems: string[] = [];
-  const mastered = masterProjects(project, space, isPostScript ? null : tolerance, problems);
+  const mastered = masterProjects(project, space, isPostScript ? null : tolerance, problems, model);
   throwIfAny(problems);
 
   // The default master is the font; the others contribute outlines, metrics
@@ -105,13 +107,18 @@ function compileVariable(source: FontProject, options: VariableCompileOptions, i
   const rows = new VariationRows(model.axisOrder);
   const anchorIndices = anchorVariations(mastered, space, model, rows, anchorWarnings);
   const kerning = varyingKerning(project, defaultIndex, model, rows);
-  const variations = rows.isEmpty ? undefined : { anchorIndices, kerningIndex: kerning?.indexOf, varStore: rows.encode() };
+  const verticalKerning = varyingVerticalKerning(project, defaultIndex, model, rows);
+  const variations = rows.isEmpty ? undefined : { anchorIndices, kerningIndex: kerning?.indexOf, verticalKerningIndex: verticalKerning?.indexOf, varStore: rows.encode() };
   const isHinted = options.autohint === true;
   const keepAll = isPostScript ? new Set<string>() : isHinted ? new Set(Object.keys(project.glyphs)) : glyphsToKeepWhole(mastered.projects, tolerance);
   /** The zones and stems of every master, in the order of those of the default one. */
-  const hinting = isHinted ? hintingOfMasters(isPostScript ? mastered.projects : masterProjects(project, space, null, []).projects, space, project) : null;
+  const hinting = isHinted ? hintingOfMasters(isPostScript ? mastered.projects : masterProjects(project, space, null, [], model).projects, space, project) : null;
   let unhinted: ReadonlySet<string> = new Set();
-  const defaultProject = kerning ? { ...mastered.projects[defaultIndex], kerning: kerning.kerning } : mastered.projects[defaultIndex];
+  const defaultProject = {
+    ...mastered.projects[defaultIndex],
+    ...(kerning && { kerning: kerning.kerning }),
+    ...(verticalKerning && { verticalKerning: verticalKerning.kerning }),
+  };
   const base = buildStaticFont(
     defaultProject,
     {
@@ -124,24 +131,30 @@ function compileVariable(source: FontProject, options: VariableCompileOptions, i
     },
     (own, warnings, _, layers) => {
       unhinted = layers;
-      if (isPostScript) return compileCffOutlines(own, warnings);
+      if (isPostScript) return compileCffOutlines(own, warnings, null, new Set(), false);
+      const otherMaps = hinting ? mastered.projects.flatMap(({ glyphs }, i) => (i === defaultIndex ? [] : [new Map(Object.entries(glyphs))])) : [];
       const others = hinting && {
         zones: hinting.filter((__, i) => i !== defaultIndex).map(({ zones }) => zones),
-        rings: (name: string) => mastered.projects.flatMap(({ glyphs }, i) => (i === defaultIndex ? [] : [glyphs[name] ? pointsOf(glyphs[name], new Map(Object.entries(glyphs)), tolerance) : null])),
+        rings: (name: string) =>
+          otherMaps.map((byName) => {
+            const glyph = byName.get(name);
+            return glyph ? pointsOf(glyph, byName, tolerance) : null;
+          }),
       };
       return compileTrueTypeOutlines(own, tolerance, warnings, keepAll, hinting?.[defaultIndex] ?? null, layers, others);
     }
   );
   const { warnings } = base.report;
+  const baseWarnings = new Set(warnings);
   /** What the person who draws can do something about. The list of the default master holds that already. */
   const notes = [...(base.report.exportNotes ?? []), ...exportNotesOf(inputWarnings), ...anchorWarnings];
   warnings.push(...inputWarnings, ...anchorWarnings);
   const compiled = mastered.projects.map((project, i) => {
     if (i === defaultIndex) return { project, outlines: base.outlines };
     const own: string[] = [];
-    const outlines = isPostScript ? compileCffOutlines(project, own) : compileTrueTypeOutlines(project, tolerance, own, keepAll);
+    const outlines = isPostScript ? compileCffOutlines(project, own, null, new Set(), false) : compileTrueTypeOutlines(project, tolerance, own, keepAll);
     // What holds for the default master too has been said already.
-    const isNew = (warning: string) => !base.report.warnings.includes(warning);
+    const isNew = (warning: string) => !baseWarnings.has(warning);
     const inMaster = (warning: string) => `master '${masters[i].name}': ${warning}`;
     notes.push(...exportNotesOf(own).filter(isNew).map(inMaster));
     warnings.push(...own.filter(isNew).map(inMaster));
@@ -151,7 +164,11 @@ function compileVariable(source: FontProject, options: VariableCompileOptions, i
   const { axisOrder } = model;
   const drawnOnly = <T>(name: string, items: T[]) => items.map((item, i) => (mastered.present.get(name)?.[i] === false ? null : item));
   if (isPostScript) {
-    const { table, varied } = buildVariableCff({ projects: mastered.projects, defaultIndex, model, present: mastered.present, outlines: base.outlines, glyphIn: (master, gid) => compiled[master].outlines.glyphs[gid].glyph, hinting, unhinted }, problems);
+    const { table, varied } = buildVariableCff(
+      { projects: mastered.projects, defaultIndex, model, present: mastered.present, outlines: base.outlines, glyphIn: (master, gid) => compiled[master].outlines.glyphs[gid].glyph, hinting, unhinted },
+      problems,
+      options.subroutinize ?? true
+    );
     throwIfAny(problems);
     const advances = base.outlines.glyphs.map(({ gid, name }) => {
       const { model: sub, items } = model.subModel(drawnOnly(name, compiled.map(({ outlines }) => outlines.glyphs[gid].advanceWidth)));
@@ -185,7 +202,12 @@ function compileVariable(source: FontProject, options: VariableCompileOptions, i
   function finish(outlineTables: TableEntry[], advances: RegionDelta[][], variedGlyphs: number): CompileResult<VariableCompileReport> {
     const metrics = metricVariations(compiled, model);
     const nameWarnings: string[] = [];
-    const axes = buildAxisTables(space.axes, defaultProject.instances ?? [], nameWarnings);
+    const axes = buildAxisTables(space.axes, defaultProject.instances ?? [], nameWarnings, {
+      familyName: defaultProject.familyName,
+      styleName: defaultProject.styleName,
+      isItalic: styleFlags(defaultProject).isItalic,
+      existingNames: projectNames(defaultProject),
+    });
     const tables = [
       ...base.tables.filter(({ tag }) => tag !== "name" && tag !== "CFF "),
       ...outlineTables,

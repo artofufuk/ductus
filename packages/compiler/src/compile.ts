@@ -9,7 +9,7 @@ import { buildStaticFont } from "./static-font.js";
 /** Compiles a project's default master into a TrueType font (.ttf). */
 export function compileTTF(project: FontProject, options: CompileOptions = {}): CompileResult {
   const { tables, report } = buildStaticFont(project, options, (p, warnings, hinting, unhinted) =>
-    compileTrueTypeOutlines(p, curveTolerance(options, warnings), warnings, undefined, hinting, unhinted)
+    compileTrueTypeOutlines(p, curveTolerance(options, warnings), warnings, undefined, hinting, unhinted, null, options.removeOverlaps ?? false)
   );
   return compileResult(assembleSfnt(tables), report, options.validate);
 }
@@ -20,6 +20,8 @@ export function compileTTF(project: FontProject, options: CompileOptions = {}): 
  * kept as they are, and coordinates are rounded to integers.
  */
 export function compileOTF(project: FontProject, options: CompileOTFOptions = {}): CompileResult {
-  const { tables, report } = buildStaticFont(project, options, compileCffOutlines);
+  const { tables, report } = buildStaticFont(project, options, (p, warnings, hinting, unhinted) =>
+    compileCffOutlines(p, warnings, hinting, unhinted, options.subroutinize ?? true, options.removeOverlaps ?? false)
+  );
   return compileResult(assembleSfnt(tables, SFNT_VERSION.cff), report, options.validate);
 }

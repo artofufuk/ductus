@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import zlib from "node:zlib";
 import type { FontProject, GlyphContour } from "@ductus/shared";
-import { compileOTF, compileTTF, compileVariableOTF, compileVariableTTF, encodeWoff2, readFont, readSfntTables } from "../index.js";
+import { compileOTF, compileTTF, compileVariableOTF, compileVariableTTF, encodeWoff2, readFont, readSfntTables, validateFont } from "../index.js";
+import { cffOutlines } from "../read/cff.js";
 import { fontTables } from "../read/container.js";
+import { isKerning } from "../read/positioning.js";
+import { OutOfBounds, View } from "../validate/context.js";
 import { ellipse, glyph, project, rect } from "./helpers.js";
 
 const decoders = {
@@ -165,8 +168,9 @@ table GDEF { GlyphClassDef [A o], [f_i], [acutecomb V],; } GDEF;`;
     const first = readFont(compileTTF(font, { features: code, includeKerning: false, includeMarks: false }).bytes);
     assert.deepEqual(first.warnings, []);
     const { rawFeaHeader = "", features } = first.project;
-    for (const rule of [/pos cursive o <anchor 0 10> <anchor 500 20>;/, /pos base A <anchor 300 700> mark @\w+;/, /pos ligature f_i <anchor 90 700> mark @\w+ ligComponent <anchor NULL>;/, /pos A' lookup pos_\d+ o' V;|pos A' o' lookup|pos A' lookup/, /lookupflag RightToLeft IgnoreMarks;/, /GlyphClassDef [^;]*\[(V acutecomb|acutecomb V)\]/])
+    for (const rule of [/pos cursive o <anchor 0 10> <anchor 500 20>;/, /pos base A <anchor 300 700> mark @\w+;/, /pos A' lookup pos_\d+ o' V;|pos A' o' lookup|pos A' lookup/, /lookupflag RightToLeft IgnoreMarks;/, /GlyphClassDef [^;]*\[(V acutecomb|acutecomb V)\]/])
       assert.match(rawFeaHeader, rule);
+    assert.deepEqual(first.project.glyphs.f_i.anchors.map((a) => [a.name, a.x, a.y]), [["top_1", 90, 700]]);
     assert.deepEqual(features.map(({ tag }) => tag).sort(), ["abvm", "curs", "dist"]);
     const again = (source: FontProject) => {
       const own = source.features.map(({ tag, code: rules }) => `feature ${tag} { ${rules} } ${tag};`).join("\n");
@@ -423,5 +427,220 @@ describe("license fields", () => {
     };
     const { project: back } = readFont(compileTTF(font).bytes);
     assert.ok((back.metrics.lines?.win?.ascent ?? 0) >= 700);
+  });
+
+  it("keeps the colors and the kerning of fonts that are large, and not damaged", () => {
+    const layers = ["#ff0000", "#00ff00", "#0000ff"].map((fill, k) => ({ ...rect(k * 20, 0, 300 + k * 20, 300), fill }));
+    const colored = readFont(compileTTF(project(Array.from({ length: 7000 }, (_, i) => glyph(`e${i}`, 0x20000 + i, layers)))).bytes);
+    assert.deepEqual(colored.warnings, []);
+    assert.ok(Object.values(colored.project.glyphs).every(({ unicode, contours }) => (unicode ?? 0) < 0x20000 || new Set(contours.map(({ fill }) => fill)).size === 3));
+
+    // From right to left a pair has two numbers, which are looked at one by one
+    const count = 520;
+    const letters = project(Array.from({ length: count }, (_, i) => glyph(`a${i}`, 0x620 + i, [rect(0, 0, 100, 100)])));
+    const classes = (side: string) => Object.fromEntries(Array.from({ length: count }, (_, i) => [`@MMK_${side}_${i}`, [`a${i}`]]));
+    letters.kerningClasses = { left: classes("L"), right: classes("R") };
+    letters.kerning = Array.from({ length: count * count }, (_, i) => ({ left: `@MMK_L_${Math.floor(i / count)}`, right: `@MMK_R_${i % count}`, value: -10 - (i % 50) }));
+    assert.equal(readFont(compileTTF(letters).bytes).project.kerning.length, count * count);
+  });
+
+  it("handles malformed counts, zero-length kern subtables, and seeded byte mutations quickly", () => {
+    // Seeded mutation fuzz over TTF, OTF, variable TTF, and WOFF2.
+    const ttf = compileTTF(sample()).bytes;
+    const otf = compileOTF(sample()).bytes;
+    const vf = sample();
+    vf.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }];
+    vf.masters = [400, 700].map((wght) => ({ id: `w${wght}`, name: `W${wght}`, location: { wght }, metrics: vf.metrics }));
+    for (const g of Object.values(vf.glyphs)) g.layers = { w700: { advanceWidth: g.advanceWidth, contours: g.contours, anchors: g.anchors, components: g.components } };
+    const vttf = compileVariableTTF(vf).bytes;
+    const woff2 = encodeWoff2(ttf, (data) => new Uint8Array(zlib.brotliCompressSync(data)));
+    const bases = [ttf, otf, vttf, woff2];
+    let seed = 20260501;
+    const rand = (max: number) => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed % max;
+    };
+    const start = performance.now();
+    for (let i = 0; i < 300; i++) {
+      const base = bases[i % bases.length];
+      const copy = base.slice();
+      const mutations = 1 + rand(6);
+      const limit = Math.min(copy.length, i % 2 === 0 ? 3000 : copy.length);
+      for (let m = 0; m < mutations; m++) copy[rand(limit)] = rand(256);
+      try {
+        readFont(copy, decoders);
+      } catch {
+        // Damaged input is expected to throw cleanly.
+      }
+    }
+    assert.ok(performance.now() - start < 10_000, `fuzz took too long: ${performance.now() - start}ms`);
+
+    // Explicit CFF2 32-bit huge INDEX count bomb.
+    const badCff2 = new Uint8Array(16);
+    badCff2[0] = 2; // major
+    badCff2[2] = 5; // headerSize
+    new DataView(badCff2.buffer).setUint32(5, 0xffffffff);
+    badCff2[9] = 1; // valid offSize
+    assert.throws(() => cffOutlines(new View(new DataView(badCff2.buffer), 0, badCff2.length), true), OutOfBounds);
+
+    // Explicit isKerning 65535 x 65535 class pair bomb check.
+    const fakePair = new Uint8Array(16);
+    const pv = new DataView(fakePair.buffer);
+    pv.setUint16(0, 2); // format 2
+    pv.setUint16(4, 0x0005); // XPlacement | XAdvance
+    pv.setUint16(6, 0x0001);
+    pv.setUint16(12, 0xffff);
+    pv.setUint16(14, 0xffff);
+    const pairView = new View(pv, 0, fakePair.length);
+    assert.equal(isKerning({ type: 2, flag: 0, markSet: -1, subtables: [pairView] }), false);
+
+    // NaN / negative bounds checks in View.
+    assert.equal(pairView.has(0, -1), false);
+    assert.throws(() => pairView.part(NaN, 4), OutOfBounds);
+    assert.throws(() => pairView.checkCount(0, 100, 1), OutOfBounds);
+  });
+
+  it("round-trips mark-to-ligature anchors (MarkLigPos type 5) including variable anchors", () => {
+    const font = sample();
+    font.glyphs.f_i = glyph("f_i", null, [rect(0, 0, 400, 700)], {
+      advanceWidth: 420,
+      anchors: [
+        { name: "top_1", x: 100, y: 710 },
+        { name: "top_2", x: 320, y: 710 },
+      ],
+    });
+    font.glyphs.lam_alef_ar = glyph("lam_alef-ar", null, [rect(0, 0, 500, 700)], {
+      advanceWidth: 520,
+      anchors: [{ name: "top_2", x: 380, y: 720 }],
+    });
+    const staticOut = compileTTF(font);
+    assert.equal(staticOut.report.validation?.ok, true);
+    const { project: back } = readFont(staticOut.bytes);
+    assert.deepEqual(
+      back.glyphs.f_i.anchors.map((a) => [a.name, a.x, a.y]),
+      [["top_1", 100, 710], ["top_2", 320, 710]]
+    );
+    assert.deepEqual(
+      back.glyphs["lam_alef-ar"].anchors.map((a) => [a.name, a.x, a.y]),
+      [["top_2", 380, 720]]
+    );
+
+    // Variable font ligature anchor deltas round-trip.
+    font.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }];
+    font.masters = [400, 700].map((wght) => ({ id: `w${wght}`, name: `W${wght}`, location: { wght }, metrics: font.metrics }));
+    for (const g of Object.values(font.glyphs)) {
+      g.layers = {
+        w700: {
+          advanceWidth: g.advanceWidth,
+          contours: g.name === "A" ? [rect(50, 0, 580, 700)] : g.contours,
+          anchors: g.name === "f_i"
+            ? [{ name: "top_1", x: 120, y: 740 }, { name: "top_2", x: 360, y: 740 }]
+            : g.anchors,
+          components: g.components,
+        },
+      };
+    }
+    const vfOut = compileVariableTTF(font);
+    assert.equal(vfOut.report.validation?.ok, true);
+    const { project: vfBack } = readFont(vfOut.bytes);
+    const bold = vfBack.masters.find((m) => m.location.wght === 700)!;
+    assert.deepEqual(
+      vfBack.glyphs.f_i.layers![bold.id].anchors.map((a) => [a.name, a.x, a.y]),
+      [["top_1", 120, 740], ["top_2", 360, 740]]
+    );
+  });
+
+  it("round-trips cmap format 14 variation sequences, warns on invalid entries, validates, and scales to 10,000 sequences", () => {
+    const base = glyph("uni845B", 0x845b, [rect(0, 0, 500, 700)]);
+    const alt = glyph("uni845B.v1", null, [rect(0, 0, 520, 720)]);
+    const auto = glyph("uni845B_uE0102", null, [rect(0, 0, 480, 680)]);
+    const hidden = glyph("uni845B.hidden", null, [rect(0, 0, 400, 600)], { export: false });
+    const font = project([base, alt, auto, hidden]);
+    font.variationSequences = [
+      { base: 0x845b, selector: 0xe0100 },
+      { base: 0x845b, selector: 0xe0101, glyph: "uni845B.v1" },
+      { base: 0x845b, selector: 0xe0101, glyph: "uni845B.v1" }, // duplicate
+      { base: 0x845b, selector: 0xe0103, glyph: "missing" }, // missing
+      { base: 0x845b, selector: 0xe0104, glyph: "uni845B.hidden" }, // unexported
+    ];
+    const compiled = compileTTF(font);
+    assert.equal(compiled.report.validation?.ok, true);
+    assert.ok(compiled.report.warnings.some((w) => w.includes("more than once")));
+    assert.ok(compiled.report.warnings.some((w) => w.includes("missing")));
+    assert.ok(compiled.report.warnings.some((w) => w.includes("uni845B.hidden")));
+    const { project: back } = readFont(compiled.bytes);
+    assert.deepEqual(back.variationSequences, [
+      { base: 0x845b, selector: 0xe0100 },
+      { base: 0x845b, selector: 0xe0101, glyph: "uni845B.v1" },
+      { base: 0x845b, selector: 0xe0102, glyph: "uni845B_uE0102" },
+    ]);
+
+    // Validator catches corrupt format 14 table.
+    const corrupt = compiled.bytes.slice();
+    const sfnt = new DataView(corrupt.buffer, corrupt.byteOffset, corrupt.byteLength);
+    const numTables = sfnt.getUint16(4);
+    for (let t = 0; t < numTables; t++) {
+      const recAt = 12 + t * 16;
+      const tag = String.fromCharCode(sfnt.getUint8(recAt), sfnt.getUint8(recAt + 1), sfnt.getUint8(recAt + 2), sfnt.getUint8(recAt + 3));
+      if (tag !== "cmap") continue;
+      const cmapOffset = sfnt.getUint32(recAt + 8);
+      const cmapLength = sfnt.getUint32(recAt + 12);
+      const cmapView = new DataView(corrupt.buffer, corrupt.byteOffset + cmapOffset, cmapLength);
+      const recCount = cmapView.getUint16(2);
+      for (let i = 0; i < recCount; i++) {
+        if (cmapView.getUint16(4 + i * 8) === 0 && cmapView.getUint16(6 + i * 8) === 5) {
+          const f14At = cmapView.getUint32(8 + i * 8);
+          cmapView.setUint32(f14At + 2, 5); // truncated length
+        }
+      }
+    }
+    assert.equal(validateFont(corrupt).ok, false);
+
+    // 10,000 sequences compile and read back quickly.
+    const manyGlyphs = [alt, ...Array.from({ length: 500 }, (_, i) => glyph(`han${i}`, 0x4e00 + i, base.contours))];
+    const many = project(manyGlyphs);
+    many.variationSequences = Array.from({ length: 10_000 }, (_, i) => ({
+      base: 0x4e00 + (i % 500),
+      selector: 0xe0100 + Math.floor(i / 500),
+      glyph: i % 2 === 0 ? "uni845B.v1" : null,
+    }));
+    const t0 = performance.now();
+    const big = compileTTF(many);
+    const bigRead = readFont(big.bytes);
+    const elapsed = performance.now() - t0;
+    const cmapBytes = readSfntTables(big.bytes).tables.find((t) => t.tag === "cmap")!.data.length;
+    assert.equal(big.report.validation?.ok, true);
+    assert.equal(bigRead.project.variationSequences?.length, 10_000);
+    assert.ok(elapsed < 5000, `10k UVS round-trip took ${elapsed}ms`);
+    console.log(`UVS 10k metrics: cmap=${cmapBytes} bytes, round-trip=${Math.round(elapsed)}ms`);
+  });
+
+  it("round-trips vertical kerning (vkrn) and MVAR vertical metrics across variable fonts", () => {
+    const font = project([
+      glyph("uni4E00", 0x4e00, [rect(50, 200, 950, 300)], { advanceWidth: 1000 }),
+      glyph("uni4E8C", 0x4e8c, [rect(50, 100, 950, 400)], { advanceWidth: 1000 }),
+    ]);
+    font.verticalText = true;
+    font.metrics.lines = { vhea: { ascender: 500, descender: -500, lineGap: 0 } };
+    font.verticalKerning = [{ left: "uni4E00", right: "uni4E8C", value: -50, exception: true }];
+    font.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }];
+    const boldMetrics = { ...font.metrics, lines: { vhea: { ascender: 600, descender: -400, lineGap: 40 } } };
+    font.masters = [
+      { id: "w400", name: "Regular", location: { wght: 400 }, metrics: font.metrics },
+      { id: "w700", name: "Bold", location: { wght: 700 }, metrics: boldMetrics, verticalKerning: [{ left: "uni4E00", right: "uni4E8C", value: -120, exception: true }] },
+    ];
+    for (const g of Object.values(font.glyphs)) {
+      g.layers = {
+        w700: { advanceWidth: g.advanceWidth, contours: g.name === "uni4E00" ? [rect(50, 180, 950, 320)] : g.contours, anchors: [], components: [] },
+      };
+    }
+    const compiled = compileVariableTTF(font);
+    assert.equal(compiled.report.validation?.ok, true);
+    const { project: back } = readFont(compiled.bytes);
+    assert.deepEqual(back.verticalKerning, [{ left: "uni4E00", right: "uni4E8C", value: -50, exception: true }]);
+    const bold = back.masters.find((m) => m.location.wght === 700)!;
+    assert.deepEqual(bold.verticalKerning, [{ left: "uni4E00", right: "uni4E8C", value: -120, exception: true }]);
+    assert.deepEqual(back.metrics.lines?.vhea, { ascender: 500, descender: -500, lineGap: 0 });
+    assert.deepEqual(bold.metrics.lines?.vhea, { ascender: 600, descender: -400, lineGap: 40 });
   });
 });

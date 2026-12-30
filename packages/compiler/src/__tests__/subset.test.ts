@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { brotliCompressSync, constants as zlibConstants } from "node:zlib";
 import type { FontProject, GlyphAnchor } from "@ductus/shared";
-import { compileFeaLayout, compileOTF, compileTTF, compileVariableTTF, encodeWoff2, subsetProject } from "../index.js";
+import { compileFeaLayout, compileOTF, compileTTF, compileVariableTTF, encodeWoff2, readFont, subsetProject } from "../index.js";
 import { FEA, glyph, needsFontTools, needsWoff2Reader, project, rect, sampleProject, variableProject } from "./helpers.js";
 
 const anchor = (name: string, x: number, y: number): GlyphAnchor => ({ name, x, y });
@@ -320,5 +320,39 @@ feature test { lookupflag UseMarkFilteringSet [grave]; sub a by b; } test;
     assert.deepEqual(Object.keys(d.cmap).map(Number).sort((x, y) => x - y), [0x20, 0x41]);
     const woff2 = dump(encodeWoff2(bytes, brotli), "woff2");
     assert.deepEqual(woff2.order, d.order);
+  });
+
+  it("keeps the forms that are named after a sequence, and no sequence of a character that is not there", () => {
+    const p = project([glyph("uni845B", 0x845b, [rect(0, 0, 900, 700)]), glyph("uni845B_uE0101", null, [rect(0, 0, 800, 700)]), glyph("uni4E00", 0x4e00, [rect(0, 0, 900, 100)])]);
+    p.kerning = [];
+    p.variationSequences = [{ base: 0x845b, selector: 0xe0100 }, { base: 0x5555, selector: 0xe0100 }];
+    const { bytes } = compileTTF(p, { subset: { codepoints: [0x845b] } });
+    const back = readFont(bytes).project;
+    assert.deepEqual(back.glyphOrder, [".notdef", "space", "uni845B", "uni845B_uE0101"]);
+    assert.deepEqual(back.variationSequences, [{ base: 0x845b, selector: 0xe0100 }, { base: 0x845b, selector: 0xe0101, glyph: "uni845B_uE0101" }]);
+    const whole = compileTTF(p);
+    assert.ok(!readFont(whole.bytes).project.variationSequences?.some(({ base }) => base === 0x5555));
+    assert.ok(whole.report.warnings.some((warning) => warning.includes("U+5555")));
+  });
+
+  it("keeps variation sequence targets when their base character is kept", () => {
+    const p = project([
+      glyph("uni845B", 0x845b, [rect(0, 0, 500, 700)]),
+      glyph("uni845B.v1", null, [rect(0, 0, 520, 720)]),
+      glyph("other", 0x4e00, [rect(0, 0, 500, 700)]),
+      glyph("other.v1", null, [rect(0, 0, 500, 700)]),
+    ]);
+    p.variationSequences = [
+      { base: 0x845b, selector: 0xe0100 },
+      { base: 0x845b, selector: 0xe0101, glyph: "uni845B.v1" },
+      { base: 0x4e00, selector: 0xe0101, glyph: "other.v1" },
+    ];
+    const sub = subsetProject(p, { codepoints: [0x845b] });
+    assert.ok(sub.project.glyphs["uni845B.v1"]);
+    assert.equal(sub.project.glyphs["other.v1"], undefined);
+    assert.deepEqual(sub.project.variationSequences, [
+      { base: 0x845b, selector: 0xe0100 },
+      { base: 0x845b, selector: 0xe0101, glyph: "uni845B.v1" },
+    ]);
   });
 });

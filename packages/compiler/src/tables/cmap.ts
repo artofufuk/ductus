@@ -1,5 +1,5 @@
 /** The cmap table, and which code points glyphs claim. */
-import type { GlyphData } from "@ductus/shared";
+import type { FontProject, GlyphData, VariationSequence } from "@ductus/shared";
 import { BinaryWriter, calcSearchParams } from "../binary.js";
 import type { CompiledGlyph } from "../glyphs/extents.js";
 import { addTechnicalWarning } from "../options.js";
@@ -17,7 +17,75 @@ export function codepointsOf(glyph: GlyphData): number[] {
 }
 
 const isCodepoint = (cp: number) => Number.isInteger(cp) && cp >= 0 && cp <= LAST_CODEPOINT && (cp < 0xd800 || cp > 0xdfff);
+const isVariationSelector = (cp: number) =>
+  (cp >= 0x180b && cp <= 0x180d) || cp === 0x180f || (cp >= 0xfe00 && cp <= 0xfe0f) || (cp >= 0xe0100 && cp <= 0xe01ef);
 const hex = (cp: number) => `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
+
+export interface ResolvedVariationSequence {
+  base: number;
+  selector: number;
+  /** Target glyph ID, or null for the default UVS list. */
+  gid: number | null;
+}
+
+const UVS_NAME_RE = /^(?:uni([0-9A-F]{4})|u([0-9A-F]{4,6}))_(?:u|uni)?([0-9A-F]{4,6})$/i;
+
+/**
+ * Resolves explicit `project.variationSequences` and auto-inferred names such as
+ * `uni845B_uE0101` or `u845B_uE0101` into validated format 14 entries.
+ */
+export function collectVariationSequences(
+  project: Pick<FontProject, "variationSequences">,
+  glyphs: readonly CompiledGlyph[],
+  glyphIds: ReadonlyMap<string, number>,
+  codepoints: ReadonlyMap<number, number>,
+  warnings: string[]
+): ResolvedVariationSequence[] {
+  const seen = new Set<string>();
+  const resolved: ResolvedVariationSequence[] = [];
+  const add = (entry: VariationSequence, explicit: boolean) => {
+    const { base, selector, glyph } = entry;
+    if (!isCodepoint(base) || !isVariationSelector(selector)) {
+      if (explicit) warnings.push(`Variation sequence ${hex(base)} ${hex(selector)} is not a valid Unicode variation sequence`);
+      return;
+    }
+    const key = `${selector}:${base}`;
+    if (seen.has(key)) {
+      if (explicit) warnings.push(`Variation sequence ${hex(base)} ${hex(selector)} is listed more than once; kept the first entry`);
+      return;
+    }
+    if (glyph === undefined || glyph === null) {
+      // The usual form of a character that the font does not have: programs would take .notdef for it, and no other font
+      if (!codepoints.has(base)) {
+        warnings.push(`Variation sequence ${hex(base)} ${hex(selector)} has no glyph for its character; skipped`);
+        return;
+      }
+      seen.add(key);
+      resolved.push({ base, selector, gid: null });
+      return;
+    }
+    const gid = glyphIds.get(glyph);
+    if (gid === undefined) {
+      if (explicit) warnings.push(`Variation sequence ${hex(base)} ${hex(selector)} targets missing or unexported glyph '${glyph}'; skipped`);
+      return;
+    }
+    seen.add(key);
+    resolved.push({ base, selector, gid });
+  };
+  for (const entry of project.variationSequences ?? []) add(entry, true);
+  for (const entry of namedVariationSequences(glyphs.map(({ name }) => name))) add(entry, false);
+  return resolved.sort((a, b) => a.selector - b.selector || a.base - b.base);
+}
+
+/** The sequences that glyphs are named after, such as `uni845B_uE0101`. */
+export function namedVariationSequences(names: readonly string[]): VariationSequence[] {
+  return names.flatMap((name) => {
+    const match = UVS_NAME_RE.exec(name);
+    if (!match) return [];
+    const [base, selector] = [parseInt(match[1] ?? match[2], 16), parseInt(match[3], 16)];
+    return isCodepoint(base) && isVariationSelector(selector) ? [{ base, selector, glyph: name }] : [];
+  });
+}
 
 /** Code point -> glyph ID; the first glyph that claims a code point has it, and the others are reported. */
 export function collectCodepointMap(glyphs: readonly CompiledGlyph[], warnings: string[]): Map<number, number> {
@@ -140,7 +208,84 @@ function encodeFormat12(entries: Mapping[]): Uint8Array {
   return w.toUint8Array();
 }
 
-export function buildCmapTable(codepoints: ReadonlyMap<number, number>, warnings: string[]): Uint8Array {
+function writeUint24(w: BinaryWriter, value: number): void {
+  w.uint8((value >>> 16) & 0xff).uint8((value >>> 8) & 0xff).uint8(value & 0xff);
+}
+
+/** Format 14, for Unicode Variation Sequences (platform 0, encoding 5). */
+function encodeFormat14(sequences: readonly ResolvedVariationSequence[]): Uint8Array {
+  const bySelector = new Map<number, { defaults: number[]; nonDefaults: { base: number; gid: number }[] }>();
+  for (const { base, selector, gid } of sequences) {
+    let bucket = bySelector.get(selector);
+    if (!bucket) {
+      bucket = { defaults: [], nonDefaults: [] };
+      bySelector.set(selector, bucket);
+    }
+    if (gid === null) bucket.defaults.push(base);
+    else bucket.nonDefaults.push({ base, gid });
+  }
+  const selectors = [...bySelector.keys()].sort((a, b) => a - b);
+  const subtables: { selector: number; defaultTable: Uint8Array | null; nonDefaultTable: Uint8Array | null }[] = selectors.map((selector) => {
+    const bucket = bySelector.get(selector)!;
+    let defaultTable: Uint8Array | null = null;
+    if (bucket.defaults.length > 0) {
+      const sorted = [...new Set(bucket.defaults)].sort((a, b) => a - b);
+      const ranges: { start: number; count: number }[] = [];
+      for (const cp of sorted) {
+        const last = ranges[ranges.length - 1];
+        if (last && cp === last.start + last.count + 1 && last.count < 255) last.count++;
+        else ranges.push({ start: cp, count: 0 });
+      }
+      const dw = new BinaryWriter(4 + ranges.length * 4);
+      dw.uint32(ranges.length);
+      for (const { start, count } of ranges) {
+        writeUint24(dw, start);
+        dw.uint8(count);
+      }
+      defaultTable = dw.toUint8Array();
+    }
+    let nonDefaultTable: Uint8Array | null = null;
+    if (bucket.nonDefaults.length > 0) {
+      const sorted = [...bucket.nonDefaults].sort((a, b) => a.base - b.base);
+      const nw = new BinaryWriter(4 + sorted.length * 5);
+      nw.uint32(sorted.length);
+      for (const { base, gid } of sorted) {
+        writeUint24(nw, base);
+        nw.uint16(gid);
+      }
+      nonDefaultTable = nw.toUint8Array();
+    }
+    return { selector, defaultTable, nonDefaultTable };
+  });
+
+  const headerSize = 10 + subtables.length * 11;
+  let total = headerSize;
+  const offsets = subtables.map(({ defaultTable, nonDefaultTable }) => {
+    const defaultOffset = defaultTable ? total : 0;
+    if (defaultTable) total += defaultTable.length;
+    const nonDefaultOffset = nonDefaultTable ? total : 0;
+    if (nonDefaultTable) total += nonDefaultTable.length;
+    return { defaultOffset, nonDefaultOffset };
+  });
+
+  const w = new BinaryWriter(total);
+  w.uint16(14).uint32(total).uint32(subtables.length);
+  subtables.forEach(({ selector }, i) => {
+    writeUint24(w, selector);
+    w.uint32(offsets[i].defaultOffset).uint32(offsets[i].nonDefaultOffset);
+  });
+  for (const { defaultTable, nonDefaultTable } of subtables) {
+    if (defaultTable) w.bytes(defaultTable);
+    if (nonDefaultTable) w.bytes(nonDefaultTable);
+  }
+  return w.toUint8Array();
+}
+
+export function buildCmapTable(
+  codepoints: ReadonlyMap<number, number>,
+  warnings: string[],
+  variationSequences: readonly ResolvedVariationSequence[] = []
+): Uint8Array {
   const entries = [...codepoints].sort((a, b) => a[0] - b[0]);
   const { data: format4, complete } = encodeFormat4(entries);
   if (!complete) {
@@ -148,21 +293,29 @@ export function buildCmapTable(codepoints: ReadonlyMap<number, number>, warnings
   }
   const beyondBmp = entries.some(([cp]) => cp > 0xffff);
   const format12 = beyondBmp || !complete ? encodeFormat12(entries) : null;
+  const format14 = variationSequences.length > 0 ? encodeFormat14(variationSequences) : null;
 
   // For the Unicode and the Windows platform, sorted by platform and encoding.
   const records = [
     { platform: 0, encoding: 3, table: format4 },
     { platform: 0, encoding: 4, table: format12 },
+    { platform: 0, encoding: 5, table: format14 },
     { platform: 3, encoding: 1, table: format4 },
     { platform: 3, encoding: 10, table: format12 },
-  ].filter(({ table }) => table !== null);
+  ].filter((record): record is { platform: number; encoding: number; table: Uint8Array } => record.table !== null);
+  const uniqueTables = [format4, ...(format12 ? [format12] : []), ...(format14 ? [format14] : [])];
   const headerSize = 4 + records.length * 8;
-  const w = new BinaryWriter(headerSize + format4.length + (format12?.length ?? 0));
+  const tableOffsets = new Map<Uint8Array, number>();
+  let cursor = headerSize;
+  for (const table of uniqueTables) {
+    tableOffsets.set(table, cursor);
+    cursor += table.length;
+  }
+  const w = new BinaryWriter(cursor);
   w.uint16(0).uint16(records.length);
   for (const { platform, encoding, table } of records) {
-    w.uint16(platform).uint16(encoding).uint32(table === format4 ? headerSize : headerSize + format4.length);
+    w.uint16(platform).uint16(encoding).uint32(tableOffsets.get(table)!);
   }
-  w.bytes(format4);
-  if (format12) w.bytes(format12);
+  for (const table of uniqueTables) w.bytes(table);
   return w.toUint8Array();
 }

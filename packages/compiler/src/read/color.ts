@@ -47,13 +47,21 @@ export function readColorLayers(colr: View | undefined, cpal: View | undefined):
     return `#${hex(r)}${hex(g)}${hex(b)}${opacity >= 254.5 ? "" : hex(opacity)}`;
   };
   const [count, basesAt, layersAt] = [colr.u16(2), colr.u32(4), colr.u32(8)];
+  colr.checkCount(basesAt, count, 6);
+  let baseLayersRead = 0;
+  // Letters have layers of their own, so a sound font names each about once, however many it has
+  const mostLayers = Math.max(MOST_PAINTS, colr.u16(12) * 2);
   for (let i = 0; i < count; i++) {
     const base = basesAt + i * 6;
     const first = colr.u16(base + 2);
-    const own = Array.from({ length: colr.u16(base + 4) }, (_, k): ReadLayer => {
+    const numLayers = colr.u16(base + 4);
+    if (baseLayersRead + numLayers > mostLayers) return { layers, isPartial: true };
+    colr.checkCount(layersAt + first * 4, numLayers, 4);
+    const own = Array.from({ length: numLayers }, (_, k): ReadLayer => {
       const at = layersAt + (first + k) * 4;
       return { gid: colr.u16(at), fill: colorOf(colr.u16(at + 2)) };
     });
+    baseLayersRead += numLayers;
     layers.set(colr.u16(base), own);
   }
   if (colr.u16(0) === 0) return { layers, isPartial: false };
@@ -189,6 +197,7 @@ export function readColorLayers(colr: View | undefined, cpal: View | undefined):
   const paints = new Map<number, number>();
   if (glyphList !== 0) {
     const listed = colr.u32(glyphList);
+    colr.checkCount(glyphList + 4, listed, 6);
     for (let i = 0; i < listed; i++) paints.set(colr.u16(glyphList + 4 + i * 6), glyphList + colr.u32(glyphList + 6 + i * 6));
   }
   for (const [gid, at] of paints) {

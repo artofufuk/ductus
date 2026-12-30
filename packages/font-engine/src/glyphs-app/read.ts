@@ -14,6 +14,7 @@ import type {
   GlyphNode,
   KerningPair,
   OpenTypeFeatureSpec,
+  VariationSequence,
 } from "@ductus/shared";
 import { asOpened, type OpenedFont } from "../import/opened.js";
 import { mappedAxis } from "../ufo/axis-map.js";
@@ -203,7 +204,13 @@ function parseAxes(font: Dict, masters: Dict[], isVersion3: boolean): ParsedAxes
   const originIndex = Math.max(0, masters.findIndex((master) => textOf(master.id) === origin));
   const found = all.flatMap(({ name, tag }, i) => {
     const own = places.map((values) => values[i] ?? MASTER_AXIS_DEFAULTS[i] ?? 0);
-    if (Math.min(...own) === Math.max(...own)) return [];
+    let min = own[0];
+    let max = own[0];
+    for (const v of own) {
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
+    if (min === max) return [];
     const mappings = dictOf(dictOf(fontParameters.get("Axis Mappings"))[tag]);
     const fromMasters = masters.flatMap((master, m): [number, number][] => {
       const place = dictsOf(parameters(master).get("Axis Location")).find((location) => location.Axis === name);
@@ -213,6 +220,13 @@ function parseAxes(font: Dict, masters: Dict[], isVersion3: boolean): ParsedAxes
     const { userValue } = mappedAxis({ tag, name, min: 0, default: 0, max: 1 }, pairs);
     const users = own.map(userValue);
     const range: DesignAxis = { tag: (tag || AXIS_TAGS[name] || "XXXX").slice(0, 4), name: name || tag, min: Math.min(...users), default: users[originIndex], max: Math.max(...users) };
+    const axisBounds = dictOf(dictOf(font.userData)["com.artofufuk.ductus.axisBounds"])[range.tag];
+    if (Array.isArray(axisBounds) && axisBounds.length >= 2) {
+      const bMin = numberOf(axisBounds[0], range.min);
+      const bMax = numberOf(axisBounds[1], range.max);
+      range.min = Math.min(range.min, bMin);
+      range.max = Math.max(range.max, bMax);
+    }
     return [{ index: i, ...mappedAxis(range, pairs) }];
   });
   return {
@@ -237,8 +251,8 @@ function parseMetrics(font: Dict, master: Dict, isVersion3: boolean): FontVertic
       if (master[key] !== undefined) values.set(type, numberOf(master[key]));
     }
   }
-  const ascender = numberOf(param("typoAscender"), values.get("ascender") ?? 800);
-  const descender = numberOf(param("typoDescender"), values.get("descender") ?? -200);
+  const ascender = values.get("ascender") ?? numberOf(param("typoAscender"), 800);
+  const descender = values.get("descender") ?? numberOf(param("typoDescender"), -200);
   const lineGap = numberOf(param("typoLineGap"), 0);
   const hasHhea = param("hheaAscender") !== undefined || param("hheaDescender") !== undefined || param("hheaLineGap") !== undefined;
   const hasTypo = param("typoAscender") !== undefined || param("typoDescender") !== undefined || param("typoLineGap") !== undefined;
@@ -272,7 +286,7 @@ function parseMetrics(font: Dict, master: Dict, isVersion3: boolean): FontVertic
     ...(typoLine && !sameAsBase(typoLine) && { typo: typoLine }),
     // Also where they are those of the font: without them they would follow the tallest letter
     ...(winLine && { win: winLine }),
-    ...(useTypo === false && { useTypo: false }),
+    ...(useTypo !== undefined && { useTypo }),
   };
   return {
     unitsPerEm: numberOf(font.unitsPerEm, 1000),
@@ -310,14 +324,15 @@ function propagateAnchors(glyphs: Record<string, GlyphData>, masterIds: (string 
   for (const masterId of masterIds) {
     const layerOf = (name: string): GlyphLayer | undefined => (masterId === null ? glyphs[name] : glyphs[name]?.layers?.[masterId]);
     const done = new Map<string, GlyphAnchor[]>();
-    const anchorsOf = (name: string): GlyphAnchor[] => {
+    const anchorsOf = (name: string, depth = 0): GlyphAnchor[] => {
       const known = done.get(name);
       if (known) return known;
+      if (depth > 64) return [];
       const layer = layerOf(name);
       if (!layer) return [];
       done.set(name, layer.anchors); // a glyph that leads back to itself ends here
       if (layer.contours.length > 0 || (layer.components ?? []).length === 0) return layer.anchors;
-      const own = new Map([...inheritedAnchors(layer, anchorsOf), ...layer.anchors].map((anchor) => [anchor.name, anchor]));
+      const own = new Map([...inheritedAnchors(layer, (child) => anchorsOf(child, depth + 1)), ...layer.anchors].map((anchor) => [anchor.name, anchor]));
       layer.anchors = [...own.values()];
       done.set(name, layer.anchors);
       return layer.anchors;
@@ -373,12 +388,16 @@ function readGlyphsFont(font: Dict): OpenedFont {
   };
   const placeOf = (master: Dict) =>
     isVersion3 ? listOf(master.axesValues).map((value) => numberOf(value)) : MASTER_AXIS_KEYS.map((key, i) => numberOf(master[key], MASTER_AXIS_DEFAULTS[i]));
-  const masters = sources.map((master, i): FontMaster => ({
-    id: textOf(master.id) ?? `master-${i + 1}`,
-    name: nameOfMaster(master),
-    location: locationOf(placeOf(master)),
-    metrics: parseMetrics(font, master, isVersion3),
-  }));
+  const masters = sources.map((master, i): FontMaster => {
+    const hinting = dictOf(master.userData)["com.artofufuk.ductus.hinting"];
+    return {
+      id: textOf(master.id) ?? `master-${i + 1}`,
+      name: nameOfMaster(master),
+      location: locationOf(placeOf(master)),
+      metrics: parseMetrics(font, master, isVersion3),
+      ...(isDict(hinting) && { hinting: hinting as unknown as FontMaster["hinting"] }),
+    };
+  });
   if (masters.length === 0) throw new Error("The Glyphs file has no masters");
   const base = masters.find(({ id }) => id === originId) ?? masters[0];
   const baseSource = sources[masters.indexOf(base)];
@@ -392,15 +411,13 @@ function readGlyphsFont(font: Dict): OpenedFont {
   const leftClass: Record<string, string[]> = {};
   const rightClass: Record<string, string[]> = {};
   const runsBackwards = new Set<string>();
-  if (font.kerningRTL !== undefined) {
-    const named = Object.fromEntries(
-      dictsOf(font.glyphs).map((source) => {
-        const [unicode = null, ...unicodes] = parseUnicodes(source.unicode, !isVersion3);
-        return [textOf(source.glyphname) ?? "", { name: textOf(source.glyphname) ?? "", unicode, unicodes } as GlyphData];
-      })
-    );
-    for (const name of rightToLeftGlyphs({ glyphs: named, features: [] })) runsBackwards.add(name);
-  }
+  const named = Object.fromEntries(
+    dictsOf(font.glyphs).map((source) => {
+      const [unicode = null, ...unicodes] = parseUnicodes(source.unicode, !isVersion3);
+      return [textOf(source.glyphname) ?? "", { name: textOf(source.glyphname) ?? "", unicode, unicodes } as GlyphData];
+    })
+  );
+  for (const name of rightToLeftGlyphs({ glyphs: named, features: [] })) runsBackwards.add(name);
   for (const source of dictsOf(font.glyphs)) {
     const name = textOf(source.glyphname);
     if (!name) continue;
@@ -411,6 +428,7 @@ function readGlyphsFont(font: Dict): OpenedFont {
       const id = textOf(layer.layerId) ?? "";
       if (dictsOf(layer.hints).some((hint) => /Corner|Cap|Segment|Brush/.test(textOf(hint.type) ?? ""))) skipped.add("corner and cap components");
       if (masters.some((master) => master.id === id)) {
+        if (numberOf(dictOf(layer.userData)["com.artofufuk.ductus.missing"]) !== 0) continue;
         layers[id] = parseLayer(layer, masters.find((master) => master.id === id)!.metrics);
         continue;
       }
@@ -458,6 +476,7 @@ function readGlyphsFont(font: Dict): OpenedFont {
       ...(rightKey && { rightMetricsKey: metricsKey(rightKey) }),
       ...(widthKey && { widthMetricsKey: metricsKey(widthKey) }),
       ...(numberOf(source.export, 1) === 0 && { export: false }),
+      ...(source.color !== undefined && Number.isFinite(numberOf(source.color, NaN)) && { label: numberOf(source.color) }),
       ...(note && { note }),
       ...(Object.keys(others).length > 0 && { layers: others }),
     };
@@ -502,8 +521,11 @@ function readGlyphsFont(font: Dict): OpenedFont {
   const pairsIn = (source: Dict, nameOf: (side: string) => string) =>
     Object.entries(source).flatMap(([left, rights]) =>
       Object.entries(dictOf(rights)).flatMap(([right, value]): KerningPair[] => {
-        if (typeof value === "object" || numberOf(value) === 0) return [];
-        return [{ left: nameOf(left), right: nameOf(right), value: numberOf(value), exception: !left.startsWith("@") || !right.startsWith("@") }];
+        if (typeof value === "object") return [];
+        const isException = !left.startsWith("@") || !right.startsWith("@");
+        const num = numberOf(value);
+        if (num === 0 && !isException) return [];
+        return [{ left: nameOf(left), right: nameOf(right), value: num, exception: isException }];
       })
     );
   // From right to left the first letter of a pair meets the second with its left side, whose class it is named by
@@ -513,6 +535,12 @@ function readGlyphsFont(font: Dict): OpenedFont {
     ...pairsIn(dictOf(dictOf(font.kerningRTL)[id]), flipped),
   ];
   const kerning = pairsOf(base.id);
+  const vertByMaster = dictOf(font.kerningVertical);
+  const vertPairsOf = (id: string) => pairsIn(dictOf(vertByMaster[id]), (side) => side);
+  const verticalKerning = vertPairsOf(base.id);
+  if (masters.some(({ id }) => JSON.stringify(vertPairsOf(id)) !== JSON.stringify(verticalKerning))) {
+    for (const master of masters) if (master !== base) master.verticalKerning = vertPairsOf(master.id);
+  }
   // Where one master differs, one that does not has to say so, or it would lie between them
   if (masters.some(({ id }) => JSON.stringify(pairsOf(id)) !== JSON.stringify(kerning))) {
     for (const master of masters) if (master !== base) master.kerning = pairsOf(master.id);
@@ -528,6 +556,20 @@ function readGlyphsFont(font: Dict): OpenedFont {
     });
   const { features, header } = parseFeatures(font);
   const fontParameters = parameters(font);
+  const fontUserData = dictOf(font.userData);
+  const panoseRaw = fontParameters.get("panose");
+  const panose = Array.isArray(panoseRaw) ? panoseRaw.map((v) => numberOf(v)) : undefined;
+  const fsTypeRaw = fontParameters.get("fsType");
+  const embedding = fsTypeRaw !== undefined
+    ? Array.isArray(fsTypeRaw)
+      ? fsTypeRaw.reduce<number>((mask, bit) => mask | (1 << numberOf(bit)), 0)
+      : numberOf(fsTypeRaw)
+    : undefined;
+  const weightClassRaw = fontUserData["com.artofufuk.ductus.weightClass"];
+  const widthClassRaw = fontUserData["com.artofufuk.ductus.widthClass"];
+  const fontNote = textOf(font.note);
+  const verticalClasses = dictOf(fontUserData["com.artofufuk.ductus.verticalKerningClasses"]);
+  const membersOf = (side: "left" | "right") => Object.fromEntries(Object.entries(dictOf(verticalClasses[side])).map(([name, members]) => [name, listOf(members).flatMap((member) => textOf(member) ?? [])]));
   const familyName = textOf(font.familyName) ?? property(font, "familyNames") ?? "Untitled";
   const info = Object.fromEntries(
     INFO.flatMap(([field, key, old]) => {
@@ -535,6 +577,15 @@ function readGlyphsFont(font: Dict): OpenedFont {
       return value ? [[field, value]] : [];
     })
   ) as Partial<FontProject>;
+  const uvsParam = listOf(fontParameters.get("Unicode Variation Sequences"));
+  const variationSequences: VariationSequence[] = uvsParam.flatMap((item): VariationSequence[] => {
+    const parts = (textOf(item) ?? "").trim().split(/\s+/);
+    if (parts.length < 2) return [];
+    const base = parseInt(parts[0], 16);
+    const selector = parseInt(parts[1], 16);
+    if (!Number.isInteger(base) || !Number.isInteger(selector) || base < 0 || selector < 0) return [];
+    return [parts[2] ? { base, selector, glyph: parts[2] } : { base, selector }];
+  });
   const order = listOf(fontParameters.get("glyphOrder")).flatMap((name) => textOf(name) ?? []);
   const plain = (text: string) => text.replace(/[^A-Za-z0-9]/g, "");
   const project: FontProject = {
@@ -546,6 +597,11 @@ function readGlyphsFont(font: Dict): OpenedFont {
     versionMajor: numberOf(font.versionMajor, 1),
     versionMinor: numberOf(font.versionMinor, 0),
     ...info,
+    ...(panose && panose.length === 10 && { panose }),
+    ...(embedding !== undefined && { embedding }),
+    ...(weightClassRaw !== undefined && { weightClass: numberOf(weightClassRaw) }),
+    ...(widthClassRaw !== undefined && { widthClass: numberOf(widthClassRaw) }),
+    ...(fontNote && { note: fontNote }),
     ...(Object.values(glyphs).some((glyph) => glyph.advanceHeight !== undefined || glyph.verticalOrigin !== undefined) && { verticalText: true }),
     ...(instances.length > 0 && axes.length > 0 && { instances }),
     glyphOrder: order.length > 0 ? order : Object.keys(glyphs),
@@ -556,6 +612,9 @@ function readGlyphsFont(font: Dict): OpenedFont {
     glyphs,
     kerning,
     kerningClasses: { left: leftClass, right: rightClass },
+    ...(verticalKerning.length > 0 && { verticalKerning }),
+    ...(Object.keys(verticalClasses).length > 0 && { verticalKerningClasses: { left: membersOf("left"), right: membersOf("right") } }),
+    ...(variationSequences.length > 0 && { variationSequences }),
     features,
     ...(header && { rawFeaHeader: header }),
   };

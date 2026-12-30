@@ -8,6 +8,7 @@ interface KerningRules {
   /** Glyph class definitions; written even when kern is not generated, for hand-written code to use. */
   classes: string[];
   kern: string[];
+  vkrn: string[];
 }
 
 export function kerningRules(project: FontProject, exported: ReadonlySet<string>): KerningRules {
@@ -55,9 +56,29 @@ export function kerningRules(project: FontProject, exported: ReadonlySet<string>
     const all = rules.flat();
     return all.length > 0 && ignoresMarks ? ["lookupflag IgnoreMarks;", ...all] : all;
   };
+  const vertical = { left: new Map<string, string>(), right: new Map<string, string>() };
+  for (const side of ["left", "right"] as const) {
+    for (const [group, members] of Object.entries(project.verticalKerningClasses?.[side] ?? {})) {
+      const glyphs = members.filter((glyph) => exported.has(glyph));
+      if (glyphs.length === 0) continue;
+      vertical[side].set(group, `@V_${feaIdentifier(group)}`);
+      classes.push(`${vertical[side].get(group)} = [${glyphs.join(" ")}];`);
+    }
+  }
+  const vkrn = (project.verticalKerning ?? [])
+    .flatMap(({ left, right, value, exception }): [order: number, rule: string][] => {
+      const amount = Math.round(value);
+      const [leftClass, rightClass] = [vertical.left.get(left), vertical.right.get(right)];
+      const first = leftClass ?? (exported.has(left) && left);
+      const second = rightClass ?? (exported.has(right) && right);
+      if ((amount === 0 && !exception) || !first || !second) return [];
+      return [[(leftClass ? 2 : 0) + (rightClass ? 1 : 0), `${!leftClass !== !rightClass ? "enum " : ""}pos ${first} ${second} <0 0 0 ${amount}>;`]];
+    })
+    .sort(([a], [b]) => a - b)
+    .map(([, rule]) => rule);
   const [first = [], second = []] = parts.map(rulesOf).filter((rules) => rules.length > 0);
-  if (second.length === 0) return { classes, kern: first };
+  if (second.length === 0) return { classes, kern: first, vkrn };
   // Kerning with marks is a lookup of its own, in which they are not skipped
   const lookup = (name: string, rules: string[]) => [`lookup ${name} {`, ...rules.map((rule) => `  ${rule}`), `} ${name};`];
-  return { classes, kern: [...lookup("kern_letters", first), ...lookup("kern_marks", second)] };
+  return { classes, kern: [...lookup("kern_letters", first), ...lookup("kern_marks", second)], vkrn };
 }

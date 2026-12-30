@@ -3,8 +3,10 @@ import type { FontProject, OpenTypeFeatureSpec } from "@ductus/shared";
 import { kerningRules } from "./kerning.js";
 import { markRules } from "./marks.js";
 import { languageSystems } from "./systems.js";
-import { conditionalForms } from "./variations.js";
+import { conditionalForms, exportedGlyphs, hasConditionalForms, isLeftToGenerator } from "./variations.js";
 import { dottedITarget, SUBSTITUTIONS } from "./substitutions.js";
+
+export { conditionalEntries, isLeftToGenerator } from "./variations.js";
 
 /** Lines and an empty one after them, or nothing when there are no lines. */
 const section = (lines: string[]) => (lines.length > 0 ? [...lines, ""] : []);
@@ -35,8 +37,6 @@ function manualFeature({ tag, code }: OpenTypeFeatureSpec): string[] {
   return section([`feature ${tag} {`, ...source.split(/\r?\n/).map((line) => `  ${line}`), `} ${tag};`]);
 }
 
-const exportedGlyphs = ({ glyphs }: FontProject): ReadonlySet<string> => new Set(Object.keys(glyphs).filter((name) => glyphs[name].export !== false));
-
 /** The kerning alone, with the classes that it names. Empty without any. */
 export function kerningCode(project: FontProject): string {
   const { classes, kern } = kerningRules(project, exportedGlyphs(project));
@@ -60,7 +60,7 @@ export function featureSources(project: FontProject): { header: string; features
   const generated = SUBSTITUTIONS.flatMap(([tag, rules]): FeatureSource[] => {
     const spec = project.features.find((feature) => feature.tag === tag);
     if (spec && !(spec.enabled && spec.autoGenerate)) return [];
-    const code = featureBlock(tag, rules(exported)).slice(1, -2).map((line) => line.trim()).join("\n");
+    const code = featureBlock(tag, rules(exported, project)).slice(1, -2).map((line) => line.trim()).join("\n");
     return code === "" ? [] : [{ tag, code, enabled: true }];
   });
   const written = project.features.filter(({ autoGenerate, code }) => !autoGenerate && code.trim() !== "");
@@ -75,27 +75,27 @@ export function featureSources(project: FontProject): { header: string; features
  */
 export function generateFeatures(project: FontProject): string {
   const exported = exportedGlyphs(project);
-  const isGenerated = (tag: string) => {
-    const spec = project.features.find((feature) => feature.tag === tag);
-    return !spec || (spec.enabled && spec.autoGenerate);
-  };
+  const isGenerated = (tag: string) => isLeftToGenerator(project, tag);
   const generated = (tag: string, rules: string[]) => (isGenerated(tag) ? featureBlock(tag, rules) : []);
 
   const hasLocalForms = isGenerated("locl") && dottedITarget(exported) !== undefined;
   const kerning = kerningRules(project, exported);
-  const marks = markRules(project, exported);
   const written = [project.rawFeaHeader ?? "", ...project.features.filter(({ enabled, autoGenerate }) => enabled && !autoGenerate).map(({ code }) => `feature x {\n${code}`)].join("\n");
+  const substitutions = SUBSTITUTIONS.flatMap(([tag, rules]) => generated(tag, rules(exported, project)));
+  const marks = markRules(project, exported, `${substitutions.join("\n")}\n${written}`);
   const lines = [
     ...section(languageSystems(project, written, hasLocalForms ? ["latn TRK", "latn AZE"] : [])),
     ...section([project.rawFeaHeader?.trim() ?? ""].filter(Boolean)),
     ...section(kerning.classes),
     ...section(isGenerated("mark") || isGenerated("mkmk") ? marks.classes : []),
-    ...SUBSTITUTIONS.flatMap(([tag, rules]) => generated(tag, rules(exported))),
+    ...substitutions,
+    ...generated("curs", marks.curs),
     ...generated("mark", marks.mark),
     ...generated("mkmk", marks.mkmk),
     ...generated("kern", kerning.kern),
+    ...generated("vkrn", kerning.vkrn),
     ...project.features.filter(({ enabled, autoGenerate }) => enabled && !autoGenerate).flatMap(manualFeature),
-    ...(isGenerated("rvrn") && !/\bvariation\s+rvrn\b/.test(project.rawFeaHeader ?? "") ? conditionalForms(exported, project.axes) : []),
+    ...(hasConditionalForms(project) ? conditionalForms(exported, project.axes) : []),
   ];
   return `${lines.join("\n").trimEnd()}\n`;
 }

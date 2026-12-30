@@ -13,11 +13,11 @@ export interface NameRecord {
 /** Windows, Unicode BMP, US English. */
 const ENCODING = { platformID: 3, encodingID: 1, languageID: 0x0409 } as const;
 
-function postScriptName(name: string): string {
-  return name.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 63) || "Untitled-Regular";
+export function sanitizePostScriptName(name: string, fallback = "Untitled-Regular"): string {
+  return name.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 63) || fallback;
 }
 
-function projectNames(project: FontProject): NameRecord[] {
+export function projectNames(project: FontProject): NameRecord[] {
   const family = project.familyName || "Untitled";
   const style = project.styleName || "Regular";
   const { major, minor } = fontVersion(project);
@@ -25,7 +25,7 @@ function projectNames(project: FontProject): NameRecord[] {
   const { linkedFamily, linkedStyle } = styleFlags(project);
   // Programs that know more than four styles read them here
   const isGrouped = linkedFamily !== family || linkedStyle !== style;
-  const psName = postScriptName(project.postscriptName || `${family}-${style}`);
+  const psName = sanitizePostScriptName(project.postscriptName || `${family}-${style}`);
   const names: [nameID: number, value: string | undefined][] = [
     [0, project.copyright],
     [1, linkedFamily],
@@ -63,9 +63,14 @@ function fittingRecords(records: NameRecord[], warnings: string[]): NameRecord[]
   return kept;
 }
 
-/** `extra` adds records such as the axis and instance names of a variable font (name IDs 256 and up). */
+/** `extra` adds records such as the axis and instance names of a variable font (name IDs 25, 256 and up). */
 export function buildNameTable(project: FontProject, warnings: string[], extra: readonly NameRecord[] = []): Uint8Array {
-  const records = fittingRecords([...projectNames(project), ...extra], warnings).sort((a, b) => a.nameID - b.nameID);
+  const byId = new Map<number, NameRecord>();
+  for (const record of projectNames(project)) byId.set(record.nameID, record);
+  for (const record of extra) {
+    if (!byId.has(record.nameID)) byId.set(record.nameID, record);
+  }
+  const records = fittingRecords([...byId.values()], warnings).sort((a, b) => a.nameID - b.nameID);
   const storageOffset = 6 + records.length * 12;
   const storage = new BinaryWriter(256);
   const w = new BinaryWriter(storageOffset + 256);

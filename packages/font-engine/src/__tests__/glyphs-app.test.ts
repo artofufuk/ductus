@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import type { FontProject } from "@ductus/shared";
-import { checkCompatibility, contoursBounds, decomposeGlyph, generateFeatures, parseDesignspace, parseGlyphs, parseGlyphsPackage, serializeGlyphs, serializeUfoSources } from "../index.js";
+import { checkCompatibility, contoursBounds, decomposeGlyph, generateFeatures, instantiateProject, parseDesignspace, parseGlyphs, parseGlyphsPackage, serializeGlyphs, serializeUfoSources, verticalKerningOfMaster } from "../index.js";
 import { serializeMasterUfo } from "../ufo/font.js";
 import { packed } from "../packed-glyph.js";
 import { compileAllFormats, openFontFile } from "../node/index.js";
@@ -201,5 +201,137 @@ describe("fonts opened by their path", () => {
     const read = parseDesignspace(xml, ufos).project;
     assert.deepEqual(read.axes, project.axes);
     assert.deepEqual(read.masters.map(({ location }) => location.wght), [100, 400, 700, 900]);
+  });
+
+  it("rejects deeply nested structures, malformed escapes, and unclosed comments quickly", () => {
+    const nested = `${"{ a = ".repeat(5000)}1${"; }".repeat(5000)}`;
+    assert.throws(() => parseGlyphs(nested), /nested too deep/);
+    assert.throws(() => parseGlyphs('{ a = "\\u12"; }'), /invalid unicode escape/);
+    assert.throws(() => parseGlyphs("/*/"), /expected|value|nested/i);
+  });
+
+  it("preserves sparse masters, missing layers, and font settings across Glyphs round-trips", () => {
+    const base = makeBaseProject({
+      A: { ...makeGlyph("A", 0x41, 600, [rectCCW(0, 0, 100, 700)]), label: 3 },
+      B: makeGlyph("B", 0x42, 600, [rectCCW(0, 0, 100, 700)]),
+      C: makeGlyph("C", 0x43, 600, [rectCCW(0, 0, 100, 700)]),
+      D: makeGlyph("D", 0x44, 600, [rectCCW(0, 0, 100, 700)]),
+      E: makeGlyph("E", 0x45, 600, [rectCCW(0, 0, 100, 700)]),
+    });
+    const m = base.metrics;
+    const project: FontProject = {
+      ...base,
+      postscriptName: "Custom-PS",
+      note: "Font level note",
+      panose: [2, 0, 5, 3, 0, 0, 0, 2, 0, 4],
+      embedding: 4,
+      weightClass: 500,
+      widthClass: 6,
+      axes: [{ tag: "wght", name: "Weight", min: 100, default: 400, max: 900, map: [[-1, -1], [0, 0], [0.5, 0.3], [1, 1]] }],
+      masters: [
+        { id: "r", name: "Regular", location: { wght: 400 }, metrics: { ...m, lines: { useTypo: false } }, hinting: { zones: [{ position: 700, overshoot: 12 }], horizontalStems: [80], verticalStems: [90] } },
+        { id: "mid", name: "Mid", location: { wght: 550 }, metrics: m },
+        { id: "b", name: "Bold", location: { wght: 700 }, metrics: m },
+      ],
+      kerningClasses: { left: { "@MMK_L_A": ["A"] }, right: { "@MMK_R_B": ["B"] } },
+      kerning: [{ left: "@MMK_L_A", right: "@MMK_R_B", value: -40 }, { left: "A", right: "B", value: 0, exception: true }],
+      glyphs: {
+        ...base.glyphs,
+        A: {
+          ...base.glyphs.A,
+          layers: {
+            mid: { advanceWidth: 620, contours: [rectCCW(0, 0, 180, 700)], anchors: [], components: [] },
+            b: { advanceWidth: 660, contours: [rectCCW(0, 0, 300, 700)], anchors: [], components: [] },
+          },
+        },
+        B: {
+          ...base.glyphs.B,
+          layers: {
+            b: { advanceWidth: 660, contours: [rectCCW(0, 0, 300, 700)], anchors: [], components: [] },
+          },
+        },
+        D: {
+          ...base.glyphs.D,
+          layers: {
+            b: { advanceWidth: 660, contours: [rectCCW(0, 0, 300, 700)], anchors: [], components: [] },
+          },
+        },
+      },
+    };
+    const serialized = serializeGlyphs(project);
+    const { project: back } = parseGlyphs(serialized);
+    // All 3 masters preserved even though Mid draws < 50% of glyphs.
+    assert.equal(back.masters.length, 3);
+    assert.deepEqual(back.axes[0].min, 100);
+    assert.deepEqual(back.axes[0].max, 900);
+    assert.ok(back.axes[0].map && back.axes[0].map.length >= 3);
+    const mid = back.masters.find((own) => own.name === "Mid")!;
+    // D must NOT get a copied Regular drawing at Mid.
+    assert.equal(back.glyphs.D.layers?.[mid.id], undefined);
+    // Interpolated D at 5 places matches before and after round-trip (respecting avar map).
+    for (const wght of [400, 475, 550, 625, 700]) {
+      const beforeD = instantiateProject(project, { wght }).glyphs.D;
+      const afterD = instantiateProject(back, { wght }).glyphs.D;
+      const maxXOf = (g: typeof beforeD) => Math.max(...g.contours[0].nodes.map((n) => n.x));
+      assert.ok(Math.abs(maxXOf(afterD) - maxXOf(beforeD)) <= 1, `wght=${wght}: ${maxXOf(afterD)} vs ${maxXOf(beforeD)}`);
+    }
+    // Settings round-trip.
+    assert.equal(back.postscriptName, "Custom-PS");
+    assert.equal(back.note, "Font level note");
+    assert.deepEqual(back.panose, project.panose);
+    assert.equal(back.embedding, 4);
+    assert.equal(back.weightClass, 500);
+    assert.equal(back.widthClass, 6);
+    assert.equal(back.glyphs.A.label, 3);
+    assert.equal(back.metrics.lines?.useTypo, false);
+    assert.deepEqual(back.masters[0].hinting, project.masters[0].hinting);
+    // Zero-value kerning exception preserved.
+    assert.ok(back.kerning.some((pair) => pair.left === "A" && pair.right === "B" && pair.value === 0));
+  });
+
+  it("round-trips Unicode Variation Sequences custom parameter", () => {
+    const p = makeBaseProject({
+      uni845B: makeGlyph("uni845B", 0x845b, 500, [rectCCW(0, 0, 500, 700)]),
+      "uni845B.v1": makeGlyph("uni845B.v1", null, 520, [rectCCW(0, 0, 520, 720)]),
+    });
+    p.variationSequences = [
+      { base: 0x845b, selector: 0xe0100 },
+      { base: 0x845b, selector: 0xe0101, glyph: "uni845B.v1" },
+    ];
+    const back = parseGlyphs(serializeGlyphs(p)).project;
+    assert.deepEqual(back.variationSequences, p.variationSequences);
+  });
+
+  it("round-trips vertical kerning (kerningVertical)", () => {
+    const p = makeBaseProject({
+      uni4E00: makeGlyph("uni4E00", 0x4e00, 1000, [rectCCW(50, 200, 950, 300)]),
+      uni4E8C: makeGlyph("uni4E8C", 0x4e8c, 1000, [rectCCW(50, 100, 950, 400)]),
+    });
+    p.verticalKerning = [{ left: "uni4E00", right: "uni4E8C", value: -60, exception: true }];
+    const back = parseGlyphs(serializeGlyphs(p)).project;
+    assert.deepEqual(back.verticalKerning, p.verticalKerning);
+  });
+
+  it("writes the kerning from top to bottom for every master, and the classes of the styles as Glyphs has them", () => {
+    const tall = (name: string, unicode: number) => makeGlyph(name, unicode, 1000, [rectCCW(100, 0, 900, 800)], { layers: { bold: { advanceWidth: 1000, contours: [rectCCW(80, 0, 920, 800)], anchors: [], components: [] } } });
+    const project = makeBaseProject({ one: tall("one", 0x4e00), two: tall("two", 0x4e8c) });
+    project.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }, { tag: "wdth", name: "Width", min: 75, default: 100, max: 100 }];
+    project.masters = [
+      { id: "regular", name: "Regular", location: { wght: 400, wdth: 100 }, metrics: project.metrics },
+      { id: "bold", name: "Bold", location: { wght: 700, wdth: 100 }, metrics: project.metrics },
+    ];
+    project.instances = [{ id: "i", name: "Condensed", location: { wght: 400, wdth: 75 } }] as unknown as typeof project.instances;
+    project.verticalKerning = [{ left: "@MMK_L_flat", right: "@MMK_R_flat", value: -80 }];
+    project.verticalKerningClasses = { left: { "@MMK_L_flat": ["one"] }, right: { "@MMK_R_flat": ["two"] } };
+    project.embedding = 8;
+    const source = serializeGlyphs(project);
+    // Glyphs has the bits of fsType as a list, and the nine widths of OS/2, not percent
+    assert.match(source, /name = fsType;\s*value = \(\s*3\s*\);/);
+    assert.match(source, /widthClass = 3;/);
+    const { project: back } = parseGlyphs(source);
+    assert.equal(back.embedding, 8);
+    assert.deepEqual(back.verticalKerningClasses, project.verticalKerningClasses);
+    // Bold has no kerning of its own, which does not mean that it has none
+    for (const { id } of back.masters) assert.deepEqual(verticalKerningOfMaster(back, id).map(({ left, right, value }) => ({ left, right, value })), project.verticalKerning);
   });
 });

@@ -87,6 +87,15 @@ export function checkFvar(v: Validation): void {
   const instancesAt = axesAt + axisCount * axisSize;
   if (instanceCount > 0 && !t.has(instancesAt, instanceCount * instanceSize)) {
     v.error("fvar", "instance records run past the table");
+    return;
+  }
+  if (instanceSize >= 4 + axisCount * 4 + 2) {
+    for (let i = 0; i < instanceCount; i++) {
+      const psId = t.u16(instancesAt + i * instanceSize + 4 + axisCount * 4);
+      if (psId !== 0xffff && (psId < 256 || psId > 32767)) {
+        v.error("fvar", `instance ${i} postScriptNameID ${psId} is out of range`);
+      }
+    }
   }
 }
 
@@ -141,6 +150,43 @@ export function checkMvar(v: Validation): void {
   }
 }
 
+export function checkAvar(v: Validation): void {
+  const t = v.tables.get("avar");
+  if (!t) return;
+  const major = t.u16(0);
+  if (major !== 1 && major !== 2) v.error("avar", `unknown majorVersion ${major}`);
+  const axisCount = t.u16(6);
+  const fvar = v.tables.get("fvar");
+  if (fvar && fvar.has(8, 2) && axisCount !== fvar.u16(8)) {
+    v.error("avar", `axisCount ${axisCount} differs from fvar axisCount ${fvar.u16(8)}`);
+  }
+  let at = 8;
+  for (let i = 0; i < axisCount; i++) {
+    if (!t.has(at, 2)) {
+      v.error("avar", `axis ${i} segment map runs past the table`);
+      return;
+    }
+    const pairs = t.u16(at);
+    at += 2;
+    if (!t.has(at, pairs * 4)) {
+      v.error("avar", `axis ${i} value maps run past the table`);
+      return;
+    }
+    let prevFrom = -Infinity;
+    let prevTo = -Infinity;
+    for (let p = 0; p < pairs; p++) {
+      v.tick();
+      const from = t.i16(at + p * 4) / 16384;
+      const to = t.i16(at + p * 4 + 2) / 16384;
+      if (p > 0 && from <= prevFrom) v.error("avar", `axis ${i} fromCoord is not strictly increasing`);
+      if (p > 0 && to < prevTo) v.error("avar", `axis ${i} toCoord decreases`);
+      prevFrom = from;
+      prevTo = to;
+    }
+    at += pairs * 4;
+  }
+}
+
 export function checkStat(v: Validation): void {
   const t = v.tables.get("STAT");
   if (!t) return;
@@ -165,6 +211,16 @@ export function checkStat(v: Validation): void {
       continue;
     }
     const format = t.u16(at);
-    if (format < 1 || format > 4) v.error("STAT", `axis value ${i} has unknown format ${format}`);
+    if (format < 1 || format > 4) {
+      v.error("STAT", `axis value ${i} has unknown format ${format}`);
+      continue;
+    }
+    if (format === 1 && !t.has(at, 12)) v.error("STAT", `axis value ${i} format 1 runs past the table`);
+    else if (format === 2 && !t.has(at, 20)) v.error("STAT", `axis value ${i} format 2 runs past the table`);
+    else if (format === 3 && !t.has(at, 16)) v.error("STAT", `axis value ${i} format 3 runs past the table`);
+    else if (format === 4) {
+      if (!t.has(at, 8)) v.error("STAT", `axis value ${i} format 4 header runs past the table`);
+      else if (!t.has(at, 8 + t.u16(at + 2) * 6)) v.error("STAT", `axis value ${i} format 4 records run past the table`);
+    }
   }
 }

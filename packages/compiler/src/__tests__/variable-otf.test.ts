@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { FontProject, GlyphContour, GlyphLayer } from "@ductus/shared";
-import { compileOTF, compileVariableOTF, compileVariableTTF, IncompatibleMastersError, readFont, readSfntTables } from "../index.js";
+import { compileOTF, compileTTF, compileVariableOTF, compileVariableTTF, IncompatibleMastersError, readFont, readSfntTables } from "../index.js";
 import { ellipse, glyph, needsHarfBuzz, project, rect, variableProject } from "./helpers.js";
 
 const tags = (bytes: Uint8Array) => readSfntTables(bytes).tables.map(({ tag }) => tag);
@@ -195,5 +195,122 @@ print(json.dumps([run("variable.otf", 400), run("variable.otf", 700), run("varia
       assert.deepEqual([back.glyphs.H.advanceHeight, back.glyphs.H.layers![id].advanceHeight, back.glyphs.x.advanceHeight, back.glyphs.H.verticalOrigin], [900, 940, undefined, 780]);
     }
     assert.ok(!tags(compileVariableTTF(letters()).bytes).some((tag) => ["vhea", "vmtx", "VVAR", "VORG"].includes(tag)));
+  });
+
+  it("interpolates sparse intermediate masters and propagates presence for composites", () => {
+    const p = project([
+      glyph("A", 0x41, [rect(0, 0, 200, 700)], {
+        advanceWidth: 400,
+        layers: {
+          mid: { advanceWidth: 400, contours: [rect(0, 0, 280, 700)], anchors: [] },
+          bold: { advanceWidth: 400, contours: [rect(0, 0, 300, 700)], anchors: [] },
+        },
+      }),
+      // Aacute: only A has a drawing at mid (550).
+      glyph("Aacute", 0xc1, [], {
+        advanceWidth: 400,
+        components: [{ baseGlyph: "A", xOffset: 0, yOffset: 0 }],
+        layers: {
+          bold: { advanceWidth: 400, contours: [], anchors: [], components: [{ baseGlyph: "A", xOffset: 0, yOffset: 0 }] },
+        },
+      }),
+      glyph("B", 0x42, [rect(0, 0, 100, 700)], {
+        advanceWidth: 400,
+        layers: {
+          bold: { advanceWidth: 400, contours: [rect(0, 0, 300, 700)], anchors: [] },
+        },
+      }),
+      // Bx: only Bx has a layer at mid (550); B must be interpolated to right edge 200.
+      glyph("Bx", null, [], {
+        advanceWidth: 400,
+        components: [{ baseGlyph: "B", xOffset: 0, yOffset: 0 }],
+        layers: {
+          mid: { advanceWidth: 400, contours: [], anchors: [], components: [{ baseGlyph: "B", xOffset: 0, yOffset: 0 }] },
+          bold: { advanceWidth: 400, contours: [], anchors: [], components: [{ baseGlyph: "B", xOffset: 0, yOffset: 0 }] },
+        },
+      }),
+      // By: only By has a layer at mid (550) scaled to 90%; B must be 200 * 0.9 = 180.
+      glyph("By", null, [], {
+        advanceWidth: 400,
+        components: [{ baseGlyph: "B", xOffset: 0, yOffset: 0 }],
+        layers: {
+          mid: { advanceWidth: 400, contours: [], anchors: [], components: [{ baseGlyph: "B", xOffset: 0, yOffset: 0, xScale: 0.9, yScale: 1 }] },
+          bold: { advanceWidth: 400, contours: [], anchors: [], components: [{ baseGlyph: "B", xOffset: 0, yOffset: 0 }] },
+        },
+      }),
+      // Nested composite referencing Aacute, sparse at mid.
+      glyph("Nested", null, [], {
+        advanceWidth: 400,
+        components: [{ baseGlyph: "Aacute", xOffset: 10, yOffset: 0 }],
+        layers: {
+          bold: { advanceWidth: 400, contours: [], anchors: [], components: [{ baseGlyph: "Aacute", xOffset: 10, yOffset: 0 }] },
+        },
+      }),
+    ]);
+    p.kerning = [];
+    p.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }];
+    p.masters = [
+      { id: "regular", name: "Regular", location: { wght: 400 }, metrics: p.metrics },
+      { id: "mid", name: "Mid", location: { wght: 550 }, metrics: p.metrics },
+      { id: "bold", name: "Bold", location: { wght: 700 }, metrics: p.metrics },
+    ];
+    const maxX = (g: { contours: GlyphContour[]; components?: { baseGlyph: string; xOffset: number; xScale?: number }[] }, glyphs: Record<string, typeof g>): number => {
+      const xs: number[] = [];
+      for (const c of g.contours) for (const n of c.nodes) xs.push(n.x);
+      for (const comp of g.components ?? []) {
+        const base = glyphs[comp.baseGlyph];
+        if (base) xs.push(maxX(base, glyphs) * (comp.xScale ?? 1) + comp.xOffset);
+      }
+      return Math.max(...xs);
+    };
+    for (const [label, compile] of [["TTF", compileVariableTTF], ["OTF", compileVariableOTF]] as const) {
+      const { bytes, report } = compile(p);
+      assert.deepEqual([label, report.validation?.ok, report.validation?.errors ?? []], [label, true, []]);
+      const { project: back } = readFont(bytes);
+      const midMaster = back.masters.find((m) => Math.abs((m.location.wght ?? 0) - 550) < 1);
+      assert.ok(midMaster, `${label}: expected mid master at 550`);
+      const atMid = (name: string) => {
+        const g = back.glyphs[name];
+        const l = g.layers?.[midMaster.id];
+        return l ?? g;
+      };
+      const midGlyphs = Object.fromEntries(Object.keys(back.glyphs).map((k) => [k, atMid(k)]));
+      assert.ok(Math.abs(maxX(midGlyphs.A, midGlyphs) - 280) <= 1, `${label} A=${maxX(midGlyphs.A, midGlyphs)}`);
+      assert.ok(Math.abs(maxX(midGlyphs.Aacute, midGlyphs) - 280) <= 1, `${label} Aacute=${maxX(midGlyphs.Aacute, midGlyphs)}`);
+      assert.ok(Math.abs(maxX(midGlyphs.Bx, midGlyphs) - 200) <= 1, `${label} Bx=${maxX(midGlyphs.Bx, midGlyphs)}`);
+      assert.ok(Math.abs(maxX(midGlyphs.By, midGlyphs) - 180) <= 1, `${label} By=${maxX(midGlyphs.By, midGlyphs)}`);
+      assert.ok(Math.abs(maxX(midGlyphs.Nested, midGlyphs) - 290) <= 1, `${label} Nested=${maxX(midGlyphs.Nested, midGlyphs)}`);
+    }
+  });
+
+  it("puts curved letters and the parts of parts into the masters that only a composite has", () => {
+    const only = (width: number, contours: GlyphContour[]) => ({ advanceWidth: width, contours, anchors: [] });
+    const refers = (baseGlyph: string, xScale?: number) => ({ advanceWidth: 600, contours: [], anchors: [], components: [{ baseGlyph, xOffset: 0, yOffset: 0, ...(xScale !== undefined && { xScale, yScale: 1 }) }] });
+    const composite = (name: string, baseGlyph: string, layers: Record<string, ReturnType<typeof refers>>) => glyph(name, null, [], { components: refers(baseGlyph).components, layers });
+    const p = project([
+      // No drawing of its own in the middle: it has to come from between the others, as curves.
+      glyph("O", 0x4f, [ellipse(200, 300, 100, 260)], { layers: { bold: only(600, [ellipse(200, 300, 180, 260)]) } }),
+      composite("Oslash", "O", { mid: refers("O", 0.5), bold: refers("O") }),
+      // The middle master of A counts for what is two composites away and drawn out for its scale.
+      glyph("A", 0x41, [rect(0, 0, 200, 700)], { layers: { mid: only(600, [rect(0, 0, 280, 700)]), bold: only(600, [rect(0, 0, 300, 700)]) } }),
+      composite("Aacute", "A", { bold: refers("A") }),
+      composite("Awide", "Aacute", { bold: refers("Aacute", 1.5) }),
+    ]);
+    p.kerning = [];
+    p.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }];
+    p.masters = [["regular", 400], ["mid", 550], ["bold", 700]].map(([id, wght]) => ({ id: id as string, name: id as string, location: { wght: wght as number }, metrics: p.metrics }));
+    for (const compile of [compileVariableTTF, compileVariableOTF]) {
+      const { project: back } = readFont(compile(p).bytes);
+      const mid = back.masters.find(({ location }) => Math.abs(location.wght - 550) < 1)!;
+      const right = (name: string): number => {
+        const { contours, components = [] } = back.glyphs[name].layers?.[mid.id] ?? back.glyphs[name];
+        return Math.max(...contours.flatMap(({ nodes }) => nodes.map(({ x }) => x)), ...components.map(({ baseGlyph, xOffset, xScale = 1 }) => right(baseGlyph) * xScale + xOffset));
+      };
+      const [drawn] = back.glyphs.Oslash.layers![mid.id].contours;
+      const [expected] = readFont((compile === compileVariableTTF ? compileTTF : compileOTF)(project([glyph("O", 0x4f, [ellipse(100, 300, 70, 260)])])).bytes).project.glyphs.O.contours;
+      const places = (contour: GlyphContour) => contour.nodes.map(({ x, y }) => [Math.round(x / 4), Math.round(y / 4)]);
+      assert.deepEqual(places(drawn), places(expected));
+      assert.ok(Math.abs(right("Awide") - 280 * 1.25) <= 1, `Awide ends at ${right("Awide")}`);
+    }
   });
 });

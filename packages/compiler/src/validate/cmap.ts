@@ -49,8 +49,7 @@ function checkSubtable(v: Validation, t: View, at: number, id: string): void {
     case 13:
       return checkGroups(v, t, at, where, format === 12);
     case 14:
-      t.u32(at + 2); // variation sequences: only the length is read
-      return;
+      return checkFormat14(v, t, at, where);
     default:
       v.warn("cmap", `${where}: format is not checked`);
   }
@@ -118,5 +117,58 @@ function checkGroups(v: Validation, t: View, at: number, where: string, consecut
     const last = consecutive ? gid + (end - start) : gid;
     if (!v.hasGlyph(last)) v.error("cmap", `${where}: group ${i} maps to glyph ${last}, past numGlyphs ${v.numGlyphs}`);
     previousEnd = Math.max(previousEnd, end);
+  }
+}
+
+const u24 = (t: View, at: number) => (t.u8(at) << 16) | t.u16(at + 1);
+
+function checkFormat14(v: Validation, t: View, at: number, where: string): void {
+  const length = t.u32(at + 2);
+  if (length < 10 || !t.has(at, length)) return v.error("cmap", `${where}: length ${length} runs past the table`);
+  const count = t.u32(at + 6);
+  if (!t.has(at + 10, count * 11)) throw new OutOfBounds();
+  let previousSelector = -1;
+  for (let i = 0; i < count; i++) {
+    v.tick();
+    const rec = at + 10 + i * 11;
+    const selector = u24(t, rec);
+    if (selector <= previousSelector) v.error("cmap", `${where}: variation selectors are not sorted at ${i}`);
+    if (selector > 0x10ffff) v.error("cmap", `${where}: variation selector ${selector} goes past U+10FFFF`);
+    previousSelector = selector;
+    const defaultOffset = t.u32(rec + 3);
+    const nonDefaultOffset = t.u32(rec + 7);
+    if (defaultOffset !== 0) {
+      if (defaultOffset >= length || !t.has(at + defaultOffset, 4)) return v.error("cmap", `${where}: defaultUVSOffset ${defaultOffset} is outside the subtable`);
+      const defAt = at + defaultOffset;
+      const rangeCount = t.u32(defAt);
+      if (!t.has(defAt + 4, rangeCount * 4)) throw new OutOfBounds();
+      let prevEnd = -1;
+      for (let r = 0; r < rangeCount; r++) {
+        v.tick();
+        const start = u24(t, defAt + 4 + r * 4);
+        const additional = t.u8(defAt + 7 + r * 4);
+        const end = start + additional;
+        if (start <= prevEnd) v.error("cmap", `${where}: default UVS ranges are not sorted or overlap at ${r}`);
+        if (end > 0x10ffff) v.error("cmap", `${where}: default UVS range ${r} goes past U+10FFFF`);
+        prevEnd = end;
+      }
+    }
+    if (nonDefaultOffset !== 0) {
+      if (nonDefaultOffset >= length || !t.has(at + nonDefaultOffset, 4)) return v.error("cmap", `${where}: nonDefaultUVSOffset ${nonDefaultOffset} is outside the subtable`);
+      const ndAt = at + nonDefaultOffset;
+      const mapCount = t.u32(ndAt);
+      if (!t.has(ndAt + 4, mapCount * 5)) throw new OutOfBounds();
+      let prevBase = -1;
+      for (let m = 0; m < mapCount; m++) {
+        v.tick();
+        const entry = ndAt + 4 + m * 5;
+        const base = u24(t, entry);
+        const gid = t.u16(entry + 3);
+        if (base <= prevBase) v.error("cmap", `${where}: non-default UVS mappings are not sorted at ${m}`);
+        if (base > 0x10ffff) v.error("cmap", `${where}: non-default UVS base ${base} goes past U+10FFFF`);
+        if (!v.checkGlyph("cmap", `${where}: non-default UVS mapped`, gid)) return;
+        prevBase = base;
+      }
+    }
   }
 }

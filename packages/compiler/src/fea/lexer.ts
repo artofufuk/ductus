@@ -34,7 +34,8 @@ export function tokenize(source: string): Token[] {
       line++;
       i++;
       gap = true;
-    } else if (ch === " " || ch === "\t" || ch === "\r") {
+    } else if (/\s/.test(ch)) {
+      // Not only those of a keyboard: code from a web page has spaces that do not break, and a file may begin with a byte order mark
       i++;
       gap = true;
     } else if (ch === "#") {

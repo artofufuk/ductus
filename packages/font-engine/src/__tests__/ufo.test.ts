@@ -6,8 +6,8 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { compileTTF, readFont } from "@ductus/compiler";
 import type { FontProject } from "@ductus/shared";
-import { contourArea, generateFeatures, openFont, parseDesignspace, parseGlyphs, parseUfo, serializeGlyphs, serializeUfoSources, setUnitsPerEm } from "../index.js";
-import { compileAllFormats, openFontFile, readDesignspace, writeUfoSources } from "../node/index.js";
+import { contourArea, generateFeatures, getKerningValue, instantiateProject, openFont, parseDesignspace, parseGlyphs, parseUfo, serializeGlyphs, serializeUfoSources, setUnitsPerEm } from "../index.js";
+import { compileAllFormats, compileStaticFont, compileVariableFont, openFontFile, readDesignspace, writeUfoSources } from "../node/index.js";
 import { mayReadSource } from "../ufo/designspace.js";
 import { fileSegment, ufoGlyphFileName } from "../ufo/names.js";
 import { makeBaseProject, makeGlyph, needsFontTools, python, randomNumbers, rectCCW } from "./helpers.js";
@@ -256,7 +256,8 @@ describe("damaged UFO sources", () => {
 describe("external compilers", () => {
   it("get the default master, wherever it stands in the project", needsFontTools, async () => {
     const project = twoMasters();
-    project.features = [{ tag: "salt", title: "Alternates", enabled: true, autoGenerate: false, code: "sub b' a from [a];" }];
+    // Something that the compiler of Ductus leaves out, and feaLib does not
+    project.rawFeaHeader = "table hhea {\n  CaretOffset 10;\n} hhea;";
     await inTemporaryDirectory(async (directory) => {
       const results = await compileAllFormats(project, directory, ["ttf", "variable-ttf"], { externalForUnsupportedFeatures: true });
       assert.deepEqual(results.map(({ ok, compiler }) => [ok, compiler]), [[true, "fonttools"], [true, "fonttools"]], JSON.stringify(results));
@@ -401,7 +402,7 @@ describe("vertical text in sources", () => {
         "Data of other tools",
         "Groups besides kerning classes: uppercase",
         "Guidelines",
-        "Included feature files (include(...))",
+        "Included feature files: common.fea",
         "Layers besides the default one: background",
       ]
     );
@@ -523,5 +524,160 @@ describe("vertical text in sources", () => {
     assert.equal(back.glyphs.nul.advanceWidth, 0);
     assert.equal(back.glyphs.con.advanceWidth, 500);
     assert.equal(back.glyphs["con.alt"].advanceWidth, 520);
+  });
+
+  it("rejects deeply nested plists and unclosed XML constructs quickly", () => {
+    const deepPlist = `${"<array>".repeat(500)}<string>x</string>${"</array>".repeat(500)}`;
+    assert.throws(() => parseUfo(new Map([["fontinfo.plist", deepPlist]])));
+
+    const start = performance.now();
+    const unclosed = `<?xml ${"a".repeat(20_000)}`;
+    assert.equal(parseUfo(new Map([["fontinfo.plist", unclosed]])).familyName, "Untitled");
+    const unclosedComment = `<glyph name="A"><!--${"x".repeat(20_000)}`;
+    assert.doesNotThrow(() => parseUfo(new Map([["glyphs/contents.plist", `<plist><dict><key>A</key><string>A.glif</string></dict></plist>`], ["glyphs/A.glif", unclosedComment]])));
+    assert.ok(performance.now() - start < 2000);
+  });
+
+  it("preserves non-default glyphs, vertical metrics, and reports designspace differences", () => {
+    const base = makeBaseProject({
+      A: { ...makeGlyph("A", 0x41, 600, [rectCCW(50, 0, 550, 700)]), advanceHeight: 1000, verticalOrigin: 880 },
+    });
+    const bold: FontProject = {
+      ...base,
+      styleName: "Bold",
+      metrics: { ...base.metrics, unitsPerEm: 2000 },
+      masters: [{ ...base.masters[0], metrics: { ...base.masters[0].metrics, unitsPerEm: 2000 } }],
+      glyphs: {
+        A: { ...makeGlyph("A", 0x42, 650, [rectCCW(50, 0, 600, 700)]), advanceHeight: 1200, verticalOrigin: 950, export: false },
+        B: { ...makeGlyph("B", 0x42, 600, [rectCCW(50, 0, 550, 700)]) },
+      },
+      kerningClasses: { left: { "@MMK_L_A": ["A", "B"] }, right: {} },
+    };
+    const toUfo = (p: FontProject) => {
+      const files = new Map<string, string>();
+      for (const [k, v] of serializeUfoSources(p)) {
+        const slash = k.indexOf("/");
+        if (slash > 0) files.set(k.slice(slash + 1), v);
+      }
+      return files;
+    };
+    const ds = `<?xml version="1.0" encoding="UTF-8"?>
+<designspace format="5.0">
+  <axes><axis tag="wght" name="Weight" minimum="400" default="400" maximum="700"/></axes>
+  <sources>
+    <source filename="Regular.ufo" name="m"><info copy="1"/><location><dimension name="Weight" xvalue="400"/></location></source>
+    <source filename="Bold.ufo" name="m"><location><dimension name="Weight" xvalue="700"/></location></source>
+    <source filename="Missing.ufo" name="miss"><location><dimension name="Weight" xvalue="550"/></location></source>
+  </sources>
+  <variable-fonts><variable-font name="VF"/></variable-fonts>
+</designspace>`;
+    const { project, warnings } = parseDesignspace(ds, new Map([["Regular.ufo", toUfo(base)], ["Bold.ufo", toUfo(bold)]]));
+    // Non-default-only glyph B preserved in project and glyphOrder.
+    assert.ok(project.glyphs.B, "glyph B from Bold UFO must be preserved");
+    assert.ok(project.glyphOrder?.includes("B"));
+    // Duplicate source IDs deduplicated.
+    assert.equal(new Set(project.masters.map((m) => m.id)).size, 2);
+    const boldMaster = project.masters.find((m) => m.location.wght === 700)!;
+    // Vertical metrics preserved per master.
+    assert.equal(project.glyphs.A.advanceHeight, 1000);
+    assert.equal(project.glyphs.A.verticalOrigin, 880);
+    assert.equal(project.glyphs.A.layers?.[boldMaster.id]?.advanceHeight, 1200);
+    assert.equal(project.glyphs.A.layers?.[boldMaster.id]?.verticalOrigin, 950);
+    // Warnings reported for every difference.
+    const joined = warnings.join("\n");
+    assert.match(joined, /Missing\.ufo/);
+    assert.match(joined, /Glyphs present only in 'Bold\.ufo'/);
+    assert.match(joined, /unitsPerEm 2000/);
+    assert.match(joined, /different Unicode code point/);
+    assert.match(joined, /different export flag/);
+    assert.match(joined, /variable-fonts/);
+    assert.ok(Object.keys(project.kerningClasses.left).length > 0);
+  });
+
+  it("expands safe relative include() feature files and warns on missing or escaping paths", () => {
+    const plist = (body: string) => `${HEADER}<plist version="1.0">${body}</plist>`;
+    const files: Files = new Map([
+      ["fontinfo.plist", plist("<dict><key>familyName</key><string>IncTest</string><key>styleName</key><string>Regular</string></dict>")],
+      ["glyphs/contents.plist", plist("<dict><key>A</key><string>A_.glif</string><key>B</key><string>B_.glif</string></dict>")],
+      ["glyphs/A_.glif", glif("A", '<advance width="500"/>')],
+      ["glyphs/B_.glif", glif("B", '<advance width="500"/>')],
+      ["features.fea", "include(shared/common.fea);\nfeature liga {\n  sub A B by A;\n} liga;\n"],
+      ["shared/common.fea", "include(nested.fea);\n"],
+      ["shared/nested.fea", "@base = [A B];\n"],
+    ]);
+    const warnings: string[] = [];
+    const ok = parseUfo(files, { warnings });
+    assert.deepEqual(warnings, []);
+    assert.match(ok.rawFeaHeader ?? "", /@base = \[A B\];/);
+
+    const escaping: Files = new Map([...files, ["features.fea", "include(../secret.fea);\n"], ["secret.fea", "@bad = [A];\n"]]);
+    const escapeWarnings: string[] = [];
+    const bad = parseUfo(escaping, { warnings: escapeWarnings });
+    assert.ok(escapeWarnings.includes("Included feature files: ../secret.fea"));
+    assert.doesNotMatch(bad.rawFeaHeader ?? "", /@bad/);
+  });
+
+  it("includes a file wherever the statement stands, not from a comment, and does not grow without end", () => {
+    const base = ufoOf({ A: glif("A", '<advance width="500"/>') });
+    const files: Files = new Map([...base, ["features.fea", "# include(gone.fea);\nfeature liga { include(rules.fea) } liga;\n"], ["rules.fea", "sub A by A;"]]);
+    const warnings: string[] = [];
+    const { rawFeaHeader, features } = parseUfo(files, { warnings });
+    assert.deepEqual(warnings, []);
+    assert.match(`${rawFeaHeader} ${features.map(({ code }) => code).join(" ")}`, /sub A by A;/);
+
+    // Each file names the next one twice: 2 to the power of 40 lines
+    const growing: Files = new Map([...base, ["features.fea", "include(0.fea);"], ...Array.from({ length: 40 }, (_, i) => [`${i}.fea`, `include(${i + 1}.fea);\ninclude(${i + 1}.fea);\n`] as const)]);
+    const more: string[] = [];
+    parseUfo(growing, { warnings: more });
+    assert.ok(more.some((text) => text.startsWith("Included feature files: ")), more.join());
+  });
+
+  it("round-trips public.unicodeVariationSequences in lib.plist", () => {
+    const project = makeBaseProject({
+      uni845B: makeGlyph("uni845B", 0x845b, 500, [rectCCW(0, 0, 500, 700)]),
+      "uni845B.v1": makeGlyph("uni845B.v1", null, 520, [rectCCW(0, 0, 520, 720)]),
+    });
+    project.variationSequences = [
+      { base: 0x845b, selector: 0xe0100 },
+      { base: 0x845b, selector: 0xe0101, glyph: "uni845B.v1" },
+    ];
+    const files = [...serializeUfoSources(project)]
+      .filter(([name]) => name.includes(".ufo/"))
+      .map(([name, text]) => [name.slice(name.indexOf(".ufo/") + 5), text] as const);
+    const warnings: string[] = [];
+    const back = parseUfo(new Map(files), { warnings });
+    assert.deepEqual(warnings, []);
+    assert.deepEqual(back.variationSequences, project.variationSequences);
+  });
+
+  it("opens masters that differ in their letters and kerning groups, and exports what the default one has", () => {
+    const only = (name: string, letters: FontProject["glyphs"], left: Record<string, string[]>, kerning: [string, number][]) => {
+      const project = makeBaseProject(letters);
+      project.styleName = name;
+      project.kerningClasses = { left, right: {} };
+      project.kerning = kerning.map(([group, value]) => ({ left: group, right: "V", value }));
+      const files = [...serializeUfoSources(project)].filter(([file]) => file.includes(".ufo/"));
+      return new Map(files.map(([file, text]) => [file.slice(file.indexOf(".ufo/") + 5), text]));
+    };
+    const letters = (width: number, ...names: string[]) => Object.fromEntries(names.map((name) => [name, makeGlyph(name, name.codePointAt(0)!, width, [rectCCW(0, 0, width - 100, 700)])]));
+    const regular = only("Regular", letters(500, "A", "O", "V"), { "public.kern1.A": ["A", "O"] }, [["public.kern1.A", -10]]);
+    const bold = only("Bold", letters(600, "A", "B", "O", "V"), { "public.kern1.A": ["A", "B"], "public.kern1.O": ["O"] }, [["public.kern1.A", -40], ["public.kern1.O", -90]]);
+    const source = (file: string, wght: number, more = "") => `<source filename="${file}.ufo" name="${file}" stylename="${file}">${more}<location><dimension name="Weight" xvalue="${wght}"/></location></source>`;
+    const xml = `${HEADER}<designspace format="5.0"><axes><axis tag="wght" name="Weight" minimum="400" maximum="700" default="400"/></axes><sources>${source("Regular", 400)}${source("Bold", 700, '<info copy="1"/>')}</sources></designspace>`;
+    const { project, warnings } = parseDesignspace(xml, new Map([["Regular.ufo", regular], ["Bold.ufo", bold]]));
+    assert.equal(project.activeMasterId, "Regular", "the font is where its axis is at the default");
+    assert.ok(warnings.some((text) => text.includes("B") && text.includes("Bold.ufo")) && warnings.some((text) => /split/.test(text)));
+    const kerned = (wght: number) => ["A", "O"].map((name) => getKerningValue(instantiateProject(project, { wght }), name, "V").value);
+    assert.deepEqual([kerned(400), kerned(700)], [[-10, -10], [-40, -90]]);
+    const members = Object.values(project.kerningClasses.left).flat();
+    assert.equal(new Set(members).size, members.length, "no letter is in two groups");
+
+    // Bold has a letter that the font cannot have yet: it is left out, and not a blank with its code point
+    const variable = compileVariableFont(project);
+    assert.ok(!readFont(variable.bytes).project.glyphs.B && variable.report.warnings.some((text) => /default master does not have them: B/.test(text)));
+    const drawn = (wght: number) => readFont(compileStaticFont(instantiateProject(project, { wght }), "ttf").bytes).project.glyphs.B?.contours.length;
+    assert.deepEqual([drawn(400), drawn(550), drawn(700)], [undefined, undefined, 1]);
+    const again = serializeUfoSources(project);
+    assert.deepEqual([...again.keys()].filter((file) => /B_\.glif/.test(file)).map((file) => /Bold/.test(file)), [true]);
   });
 });

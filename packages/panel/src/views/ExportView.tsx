@@ -18,7 +18,7 @@ import { ALL_CHARACTERS, characterOptions, EXTENSIONS, formatOptions, isSource, 
 import { MetadataPage } from "./export/MetadataPage";
 import { ALL_STYLES, fontOf, fontsOfStyles, prepared } from "./export/make-fonts";
 import { versionOf } from "./export/release-folder";
-import { download, exportProblem, saveFile, saveFolder, type Export } from "./export/save";
+import { download, ExportCancelledError, exportProblem, saveFileInSlices, saveFolderInSlices, type Export } from "./export/save";
 
 const LAST_DIRECTORY_KEY = "ductus.export.directory";
 const AUTOHINT_KEY = "ductus.export.autohint";
@@ -65,6 +65,7 @@ export function ExportView({ standalone = false, onShowGlyph }: { standalone?: b
   const [wantedStyle, setStyle] = useState(() => shownStyle(project, styles));
   const [includeKerningAndMarks, setIncludeKerningAndMarks] = useState(true);
   const [includeColor, setIncludeColor] = useState(true);
+  const [removeOverlaps, setRemoveOverlaps] = useState(true);
   const [autohint, setAutohint] = useState(() => window.localStorage.getItem(AUTOHINT_KEY) !== "off");
   const [characters, setCharacters] = useState(ALL_CHARACTERS);
   const [ownCharacters, setOwnCharacters] = useState("");
@@ -72,8 +73,15 @@ export function ExportView({ standalone = false, onShowGlyph }: { standalone?: b
   const [showsWhenDone, setShowsWhenDone] = useState(true);
   const [status, setStatus] = useState<string | null>(null);
   const [page, setPage] = useState<(typeof PAGES)[number]>("Format");
-  const isExporting = useRef(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
   const platform = nodeSystem()?.os.platform() ?? null;
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
 
   const hasVariations = project.masters.length > 1 && project.axes.length > 0;
   const isForEditors = isSource(format);
@@ -96,41 +104,51 @@ export function ExportView({ standalone = false, onShowGlyph }: { standalone?: b
   const canExport = glyphCount > 0 && (isForEditors || characters !== OWN_CHARACTERS || ownCharacters.trim() !== "");
 
   /** The name of the font, or of what all styles share, without that of a style. */
-  const baseName = (): string => {
-    const own = isSingle || isAll ? project.postscriptName : fontOf({ ...project, glyphs: {} }, style, styles).postscriptName;
+  const baseName = (snapshot: FontProject): string => {
+    const own = isSingle || isAll ? snapshot.postscriptName : fontOf({ ...snapshot, glyphs: {} }, style, styles).postscriptName;
     return isAll ? `${(own || "MyFont").replace(/-[^-]*$/, "")}-Styles` : own || "MyFont-Regular";
   };
-  const wantedExport = (name: string): Export => {
-    const fonts = isSingle ? [project] : isAll ? fontsOfStyles(project, styles) : [fontOf(project, style, styles)];
+  const wantedExport = (snapshot: FontProject, name: string): Export => {
+    const fonts = isSingle ? [snapshot] : isAll ? fontsOfStyles(snapshot, styles) : [fontOf(snapshot, style, styles)];
     return {
       name,
       format,
       fonts: fonts.map((font) => prepared(font, format)),
-      options: { autohint, includeKerningAndMarks, includeColor: isInColor && includeColor, subset: subsetOf(characters, ownCharacters, drawn) }
+      options: { autohint, includeKerningAndMarks, includeColor: isInColor && includeColor, removeOverlaps: !isVariable(format) && !isForEditors && removeOverlaps, subset: subsetOf(characters, ownCharacters, drawn) }
     };
   };
 
   /** What was left out of `target`, or null when nobody chose where to save. */
-  const save = (system: NodeSystem): { target: string; notes: string[] } | null => {
+  const save = async (system: NodeSystem, snapshot: FontProject, controller: AbortController): Promise<{ target: string; notes: string[] } | null> => {
     const { path, os } = system;
-    const name = baseName();
+    const name = baseName(snapshot);
     const extension = isFolder ? null : EXTENSIONS[format];
-    const suggested = isFolder ? `${name}-${versionOf(project)}` : isVariable(format) ? `${name.replace(/-[^-]*$/, "")}-VF.${extension}` : `${name}.${extension}`;
+    const suggested = isFolder ? `${name}-${versionOf(snapshot)}` : isVariable(format) ? `${name.replace(/-[^-]*$/, "")}-VF.${extension}` : `${name}.${extension}`;
     const chosen = askWhereToSave(window.localStorage.getItem(LAST_DIRECTORY_KEY) || path.join(os.homedir(), "Desktop"), suggested, extension);
     if (!chosen) return null;
     window.localStorage.setItem(LAST_DIRECTORY_KEY, path.dirname(chosen));
     const target = isFolder || path.extname(chosen) ? chosen : `${chosen}.${extension}`;
-    const notes = isFolder ? saveFolder(system, target, wantedExport(name)) : saveFile(system, target, wantedExport(name));
+    const control = {
+      signal: controller.signal,
+      onProgress: (fraction: number, label: string) => setStatus(`${Math.round(fraction * 100)}% · ${label}`),
+    };
+    const notes = isFolder ? await saveFolderInSlices(system, target, wantedExport(snapshot, name), control) : await saveFileInSlices(system, target, wantedExport(snapshot, name), control);
     if (isInColor && isForEditors) notes.push("The colors of the letters: this format has the outlines only");
     return { target, notes: [...new Set(notes)] };
   };
 
-  const exportFont = async () => {
+  const exportFont = async (snapshot: FontProject, controller: AbortController) => {
     setStatus(null);
     if (errorCount > 0 && !(await askUser(`The Font Has ${counted(errorCount, "Critical Problem")}`, "Letters may look wrong or be missing in other programs. Checks shows which ones, and leads to them. Do you want to export anyway?"))) return;
     const system = nodeSystem();
-    if (!system) return download(wantedExport(baseName()));
-    const saved = save(system);
+    if (!system) {
+      await download(wantedExport(snapshot, baseName(snapshot)), {
+        signal: controller.signal,
+        onProgress: (fraction, label) => setStatus(`${Math.round(fraction * 100)}% · ${label}`),
+      });
+      return;
+    }
+    const saved = await save(system, snapshot, controller);
     if (!saved) return;
     const { target, notes } = saved;
     const written = system.path.basename(target);
@@ -142,16 +160,27 @@ export function ExportView({ standalone = false, onShowGlyph }: { standalone?: b
     }
     if (standalone) window.setTimeout(closeDialog, 400);
   };
+  const cancelExport = () => {
+    if (abortRef.current) abortRef.current.abort();
+    else if (standalone) closeDialog();
+  };
   const startExport = useStableCallback(async () => {
-    if (!canExport || isExporting.current) return;
-    isExporting.current = true;
+    if (!canExport || abortRef.current) return;
+    const snapshot = project;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setIsExporting(true);
     try {
-      await exportFont();
+      await exportFont(snapshot, controller);
     } catch (error) {
-      setStatus("Not exported");
-      await showAlert("The Font Could Not Be Exported", exportProblem(error));
+      if (error instanceof ExportCancelledError) setStatus("Export cancelled");
+      else {
+        setStatus("Not exported");
+        await showAlert("The Font Could Not Be Exported", exportProblem(error));
+      }
     } finally {
-      isExporting.current = false;
+      if (abortRef.current === controller) abortRef.current = null;
+      setIsExporting(false);
     }
   });
 
@@ -215,10 +244,17 @@ export function ExportView({ standalone = false, onShowGlyph }: { standalone?: b
               {characters === OWN_CHARACTERS && <input className="ai-dialog-input" autoFocus placeholder="Letters to keep" aria-label="Characters to Keep" value={ownCharacters} onChange={(e) => setOwnCharacters(e.target.value)} />}
             </div>
           )}
-  
+
           <fieldset className="ai-dialog-group">
             <legend>Options</legend>
             <Checkbox label="Include Kerning and Marks" isChecked={includeKerningAndMarks || isForEditors} isDisabled={isForEditors} onChange={setIncludeKerningAndMarks} />
+            <Checkbox
+              label="Remove Overlaps"
+              title={isVariable(format) ? "Disabled for variable fonts so masters remain compatible." : "Joins overlapping contours in static fonts without modifying the source drawing."}
+              isChecked={removeOverlaps && !isForEditors && !isVariable(format)}
+              isDisabled={isForEditors || isVariable(format)}
+              onChange={setRemoveOverlaps}
+            />
             <Checkbox
               label="Autohint"
               title="Sets heads, feet and bars of letters on whole pixels at small sizes. Zones and stems are in the Masters panel."
@@ -249,12 +285,12 @@ export function ExportView({ standalone = false, onShowGlyph }: { standalone?: b
         <span className="ai-dialog-status" title={status ?? undefined}>
           {status ?? about}
         </span>
-        {standalone && (
-          <button type="button" className="ai-dialog-button" onClick={closeDialog}>
+        {(standalone || isExporting) && (
+          <button type="button" className="ai-dialog-button" onClick={cancelExport}>
             Cancel
           </button>
         )}
-        <button type="button" className="ai-dialog-button is-default" disabled={!canExport} onClick={() => void startExport()}>
+        <button type="button" className="ai-dialog-button is-default" disabled={!canExport || isExporting} onClick={() => void startExport()}>
           Export…
         </button>
       </footer>

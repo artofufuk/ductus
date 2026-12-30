@@ -5,6 +5,7 @@ import { collectCodepointMap } from "../tables/cmap.js";
 import { buildHheaTable } from "../tables/metrics.js";
 import { buildOS2Table } from "../tables/os2.js";
 import { buildPostTable } from "../tables/post.js";
+import { verticalTables } from "../tables/vertical.js";
 import type { RegionDelta, VariationModel } from "./model.js";
 
 interface MetricField {
@@ -49,19 +50,32 @@ const FIELDS: Record<"OS/2" | "hhea" | "post", MetricField[]> = {
   ],
 };
 
+const VHEA_FIELDS: MetricField[] = [
+  { tag: "vasc", offset: 4 },
+  { tag: "vdsc", offset: 6 },
+  { tag: "vlgp", offset: 8 },
+];
+
 type MetricValues = Map<string, number>;
 
-function metricValues(project: FontProject, outlines: CompiledOutlines): MetricValues {
-  const tables = {
+function metricValues(project: FontProject, outlines: CompiledOutlines, vertical: boolean): MetricValues {
+  const tables: Record<string, Uint8Array> = {
     "OS/2": buildOS2Table(project, outlines, collectCodepointMap(outlines.glyphs, []), 0),
     hhea: buildHheaTable(project, outlines),
     post: buildPostTable(project, outlines.glyphs),
+    ...(vertical && { vhea: verticalTables(project, outlines.glyphs, false)[0].data }),
   };
   const values: MetricValues = new Map();
-  for (const table of ["OS/2", "hhea", "post"] as const) {
+  const list: readonly (readonly [string, MetricField[]])[] = [
+    ["OS/2", FIELDS["OS/2"]],
+    ["hhea", FIELDS.hhea],
+    ["post", FIELDS.post],
+    ...(vertical ? [["vhea", VHEA_FIELDS] as const] : []),
+  ];
+  for (const [table, fields] of list) {
     const { buffer, byteOffset, byteLength } = tables[table];
     const view = new DataView(buffer, byteOffset, byteLength);
-    for (const { tag, offset, unsigned } of FIELDS[table]) values.set(tag, unsigned ? view.getUint16(offset) : view.getInt16(offset));
+    for (const { tag, offset, unsigned } of fields) values.set(tag, unsigned ? view.getUint16(offset) : view.getInt16(offset));
   }
   return values;
 }
@@ -71,7 +85,8 @@ export function metricVariations(
   masters: { project: FontProject; outlines: CompiledOutlines }[],
   model: VariationModel
 ): { tag: string; deltas: RegionDelta[] }[] {
-  const byMaster = masters.map(({ project, outlines }) => metricValues(project, outlines));
+  const vertical = masters.some(({ project }) => project.verticalText);
+  const byMaster = masters.map(({ project, outlines }) => metricValues(project, outlines, Boolean(vertical)));
   return [...byMaster[0].keys()].flatMap((tag) => {
     const values = byMaster.map((master) => master.get(tag)!);
     return values.some((v) => v !== values[0]) ? { tag, deltas: model.regionDeltas(values) } : [];

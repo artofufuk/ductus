@@ -7,10 +7,14 @@ import { splitBySize, u16 } from "./layout.js";
 export type ValueRecord = [number, number, number, number];
 
 export const X_PLACEMENT = 0x1;
+export const Y_PLACEMENT = 0x2;
 export const X_ADVANCE = 0x4;
+export const Y_ADVANCE = 0x8;
 /** The field has a device table: a VariationIndex, which moves it between masters. */
 export const X_PLACEMENT_DEVICE = 0x10;
+export const Y_PLACEMENT_DEVICE = 0x20;
 export const X_ADVANCE_DEVICE = 0x40;
+export const Y_ADVANCE_DEVICE = 0x80;
 
 /** The value format with a bit for each field that is not zero. */
 export function valueFormat(value: ValueRecord): number {
@@ -21,10 +25,13 @@ export function valueFormat(value: ValueRecord): number {
 
 /** The fields that each value format has, by format. */
 const FIELDS = Array.from({ length: 16 }, (_, format) => [0, 1, 2, 3].filter((i) => format & (1 << i)));
+const DEVICE_BITS = [X_PLACEMENT_DEVICE, Y_PLACEMENT_DEVICE, X_ADVANCE_DEVICE, Y_ADVANCE_DEVICE] as const;
 
 /** Bytes a value record of `format` takes. */
 export function valueBytes(format: number): number {
-  return (FIELDS[format & 0xf].length + (format & X_PLACEMENT_DEVICE ? 1 : 0) + (format & X_ADVANCE_DEVICE ? 1 : 0)) * 2;
+  let deviceCount = 0;
+  for (const bit of DEVICE_BITS) if (format & bit) deviceCount++;
+  return (FIELDS[format & 0xf].length + deviceCount) * 2;
 }
 
 export function writeValue(w: BinaryWriter, format: number, value: ValueRecord | undefined): void {

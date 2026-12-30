@@ -11,7 +11,7 @@ import {
   type SubsetOptions,
 } from "@ductus/compiler";
 import type { FontProject } from "@ductus/shared";
-import { generateFeatures } from "../features/index.js";
+import { generateFeatures, isLeftToGenerator } from "../features/index.js";
 
 /** Options of compileStaticFont() and compileVariableFont(). */
 export interface StaticFontOptions {
@@ -21,6 +21,8 @@ export interface StaticFontOptions {
   quadraticTolerance?: number;
   /** Hint the letters for small sizes; see CompileOTFOptions in @ductus/compiler. */
   autohint?: boolean;
+  /** Remove overlapping contours on static fonts; ignored for variable fonts. */
+  removeOverlaps?: boolean;
 }
 
 /** Brotli as WOFF2 expects it: font mode, maximum quality. */
@@ -36,22 +38,21 @@ export function woff2Brotli(data: Uint8Array): Uint8Array {
 
 /** Feature code and data switches shared by the static and variable builds. */
 function compileOptions(project: FontProject, options: StaticFontOptions): CompileOTFOptions {
-  const fromData = (tag: string) => {
-    const spec = project.features.find((feature) => feature.tag === tag);
-    return !spec || (spec.enabled && spec.autoGenerate);
-  };
+  const fromData = (tag: string) => isLeftToGenerator(project, tag);
   return {
     features: generateFeatures(project),
     includeKerning: fromData("kern"),
     includeMarks: fromData("mark"),
     includeMarkToMark: fromData("mkmk"),
+    includeCursive: fromData("curs"),
+    includeVerticalKerning: fromData("vkrn"),
     ...options,
   };
 }
 
 /**
  * Compiles a static font with the built-in compiler. Layout rules come from
- * generateFeatures(): kern, mark and mkmk are built from the project's kerning
+ * generateFeatures(): kern, vkrn, mark, mkmk and curs are built from the project's kerning
  * and anchors while they are enabled and generated automatically, and
  * hand-written feature code (including hand-written kern) is compiled from its
  * FEA. Statements the built-in compiler cannot compile are listed in
@@ -71,5 +72,6 @@ export function compileStaticFont(project: FontProject, format: "ttf" | "otf" | 
  * cannot be interpolated.
  */
 export function compileVariableFont(project: FontProject, options: StaticFontOptions = {}, format: "ttf" | "otf" = "ttf"): CompiledFont {
-  return (format === "otf" ? compileVariableOTF : compileVariableTTF)(project, compileOptions(project, options));
+  const { removeOverlaps: _ignored, ...variableOptions } = options;
+  return (format === "otf" ? compileVariableOTF : compileVariableTTF)(project, compileOptions(project, variableOptions));
 }

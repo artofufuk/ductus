@@ -11,7 +11,7 @@ import { checkGlyf } from "./glyf.js";
 import { checkGdef, checkLayout } from "./layout.js";
 import { checkHead, checkHhea, checkMaxp, checkName, checkOS2, checkPost } from "./metadata.js";
 import { checkContainer } from "./sfnt.js";
-import { checkFvar, checkHvar, checkMvar, checkStat } from "./variations.js";
+import { checkAvar, checkFvar, checkHvar, checkMvar, checkStat } from "./variations.js";
 
 export type { Issue, ValidationReport } from "./context.js";
 
@@ -32,6 +32,7 @@ const CHECKS: readonly [table: string, check: (v: Validation) => void][] = [
   ["CPAL", checkCpal],
   ["COLR", checkColr],
   ["fvar", checkFvar],
+  ["avar", checkAvar],
   ["HVAR", checkHvar],
   ["MVAR", checkMvar],
   ["STAT", checkStat],

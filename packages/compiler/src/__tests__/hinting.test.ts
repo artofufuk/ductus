@@ -171,6 +171,30 @@ print(json.dumps(out))`;
     assert.deepEqual(hintPreview(font, small, 13)("H")!.hinted, plain);
   });
 
+  it("scales linearly when hinting many glyphs of a variable font", () => {
+    const font = sample();
+    font.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }];
+    font.masters = [400, 700].map((wght) => ({ id: `w${wght}`, name: `W${wght}`, location: { wght }, metrics: font.metrics }));
+    for (let i = 0; i < 150; i++) {
+      const name = `g${i}`;
+      font.glyphs[name] = glyph(name, 0xe000 + i, [rect(50, 0, 140, 700), rect(140, 310, 420, 390), rect(420, 0, 510, 700)]);
+    }
+    for (const own of Object.values(font.glyphs)) own.layers = { w700: { advanceWidth: own.advanceWidth, contours: own.contours, anchors: [], components: own.components } };
+    const origEntries = Object.entries;
+    let glyphTableEntries = 0;
+    Object.entries = ((target: object) => {
+      if (target && "g0" in target && "g149" in target) glyphTableEntries++;
+      return origEntries(target);
+    }) as typeof Object.entries;
+    try {
+      const result = compileVariableTTF(font, { autohint: true });
+      assert.equal(result.report.validation?.ok, true);
+    } finally {
+      Object.entries = origEntries;
+    }
+    assert.ok(glyphTableEntries <= 20, `expected bounded glyph table scans, got ${glyphTableEntries}`);
+  });
+
   it("have the values for PostScript that somebody set", needsFontTools, () => {
     const font = sample();
     font.masters = [{ id: "r", name: "Regular", location: {}, metrics: font.metrics, hinting: { blueScale: 0.02, blueShift: 5, blueFuzz: 1 } }];

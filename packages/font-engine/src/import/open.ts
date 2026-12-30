@@ -106,7 +106,7 @@ function* readFontFile(path: string, files: FontFiles): Generator<number, Opened
       if (ufos.size === 0 && far.length > 0) throw new Error(`The designspace names UFO files that are too far away from it: ${far.join(", ")}. Put them beside it`);
       if (ufos.size === 0) throw new Error("The UFO files that the designspace names are not beside it");
       const opened = parseDesignspace(xml, ufos);
-      return { project: opened.project, warnings: [...far.map((name) => `Too far away from the designspace and not read: ${name}. Put it beside the designspace`), ...missing.map((name) => `Missing beside the designspace: ${name}`), ...warnings, ...opened.warnings] };
+      return { project: opened.project, warnings: [...far.map((name) => `Too far away from the designspace and not read: ${name}. Put it beside the designspace`), ...missing.map((name) => `Missing beside the designspace: ${name}`), ...warnings, ...opened.warnings.filter((warning) => ![...far, ...missing].some((name) => warning === `Designspace source '${name}' was not found`))] };
     }
     default: {
       const program = CLOSED_FORMATS[extension];

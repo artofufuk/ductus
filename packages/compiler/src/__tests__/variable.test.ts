@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FontProject } from "@ductus/shared";
 import { compileTTF, compileVariableTTF, IncompatibleMastersError, readSfntTables, VariationModel } from "../index.js";
-import { needsFontTools, needsHarfBuzz, variableProject } from "./helpers.js";
+import { glyph, needsFontTools, needsHarfBuzz, project, rect, variableProject } from "./helpers.js";
 
 /** One master of `p` on its own, as a static project. */
 function staticMaster(p: FontProject, id: string): FontProject {
@@ -391,5 +391,122 @@ print("VF_OK")
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("writes STAT v1.2 with defaults, style linking, format 4, name ID 25, and unique fvar PostScript names", () => {
+    const p = variableProject(7);
+    p.familyName = "My Test-Font!";
+    p.styleName = "Regular";
+    p.instances = [
+      { name: "Regular", location: { wght: 400, wdth: 100 } },
+      { name: "Medium", location: { wght: 500, wdth: 100 } },
+      { name: "Bold", location: { wght: 700, wdth: 100 } },
+      { name: "Condensed", location: { wght: 400, wdth: 75 } },
+      { name: "Condensed Bold", location: { wght: 700, wdth: 75 } },
+      { name: "Hairline Display", location: { wght: 100, wdth: 75 } },
+      { name: "Custom", postscriptName: "Explicit-PS", location: { wght: 600, wdth: 85 } },
+    ];
+    const { bytes, report } = compileVariableTTF(p);
+    assert.deepEqual([report.validation?.ok, report.validation?.errors ?? []], [true, []]);
+    const tables = new Map(readSfntTables(bytes).tables.map((t) => [t.tag, t.data]));
+    const nameData = tables.get("name")!;
+    const nv = new DataView(nameData.buffer, nameData.byteOffset, nameData.byteLength);
+    const nameCount = nv.getUint16(2);
+    const storage = nv.getUint16(4);
+    const decoded = new Map<number, string>();
+    for (let i = 0; i < nameCount; i++) {
+      const rec = 6 + i * 12;
+      const id = nv.getUint16(rec + 6);
+      assert.ok(!decoded.has(id), `duplicate nameID ${id}`);
+      const len = nv.getUint16(rec + 8);
+      const off = nv.getUint16(rec + 10);
+      let s = "";
+      for (let c = 0; c < len; c += 2) s += String.fromCharCode(nv.getUint16(storage + off + c));
+      decoded.set(id, s);
+    }
+    assert.equal(decoded.get(25), "MyTestFont");
+
+    const fvarData = tables.get("fvar")!;
+    const fv = new DataView(fvarData.buffer, fvarData.byteOffset, fvarData.byteLength);
+    const axesAt = fv.getUint16(4);
+    const axisCount = fv.getUint16(8);
+    const instCount = fv.getUint16(12);
+    const instSize = fv.getUint16(14);
+    const psNames = new Set<string>();
+    for (let i = 0; i < instCount; i++) {
+      const psId = fv.getUint16(axesAt + axisCount * 20 + i * instSize + 4 + axisCount * 4);
+      assert.ok(psId >= 256 && psId !== 0xffff, `instance ${i} missing PostScript nameID`);
+      const ps = decoded.get(psId)!;
+      assert.ok(ps.length <= 63 && /^[A-Za-z0-9_-]+$/.test(ps), ps);
+      assert.ok(!psNames.has(ps), `duplicate PS name ${ps}`);
+      psNames.add(ps);
+    }
+    assert.ok(psNames.has("Explicit-PS"));
+
+    const statData = tables.get("STAT")!;
+    const sv = new DataView(statData.buffer, statData.byteOffset, statData.byteLength);
+    assert.equal(sv.getUint16(0), 1);
+    assert.equal(sv.getUint16(2), 2); // version 1.2
+    const valCount = sv.getUint16(12);
+    const offsetsAt = sv.getUint32(14);
+    const values: { format: number; axis?: number; val?: number; linked?: number; flags: number; name: string }[] = [];
+    for (let i = 0; i < valCount; i++) {
+      const at = offsetsAt + sv.getUint16(offsetsAt + i * 2);
+      const format = sv.getUint16(at);
+      if (format === 1) values.push({ format, axis: sv.getUint16(at + 2), flags: sv.getUint16(at + 4), name: decoded.get(sv.getUint16(at + 6))!, val: sv.getInt32(at + 8) / 65536 });
+      else if (format === 3) values.push({ format, axis: sv.getUint16(at + 2), flags: sv.getUint16(at + 4), name: decoded.get(sv.getUint16(at + 6))!, val: sv.getInt32(at + 8) / 65536, linked: sv.getInt32(at + 12) / 65536 });
+      else if (format === 4) values.push({ format, flags: sv.getUint16(at + 4), name: decoded.get(sv.getUint16(at + 6))! });
+    }
+    assert.ok(values.some((v) => v.format === 3 && v.val === 400 && v.linked === 700 && (v.flags & 2) !== 0));
+    assert.ok(values.some((v) => v.format === 1 && v.axis === 0 && v.val === 100 && v.name === "Normal" && (v.flags & 2) !== 0));
+    assert.ok(values.some((v) => v.format === 4 && v.name === "Hairline Display"));
+  });
+
+  it("gives the styles the names that a program puts together from STAT", needsFontTools, () => {
+    const styles: [string, number, number][] = [["Light", 300, 100], ["Regular", 400, 100], ["Bold", 700, 100], ["Condensed", 300, 75], ["Condensed Bold", 700, 75]];
+    const p = project([glyph("A", 0x41, [rect(0, 0, 400, 500)], { layers: Object.fromEntries(["bold", "narrow"].map((id) => [id, { advanceWidth: 520, contours: [rect(0, 0, 420, 500)], anchors: [] }])) })]);
+    p.kerning = [];
+    // A family that is called as one of its axes, and a default style that is not the Regular
+    p.familyName = "Weight";
+    p.styleName = "Light";
+    p.axes = [{ tag: "wght", name: "Weight", min: 300, default: 300, max: 700 }, { tag: "wdth", name: "Width", min: 75, default: 100, max: 100 }];
+    p.masters = [["light", 300, 100], ["bold", 700, 100], ["narrow", 300, 75]].map(([id, wght, wdth]) => ({ id: id as string, name: id as string, location: { wght: wght as number, wdth: wdth as number }, metrics: p.metrics }));
+    p.instances = styles.map(([name, wght, wdth]) => ({ name, location: { wght, wdth } }));
+    const dir = mkdtempSync(join(tmpdir(), "ductus-stat-"));
+    try {
+      writeFileSync(join(dir, "font.ttf"), compileVariableTTF(p).bytes);
+      const script = `
+import sys, json
+from fontTools.ttLib import TTFont
+from fontTools.varLib import instancer
+font = TTFont(sys.argv[1])
+ids = [axis.axisNameID for axis in font["fvar"].axes] + [axis.AxisNameID for axis in font["STAT"].table.DesignAxisRecord.Axis]
+names = []
+for style in font["fvar"].instances:
+    name = instancer.instantiateVariableFont(TTFont(sys.argv[1]), style.coordinates, updateFontNames=True)["name"]
+    names.append(name.getDebugName(17) or name.getDebugName(2))
+print(json.dumps([min(ids), names]))`;
+      const [lowest, names] = JSON.parse(execFileSync("python3", ["-c", script, join(dir, "font.ttf")], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })) as [number, string[]];
+      assert.ok(lowest > 255, `axis name ${lowest}`);
+      assert.deepEqual(names, ["Light", "Regular", "Bold", "Condensed Light", "Condensed Bold"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("adds a STAT-only ital axis for italic variable fonts", () => {
+    const p = variableProject(8);
+    p.styleName = "Italic";
+    p.metrics = { ...p.metrics, italicAngle: -12 };
+    p.masters = p.masters.map((m) => ({ ...m, metrics: { ...m.metrics, italicAngle: -12 } }));
+    const { bytes, report } = compileVariableTTF(p);
+    assert.equal(report.validation?.ok, true);
+    const stat = readSfntTables(bytes).tables.find((t) => t.tag === "STAT")!.data;
+    const sv = new DataView(stat.buffer, stat.byteOffset, stat.byteLength);
+    const axisCount = sv.getUint16(6);
+    assert.equal(axisCount, p.axes.length + 1);
+    const lastAxis = sv.getUint32(8) + (axisCount - 1) * 8;
+    const tag = String.fromCharCode(stat[lastAxis], stat[lastAxis + 1], stat[lastAxis + 2], stat[lastAxis + 3]);
+    assert.equal(tag, "ital");
   });
 });

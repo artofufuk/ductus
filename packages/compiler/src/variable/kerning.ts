@@ -41,10 +41,38 @@ export interface VaryingKerning {
 
 /** Undefined when all masters have the same kerning. Values are rounded as the static compiler rounds them. */
 export function varyingKerning(project: FontProject, defaultIndex: number, model: VariationModel, rows: VariationRows): VaryingKerning | undefined {
-  const { masters } = project;
-  if (!masters.some(({ kerning }, i) => i !== defaultIndex && kerning !== undefined)) return undefined;
-  const classes = project.kerningClasses ?? { left: {}, right: {} };
-  const own = masters.map((master, i) => masterKerning(project, master, i === defaultIndex));
+  return buildVarying(
+    project.masters,
+    defaultIndex,
+    model,
+    rows,
+    (master, isDefault) => masterKerning(project, master, isDefault),
+    project.kerningClasses ?? { left: {}, right: {} }
+  );
+}
+
+/** Undefined when all masters have the same vertical kerning. */
+export function varyingVerticalKerning(project: FontProject, defaultIndex: number, model: VariationModel, rows: VariationRows): VaryingKerning | undefined {
+  return buildVarying(
+    project.masters,
+    defaultIndex,
+    model,
+    rows,
+    (master, isDefault) => (isDefault ? (project.verticalKerning ?? []) : (master.verticalKerning ?? null)),
+    project.verticalKerningClasses ?? { left: {}, right: {} }
+  );
+}
+
+function buildVarying(
+  masters: FontProject["masters"],
+  defaultIndex: number,
+  model: VariationModel,
+  rows: VariationRows,
+  pairsOf: (master: FontMaster, isDefault: boolean) => KerningPair[] | null,
+  classes: KerningClasses
+): VaryingKerning | undefined {
+  if (!masters.some((master, i) => i !== defaultIndex && pairsOf(master, false) !== null)) return undefined;
+  const own = masters.map((master, i) => pairsOf(master, i === defaultIndex));
   const resolve = own.map((kerning) => kerning && resolvedKerning(kerning, classes));
   const pairs = new Map<string, KerningPair>();
   for (const kerning of [own[defaultIndex], ...own]) {

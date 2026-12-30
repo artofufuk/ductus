@@ -1,7 +1,8 @@
 /** Glyphs and whole projects at a location between the masters. */
-import { masterKerning, resolvedKerning, verticalFields } from "@ductus/compiler";
-import type { FontMaster, FontProject, FontVerticalMetrics, Gradient, GlyphData, GlyphLayer, KerningPair } from "@ductus/shared";
+import { isDrawnElsewhereOnly, masterKerning, resolvedKerning, verticalFields } from "@ductus/compiler";
+import type { FontMaster, FontProject, FontVerticalMetrics, Gradient, GlyphData, GlyphLayer, KerningClasses, KerningPair } from "@ductus/shared";
 import { defaultLayer, defaultMasterId, masterLayer, normalizeLocation } from "./masters.js";
+import { conditionalEntries } from "../features/variations.js";
 import { postscriptNameOf } from "../postscript-name.js";
 import { masterWeights } from "./weights.js";
 
@@ -177,6 +178,36 @@ function interpolateKerning(project: FontProject, location: Location): KerningPa
   }));
 }
 
+/** Vertical kerning at `location`. */
+function interpolateVerticalKerning(project: FontProject, location: Location): KerningPair[] | undefined {
+  const { axes, masters, verticalKerning, verticalKerningClasses } = project;
+  if (!verticalKerning && !masters.some((m) => m.verticalKerning !== undefined)) return undefined;
+  const base = verticalKerning ?? [];
+  const defaultId = defaultMasterId(project);
+  const classes = verticalKerningClasses ?? { left: {}, right: {} };
+  const own = masters.flatMap((master) => {
+    const pairs = master.id === defaultId ? base : master.verticalKerning;
+    return pairs ? [{ pairs, isDefault: master.id === defaultId, location: normalizeLocation(master.location, axes), valueOf: resolvedKerning(pairs, classes) }] : [];
+  });
+  if (own.length < 2) return base;
+  const weights = masterWeights(own.map((master) => master.location), own.findIndex(({ isDefault }) => isDefault), normalizeLocation(location, axes));
+  const all = new Map([...own].reverse().flatMap(({ pairs }) => pairs.map((pair) => [`${pair.left}\0${pair.right}`, pair] as const)));
+  return [...all.values()].map((pair) => ({
+    ...pair,
+    value: Math.round(own.reduce((sum, { valueOf }, i) => sum + weights[i] * valueOf(pair.left, pair.right), 0)),
+  }));
+}
+
+/** The same for its vertical kerning. */
+export function verticalKerningOfMaster(project: FontProject, masterId: string): KerningPair[] {
+  const master = project.masters.find(({ id }) => id === masterId);
+  if (!master || masterId === defaultMasterId(project)) return project.verticalKerning ?? [];
+  return master.verticalKerning ?? interpolateVerticalKerning(project, master.location) ?? [];
+}
+
+/** The kerning between masters, for the masters that it lies between: other edits of the font leave it as it is. */
+const masterKerningCache = new WeakMap<FontMaster[], Pick<FontProject, "kerning" | "kerningClasses" | "axes"> & { byMaster: Map<string, KerningPair[]> }>();
+
 /**
  * The kerning that a master has in the font: that of the project for the
  * default master, its own, or the values between those masters that have some.
@@ -184,7 +215,75 @@ function interpolateKerning(project: FontProject, location: Location): KerningPa
 export function kerningOfMaster(project: FontProject, masterId: string): KerningPair[] {
   const master = project.masters.find(({ id }) => id === masterId);
   if (!master || masterId === defaultMasterId(project)) return project.kerning;
-  return master.kerning ?? interpolateKerning(project, master.location);
+  if (master.kerning) return master.kerning;
+  const { masters, kerning, kerningClasses, axes } = project;
+  let known = masterKerningCache.get(masters);
+  if (!known || known.kerning !== kerning || known.kerningClasses !== kerningClasses || known.axes !== axes) {
+    known = { kerning, kerningClasses, axes, byMaster: new Map() };
+    masterKerningCache.set(masters, known);
+  }
+  let pairs = known.byMaster.get(masterId);
+  if (!pairs) {
+    pairs = interpolateKerning(project, master.location);
+    known.byMaster.set(masterId, pairs);
+  }
+  return pairs;
+}
+
+/**
+ * The letters that a variable font would show at `location`: those with a form
+ * for it, like `A.wght600` from 600 upwards, trade places with that form. All
+ * that names either of them follows, so that a composite keeps the drawing it
+ * has in the variable font and the form keeps its own kerning.
+ */
+function withConditionalForms(project: FontProject, location: Location, instance: FontProject): FontProject {
+  const active = conditionalEntries(project)
+    .filter(({ conditions }) => conditions.every(({ axis, from }) => (location[axis.tag] ?? axis.default) >= from))
+    .sort((a, b) => {
+      if (b.conditions.length !== a.conditions.length) return b.conditions.length - a.conditions.length;
+      for (let i = 0; i < a.conditions.length; i++) {
+        const [one, other] = [a.conditions[i], b.conditions[i]];
+        if (one.axis !== other.axis) return one.axis.tag < other.axis.tag ? -1 : 1;
+        if (one.from !== other.from) return other.from - one.from;
+      }
+      return 0;
+    });
+  const places = new Map<string, string>();
+  for (const { base, target } of active) {
+    if (places.has(base) || places.has(target)) continue;
+    places.set(base, target).set(target, base);
+  }
+  if (places.size === 0) return instance;
+
+  const placeOf = (name: string) => places.get(name) ?? name;
+  const classes = ({ left, right }: KerningClasses): KerningClasses => {
+    const moved = (side: Record<string, string[]>) => Object.fromEntries(Object.entries(side).map(([name, members]) => [name, members.map(placeOf)]));
+    return { left: moved(left), right: moved(right) };
+  };
+  const pairs = (kerning: KerningPair[]) => kerning.map((pair) => ({ ...pair, left: placeOf(pair.left), right: placeOf(pair.right) }));
+  const glyphs = Object.entries(instance.glyphs).map(([name, glyph]): [string, GlyphData] => {
+    const { advanceWidth, contours, anchors, components, ...drawing } = instance.glyphs[placeOf(name)];
+    const { advanceHeight: _height, verticalOrigin: _origin, ...rest } = glyph;
+    return [
+      name,
+      {
+        ...rest,
+        ...verticalFields(drawing),
+        advanceWidth,
+        contours,
+        anchors,
+        components: components.map((component) => ({ ...component, baseGlyph: placeOf(component.baseGlyph) })),
+      },
+    ];
+  });
+  return {
+    ...instance,
+    kerning: pairs(instance.kerning),
+    kerningClasses: classes(instance.kerningClasses),
+    ...(instance.verticalKerning && { verticalKerning: pairs(instance.verticalKerning) }),
+    ...(instance.verticalKerningClasses && { verticalKerningClasses: classes(instance.verticalKerningClasses) }),
+    glyphs: Object.fromEntries(glyphs),
+  };
 }
 
 /**
@@ -193,12 +292,17 @@ export function kerningOfMaster(project: FontProject, masterId: string): Kerning
 export function instantiateProject(project: FontProject, location: Location, styleName = project.styleName): FontProject {
   const metrics = interpolateMetrics(project, location);
   const master: FontMaster = { id: "static", name: styleName, location: { ...location }, metrics };
-  const glyphs = Object.entries(project.glyphs).map(([name, glyph]): [string, GlyphData] => {
-    const layer = interpolateGlyph(project, name, location) ?? glyph;
+  // A letter that the default master does not have is only where one that has it is
+  const isAt = (other: Location) => project.axes.every((axis) => (other[axis.tag] ?? axis.default) === (location[axis.tag] ?? axis.default));
+  const here = project.masters.find((own) => isAt(own.location));
+  const glyphs = Object.entries(project.glyphs).flatMap(([name, glyph]): [string, GlyphData][] => {
+    const layer = isDrawnElsewhereOnly(glyph) ? here && glyph.layers?.[here.id] : (interpolateGlyph(project, name, location) ?? glyph);
+    if (!layer) return [];
     const { advanceWidth, contours, anchors, components = [] } = layer;
-    return [name, { ...glyph, ...verticalFields(layer), advanceWidth: Math.round(advanceWidth), contours, anchors, components, layers: undefined }];
+    return [[name, { ...glyph, ...verticalFields(layer), advanceWidth: Math.round(advanceWidth), contours, anchors, components, layers: undefined }]];
   });
-  return {
+  const verticalKerning = interpolateVerticalKerning(project, location);
+  return withConditionalForms(project, location, {
     ...project,
     styleName,
     postscriptName: postscriptNameOf(project.familyName, styleName, location.wght),
@@ -208,6 +312,7 @@ export function instantiateProject(project: FontProject, location: Location, sty
     activeMasterId: master.id,
     instances: undefined,
     kerning: interpolateKerning(project, location),
+    ...(verticalKerning && { verticalKerning }),
     glyphs: Object.fromEntries(glyphs),
-  };
+  });
 }

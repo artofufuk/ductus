@@ -47,8 +47,9 @@ export function verticalTables(project: FontProject, glyphs: readonly CompiledGl
     return origin;
   });
   const vhea = new BinaryWriter(36);
+  const vheaLines = project.metrics.lines?.vhea;
   vhea.uint32(0x00011000); // version 1.1
-  vhea.int16(Math.round(em / 2)).int16(-Math.round(em / 2)).int16(project.metrics.lineGap || 0);
+  vhea.int16(Math.round(vheaLines?.ascender ?? em / 2)).int16(Math.round(vheaLines?.descender ?? -em / 2)).int16(Math.round(vheaLines?.lineGap ?? (project.metrics.lineGap || 0)));
   vhea.uint16(most.height).int16(Number.isFinite(most.top) ? most.top : 0).int16(Number.isFinite(most.bottom) ? most.bottom : 0).int16(most.extent);
   vhea.int16(0).int16(1).int16(0); // a level caret
   vhea.zeros(10); // reserved, metricDataFormat
