@@ -71,6 +71,9 @@ describe("changing many letters at once", () => {
     const next = setUnitsPerEm(project, project.metrics.unitsPerEm * 2);
     for (const name of ALL) assert.deepEqual(boxOf(next, name), boxOf(project, name).map((value) => value * 2), name);
     assert.deepEqual([next.glyphs.a.advanceWidth, next.glyphs.a.layers!.wght700?.advanceWidth ?? Object.values(next.glyphs.a.layers!)[0].advanceWidth, next.kerning[0].value], [1000, 1000, -60]);
+    const vertical = [{ left: "a", right: "b", value: -30 }];
+    const tall = setUnitsPerEm({ ...project, verticalKerning: vertical, masters: project.masters.map((master) => ({ ...master, verticalKerning: vertical })) }, project.metrics.unitsPerEm * 2);
+    for (const { verticalKerning } of [tall, ...tall.masters]) assert.equal(verticalKerning![0].value, -60);
     assert.deepEqual(next.metrics.lines, { hhea: { ascender: 1800, descender: -500, lineGap: 100 }, win: { ascent: 1900, descent: 600 }, useTypo: false });
     for (const { metrics } of [next, ...next.masters]) assert.deepEqual([metrics.unitsPerEm, metrics.xHeight, metrics.italicAngle], [project.metrics.unitsPerEm * 2, project.metrics.xHeight * 2, project.metrics.italicAngle]);
     assert.equal(setUnitsPerEm(project, project.metrics.unitsPerEm), project);
