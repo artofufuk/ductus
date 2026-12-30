@@ -2,8 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { QADiagnostic } from "@ductus/shared";
 import { focusExistingGlyphArtboardInIllustrator } from "../lib/illustrator";
 import { diagnosticErrorCode } from "../lib/diagnostic-codes";
-import { withoutWarnings } from "../lib/warnings";
-import { writeChangesBack } from "../lib/write-back";
+import { canFix, fixWarnings } from "../lib/warnings";
 import { useStudio } from "../state/project-store";
 import { SeverityIcon } from "./Icons";
 
@@ -33,11 +32,7 @@ export function WarningsMenu({ warnings, onShowProblems }: WarningsMenuProps) {
   if (warnings.length === 0) return null;
 
   const fixAll = () => {
-    const { project: fixed, count } = withoutWarnings(project, warnings);
-    if (count > 0) {
-      writeChangesBack(project, fixed);
-      dispatch({ type: "COMMIT_PROJECT", project: fixed, message: `Auto-fixed ${count} glyph(s)` });
-    }
+    fixWarnings(project, warnings, dispatch);
     setOpen(false);
   };
   const showProblems = () => {
@@ -80,7 +75,7 @@ export function WarningsMenu({ warnings, onShowProblems }: WarningsMenuProps) {
             ))}
           </div>
           <div className="ai-warning-foot" style={{ justifyContent: "space-between" }}>
-            <button type="button" className="ai-warning-link" onClick={fixAll}>
+            <button type="button" className="ai-warning-link" disabled={!warnings.some(canFix)} onClick={fixAll}>
               Fix All
             </button>
             <button type="button" className="ai-warning-link" onClick={showProblems}>

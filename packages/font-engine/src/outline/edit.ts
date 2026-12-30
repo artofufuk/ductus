@@ -41,9 +41,10 @@ function turningPoints(points: readonly Point[]): number[] {
 
 /**
  * Splits cubic (and quadratic) segments at interior x/y extrema (t in (0.001, 0.999)).
+ * Reports insertions by original segment so masters can be compared before accepting a change.
  */
-export function addExtremes(contours: GlyphContour[]): GlyphContour[] {
-  return contours.map((contour) => {
+export function addExtremes(contours: GlyphContour[], onSplit?: (contour: number, segment: number, added: number) => void): GlyphContour[] {
+  return contours.map((contour, contourIndex) => {
     const { closed, nodes } = cloneContour(contour);
     if (nodes.length < 2) return { closed, nodes, ...fillOf(contour) };
     const withExtremes = nodes.flatMap((node, i) => {
@@ -55,6 +56,7 @@ export function addExtremes(contours: GlyphContour[]): GlyphContour[] {
         segment.push(insertNode(segment[segment.length - 1], next, (t - done) / (1 - done)));
         done = t;
       }
+      if (segment.length > 1) onSplit?.(contourIndex, i, segment.length - 1);
       return segment;
     });
     return { closed, nodes: withExtremes, ...fillOf(contour) };

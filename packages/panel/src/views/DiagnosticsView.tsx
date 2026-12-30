@@ -3,12 +3,11 @@ import { useMemo, useState } from "react";
 import { Windowed } from "../components/Windowed";
 import { Icon, SeverityIcon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
-import { addExtremes, correctDirection, hasOutline, roundContours } from "@ductus/font-engine";
 import { diagnosticErrorCode } from "../lib/diagnostic-codes";
 import { useAudit } from "../lib/outlines";
-import { writeChangesBack } from "../lib/write-back";
+import { canFix, fixWarnings } from "../lib/warnings";
 import { copyText } from "../lib/clipboard";
-import { updateActiveGlyphLayer, updateActiveGlyphLayers, useStudio } from "../state/project-store";
+import { useStudio } from "../state/project-store";
 
 interface DiagnosticsViewProps {
   onSelectGlyph: (name: string) => void;
@@ -20,7 +19,7 @@ const SEVERITY_RANK: Record<string, number> = { error: 0, warning: 1, info: 2 };
 
 export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
   const { state, dispatch } = useStudio();
-  const { project, selectedGlyphName } = state;
+  const { project } = state;
 
   const [showFilter, setShowFilter] = useState(false);
   const [filter, setFilter] = useState("");
@@ -51,42 +50,7 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
     });
   }, [issues, activeQuery]);
 
-  const handleFixSelected = () => {
-    const targetName = items[selectedIdx]?.glyphName ?? selectedGlyphName;
-    if (!targetName || !project.glyphs[targetName]) return;
-    const next = updateActiveGlyphLayer(project, targetName, (layer) => {
-      if (layer.contours.length === 0) return layer;
-      return {
-        ...layer,
-        contours: roundContours(addExtremes(correctDirection(layer.contours)))
-      };
-    });
-    writeChangesBack(project, next);
-    dispatch({
-      type: "COMMIT_PROJECT",
-      project: next,
-      message: `Fixed geometry on '${targetName}'`
-    });
-  };
-
-  const handleFixAll = () => {
-    const names = Object.values(project.glyphs)
-      .filter((g) => g.name !== ".notdef" && g.name !== "space" && hasOutline(g))
-      .map(({ name }) => name);
-    const next = updateActiveGlyphLayers(project, names, (layer) => ({
-      ...layer,
-      contours: roundContours(addExtremes(correctDirection(layer.contours)))
-    }));
-    const fixed = names.length;
-    if (fixed > 0) {
-      writeChangesBack(project, next);
-      dispatch({
-        type: "COMMIT_PROJECT",
-        project: next,
-        message: `Auto-fixed ${fixed} glyph(s)`
-      });
-    }
-  };
+  const selected = items[selectedIdx];
 
   const handleCopyLog = () => {
     const lines =
@@ -245,8 +209,8 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
           className="ai-flat-icon-btn"
           title="Auto-Fix Selected Glyph (Winding, Extrema, Grid)"
           aria-label="Auto-Fix Selected"
-          disabled={items.length === 0}
-          onClick={handleFixSelected}
+          disabled={!selected || !canFix(selected)}
+          onClick={() => selected && fixWarnings(project, [selected], dispatch)}
         >
           <Icon name="check" />
         </button>
@@ -255,8 +219,8 @@ export function DiagnosticsView({ onSelectGlyph }: DiagnosticsViewProps) {
           className="ai-flat-icon-btn"
           title="Auto-Fix All Glyphs (Winding, Extrema, Grid)"
           aria-label="Auto-Fix All"
-          disabled={items.length === 0}
-          onClick={handleFixAll}
+          disabled={!issues.some(canFix)}
+          onClick={() => fixWarnings(project, issues, dispatch)}
         >
           <Icon name="checkAll" />
         </button>

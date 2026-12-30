@@ -80,7 +80,9 @@ describe("outline geometry", () => {
     assert.ok(boundsBefore.yMax > 120, `expected yMax > 120, got ${boundsBefore.yMax}`);
     assert.ok(boundsBefore.xMax > 120, `expected xMax > 120, got ${boundsBefore.xMax}`);
 
-    const withExtrema = addExtremes([arch]);
+    const splits: number[][] = [];
+    const withExtrema = addExtremes([arch], (...split) => splits.push(split));
+    assert.deepEqual(splits, [[0, 0, 2]]);
     assert.ok(withExtrema[0].nodes.length > arch.nodes.length, "should insert extremum nodes");
     const boundsAfter = contoursBounds(withExtrema);
     assert.ok(boundsAfter !== null);

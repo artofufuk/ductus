@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { afterEach, describe, it } from "node:test";
+import { compileVariableTTF } from "@ductus/compiler";
 import { clipboard, dialogs, loadViews, show } from "./dom.mjs";
 import { smallFont, withMasters } from "./letters-for-tests.mjs";
 
@@ -33,6 +34,99 @@ it("the letter that the sheet marks at first is the chosen one, also when a font
   await shown.run({ type: "SELECT_GLYPH", name: "A" });
   await shown.run({ type: "LOAD_PROJECT", project: { ...one, glyphs: { space, ...others } } });
   assert.equal(shown.state().selectedGlyphName, Object.keys(others)[0]);
+});
+
+describe("automatic outline fixes", () => {
+  function reversed(...names) {
+    const glyphs = { ...one.glyphs };
+    for (const name of names) glyphs[name] = { ...glyphs[name], contours: glyphs[name].contours.map(engine.reverseContour) };
+    return { ...one, glyphs };
+  }
+  const problems = (font) => open("Diagnostics", font, { props: { onSelectGlyph: nothing } });
+  const select = (view, code) => view.pressOn(view.rows().find((row) => row.textContent.includes(code)));
+  const areas = (font) => font.masters.map(({ id }) => engine.contourArea(engine.masterLayer(font, "V", id).contours[0]));
+
+  // Two cubic sides. Either can bulge, without changing the number or kind of nodes.
+  const arch = (side) => {
+    const contour = structuredClone(one.glyphs.O.contours[0]);
+    const [a, b, c, d] = contour.nodes;
+    a.degree = c.degree = 3;
+    if (side === "bottom") a.outY = b.inY = a.y - 100;
+    if (side === "top") c.outY = d.inY = c.y + 100;
+    return contour;
+  };
+  function curved(other) {
+    const font = reversed("V");
+    font.glyphs.O = { ...font.glyphs.O, contours: [arch("bottom")] };
+    const variable = withMasters(engine, font);
+    for (const layer of Object.values(variable.glyphs.O.layers)) layer.contours = [arch("bottom")];
+    variable.glyphs.O.layers[variable.masters[1].id].contours = [arch(other)];
+    return variable;
+  }
+
+  it("corrects the selected contour in every master, preserving the midpoint and one undo", async () => {
+    const view = await problems(withMasters(engine, reversed("V")));
+    const before = areas(view.font());
+    const midpoint = () => engine.contourArea(engine.interpolateGlyph(view.font(), "V", { wght: 550 }).contours[0]);
+    const original = midpoint();
+    assert.ok(before.every((area) => area < 0));
+    await select(view, "W101");
+    await view.press("Auto-Fix Selected");
+    assert.deepEqual(areas(view.font()), before.map((area) => -area));
+    assert.equal(midpoint(), -original);
+    assert.ok(midpoint() >= Math.min(...areas(view.font())));
+    await view.run({ type: "UNDO" });
+    assert.deepEqual(areas(view.font()), before);
+  });
+
+  it("adds matching extrema in all masters and still compiles the variable font", async () => {
+    const view = await problems(curved("bottom"));
+    assert.ok(compileVariableTTF(view.font()).bytes.length);
+    await select(view, "W104");
+    await view.press("Auto-Fix Selected");
+    const font = view.font();
+    for (const { id } of font.masters) assert.equal(engine.masterLayer(font, "O", id).contours[0].nodes.length, 5);
+    assert.deepEqual(engine.checkCompatibility(font, "O"), []);
+    assert.ok(compileVariableTTF(font).bytes.length);
+    assert.ok(areas(font).every((area) => area < 0));
+  });
+
+  it("skips an extremum missing in a single master without claiming a fix or adding undo", async () => {
+    const view = await problems(curved("neither"));
+    const before = view.font();
+    await select(view, "W104");
+    await view.press("Auto-Fix Selected");
+    assert.equal(view.font(), before);
+    assert.equal(view.state().past.newest, null);
+    assert.match(view.state().statusMessage, /^No letters changed.*Left 1 unchanged/);
+  });
+
+  for (const where of ["Problems", "warnings menu"]) {
+    it(`fixes winding but leaves mismatched segments alone in the ${where}`, async () => {
+      const font = curved("top");
+      const view = where === "Problems" ? await problems(font) : (shown = await show(StudioShell, font));
+      const before = view.font();
+      assert.ok(compileVariableTTF(before).bytes.length);
+      if (where === "Problems") await view.press("Auto-Fix All");
+      else {
+        await view.press(/\d Warnings?$/);
+        await view.press("Fix All");
+      }
+      assert.equal(view.font().glyphs.O, before.glyphs.O);
+      assert.ok(areas(view.font()).every((area) => area > 0));
+      assert.match(view.state().statusMessage, /^Fixed 1 letter.*Left 1 unchanged/);
+      assert.ok(compileVariableTTF(view.font()).bytes.length);
+      await view.run({ type: "UNDO" });
+      assert.deepEqual(areas(view.font()), areas(before));
+    });
+  }
+
+  it("fixes a single master and leaves no further winding warning", async () => {
+    const view = await problems(reversed("V"));
+    await view.press("Auto-Fix All");
+    assert.ok(areas(view.font())[0] > 0);
+    assert.doesNotMatch(view.text(), /W101/);
+  });
 });
 
 describe("the kerning value on the stage", () => {
