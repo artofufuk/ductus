@@ -281,6 +281,8 @@ export function connectMcpBridge(
     };
 
     socket.onerror = () => {
+      // Closing a failed handshake can itself dispatch an error synchronously.
+      socket.onerror = null;
       socket.close();
     };
   }
