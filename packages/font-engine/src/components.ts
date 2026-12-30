@@ -1,5 +1,5 @@
 /** Components: resolving them to outlines, and building accented letters from them. */
-import { hasOutline, outlineOf } from "./packed-glyph.js";
+import { hasOutline, outlineOf, withOutline } from "./packed-glyph.js";
 import { smartLayer } from "@ductus/compiler";
 import type { FontProject, GlyphComponent, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
 import { DIACRITIC_RECIPES, type DiacriticRecipe } from "./diacritics.js";
@@ -201,11 +201,17 @@ const hasDrawing = (glyph: GlyphData): boolean =>
 /** Draws the parts of a glyph out in every master, so that it can be changed by itself. */
 export function drawOutComponents(project: FontProject, glyphName: string): FontProject {
   const glyph = project.glyphs[glyphName];
-  if (!glyph || glyph.components.length === 0) return project;
-  const defaultId = defaultMasterId(project);
-  const layers = Object.entries(glyph.layers ?? {}).map(([id, layer]): [string, GlyphLayer] => [id, { ...layer, contours: decomposeGlyph(project, glyphName, id), components: [] }]);
-  const drawn: GlyphData = { ...glyph, contours: decomposeGlyph(project, glyphName, defaultId), components: [], ...(layers.length > 0 && { layers: Object.fromEntries(layers) }) };
-  return { ...project, glyphs: { ...project.glyphs, [glyphName]: drawn } };
+  if (!glyph) return project;
+  const layers = Object.entries(glyph.layers ?? {});
+  if (!glyph.components.length && !layers.some(([, layer]) => layer.components?.length)) return project;
+
+  const flatten = <T extends GlyphLayer>(layer: T, id: string): T =>
+    layer.components?.length ? { ...withOutline(layer, decomposeGlyph(project, glyphName, id)), components: [] } : layer;
+  const drawn = flatten(glyph, defaultMasterId(project));
+  const next = layers.length
+    ? { ...drawn, layers: Object.fromEntries(layers.map(([id, layer]) => [id, flatten(layer, id)])) }
+    : drawn;
+  return { ...project, glyphs: { ...project.glyphs, [glyphName]: next } };
 }
 
 /** Names of glyphs outside `gone` that reference any glyph in `gone` as a component in any master. */
