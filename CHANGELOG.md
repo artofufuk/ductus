@@ -35,6 +35,8 @@
 - A font that is opened and exported again keeps its line heights: `hhea`, the typographic and the Windows values, `USE_TYPO_METRICS` and the line gap, also through UFO and `.glyphs`. Another ascender, descender or line gap counts for all of them, as before.
 - Layers of a designspace that are masters of their own are read as such, and simple rules become letters such as `dollar.wght700`. What a UFO or a designspace has and Ductus cannot keep is listed after opening.
 - UFO keeps glyphs that are not exported (`public.skipExportGlyphs`), labels, the description, and the weight and width of every master.
+- A font that is a folder is read without what is only linked into it from elsewhere, and links to folders are not followed ([#63](https://github.com/artofufuk/ductus/issues/63)). A UFO from somebody else could bring files of the computer into the project, or keep the panel busy for ever. Links within the font count as before, and so does a feature file that masters share, up to two folders above the UFO. What was left out is listed after opening.
+- The masters of a designspace may lie up to two folders above it, as in `../../masters/Bold.ufo`, and no longer anywhere. The message names those that are too far away.
 - After an export the dialog lists feature rules and characters that were left out, in variable fonts too.
 - An export that fails leaves the old file as it was. Exporting UFO again deletes letters that are gone, only where the UFO says that Ductus made it.
 - Advance widths that are the same at the end of a font are stored once, in `hmtx` of all formats. That is smaller for fonts with one width and for CJK, and fontTools reads the WOFF2 files again ([#49](https://github.com/artofufuk/ductus/issues/49)).
@@ -54,6 +56,9 @@
 - The sheet finds letters by their character, whatever the glyph is called. It made a second, empty glyph for a letter such as `Zhe-cy`.
 - `Languages` has the names of languages and countries in every version of Illustrator.
 
+- Fonts that one panel passes to another, and the page of `Web Test`, are in a folder that only the user can open: `Ductus/Temporary` in `Application Support`, or in the local `AppData` on Windows. They are deleted after a day. They were in the folder for temporary files, which other accounts may share ([#63](https://github.com/artofufuk/ductus/issues/63)).
+- The check for updates offers only the installer of the release that it has found, at its exact address.
+
 ### MCP
 
 - The panel finds the server by itself, on any free port and with a token of its own, so that several clients can run at once. The server needs a panel from the same version on: that of 0.3.1 has no token and cannot connect, while a new panel still finds an older server.
@@ -61,8 +66,15 @@
 - `illustrator_pull_selection` keeps the width of a letter that is there, and takes a `masterId`. `studio_delete_glyphs` gives accented letters the outline of a part that is deleted.
 - The folder with the address and the token of the server is open to its user only, and a request with a broken address is refused ([#45](https://github.com/artofufuk/ductus/issues/45)).
 
+- There is always a token, also when `DUCTUS_WS_TOKEN` is empty, and it is no longer a part of the address ([#63](https://github.com/artofufuk/ductus/issues/63)). A panel from an earlier state of the code cannot connect any more, and the server says that it is from another version.
+- One panel is connected at a time. A second Illustrator does not take the place of the first any more, and gets in when that one is closed or no longer answers.
+- A font that comes in more parts than one can have is refused before it fills the memory of the panel or the server.
+- `studio_open_ufo` lists what was not read.
+
 ### installers
 
+- `Ductus-macOS.pkg` deletes an older copy in the folder of the user with the rights of that user and not as root. The caches of other extensions stay, whatever has `ductus` in its name, on Windows too ([#63](https://github.com/artofufuk/ductus/issues/63)). When a copy has to stay, as one that was put there with `sudo`, the log of the installer says so.
+- The page of a release has the SHA-256 of both installers.
 - `Ductus-macOS.pkg` turns the panel on for the accounts of the Mac when nobody is logged in, as with a remote installation, and the setting counts without a new login ([#46](https://github.com/artofufuk/ductus/issues/46)).
 
 ## 0.3.1
