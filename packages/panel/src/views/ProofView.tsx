@@ -8,16 +8,15 @@ import { drawnCharacters } from "@ductus/font-engine/languages";
 import { reasonOf, showAlert } from "../lib/alert";
 import { StepperField, type StepperPreset } from "../components/StepperField";
 
-const PRESETS: { id: string; label: string; text: string }[] = [
-  { id: "ham", label: "Hamburgefonstiv", text: "Hamburgefonstiv\nAVO To Wa Ta Ya" },
-  { id: "tr", label: "Türkçe", text: "Pijamalı hasta yağız şoföre çabucak güvendi.\nÇĞİÖŞÜ çğıöşü" },
-  { id: "num", label: "0–9", text: "0123456789\n€$£₺ %&@# 2026" },
-  { id: "sp", label: "Spacing (HHOHOO nnonoo)", text: "HHAHHOHH OOAOOHOO\nnnanonn ooaoonoo" },
-  { id: "spn", label: "Spacing of Figures and Turkish Letters", text: "00100 00200 00300 00400 00500 00600 00700 00800 00900\nnçnğnınönşnün HÇHĞHİHÖHŞHÜH" },
-  { id: "wf", label: "Waterfall: All Sizes", text: "Hamburgefonstiv AVO" }
+const PRESETS: { id: string; icon: React.ComponentProps<typeof Icon>["name"]; label: string; text: string }[] = [
+  { id: "ham", icon: "proof", label: "Hamburgefonstiv", text: "Hamburgefonstiv\nAVO To Wa Ta Ya" },
+  { id: "tr", icon: "languages", label: "Türkçe", text: "Pijamalı hasta yağız şoföre çabucak güvendi.\nÇĞİÖŞÜ çğıöşü" },
+  { id: "num", icon: "grid", label: "0–9", text: "0123456789\n€$£₺ %&@# 2026" },
+  { id: "sp", icon: "spacing", label: "Spacing (HHOHOO nnonoo)", text: "HHAHHOHH OOAOOHOO\nnnanonn ooaoonoo" },
+  { id: "spn", icon: "metrics", label: "Spacing of Figures and Turkish Letters", text: "00100 00200 00300 00400 00500 00600 00700 00800 00900\nnçnğnınönşnün HÇHĞHİHÖHŞHÜH" },
+  { id: "wf", icon: "textLeft", label: "Waterfall: All Sizes", text: "Hamburgefonstiv AVO" }
 ];
 
-const PRESET_KEYS: Record<string, string> = { ham: "Aa", tr: "TR", num: "12", sp: "HO", spn: "0ş", wf: "WF" };
 
 /** What shaping needs, and what no program lets people switch off. */
 const ALWAYS_ON = new Set(["ccmp", "locl", "mark", "mkmk", "rlig", "rvrn", "init", "medi", "fina", "isol"]);
@@ -282,15 +281,16 @@ export function ProofView() {
           <button
             key={p.id}
             type="button"
-            className={`ai-flat-icon-btn ai-text-btn ${presetId === p.id ? "is-active" : ""}`}
-            style={{ width: "auto", padding: "0 5px", fontSize: 10 }}
+            className={`ai-flat-icon-btn ${presetId === p.id ? "is-active" : ""}`}
+            aria-label={p.label}
+            aria-pressed={presetId === p.id}
             title={p.label}
             onClick={() => {
               setPresetId(p.id);
               setText(p.text);
             }}
           >
-            {PRESET_KEYS[p.id]}
+            <Icon name={p.icon} />
           </button>
         ))}
         {project.verticalText && (
