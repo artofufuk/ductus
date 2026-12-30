@@ -102,6 +102,26 @@ export interface GlyphComponent {
 
 export type GlyphStatus = "draft" | "review" | "approved" | "issue";
 
+/** What somebody has written about a letter. */
+export interface ReviewComment {
+  author: string;
+  /** ISO 8601, in UTC. */
+  at: string;
+  text: string;
+}
+
+/**
+ * A remark about a letter and the answers to it. It is part of the project
+ * file and of the document, and of no font or source that is exported.
+ */
+export interface ReviewThread {
+  id: string;
+  /** The remark, then the answers. */
+  comments: ReviewComment[];
+  /** Who has settled it, and when. */
+  resolved?: { author: string; at: string } | undefined;
+}
+
 export interface GlyphMetrics {
   advanceWidth: number;
   lsb: number;
@@ -160,6 +180,8 @@ export interface GlyphData extends VerticalMetrics {
   /** A color label to keep track of the work, 1 to 6. */
   label?: number | undefined;
   note?: string;
+  /** What the team says about the letter. */
+  reviews?: ReviewThread[] | undefined;
   /** Optional raw Illustrator drawing preserved for lossless round-trip */
   sourceDrawing?: IllustratorDrawing;
   /** Per-master layer overrides keyed by master id */

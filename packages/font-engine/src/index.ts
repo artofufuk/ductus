@@ -28,6 +28,7 @@ export * from "./glyph-names.js";
 preloadNativeCore();
 export * from "./sync.js";
 export * from "./storage.js";
+export { isProjectFile, PROJECT_EXTENSION, PROJECT_FORMAT, projectFileLines, ProjectFileError, readProjectFile } from "./project-file.js";
 export { hasOutline, hasSameOutline, isColorFont, isPacked, outlineOf, putAway, withOutline } from "./packed-glyph.js";
 export * from "./hinting.js";
 export * from "./stems.js";
