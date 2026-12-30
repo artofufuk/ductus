@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useRef } from "react";
 
 /** Widths of a button, all odd: its icon has a pixel in the middle, and so must it. */
-const WIDTHS = [21, 19, 17, 15];
+const WIDTHS = [23, 21, 19, 17, 15];
 const GAP = 1;
 const GROUP_GAP = 4;
 const SIDE_PADDING = 20;
