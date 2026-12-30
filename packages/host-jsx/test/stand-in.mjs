@@ -221,6 +221,8 @@ export function illustrator(source, { hasIds = true, callMs = 0 } = {}) {
     clock,
     dialogs,
     layer: (name) => app.activeDocument.layers.find((layer) => layer.name === name),
+    /** What the script answers, as it is, and nothing for the history. */
+    answer: (name, opts) => context.DuctusHost[name](opts),
     call(name, opts) {
       if (callMs > 0) {
         const answer = JSON.parse(context.DuctusHost[name](opts));

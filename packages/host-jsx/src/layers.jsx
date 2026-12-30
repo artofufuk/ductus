@@ -83,8 +83,9 @@ expose({
   },
 
   // Letters of other masters, faint and behind those that are drawn. They cannot
-  // be selected and are not printed. They come in parts, the first of which
-  // clears what was there.
+  // be selected and are not printed. They come in parts: `isFirst` clears all that
+  // was there, and later ones only what was there for the same letters. `gone`
+  // names letters that have nothing behind them any more.
   showBehind: function (opts) {
     try {
       var doc = fontDocument();
@@ -100,6 +101,11 @@ expose({
         while (layer.pageItems.length > 0) layer.pageItems[0].remove();
         layer.zOrder(ZOrderMethod.SENDTOBACK);
         layer.printable = false;
+      } else {
+        var isAnew = {};
+        for (var a = 0; a < glyphs.length; a++) isAnew["_" + glyphs[a].glyphName] = true;
+        for (var o = 0; opts.gone && o < opts.gone.length; o++) isAnew["_" + opts.gone[o]] = true;
+        for (var p = layer.pageItems.length - 1; p >= 0; p--) if (isAnew["_" + layer.pageItems[p].name]) layer.pageItems[p].remove();
       }
       var rects = boardRects(doc);
       var boardIndex = boardsByName(doc);
@@ -110,9 +116,11 @@ expose({
         var plain = [];
         for (var c = 0; c < glyphs[i].contours.length; c++) plain.push({ closed: glyphs[i].contours[c].closed, nodes: glyphs[i].contours[c].nodes });
         var drawn = drawCompound(layer, plain, frame, null);
-        if (drawn) drawn.opacity = 14;
+        if (!drawn) continue;
+        drawn.opacity = 14;
+        drawn.name = String(glyphs[i].glyphName);
       }
-      if (glyphs.length === 0) layer.remove();
+      if (layer.pageItems.length === 0) layer.remove();
       else layer.locked = true;
       if (active && active.name !== "Ductus_Behind") doc.activeLayer = active;
       return ok({ shown: glyphs.length });

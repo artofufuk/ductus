@@ -149,8 +149,9 @@ function lastBoard(doc, fallbackBelow) {
 // A new artboard for a glyph after the last one, with its metric guides. Rows
 // start at the top left of the canvas and go on to its right edge. `room` says
 // what the artwork needs, in units: above and below the baseline for the whole
-// font, and from the origin to the left and right for this glyph.
-function addGlyphArtboard(doc, glyphName, metrics, advanceWidth, em, room) {
+// font, and from the origin to the left and right for this glyph. With `chart` it
+// goes to its own place there, see chart.jsx.
+function addGlyphArtboard(doc, glyphName, metrics, advanceWidth, em, room, chart) {
   var upm = metrics.unitsPerEm || 1000;
   var descender = metrics.descender || -200;
   // Accents on capitals stand about a quarter of an em above them
@@ -184,10 +185,16 @@ function addGlyphArtboard(doc, glyphName, metrics, advanceWidth, em, room) {
     ab = doc.artboards[0];
     // How far out the canvas goes depends on the document, so try from the corner inwards
     var corners = [-7950, -7800, -7400, -6800, -5600, -3600, 0];
+    var seat = chart && chart.seats["_" + glyphName];
+    var over = seat ? seat.column * CHART_COLUMN + left : 0;
+    var down = 0;
+    if (chart) down = (seat ? seat.row : chart.rows) * CHART_ROW;
     for (var c = 0; c < corners.length; c++) {
       rect = [corners[c], -corners[c], corners[c] + right - left, -corners[c] - above - below];
       try {
         ab.artboardRect = rect;
+        // The corner is where the first letter of the chart goes, whichever comes first
+        if (over !== 0 || down > 0) ab.artboardRect = [rect[0] + over, rect[1] - down, rect[2] + over, rect[3] - down];
         break;
       } catch (_boundsErr) {}
     }
@@ -195,9 +202,11 @@ function addGlyphArtboard(doc, glyphName, metrics, advanceWidth, em, room) {
     known = { rowBottom: rect[3], rects: [] };
   } else {
     if (doc.artboards.length >= MOST_ARTBOARDS) throw new Error(TOO_MANY);
-    known = lastBoard(doc, -descender * scale);
     var size = { width: right - left, above: above, below: below };
-    var place = placeFor(size, known, known.rects, canvasOf(doc, known.rects), ROW_SLACK * em);
+    var place = chart ? placeInChart(doc, chart, glyphName, size, left, metrics) : null;
+    if (place) measuresInUse.last = null;
+    known = lastBoard(doc, -descender * scale);
+    if (!place) place = placeFor(size, known, known.rects, canvasOf(doc, known.rects), ROW_SLACK * em);
     if (!place) throw new Error(NO_ROOM);
     try {
       ab = doc.artboards.add([place.x, place.y + above, place.x + right - left, place.y - below]);
@@ -220,6 +229,8 @@ function addGlyphArtboard(doc, glyphName, metrics, advanceWidth, em, room) {
     layGuides(layer, [], rect, frame, guideHeights(metrics, scale));
   });
   forgetGuides();
+  // The last one is not where the letters end there
+  if (chart) measuresInUse.last = null;
   return { index: index, rect: rect, frame: frame };
 }
 
@@ -294,6 +305,42 @@ function clearBoard(doc, rect) {
   }
 }
 
+/** The same for many artboards, `{ rect }`, in one round. */
+function clearBoards(doc, boards) {
+  if (boards.length < 2) {
+    if (boards.length > 0) clearBoard(doc, boards[0].rect);
+    return;
+  }
+  var rects = [];
+  for (var b = 0; b < boards.length; b++) rects.push(boards[b].rect);
+  for (var i = 0; i < doc.layers.length; i++) {
+    var layer = doc.layers[i];
+    var wasLocked = layer.locked;
+    try {
+      layer.locked = false;
+      var items = [];
+      var middles = [];
+      for (var j = 0; j < layer.pageItems.length; j++) {
+        try {
+          var middle = middleOf(layer.pageItems[j].geometricBounds);
+          items.push(layer.pageItems[j]);
+          middles.push([middle[0], middle[1], middle[0], middle[1]]);
+        } catch (_empty) {}
+      }
+      var owners = ownersOf(middles, rects, 4);
+      for (var k = items.length - 1; k >= 0; k--) {
+        if (owners[k] < 0) continue;
+        try {
+          items[k].remove();
+        } catch (_lockedItem) {}
+      }
+    } catch (_hiddenLayer) {}
+    try {
+      layer.locked = wasLocked;
+    } catch (_goneLayer) {}
+  }
+}
+
 expose({
   createGlyphArtboards: function (opts) {
     try {
@@ -336,7 +383,7 @@ expose({
 
       var metrics = opts.metrics || USUAL_METRICS;
       var advanceWidth = opts.advanceWidth === undefined ? Math.round((metrics.unitsPerEm || 1000) * 0.6) : Number(opts.advanceWidth);
-      var added = addGlyphArtboard(doc, glyphName, metrics, advanceWidth, opts.cellHeightPt || opts.cellSizePt || CELL_HEIGHT, opts.room);
+      var added = addGlyphArtboard(doc, glyphName, metrics, advanceWidth, opts.cellHeightPt || opts.cellSizePt || CELL_HEIGHT, opts.room, opts.chart ? readChart(opts.chart) : null);
       var contours = opts.contours || [];
       var character = String(opts.glyphChar || " ");
       if (contours.length === 0 && character !== " ") addGhost(doc, character, added.rect, added.frame, metrics);
@@ -354,6 +401,55 @@ expose({
       }
       showBoard(doc, added.index);
       return ok({ action: "created", glyphName: glyphName, index: added.index });
+    } catch (e) {
+      // The panel can put other letters away then
+      if (e && (e.message === TOO_MANY || e.message === NO_ROOM)) return ok({ action: "full", glyphName: String(opts.glyphName || "A"), index: -1, reason: e.message });
+      return fail(e);
+    }
+  },
+
+  // Takes artboards away whose letters stay in the font, to make room for others:
+  // as many as `count` of `names`, in that order. Those with something else on
+  // them than the letter, as a sketch, stay, and so do those that the panel has
+  // not read yet
+  putAwayArtboards: function (opts) {
+    try {
+      var doc = fontDocument();
+      if (!doc) return ok({ gone: [] });
+      var art = settledArtwork(doc, opts.unitsPerEm, opts.descender);
+      var indexes = boardsByName(doc);
+      var isLetters = {};
+      for (var l = 0; l < opts.layers.length; l++) isLetters["_" + opts.layers[l]] = true;
+      var isKept = {};
+      // Whatever is on a layer that is no master's, or cannot be read, somebody has put there
+      for (var d = 0; d < doc.layers.length; d++) {
+        var layer = doc.layers[d];
+        if (isOurLayer(layer) || (isLetters["_" + layer.name] && !layer.locked)) continue;
+        var bounds = [];
+        for (var p = 0, n = layer.pageItems.length; p < n; p++) {
+          try {
+            bounds.push(layer.pageItems[p].geometricBounds);
+          } catch (_empty) {}
+        }
+        var owners = ownersOf(bounds, art.rects, NEAR);
+        for (var o = 0; o < owners.length; o++) isKept[owners[o]] = true;
+      }
+      for (var k = 0; k < art.leaves.length; k++) if (!art.leaves[k].isPath) isKept[art.leaves[k].owner] = true;
+      var gone = [];
+      var boards = [];
+      for (var i = 0; i < opts.names.length && gone.length < opts.count; i++) {
+        var index = indexes["_" + opts.names[i]];
+        if (index === undefined || isKept[index] || isUnread(art.ids[index]) || doc.artboards.length - gone.length < 2) continue;
+        boards.push({ board: doc.artboards[index], rect: art.rects[index] });
+        gone.push(String(opts.names[i]));
+      }
+      clearBoards(doc, boards);
+      for (var b = 0; b < boards.length; b++) boards[b].board.remove();
+      if (gone.length > 0) {
+        forgetGuides();
+        measuresInUse.last = null;
+      }
+      return ok({ gone: gone });
     } catch (e) {
       return fail(e);
     }
