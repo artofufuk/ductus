@@ -5,8 +5,9 @@ import { isRunningInIllustrator, openExportExtension, readAutoFitSetting, writeA
 import { focusExistingGlyphArtboardInIllustrator, setAutoFitInIllustrator } from "../lib/illustrator";
 import { handOver } from "../lib/handover";
 import { tellKernMaster } from "../lib/kern-master";
-import { openArtboardOf, slotOf, withGlyphFor } from "../lib/new-glyph";
+import { slotOf, withGlyphFor } from "../lib/new-glyph";
 import { useFindings } from "../lib/outlines";
+import { hasMoreLetters, nextLetters } from "../lib/letters";
 import { onPanelMessage, tellPanels, type PanelMessage } from "../lib/panel-messages";
 import { openPanel, watchOpenedPanels } from "../lib/panel-window";
 import { useShellMenu, type ShellCommand } from "../lib/shell-menu";
@@ -104,9 +105,10 @@ export function StudioShell() {
     dispatch({ type: "SELECT_GLYPH", name: slot.name });
     if (!isRunningInIllustrator()) return report(`Selected '${slot.name}'`);
     try {
-      const { isNew } = await openArtboardOf(slot, project);
+      const { action, putAway, reason } = await session.openArtboard(slot, project);
+      if (action === "full") return void showAlert(`'${slot.name}' Has No Artboard`, `${reason}. The glyph is in the font, and can be spaced and kerned without one.`, false);
       openPanel("spacing");
-      report(isNew ? `Artboard '${slot.name}' created` : `Artboard '${slot.name}'`);
+      report(action !== "created" ? `Artboard '${slot.name}'` : putAway.length > 0 ? `Artboard '${slot.name}' created. ${putAway.join(", ")} made room and stays in the font` : `Artboard '${slot.name}' created`);
     } catch (error) {
       report(messageOf(error));
     }
@@ -139,6 +141,7 @@ export function StudioShell() {
     setAutoFitInIllustrator(!isFitting).catch(() => {});
   };
 
+  const hasOthers = useMemo(() => isRunningInIllustrator() && hasMoreLetters(project), [project]);
   const checks: [ShellCommand, boolean][] = [
     ["autofit", isFitting],
     ["stageType", isTypingInStage],
@@ -147,7 +150,7 @@ export function StudioShell() {
     ["info", drawers.sideOf("info") !== null]
   ];
   useShellMenu(
-    { hasLetters, checked: checks.flatMap(([command, isOn]) => (isOn ? [command] : [])) },
+    { hasLetters, hasMoreLetters: hasOthers, checked: checks.flatMap(([command, isOn]) => (isOn ? [command] : [])) },
     {
       open: () => void openFontFile(session),
       openProject: () => void files.open(),
@@ -158,6 +161,8 @@ export function StudioShell() {
       export: exportFont,
       add: () => setAdding(true),
       sync: () => void session.sync(),
+      nextLetters: () => void session.changeLetters(nextLetters(session.font)),
+      arrange: () => void session.arrange(),
       autofit: toggleFitting,
       spacing: () => openPanel("spacing"),
       stageType: toggleTyping,

@@ -120,8 +120,8 @@ export async function showMasterInIllustrator(opts: { layerName: string; more: s
   return callHost<{ hidden: string[] }>("showMaster", opts);
 }
 
-/** Letters of other masters behind those on the artboards, in parts of which the first clears the last ones. */
-export async function showBehindInIllustrator(opts: { glyphs: { glyphName: string; contours: GlyphContour[] }[]; isFirst: boolean; unitsPerEm: number; descender: number }): Promise<{ shown: number }> {
+/** Letters of other masters behind those on the artboards. The first part clears all that was there, others only what was there for the same letters and for those that are `gone`. */
+export async function showBehindInIllustrator(opts: { glyphs: { glyphName: string; contours: GlyphContour[] }[]; gone?: string[]; isFirst: boolean; unitsPerEm: number; descender: number }): Promise<{ shown: number }> {
   return callHost<{ shown: number }>("showBehind", opts);
 }
 
@@ -340,6 +340,30 @@ export async function prepareDocumentInIllustrator(opts: {
   }>("prepareDocument", opts);
 }
 
+/** The fixed places of the usual letters, `[row, column]` by their names, and how many rows there are; see lib/chart. */
+export interface Chart {
+  seats: Record<string, readonly [number, number]>;
+  rows: number;
+}
+
+/** Puts all letters into the places of the chart, and those that it does not have below it in the given order. `reason` says why nothing was moved. */
+export async function arrangeArtboardsInIllustrator(opts: { chart: Chart; order: readonly string[]; unitsPerEm: number; descender: number }): Promise<{ moved: number; reason: string }> {
+  return callHost<{ moved: number; reason: string }>("arrangeArtboards", opts);
+}
+
+/** Takes away the artboards of as many as `count` of `names`, in that order, whose letters stay in the font. Those with anything else on them stay. */
+export async function putAwayArtboardsInIllustrator(opts: { names: readonly string[]; count: number; /** Of all masters. */ layers: readonly string[]; unitsPerEm: number; descender: number }): Promise<{ gone: string[] }> {
+  return callHost<{ gone: string[] }>("putAwayArtboards", opts);
+}
+
+/** `full`: the document has no room for another artboard, for the reason given. */
+export interface OpenedArtboard {
+  action: "created" | "focused" | "full";
+  glyphName: string;
+  index: number;
+  reason?: string;
+}
+
 export async function openOrCreateGlyphArtboardInIllustrator(opts: {
   glyphName: string;
   glyphChar?: string;
@@ -350,8 +374,10 @@ export async function openOrCreateGlyphArtboardInIllustrator(opts: {
   advanceWidth?: number;
   contours?: GlyphContour[];
   room?: GlyphRoom;
-}): Promise<{ action: "created" | "focused"; glyphName: string; index: number }> {
-  return callHost<{ action: "created" | "focused"; glyphName: string; index: number }>("openOrCreateGlyphArtboard", opts);
+  /** Without it a new artboard goes after the last one. */
+  chart?: Chart;
+}): Promise<OpenedArtboard> {
+  return callHost<OpenedArtboard>("openOrCreateGlyphArtboard", opts);
 }
 
 export async function autoFitArtboardsInIllustrator(opts: {

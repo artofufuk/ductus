@@ -4,15 +4,17 @@ import { onPanelMenu, setPanelMenu, type MenuItem } from "./panel-menu";
 import { useStableCallback } from "./use-stable-callback";
 import { BUILD } from "./version";
 
-export type ShellCommand = "open" | "openProject" | "saveProject" | "saveProjectAs" | "openVersion" | "recoverProject" | "export" | "add" | "sync" | "autofit" | "spacing" | "stageType" | "languages" | "problems" | "info" | "removeLiveFonts" | "updates";
+export type ShellCommand = "open" | "openProject" | "saveProject" | "saveProjectAs" | "openVersion" | "recoverProject" | "export" | "add" | "sync" | "nextLetters" | "arrange" | "autofit" | "spacing" | "stageType" | "languages" | "problems" | "info" | "removeLiveFonts" | "updates";
 
 export interface ShellMenuState {
   hasLetters: boolean;
+  /** Letters are in the font that have no artboard. */
+  hasMoreLetters: boolean;
   /** Commands with a check mark. */
   checked: readonly ShellCommand[];
 }
 
-const NEEDS_LETTERS = new Set<ShellCommand>(["saveProject", "saveProjectAs", "export", "sync", "spacing", "stageType"]);
+const NEEDS_LETTERS = new Set<ShellCommand>(["saveProject", "saveProjectAs", "export", "sync", "arrange", "spacing", "stageType"]);
 
 const MENU: readonly ({ id: ShellCommand; label: string } | null)[] = [
   { id: "openProject", label: "Open Project…" },
@@ -26,6 +28,8 @@ const MENU: readonly ({ id: ShellCommand; label: string } | null)[] = [
   null,
   { id: "add", label: "Add Character…" },
   { id: "sync", label: "Read Artboards Again" },
+  { id: "nextLetters", label: "Next Glyphs on Artboards" },
+  { id: "arrange", label: "Arrange Artboards" },
   { id: "autofit", label: "Fit Artboards to Glyphs" },
   null,
   { id: "spacing", label: "Spacing…" },
@@ -40,7 +44,7 @@ const MENU: readonly ({ id: ShellCommand; label: string } | null)[] = [
 
 const CHECKABLE = new Set<ShellCommand>(["autofit", "stageType", "languages", "problems", "info"]);
 
-export function useShellMenu({ hasLetters, checked }: ShellMenuState, commands: Record<ShellCommand, () => void>): void {
+export function useShellMenu({ hasLetters, hasMoreLetters, checked }: ShellMenuState, commands: Record<ShellCommand, () => void>): void {
   const run = useStableCallback((id: string) => commands[id as ShellCommand]?.());
   useEffect(() => onPanelMenu(run), [run]);
 
@@ -50,9 +54,10 @@ export function useShellMenu({ hasLetters, checked }: ShellMenuState, commands: 
     const items = MENU.map((item): MenuItem | null => item && {
       ...item,
       ...(NEEDS_LETTERS.has(item.id) && { disabled: !hasLetters }),
+      ...(item.id === "nextLetters" && { disabled: !hasMoreLetters }),
       ...(CHECKABLE.has(item.id) && { checked: marked.has(item.id) })
     });
     // Says which build is installed, and does nothing
     setPanelMenu([...items, { id: "version", label: `Ductus ${BUILD}`, disabled: true }]);
-  }, [hasLetters, marks]);
+  }, [hasLetters, hasMoreLetters, marks]);
 }

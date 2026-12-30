@@ -171,6 +171,7 @@ export class ProjectFiles {
     const { session } = this;
     if (session.isOpening || this.isSaving) return;
     session.isOpening = true;
+    session.beginStoppable();
     let name = "";
     try {
       const picked = askWhatToOpen(title, start, [PROJECT_EXTENSION], "Ductus Project");
@@ -234,6 +235,7 @@ export class ProjectFiles {
     const question = `Illustrator or Ductus ended on ${time} before "${copy.familyName}" was saved as a project. There is a copy from then, with ${count} ${count === 1 ? "glyph" : "glyphs"}. Do you want to open it in a new document?\n\n${work.file ? `Your file "${system.path.basename(work.file)}" stays as it is. ` : ""}With No the copy is kept, and Recover Project… in the menu of the panel opens it.`;
     if (!(await askUser("Recover Unsaved Work?", question))) return;
     session.isOpening = true;
+    session.beginStoppable();
     try {
       await showOpened(session, copy, { fileName: copy.familyName, warnings: [] });
       session.report(`Recovered '${copy.familyName}'. Save it as a project to keep it`);

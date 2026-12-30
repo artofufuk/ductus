@@ -17,9 +17,10 @@ export interface PickedFont extends OpenedFont {
 /**
  * Null when the dialog was cancelled. Throws with a sentence that says why a
  * file cannot be opened. `tell` runs before the file is read and now and then
- * meanwhile, with how much is done, from 0 to 1: a large one takes seconds.
+ * meanwhile, with how much is done, from 0 to 1: a large one takes seconds. When
+ * it says false, the file is left as it is and the answer is null.
  */
-export async function pickFont(tell: (fileName: string, done: number) => void): Promise<PickedFont | null> {
+export async function pickFont(tell: (fileName: string, done: number) => boolean): Promise<PickedFont | null> {
   const system = nodeSystem();
   if (!system) throw new Error("Fonts can be opened in Illustrator only");
   const start = window.localStorage.getItem(LAST_DIRECTORY_KEY) || system.path.join(system.os.homedir(), "Desktop");
@@ -35,7 +36,7 @@ export async function pickFont(tell: (fileName: string, done: number) => void): 
     const { done, value } = steps.next();
     if (done) return { ...value, fileName };
     if (Date.now() < pause) continue;
-    tell(fileName, value);
+    if (!tell(fileName, value)) return null;
     await untilPainted();
     pause = Date.now() + SLICE_MS;
   }

@@ -10,12 +10,12 @@ export async function showOpened(session: ArtboardSession, font: FontProject, { 
   const drawable = drawableLetters(font);
   const isTooMany = drawable.length > MOST_ARTBOARDS;
   const names = isTooMany ? lettersToBeginWith(drawable) : drawable.map(({ name }) => name);
-  await session.draw(font, names, true);
-  session.report(`Opened '${font.familyName}'`);
-  if (isTooMany) {
+  const { isStopped } = await session.draw(font, names, true);
+  if (!isStopped) session.report(`Opened '${font.familyName}'`);
+  if (isTooMany && !isStopped) {
     await showAlert(
       `${names.length} of ${drawable.length} Glyphs Are on Artboards`,
-      `Illustrator allows ${MOST_ARTBOARDS} artboards in a document. The other glyphs of "${font.familyName}" are in the font as well, and get an artboard when you double-click them.`,
+      `Illustrator allows ${MOST_ARTBOARDS} artboards in a document. The other ${drawable.length - names.length} glyphs of "${font.familyName}" are in the font as well. Click one in the panel to give it an artboard: a glyph that you have not worked on makes room for it. "Next Glyphs on Artboards" in the menu of the panel shows the next ones all at once.`,
       false
     );
   }
@@ -27,10 +27,14 @@ export async function showOpened(session: ArtboardSession, font: FontProject, { 
 export async function openFontFile(session: ArtboardSession): Promise<void> {
   if (session.isOpening) return;
   session.isOpening = true;
+  session.beginStoppable();
   let fileName = "";
   try {
-    const picked = await pickFont((name, done) => session.report(done > 0 ? `Opening '${name}': ${Math.round(done * 100)}%` : `Opening '${name}'`));
-    if (!picked) return;
+    const picked = await pickFont((name, done) => {
+      session.report(done > 0 ? `Opening '${name}': ${Math.round(done * 100)}%` : `Opening '${name}'`, true);
+      return !session.hasStopped;
+    });
+    if (!picked) return session.hasStopped ? session.report("The font was not opened") : undefined;
     ({ fileName } = picked);
     await showOpened(session, picked.project, picked);
   } catch (error) {

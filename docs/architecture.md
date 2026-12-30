@@ -52,7 +52,7 @@ Each package uses only the ones above it in this list, through their entry point
 | | `lib/write-back`, `lib/merge-reading` | Edits of all panels on their way to the artboards, one after the other, and what was read meanwhile |
 | | `state/`, `lib/history` | The project, and what undo and redo go back to |
 | | `views/`, `components/`, `data/` | The parts of the panel, character ranges |
-| `host-jsx` | `belongings`, `placement`, `reflow` | Which path belongs to which artboard, places for new ones, and artboards that move apart |
+| `host-jsx` | `belongings`, `placement`, `chart`, `reflow` | Which path belongs to which artboard, places for new ones, the fixed places of the usual letters, and artboards that move apart |
 | | `artwork`, `looking`, `changes`, `homes` | The paths of a document, all at once or in parts, how letters were changed together, and which letter each path was a part of before |
 | | `guides`, `layers`, `drawing`, `colors`, `paths` | Metric guides and the frame of a glyph, layers of masters, outlines and what they are painted with |
 | | `reading`, `metadata`, `documents` | Artboards that are read back, the font data in the document, and the document of the font |

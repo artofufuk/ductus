@@ -32,7 +32,7 @@ export function useArtboardSession({ project }: StudioState, dispatch: React.Dis
     };
   }, [files]);
   useSavedFont(session, project);
-  useOutlinesBehind(project, session.isBusyNow);
+  useOutlinesBehind(project, session.isBusyNow, session.documentName);
   useEffect(() => onCrowdedCanvas(() => session.report("The canvas is full: some artboards lie on others. A smaller scale makes room again")), [session]);
 
   useEffect(

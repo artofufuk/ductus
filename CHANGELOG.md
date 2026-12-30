@@ -15,6 +15,12 @@
 
 ### documents and letters
 
+- A font that is opened has artboards for letters that are made of others, too, such as `Á` from `A` and `´`. They had none until somebody clicked them. Their parts are shown behind the artboard, of all letters and no longer of the first 400, and only what has changed is drawn again.
+- In a document with 1,000 artboards, the most that Illustrator allows, a letter that is clicked gets one all the same. A letter that nobody has worked on makes room for it and stays in the font; the status line names it. One with a sketch or anything else on its artboard stays.
+- `Next Glyphs on Artboards` in the menu of the panel puts the next 1,000 letters of a large font in the place of those that are there.
+- In a new document the usual letters have a fixed place each: `A`, `D` and `B` leave room for `C`. Letters of Latin, Greek and Cyrillic, figures, punctuation and currency signs stand in rows of one kind, and others below them. A letter that is wider than its place moves the next ones on. Documents that are arranged in another way stay as they are.
+- `Arrange Artboards` in the menu of the panel puts the letters of any document in these places, with their drawings, guides and hidden masters. Nothing moves while a layer or a path is locked, and the message says which.
+- Opening a font can be stopped with `Stop` or `Escape`. The letters that have no artboard then are in the font.
 - A letter that was deleted and brought back with `Undo` has its artboard, outline and kerning again, and `Redo` deletes it again.
 - A deletion waits until Illustrator has time. If the artboard cannot be deleted at all, the letter stays in the font with its drawing and kerning.
 - Something locked in one letter no longer keeps the others from being changed. The status line names the letter, which stays as it was.

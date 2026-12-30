@@ -1,13 +1,15 @@
 /** Letters that are added to the font by hand. */
-import { codepointForGlyphName, contoursBounds, glyphNameForCharacter, glyphNameForCodepoint } from "@ductus/font-engine";
+import { codepointForGlyphName, contoursBounds, createOutlineResolver, glyphNameForCharacter, glyphNameForCodepoint } from "@ductus/font-engine";
 import type { FontProject, GlyphData } from "@ductus/shared";
 import { getActiveGlyphLayer } from "../state/project-store";
 import type { GlyphSlot } from "../views/GlyphsView";
-import { openOrCreateGlyphArtboardInIllustrator } from "./illustrator";
+import { chartOf } from "./chart";
+import { openOrCreateGlyphArtboardInIllustrator, type OpenedArtboard } from "./illustrator";
 import { defaultAdvanceForGlyph, roomOf } from "./glyph-metrics";
 import { layerNameOf } from "./master-layers";
 
 const CELL_HEIGHT_PT = 180;
+const outlineWithParts = createOutlineResolver();
 
 /** What somebody means who types a letter, the name of a glyph or U+XXXX. */
 export function slotOf(text: string, project?: FontProject): Omit<GlyphSlot, "drawn"> {
@@ -30,21 +32,23 @@ export function withGlyphFor(slot: GlyphSlot, project: FontProject, advanceWidth
   return { ...project, glyphs: { ...project.glyphs, [name]: glyph } };
 }
 
-/** Goes to the artboard of a letter, or makes one that shows what the font has of it. */
-export async function openArtboardOf(slot: GlyphSlot, project: FontProject): Promise<{ isNew: boolean }> {
+/** Goes to the artboard of a letter, or makes one that shows what the font has of it. A new one stands in its place of the chart where the document is arranged so. */
+export async function openArtboardOf(slot: GlyphSlot, project: FontProject): Promise<OpenedArtboard> {
   const glyph = project.glyphs[slot.name];
   const layer = glyph && getActiveGlyphLayer(project, glyph);
   const contours = layer?.contours ?? [];
-  const box = contoursBounds(contours);
-  const { action } = await openOrCreateGlyphArtboardInIllustrator({
+  // One that is made of others needs room for them, too
+  const box = contoursBounds(glyph ? outlineWithParts(project, slot.name, project.activeMasterId) : contours);
+  return openOrCreateGlyphArtboardInIllustrator({
     glyphName: slot.name,
-    glyphChar: slot.char,
+    // The faint character to draw over is not for a letter whose parts show it
+    glyphChar: box ? " " : slot.char,
     metrics: project.metrics,
     layerName: layerNameOf(project, project.activeMasterId),
     cellHeightPt: CELL_HEIGHT_PT,
     advanceWidth: layer?.advanceWidth ?? usualAdvance(slot, project),
     contours,
-    ...(box && { room: roomOf(box) })
+    ...(box && { room: roomOf(box) }),
+    chart: chartOf(project, [slot])
   });
-  return { isNew: action === "created" };
 }

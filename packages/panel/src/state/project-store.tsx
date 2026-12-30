@@ -32,6 +32,8 @@ export interface StudioState {
   selectedGlyphName: string;
   selectedNodes: SelectedNodeRef[];
   statusMessage: string;
+  /** Ends the work that the message is about, where somebody may stop it. */
+  stopWork: (() => void) | null;
   /** Counts undo and redo, whose outlines have to go back to the artboards. */
   historySteps: number;
   /** Counts the fonts that were opened, one with every document. What is typed for one is not for the next. */
@@ -51,7 +53,7 @@ export type StudioAction =
   | { type: "SELECT_GLYPH"; name: string }
   | { type: "SELECT_NODES"; nodes: SelectedNodeRef[] }
   | { type: "SET_ACTIVE_MASTER"; masterId: string }
-  | { type: "SET_STATUS"; message: string };
+  | { type: "SET_STATUS"; message: string; stop?: () => void };
 
 function normalizeDemoProject(raw: FontProject): FontProject {
   const glyphs: Record<string, GlyphData> = {};
@@ -227,7 +229,8 @@ function reducer(state: StudioState, action: StudioAction): StudioState {
     case "SET_STATUS":
       return {
         ...state,
-        statusMessage: action.message
+        statusMessage: action.message,
+        stopWork: action.stop ?? null
       };
     default:
       return state;
@@ -316,6 +319,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       selectedGlyphName: selectedGlyphName ?? chosenIn(project, FIRST_LETTER),
       selectedNodes: [],
       statusMessage: "",
+      stopWork: null,
       openedFonts: 0,
       historySteps: 0,
       isUndone: false

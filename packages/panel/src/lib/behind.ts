@@ -8,8 +8,10 @@ import { showBehindInIllustrator } from "./illustrator";
 const KEY = "ductus.behind.v1";
 export const ALL_MASTERS = "*";
 const DELAY_MS = 350;
-const BATCH = 14;
-/** Drawing more takes Illustrator too long. */
+/** Illustrator looks through all artboards for each part, which costs more than drawing sixty letters. */
+const BATCH = 60;
+const BATCH_NODES = 3000;
+/** Drawing the letters of other masters for more takes Illustrator too long. */
 const MOST_GLYPHS = 400;
 
 const listeners = new Set<() => void>();
@@ -52,7 +54,7 @@ const partsOf = new WeakMap<GlyphContour[], GlyphContour[]>();
 /** The parts of letters that have an artboard: they are no paths there, and are shown where the font has them. */
 export function partsBehind(project: FontProject): { glyphName: string; contours: GlyphContour[] }[] {
   const shown = artboardMasterId(project);
-  return Object.values(project.glyphs).filter(({ sourceDrawing, components }) => sourceDrawing && components.length > 0).slice(0, MOST_GLYPHS).flatMap(({ name }) => {
+  return Object.values(project.glyphs).filter(({ sourceDrawing, components }) => sourceDrawing && components.length > 0).flatMap(({ name }) => {
     const all = outlineWithParts(project, name, shown);
     const parts = partsOf.get(all) ?? all.slice(masterLayer(project, name, shown)?.contours.length ?? 0);
     partsOf.set(all, parts);
@@ -60,10 +62,37 @@ export function partsBehind(project: FontProject): { glyphName: string; contours
   });
 }
 
-/** Keeps what is behind the letters as the font has it. `isBusy` says that Illustrator has other work to do first. */
-export function useOutlinesBehind(project: FontProject, isBusy: () => boolean): void {
+/** What is behind the letters, by their names. */
+export function behindByLetter(project: FontProject, choice: string): Map<string, GlyphContour[][]> {
+  const found = new Map<string, GlyphContour[][]>();
+  for (const { glyphName, contours } of [...outlinesBehind(project, choice), ...partsBehind(project)]) {
+    const own = found.get(glyphName);
+    if (own) own.push(contours);
+    else found.set(glyphName, [contours]);
+  }
+  return found;
+}
+
+const isSame = (a: GlyphContour[][] | undefined, b: GlyphContour[][] | undefined) => a === b || (a !== undefined && b !== undefined && a.length === b.length && a.every((contours, i) => contours === b[i]));
+
+/** The next few letters behind which something else has to be drawn, and those with nothing behind them any more. Null when all is as it should be. */
+export function nextBehind(drawn: ReadonlyMap<string, GlyphContour[][]>, wanted: ReadonlyMap<string, GlyphContour[][]>): { names: string[]; gone: string[] } | null {
+  const names: string[] = [];
+  let nodes = 0;
+  for (const [name, own] of wanted) {
+    if (isSame(drawn.get(name), own)) continue;
+    nodes += own.reduce((sum, contours) => contours.reduce((all, contour) => all + contour.nodes.length, sum), 0);
+    if (names.length === BATCH || (names.length > 0 && nodes > BATCH_NODES)) break;
+    names.push(name);
+  }
+  const gone = [...drawn.keys()].filter((name) => !wanted.has(name));
+  return names.length > 0 || gone.length > 0 ? { names, gone } : null;
+}
+
+/** Keeps what is behind the letters of a document as the font has it. `isBusy` says that Illustrator has other work to do first. */
+export function useOutlinesBehind(project: FontProject, isBusy: () => boolean, documentName: () => string): void {
   const choice = useBehind();
-  const drawn = useRef<{ glyphName: string; contours: GlyphContour[] }[]>([]);
+  const drawn = useRef<{ document: string | null; letters: Map<string, GlyphContour[][]> }>({ document: null, letters: new Map() });
   const run = useRef(0);
   useEffect(() => {
     if (!isRunningInIllustrator()) return;
@@ -74,25 +103,29 @@ export function useOutlinesBehind(project: FontProject, isBusy: () => boolean): 
         window.setTimeout(() => void attempt(), DELAY_MS);
         return;
       }
-      const wanted = [...outlinesBehind(project, choice), ...partsBehind(project)];
-      const last = drawn.current;
-      if (wanted.length === last.length && wanted.every((own, i) => own.glyphName === last[i].glyphName && own.contours === last[i].contours)) return;
+      const wanted = behindByLetter(project, choice);
       const { unitsPerEm, descender } = project.metrics;
+      const document = documentName();
+      // Of another document it is not known what is there
+      if (drawn.current.document !== document) drawn.current = { document: null, letters: new Map() };
+      const { letters } = drawn.current;
       try {
-        for (let i = 0; i === 0 || i < wanted.length; i += BATCH) {
-          await showBehindInIllustrator({ glyphs: wanted.slice(i, i + BATCH), isFirst: i === 0, unitsPerEm, descender });
-          if (mine !== run.current) {
-            drawn.current = [];
-            return;
-          }
+        for (;;) {
+          const isFirst = drawn.current.document === null;
+          const next = nextBehind(letters, wanted) ?? (isFirst ? { names: [], gone: [] } : null);
+          if (!next || mine !== run.current) return;
+          const glyphs = next.names.flatMap((glyphName) => wanted.get(glyphName)!.map((contours) => ({ glyphName, contours })));
+          await showBehindInIllustrator({ glyphs, gone: next.gone, isFirst, unitsPerEm, descender });
+          drawn.current.document = document;
+          for (const name of next.gone) letters.delete(name);
+          for (const name of next.names) letters.set(name, wanted.get(name)!);
         }
-        drawn.current = wanted;
       } catch {
-        // Illustrator is busy; the next edit tries again
-        drawn.current = [];
+        // Illustrator is busy; the next edit tries again, from the beginning
+        drawn.current = { document: null, letters: new Map() };
       }
     };
     const timer = window.setTimeout(() => void attempt(), DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [project, choice, isBusy]);
+  }, [project, choice, isBusy, documentName]);
 }

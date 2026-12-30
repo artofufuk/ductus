@@ -1,7 +1,7 @@
 /** What is done with several letters at once: color labels, leaving them out of the font, deleting them. */
-import { deleteLetters, hasOutline, isPart } from "@ductus/font-engine";
+import { deleteLetters, isPart } from "@ductus/font-engine";
 import type { FontProject, GlyphData } from "@ductus/shared";
-import { activeDrawing } from "../state/project-store";
+import { isDrawn } from "../state/project-store";
 
 export { deleteLetters };
 
@@ -30,21 +30,31 @@ export const MOST_ARTBOARDS = 1000;
 /** Latin with its accents, punctuation and currency signs. */
 const isCommonCharacter = (cp: number) => (cp > 0x20 && cp <= 0x17f) || (cp >= 0x2010 && cp <= 0x203a) || (cp >= 0x20a0 && cp <= 0x20bf);
 
-/** Letters that have an outline in the master that is worked on. */
-export const drawableLetters = (font: FontProject): GlyphData[] => Object.values(font.glyphs).filter((glyph) => hasOutline(activeDrawing(font, glyph)));
+/** Letters that show something in the master that is worked on: an outline of their own, or other letters that they are made of. */
+export const drawableLetters = (font: FontProject): GlyphData[] => Object.values(font.glyphs).filter((glyph) => isDrawn(font, glyph));
 
-/** Fill the first document, prioritizing common characters and then other encoded glyphs. */
-export function lettersToBeginWith(drawable: readonly GlyphData[]): string[] {
-  const names: string[] = [];
-  for (const priority of [0, 1, 2]) {
-    for (const { name, unicode } of drawable) {
-      const group = unicode == null ? 2 : isCommonCharacter(unicode) ? 0 : 1;
-      if (group !== priority) continue;
-      names.push(name);
-      if (names.length === MOST_ARTBOARDS) return names;
-    }
-  }
-  return names;
+/** Whether letters are drawn in the font that no artboard shows. */
+export function hasMoreLetters(font: FontProject): boolean {
+  for (const name in font.glyphs) if (!font.glyphs[name].sourceDrawing && isDrawn(font, font.glyphs[name])) return true;
+  return false;
+}
+
+/** In the order in which letters get artboards: common characters, other characters, and then those without one. */
+export function lettersByNeed(drawable: readonly GlyphData[]): string[] {
+  const groups: string[][] = [[], [], []];
+  for (const { name, unicode } of drawable) groups[unicode == null ? 2 : isCommonCharacter(unicode) ? 0 : 1].push(name);
+  return groups.flat();
+}
+
+/** As many as fit into a document. */
+export const lettersToBeginWith = (drawable: readonly GlyphData[]): string[] => lettersByNeed(drawable).slice(0, MOST_ARTBOARDS);
+
+/** The letters that follow those on artboards, as many as fit into a document. After the last ones it begins with the first. */
+export function nextLetters(font: FontProject): string[] {
+  const names = lettersByNeed(drawableLetters(font));
+  const last = names.reduce((found, name, i) => (font.glyphs[name].sourceDrawing ? i : found), -1);
+  const from = last + 1 < names.length ? last + 1 : 0;
+  return names.slice(from, from + MOST_ARTBOARDS);
 }
 
 const change = (project: FontProject, names: readonly string[], edit: (glyph: GlyphData) => GlyphData): FontProject => ({

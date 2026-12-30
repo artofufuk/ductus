@@ -29,6 +29,29 @@
   background: var(--ai-bg-well);
   color: var(--ai-text);
   border-bottom: 1px solid var(--ai-border);
+  display: flex;
+  align-items: center;
+}
+
+.ai-status-notice-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.ai-status-notice-stop {
+  pointer-events: auto;
+  margin: -1px 0 -1px 8px;
+  padding: 0 8px;
+  height: 17px;
+  border: 1px solid var(--ai-border);
+  border-radius: 9px;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+
+.ai-status-notice-stop:hover {
+  background: var(--ai-hover);
 }
 
 .ai-drawer-title {

@@ -6,6 +6,7 @@
 import {
   artboardMasterId,
   contoursBounds,
+  createOutlineResolver,
   defaultMasterId,
   hasOutline,
   masterLayer,
@@ -19,6 +20,7 @@ import { askUser, messageOf, reasonOf, showAlert } from "../lib/alert";
 import { readBackup } from "../lib/backup";
 import { IllustratorBusy, isRunningInIllustrator, readAutoFitSetting, reloadHost } from "../lib/cep";
 import {
+  arrangeArtboardsInIllustrator,
   autoFitArtboardsInIllustrator,
   confirmReadingInIllustrator,
   documentNameFromIllustrator,
@@ -30,21 +32,27 @@ import {
   PART_MS,
   PART_PAUSE_MS,
   pullPartFromIllustrator,
+  putAwayArtboardsInIllustrator,
   readFontDataFromIllustrator,
   removeMasterLayerInIllustrator,
   showMasterInIllustrator,
   syncGuidesInIllustrator,
   TRUSTED_KEY,
-  type DocumentSignature
+  type DocumentSignature,
+  type OpenedArtboard
 } from "../lib/illustrator";
+import { chartOf } from "../lib/chart";
 import { decodeFontData, FontParts, isSameFont } from "../lib/font-data";
 import { roomOf } from "../lib/glyph-metrics";
 import { chooseKernMaster } from "../lib/kern-master";
+import { drawableLetters, lettersByNeed } from "../lib/letters";
 import { layerNameOf, layersFor, layersToRead, withLayerNames } from "../lib/master-layers";
 import { mergeReading } from "../lib/merge-reading";
+import { openArtboardOf } from "../lib/new-glyph";
 import { pause } from "../lib/slices";
 import { isWritingBack, lockedMessage } from "../lib/write-back";
-import { activeDrawing, createBlankProject, getActiveGlyphLayer, type StudioAction } from "../state/project-store";
+import { activeDrawing, createBlankProject, getActiveGlyphLayer, isDrawn, type StudioAction } from "../state/project-store";
+import type { GlyphSlot } from "../views/GlyphsView";
 import { ArtboardReading, namingNote } from "./artboard-reading";
 import { FontKeeper, rest } from "./font-keeper";
 import { LiveFont } from "./live-font";
@@ -57,6 +65,10 @@ const LONGEST_LOOK_PAUSE_MS = 4000;
 const DRAW_BATCH = 12;
 /** A batch has no more points than this, unless a single letter does. */
 const DRAW_BATCH_NODES = 1200;
+/** So many artboards are taken away while Illustrator stands still. */
+const PUT_AWAY_BATCH = 60;
+/** So many letters make room for one, which may be wider than each of them. */
+const MOST_FOR_ONE = 8;
 
 /** What came of drawing a font. */
 export interface Drawing {
@@ -65,6 +77,8 @@ export interface Drawing {
   /** Letters that found no artboard, and why. */
   left?: string[];
   reason?: string;
+  /** Somebody has stopped it before all had an artboard. */
+  isStopped?: boolean;
   document?: string;
   note?: string;
 }
@@ -99,6 +113,10 @@ export class ArtboardSession {
   private missed: string | null = null;
   /** Somebody wanted to have a document read that is not in front any more, or was saved under another name. */
   private isCutOff = false;
+  private isStopped = false;
+  /** When each letter was worked on last, for those to make room that nobody needs. */
+  private readonly usedAt = new Map<string, number>();
+  private uses = 0;
 
   constructor(
     font: FontProject,
@@ -112,7 +130,25 @@ export class ArtboardSession {
   /** Whether Illustrator has no time for anything that can wait. */
   isBusyNow = (): boolean => this.isSyncing || this.isLoading || this.isSwitching || this.isOpening || this.reading !== null || isWritingBack();
 
-  report = (message: string): void => this.dispatch({ type: "SET_STATUS", message });
+  /** With `canStop` the message has a button that calls stop(). */
+  report = (message: string, canStop = false): void => this.dispatch({ type: "SET_STATUS", message, ...(canStop && { stop: this.stop }) });
+
+  documentName = (): string => this.keeper.document;
+
+  /** Whoever opens a font or puts letters on artboards comes to an end as soon as possible. */
+  stop = (): void => {
+    this.isStopped = true;
+  };
+
+  /** Whether somebody has asked for that since the work began. */
+  get hasStopped(): boolean {
+    return this.isStopped;
+  }
+
+  /** Work begins that can be stopped. */
+  beginStoppable(): void {
+    this.isStopped = false;
+  }
 
   /** Saves the font in the document, which has to wait until all of it is read. */
   save = async (): Promise<void> => {
@@ -190,6 +226,8 @@ export class ArtboardSession {
       return { drawn: 0, note: "The panel runs outside Illustrator; the project was taken over." };
     }
     while (this.isSyncing || this.isLoading) await pause(50);
+    // Whoever opens a font has begun already, and may have been stopped since
+    if (!this.isOpening) this.beginStoppable();
     this.isSyncing = true;
     this.stopReading();
     try {
@@ -210,15 +248,13 @@ export class ArtboardSession {
 
       const boxes = boxesOf(next, names);
       const drawable = [...boxes.keys()].map((name) => next.glyphs[name]);
-      const { artboards, left, reason } = await this.drawBatches(next, drawable, boxes, { layerName, isNew: newDocument });
-      // Read back they would be the same, and that takes far longer than drawing them. What found no place stays in the font
-      const missing = new Set(left);
-      this.trustArtboards(next, drawable.filter(({ name }) => !missing.has(name)));
-      this.report(`'${next.familyName}' is on ${artboards} artboards`);
-      if (left.length > 0) {
+      const { artboards, left, reason, isStopped } = await this.drawBatches(next, drawable, boxes, { layerName, isNew: newDocument });
+      this.trustDrawn(next, drawable, left);
+      this.report(isStopped ? `Stopped. ${drawable.length - left.length} of ${drawable.length} glyphs are on artboards, and the others are in the font` : `'${next.familyName}' is on ${artboards} artboards`);
+      if (left.length > 0 && !isStopped) {
         await showAlert(`${left.length} ${left.length === 1 ? "Glyph Has" : "Glyphs Have"} No Artboard`, `${reason}.\n\nNothing is lost: they are in the font, and only without an artboard. The first are ${left.slice(0, 12).join(", ")}.`, false);
       }
-      return { drawn: drawable.length - left.length, artboards, ...(left.length > 0 && { left, reason }), document: this.keeper.document };
+      return { drawn: drawable.length - left.length, artboards, ...(left.length > 0 && { left, reason }), ...(isStopped && { isStopped }), document: this.keeper.document };
     } finally {
       this.isSyncing = false;
       // Learns at once what the artboards look like, or the first edit after this would be taken for a part of it
@@ -231,14 +267,21 @@ export class ArtboardSession {
     glyphs: readonly GlyphData[],
     boxes: ReadonlyMap<string, BoundingBox>,
     { layerName, isNew }: { layerName: string; isNew: boolean }
-  ): Promise<{ artboards: number; left: string[]; reason: string }> {
+  ): Promise<{ artboards: number; left: string[]; reason: string; isStopped: boolean }> {
     // As high as the font needs; a single ornament of several ems gets a larger artboard of its own
     const { unitsPerEm } = font.metrics;
     const highest = (by: (box: BoundingBox) => number) => [...boxes.values()].reduce((most, box) => Math.max(most, by(box)), 0);
     const above = Math.min(1.25 * unitsPerEm, highest((box) => box.yMax));
     const below = Math.min(0.6 * unitsPerEm, highest((box) => -box.yMin));
-    const outcome = { artboards: 0, left: [] as string[], reason: "" };
+    const outcome = { artboards: 0, left: [] as string[], reason: "", isStopped: false };
     for (let i = 0; i < glyphs.length; ) {
+      if (this.isStopped) {
+        outcome.isStopped = true;
+        outcome.left.push(...glyphs.slice(i).map(({ name }) => name));
+        // The window shows what there is
+        if (i > 0) await drawGlyphsInIllustrator({ glyphs: [], metrics: font.metrics, layerName, isNew, isLast: true });
+        break;
+      }
       const batch: { name: string; advanceWidth: number; contours: GlyphData["contours"] }[] = [];
       for (let nodes = 0; i < glyphs.length && batch.length < DRAW_BATCH; i++) {
         const { advanceWidth, contours } = getActiveGlyphLayer(font, glyphs[i]);
@@ -256,10 +299,136 @@ export class ArtboardSession {
       outcome.artboards = artboards;
       outcome.left.push(...left);
       outcome.reason = reason || outcome.reason;
-      this.report(`Drawing ${i} of ${glyphs.length}`);
+      this.report(`Drawing ${i} of ${glyphs.length}`, i < glyphs.length);
     }
     return outcome;
   }
+
+  /** Read back they would be the same, and that takes far longer than drawing them. What found no place, `left`, stays in the font. */
+  private trustDrawn(font: FontProject, drawable: readonly GlyphData[], left: readonly string[]): void {
+    const missing = new Set(left);
+    this.trustArtboards(font, drawable.filter(({ name }) => !missing.has(name)));
+  }
+
+  /**
+   * Goes to the artboard of a letter, or makes one. In a document that takes no
+   * more, letters that nobody has worked on for the longest time make room: they
+   * stay in the font, and only their artboards go.
+   */
+  openArtboard = async (slot: GlyphSlot, project: FontProject): Promise<OpenedArtboard & { putAway: string[] }> => {
+    const { document } = this.keeper;
+    this.use(slot.name);
+    const putAway: string[] = [];
+    let opened = await openArtboardOf(slot, project);
+    while (opened.action === "full" && putAway.length < MOST_FOR_ONE) {
+      await this.settle();
+      // Somebody may have gone to another document in the meantime, where nothing has to make room
+      if (this.keeper.document !== document || (await documentNameFromIllustrator()) !== document) throw new Error("Another document is in front now");
+      const gone = await this.whileSyncing(() => this.putAway(this.leastNeeded(slot.name), 1));
+      if (gone.length === 0) break;
+      putAway.push(...gone);
+      opened = await openArtboardOf(slot, project);
+    }
+    return { ...opened, putAway };
+  };
+
+  /** Somebody works on a letter. */
+  use = (name: string): void => {
+    this.usedAt.set(name, ++this.uses);
+  };
+
+  /** Letters on artboards, first those that make room before others: not worked on, and the least common ones. */
+  private leastNeeded(except: string): string[] {
+    const { glyphs } = this.font;
+    const names = lettersByNeed(Object.values(glyphs).filter(({ name, sourceDrawing }) => sourceDrawing && name !== except)).reverse();
+    return names.map((name, i) => ({ name, i, used: this.usedAt.get(name) ?? 0 })).sort((a, b) => a.used - b.used || a.i - b.i).map(({ name }) => name);
+  }
+
+  private async whileSyncing<T>(work: () => Promise<T>): Promise<T> {
+    this.isSyncing = true;
+    this.stopReading();
+    try {
+      return await work();
+    } finally {
+      this.isSyncing = false;
+      window.setTimeout(() => void this.sync(true), 0);
+    }
+  }
+
+  /**
+   * Takes artboards away and keeps their letters in the font. The font says first
+   * that the letters have none: a missing artboard of a letter that has one means
+   * that somebody has deleted the letter.
+   */
+  private async putAway(names: readonly string[], count: number): Promise<string[]> {
+    const before = this.font;
+    const candidates = names.filter((name) => before.glyphs[name]?.sourceDrawing);
+    const { unitsPerEm, descender } = metricsOnArtboards(before);
+    const layers = [...new Set(before.masters.flatMap((master) => [layerNameOf(before, master.id), ...(master.moreLayers ?? [])]))];
+    this.show(changed(before, candidates, ({ sourceDrawing: _gone, ...glyph }) => glyph));
+    let gone: string[] = [];
+    try {
+      ({ gone } = await putAwayArtboardsInIllustrator({ names: candidates, count, layers, unitsPerEm, descender }));
+    } finally {
+      const isGone = new Set(gone);
+      this.show(changed(this.font, candidates.filter((name) => !isGone.has(name)), (_glyph, name) => before.glyphs[name]));
+    }
+    return gone;
+  }
+
+  /** Puts other letters of the font on the artboards, in the place of those that are there. */
+  changeLetters = async (names: readonly string[]): Promise<void> => {
+    if (!isRunningInIllustrator() || this.isOpening) return;
+    this.isOpening = true;
+    this.beginStoppable();
+    try {
+      // What is on the artboards comes into the font before they go
+      await this.upToDate();
+      const { drawn, kept, left, reason, isStopped } = await this.whileSyncing(() => this.replaceLetters(names));
+      await this.keeper.save();
+      const total = drawableLetters(this.font).length;
+      this.report(isStopped ? `Stopped with ${drawn} glyphs on artboards. All ${total} are in the font` : `${drawn + kept} of ${total} glyphs are on artboards`);
+      if (left.length > 0 && !isStopped) await showAlert(`${left.length} ${left.length === 1 ? "Glyph Has" : "Glyphs Have"} No Artboard`, `${reason}.\n\nNothing is lost: they are in the font, and only without an artboard.`, false);
+    } catch (error) {
+      await showAlert("The Glyphs Could Not Be Changed", `${reasonOf(error)} Nothing is lost: all glyphs are in the font.`);
+    } finally {
+      this.isOpening = false;
+    }
+  };
+
+  private async replaceLetters(names: readonly string[]): Promise<{ drawn: number; kept: number; left: string[]; reason: string; isStopped: boolean }> {
+    const wanted = new Set(names);
+    const others = Object.values(this.font.glyphs).filter(({ name, sourceDrawing }) => sourceDrawing && !wanted.has(name)).map(({ name }) => name);
+    let kept = 0;
+    for (let i = 0; i < others.length && !this.isStopped; i += PUT_AWAY_BATCH) {
+      const part = others.slice(i, i + PUT_AWAY_BATCH);
+      kept += part.length - (await this.putAway(part, part.length)).length;
+      this.report(`Making room: ${Math.min(i + PUT_AWAY_BATCH, others.length)} of ${others.length}`, true);
+    }
+    const next = withLayerNames(this.font);
+    const boxes = boxesOf(next, names.filter((name) => next.glyphs[name] && !next.glyphs[name].sourceDrawing));
+    const drawable = [...boxes.keys()].map((name) => next.glyphs[name]);
+    const { left, reason, isStopped } = await this.drawBatches(next, drawable, boxes, { layerName: layerNameOf(next, artboardMasterId(next)), isNew: false });
+    this.trustDrawn(next, drawable, left);
+    // A document has one artboard at least, so the last one could not go before
+    if (kept > 0 && !isStopped) kept -= (await this.putAway(others, kept)).length;
+    return { drawn: drawable.length - left.length, kept, left, reason, isStopped: isStopped || this.isStopped };
+  }
+
+  /** Puts the artboards of all letters in the order of the alphabet, with a place for those that are still to come. */
+  arrange = async (): Promise<void> => {
+    if (!isRunningInIllustrator()) return this.report("Artboards are arranged in Illustrator.");
+    try {
+      await this.settle();
+      const { font } = this;
+      const { unitsPerEm, descender } = metricsOnArtboards(font);
+      const { moved, reason } = await this.whileSyncing(() => arrangeArtboardsInIllustrator({ chart: chartOf(font), order: lettersByNeed(Object.values(font.glyphs).filter(({ sourceDrawing }) => sourceDrawing)), unitsPerEm, descender }));
+      if (reason) await showAlert("The Artboards Were Not Arranged", `${reasonOf(reason)} They stand where they were.`, false);
+      else this.report(moved > 0 ? `Arranged ${moved} artboard(s). Edit > Undo in Illustrator brings them back` : "The artboards are arranged already");
+    } catch (error) {
+      await showAlert("The Artboards Could Not Be Arranged", reasonOf(error));
+    }
+  };
 
   /** `glyphs` of `font` have artboards that show them as they are; those that `mayTrust` leaves out are read. */
   private trustArtboards(font: FontProject, glyphs: readonly GlyphData[], mayTrust: (font: FontProject, name: string) => boolean = () => true): void {
@@ -589,13 +758,28 @@ export class ArtboardSession {
   }
 }
 
-/** The boxes of all letters that are drawn, or of those in `names`. */
+/** `font` with some of its letters changed, if there are any. */
+function changed(font: FontProject, names: readonly string[], change: (glyph: GlyphData, name: string) => GlyphData): FontProject {
+  if (names.length === 0) return font;
+  const glyphs = { ...font.glyphs };
+  for (const name of names) if (glyphs[name]) glyphs[name] = change(glyphs[name], name);
+  return { ...font, glyphs };
+}
+
+/**
+ * The boxes of all letters that are drawn, or of those in `names`, in the order
+ * of these. Of one that is made of others, it is the box of these: they are shown
+ * behind its artboard, where they are no paths.
+ */
 function boxesOf(font: FontProject, names?: readonly string[]): Map<string, BoundingBox> {
-  const wanted = names && new Set(names);
+  const outlineWithParts = createOutlineResolver();
+  const wanted = names ? names.flatMap((name) => font.glyphs[name] ?? []) : Object.values(font.glyphs);
   return new Map(
-    Object.values(font.glyphs).flatMap((glyph) => {
+    wanted.flatMap((glyph) => {
+      if (!isDrawn(font, glyph)) return [];
       const drawing = activeDrawing(font, glyph);
-      const box = hasOutline(drawing) && (!wanted || wanted.has(glyph.name)) ? contoursBounds(outlineOf(drawing)) : null;
+      const isWhole = hasOutline(drawing) && (drawing.components?.length ?? 0) === 0;
+      const box = contoursBounds(isWhole ? outlineOf(drawing) : outlineWithParts(font, glyph.name, font.activeMasterId));
       return box ? [[glyph.name, box] as const] : [];
     })
   );
