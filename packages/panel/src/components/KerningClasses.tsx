@@ -1,6 +1,7 @@
 import { autoKerningClasses, glyphNameForChar, removeKerningClass, setGlyphClass } from "@ductus/font-engine";
 import type { FontProject } from "@ductus/shared";
 import { useState } from "react";
+import { useStudio } from "../state/project-store";
 import { Icon } from "./Icons";
 import { TextInput } from "./NumberInput";
 import { ToolbarFooter } from "./ToolbarFooter";
@@ -10,24 +11,52 @@ const PREFIX: Record<Side, string> = { left: "@MMK_L_", right: "@MMK_R_" };
 const shortName = (name: string) => `@${name.replace(/^@MMK_[LR]_|^public\.kern[12]\./, "")}`;
 
 /** Letters that are kerned alike: those that stand first in a pair by their right side, those that follow by their left. */
-export function KerningClasses({ project, masterId, onChange }: { project: FontProject; masterId: string; onChange: (project: FontProject, message: string) => void }) {
+export function KerningClasses({ masterId }: { masterId: string }) {
+  const { state: { project }, dispatch } = useStudio();
+  const onChange = (next: FontProject, message: string) => dispatch({ type: "COMMIT_PROJECT", project: next, message });
   const [side, setSide] = useState<Side>("left");
   const [chosen, setChosen] = useState("");
   const [isAdding, setAdding] = useState(false);
   const classes = Object.entries(project.kerningClasses[side]).sort(([a], [b]) => a.localeCompare(b));
-  const letterOf = (name: string) => project.glyphs[name]?.character ?? name;
-  /** Letters may be typed as they are, with or without spaces; longer names count as glyph names. */
-  const glyphsIn = (text: string) =>
-    [...new Set(text.trim().split(/[\s,]+/).flatMap((word) => (project.glyphs[word] && word.length > 1 ? [word] : [...word].map((character) => glyphNameForChar(project, character) ?? character))))].filter((name) => project.glyphs[name]);
+  const letterOf = (name: string) => {
+    const character = project.glyphs[name]?.character;
+    return character && !/[,\s]/.test(character) && glyphNameForChar(project, character) === name ? character : name;
+  };
+  /** Spaces separate names or runs of letters. A comma is itself a letter. */
+  const glyphsIn = (text: string) => {
+    const members = new Set<string>();
+    const hasGlyph = (name: string) => Object.prototype.hasOwnProperty.call(project.glyphs, name);
+    for (const word of text.split(/\s+/)) {
+      if (word.length > 1 && hasGlyph(word)) {
+        members.add(word);
+        continue;
+      }
+      for (const character of word) {
+        const name = glyphNameForChar(project, character) ?? character;
+        if (!hasGlyph(name)) {
+          dispatch({ type: "SET_STATUS", message: `The font has no ${character}` });
+          return null;
+        }
+        members.add(name);
+      }
+    }
+    if (members.size === 0) {
+      dispatch({ type: "SET_STATUS", message: "Enter at least one letter" });
+      return null;
+    }
+    return [...members];
+  };
 
   const setMembers = (name: string, text: string) => {
     const members = glyphsIn(text);
-    onChange(members.length > 0 ? setGlyphClass(project, side, name, members) : removeKerningClass(project, side, name), shortName(name));
+    const before = project.kerningClasses[side][name];
+    if (!members || (members.length === before.length && members.every((member, i) => member === before[i]))) return;
+    onChange(setGlyphClass(project, side, name, members), shortName(name));
   };
   const add = (text: string) => {
     const members = glyphsIn(text);
+    if (!members) return;
     setAdding(false);
-    if (members.length === 0) return;
     let name = `${PREFIX[side]}${members[0]}`;
     for (let n = 2; project.kerningClasses[side][name]; n++) name = `${PREFIX[side]}${members[0]}_${n}`;
     setChosen(name);

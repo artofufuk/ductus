@@ -22,7 +22,7 @@ interface KerningViewProps {
 
 /** The pairs and the classes of the master that is kerned. */
 export function KerningView(props: KerningViewProps) {
-  const { state, dispatch } = useStudio();
+  const { state } = useStudio();
   const { project } = state;
   const { masterId } = useKernMaster(project);
   const [tab, setTab] = useState<Tab>("pairs");
@@ -36,7 +36,7 @@ export function KerningView(props: KerningViewProps) {
           </button>
         ))}
       </div>
-      {tab === "classes" ? <KerningClasses project={project} masterId={masterId} onChange={(next, message) => dispatch({ type: "COMMIT_PROJECT", project: next, message })} /> : <Pairs {...props} />}
+      {tab === "classes" ? <KerningClasses masterId={masterId} /> : <Pairs {...props} />}
     </div>
   );
 }

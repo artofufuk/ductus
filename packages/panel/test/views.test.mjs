@@ -187,6 +187,56 @@ describe("the kerning panel", () => {
     await view.press("Delete Class");
     assert.deepEqual(view.font().kerningClasses.left, {});
   });
+
+  const classFont = {
+    ...one,
+    glyphs: {
+      ...one.glyphs,
+      comma: { ...one.glyphs.e, name: "comma", character: ",", unicode: 44 },
+      "A.alt": { ...one.glyphs.A, name: "A.alt" },
+    },
+    kerningClasses: { left: { "@MMK_L_punct": ["comma", "A.alt"] }, right: { "@MMK_R_gap": ["space", "A"] } },
+    kerning: [{ left: "@MMK_L_punct", right: "V", value: -90 }, { left: "V", right: "@MMK_R_gap", value: -40 }],
+  };
+
+  it("keeps commas, spaces and alternates in edited classes on both sides", async () => {
+    const view = await open("Kerning", classFont);
+    await view.press("Classes");
+    await view.pressOn(view.rows()[0]);
+    assert.equal(view.field("Letters of @punct").value, "comma A.alt");
+    await view.fill("Letters of @punct", ", , A.alt");
+    assert.equal(view.state().past.newest, null);
+    await view.fill("Letters of @punct", ", A.alt e");
+    assert.deepEqual(view.font().kerningClasses.left["@MMK_L_punct"], ["comma", "A.alt", "e"]);
+    assert.equal(getKerningValue(view.font(), "comma", "V").value, -90);
+    await view.press("Second Letter");
+    await view.pressOn(view.rows()[0]);
+    assert.equal(view.field("Letters of @gap").value, "space A");
+    await view.fill("Letters of @gap", "space AÁ");
+    assert.deepEqual(view.font().kerningClasses.right["@MMK_R_gap"], ["space", "A", "Aacute"]);
+    assert.equal(getKerningValue(view.font(), "V", "space").value, -40);
+  });
+
+  it("leaves the class and kerning alone on empty or unknown input and keeps the draft for correction", async () => {
+    const view = await open("Kerning", classFont);
+    const before = view.font();
+    await view.press("Classes");
+    await view.pressOn(view.rows()[0]);
+    for (const text of ["comma A.alt", "", "Q", "A Å"]) {
+      await view.fill("Letters of @punct", text);
+      assert.equal(view.font(), before);
+      assert.equal(view.state().past.newest, null);
+    }
+    assert.equal(view.state().statusMessage, "The font has no Å");
+    assert.equal(view.field("Letters of @punct").value, "A Å");
+    await view.press("New Class");
+    await view.fill("Letters of the New Class", "A Q");
+    assert.equal(view.field("Letters of the New Class").value, "A Q");
+    assert.equal(view.state().statusMessage, "The font has no Q");
+    assert.equal(view.font(), before);
+    await view.fill("Letters of the New Class", "AÁ");
+    assert.deepEqual(view.font().kerningClasses.left["@MMK_L_A"], ["A", "Aacute"]);
+  });
 });
 
 describe("the metrics panel", () => {
