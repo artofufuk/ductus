@@ -22,6 +22,43 @@ afterEach(async () => {
   shown = null;
 });
 
+it("keeps the dock, full notices and both kinds of drawers accessible at narrow widths", async () => {
+  const previous = window.innerWidth;
+  try {
+    window.innerWidth = 320;
+    shown = await show(StudioShell, one);
+    const shell = shown.all(".ai-split-shell")[0];
+    const dock = shown.all(".ai-native-footer")[0];
+    const resize = async (width) => {
+      window.innerWidth = dock.clientWidth = width;
+      await act(() => { window.dispatchEvent({ type: "resize" }); });
+    };
+    dock.clientWidth = 320;
+    const message = "Live hot-install works inside Adobe Illustrator.";
+    await shown.run({ type: "SET_STATUS", message });
+    assert.equal(shown.all(".ai-status-notice")[0].textContent, message);
+    for (const name of ["Sync", "Problems Log", "Metadata", "Open Font", "Export"]) {
+      assert.ok(!shown.button(name).hidden, name);
+    }
+    for (const [name, width] of [["Export", 320], ["Metadata", 360], ["Unicode List", 440]]) {
+      await resize(width);
+      await shown.press(name);
+      await shown.settle(300);
+      assert.ok(shell.classList.contains("is-drawer-only"), name);
+      assert.equal(shown.all(".ai-side-drawer").length, 1);
+      await resize(640);
+      assert.ok(!shell.classList.contains("is-drawer-only"));
+      await resize(width);
+      assert.ok(shell.classList.contains("is-drawer-only"));
+      await shown.press("Close");
+      await shown.settle(30);
+      assert.ok(!shell.classList.contains("is-drawer-only"));
+    }
+  } finally {
+    window.innerWidth = previous;
+  }
+});
+
 it("the letter that the sheet marks at first is the chosen one, also when a font comes into an empty document", async () => {
   shown = await show(StudioShell, createBlankProject(), {});
   assert.equal(shown.state().selectedGlyphName, "A");

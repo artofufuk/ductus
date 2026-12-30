@@ -710,8 +710,9 @@
 }
 
 .ai-main-col {
-  flex: 1 1 0;
-  min-width: 280px;
+  flex: 1 0 280px;
+  max-width: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -747,9 +748,8 @@
 }
 
 .ai-side-drawer {
-  flex: 0 0 auto;
-  min-width: 220px;
-  max-width: calc(100% - 280px);
+  flex: 0 1 auto;
+  min-width: 236px;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -757,6 +757,17 @@
   background: var(--ai-bg-panel);
   overflow: hidden;
   contain: layout style;
+}
+
+/* Docked panels cannot always grow. Keep the sheet mounted so closing the drawer restores it. */
+.ai-split-shell.is-drawer-only .ai-main-col,
+.ai-split-shell.is-drawer-only .ai-drawer-resizer {
+  display: none;
+}
+
+.ai-split-shell.is-drawer-only .ai-side-drawer {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .ai-drawer-header {

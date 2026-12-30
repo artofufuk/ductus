@@ -9,8 +9,6 @@ import React from "react";
 
 interface PanelButtonExtra {
   isGroupStart?: boolean;
-  /** Buttons with a number leave the bar when it is narrow, the lowest first. */
-  overflow?: number;
   style?: React.CSSProperties;
 }
 
@@ -45,7 +43,6 @@ export function PanelBar({
       onClick={() => drawers.toggle(view)}
       title={title}
       aria-label={label}
-      data-overflow={extra.overflow}
       style={extra.style}
     >
       <Icon name={icon} />
@@ -66,7 +63,7 @@ export function PanelBar({
       </button>
       {panelButton("accents", "accents", "Diacritics: Accented Letters from Anchors", "Accents")}
       {panelButton("alternates", "alternates", "Ligatures and Alternates", "Ligatures & Alternates")}
-      {panelButton("languages", "languages", "Languages and Countries the Font Supports", "Languages", { overflow: 3 })}
+      {panelButton("languages", "languages", "Languages and Countries the Font Supports", "Languages")}
       {panelButton("outline", "outline", "Outline: Weight, Cleanup and Transform", "Outline", { isGroupStart: true })}
       {panelButton("anchors", "anchors", "Anchors for Marks (top / bottom)", "Anchors")}
       <button
@@ -95,7 +92,6 @@ export function PanelBar({
         onClick={onToggleTyping}
         title="Type in the Kerning Stage"
         aria-label="Live Type in Stage"
-        data-overflow={6}
       >
         <Icon name="stageType" />
       </button>
@@ -111,10 +107,9 @@ export function PanelBar({
       {panelButton("proof", "proof", "Proof: Text in Your Font", "Type Tester")}
       {panelButton("masters", "masters", "Masters and Variable Font", "Masters", { isGroupStart: true })}
       {panelButton("features", "openType", "OpenType Features", "OpenType")}
-      {panelButton("info", "info", "Metadata: Names, Credits and License", "Metadata", { overflow: 5 })}
+      {panelButton("info", "info", "Metadata: Names, Credits and License", "Metadata")}
       {panelButton("problems", "problems", warnings.length > 0 ? `Problems Log (${warnings.length})` : "Problems & Warnings Log", "Problems Log", {
         isGroupStart: true,
-        overflow: 4,
         style: { marginLeft: "auto", ...(warnings.length > 0 && { color: warnings.some(({ severity }) => severity === "error") ? "var(--ink-ff)" : "var(--ai-warning-text)" }) }
       })}
       <button
@@ -123,11 +118,10 @@ export function PanelBar({
         onClick={onSync}
         title="Read the Artboards Again"
         aria-label="Sync"
-        data-overflow={1}
       >
         <Icon name="sync" />
       </button>
-      <button className="ai-flat-icon-btn" onClick={onOpenFont} title="Open Font…" aria-label="Open Font" data-overflow={2}>
+      <button className="ai-flat-icon-btn" onClick={onOpenFont} title="Open Font…" aria-label="Open Font">
         <Icon name="open" />
       </button>
       <button

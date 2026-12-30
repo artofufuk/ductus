@@ -24,7 +24,7 @@ import { isDrawn, useStudio } from "../state/project-store";
 import { GlyphsView, type GlyphSlot } from "../views/GlyphsView";
 import { ENTIRE_FONT } from "../data/unicode-blocks";
 import { AddCharacterBar } from "./AddCharacterBar";
-import type { HoverListener } from "./CodepointReadout";
+import { StatusNotice, type HoverListener } from "./CodepointReadout";
 import { Icon } from "./Icons";
 import { PanelBar } from "./PanelBar";
 import { SideDrawer } from "./SideDrawer";
@@ -212,10 +212,12 @@ export function StudioShell() {
     return () => window.clearTimeout(timer);
   }, []);
 
+  const drawerOnly = drawers.compact && (isExporting || drawers.open.left !== null || drawers.open.right !== null);
   return (
     <div className="ai-root-col">
-      <div className={`ai-split-shell ${drawers.resizing ? "is-dragging" : ""}`}>
-        <SideDrawer side="left" drawers={drawers} actions={actions} />
+      <StatusNotice message={state.statusMessage} />
+      <div className={`ai-split-shell ${drawers.resizing ? "is-dragging" : ""} ${drawerOnly ? "is-drawer-only" : ""}`}>
+        {!isExporting && <SideDrawer side="left" drawers={drawers} actions={actions} />}
 
         <div className="ai-main-col">
           <TopBar
@@ -225,7 +227,6 @@ export function StudioShell() {
             selectedSlot={selectedSlot}
             chosenNames={chosenNames}
             onChosenDeleted={() => setChosenNames([])}
-            message={state.statusMessage}
             hoverListener={hoverListener}
             warnings={warnings}
             onShowProblems={() => drawers.show("problems")}

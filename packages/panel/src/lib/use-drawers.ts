@@ -13,6 +13,8 @@ const MIN_WIDTH = 236;
 const MAX_WIDTH = 420;
 const MIN_PANEL_WIDTH = 320;
 const LETTERS_WIDTH = 280;
+const DIVIDER = 1;
+const fitsBesideLetters = () => window.innerWidth >= LETTERS_WIDTH + MIN_WIDTH + DIVIDER;
 /** Illustrator needs a moment to make a panel wider. */
 const SETTLE_MS = 450;
 const GROW_MS = 200;
@@ -35,6 +37,7 @@ export function useDrawers(defaultSide: (view: PanelView) => Side) {
   const [open, setOpen] = useState<Record<Side, PanelView | null>>({ left: null, right: null });
   const [widths, setWidths] = useState<Record<Side, number>>({ left: DEFAULT_WIDTH, right: DEFAULT_WIDTH });
   const [resizing, setResizing] = useState(false);
+  const [compact, setCompact] = useState(() => !fitsBesideLetters());
   const [places, setPlaces] = useState<Places>(readPlaces);
   const latest = useRef({ open, widths, places });
   // What was asked for counts, also while it waits for the panel to grow
@@ -97,7 +100,7 @@ export function useDrawers(defaultSide: (view: PanelView) => Side) {
     timer.current = window.setTimeout(() => {
       const { open: now } = latest.current;
       if (pending.current || !now.left || !now.right) return;
-      if (window.innerWidth >= LETTERS_WIDTH + 2 * MIN_WIDTH) {
+      if (window.innerWidth >= LETTERS_WIDTH + 2 * (MIN_WIDTH + DIVIDER)) {
         setWidth("left", wanted.current.left);
         setWidth("right", wanted.current.right);
         return;
@@ -156,8 +159,8 @@ export function useDrawers(defaultSide: (view: PanelView) => Side) {
   const widest = (side: Side) => {
     const letters = Math.max(LETTERS_WIDTH, Math.round(window.innerWidth * 0.46));
     const { open: now, widths: all } = latest.current;
-    const other = now[otherSide(side)] ? all[otherSide(side)] : 0;
-    return Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, window.innerWidth - letters - other));
+    const other = now[otherSide(side)] ? all[otherSide(side)] + DIVIDER : 0;
+    return Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, window.innerWidth - letters - other - DIVIDER));
   };
   /** The width that was chosen; there may be less room for a while, as when the panel is still growing. */
   const wanted = useRef<Record<Side, number>>({ left: DEFAULT_WIDTH, right: DEFAULT_WIDTH });
@@ -185,6 +188,7 @@ export function useDrawers(defaultSide: (view: PanelView) => Side) {
   };
 
   const onResize = useStableCallback(() => {
+    setCompact(!fitsBesideLetters());
     for (const side of SIDES) if (latest.current.open[side]) setWidth(side, wanted.current[side]);
     settle();
   });
@@ -200,5 +204,6 @@ export function useDrawers(defaultSide: (view: PanelView) => Side) {
   const isStageOut = places.stage === "window";
   const dockStage = () => remember("stage", "right");
 
-  return { isStageOut, dockStage, open, widths, resizing, sideOf, show, toggle, close, move, detach, dock, startResize };
+  const visible = compact && open.left && open.right ? { ...open, [otherSide(newest.current)]: null } : open;
+  return { isStageOut, dockStage, open: visible, widths, compact, resizing, sideOf, show, toggle, close, move, detach, dock, startResize };
 }

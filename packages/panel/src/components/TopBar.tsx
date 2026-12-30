@@ -19,14 +19,13 @@ interface TopBarProps {
   selectedSlot: GlyphSlot | null;
   chosenNames: readonly string[];
   onChosenDeleted: () => void;
-  message: string;
   hoverListener: React.RefObject<HoverListener | null>;
   warnings: readonly QADiagnostic[];
   onShowProblems: () => void;
 }
 
 /** What the sheet shows, the letter that is pointed at, commands for the chosen letters, and warnings. */
-export function TopBar({ glyphs, blockId, onChangeBlock, selectedSlot, chosenNames, onChosenDeleted, message, hoverListener, warnings, onShowProblems }: TopBarProps) {
+export function TopBar({ glyphs, blockId, onChangeBlock, selectedSlot, chosenNames, onChosenDeleted, hoverListener, warnings, onShowProblems }: TopBarProps) {
   const usedFilters = useMemo(() => filtersInUse(glyphs), [glyphs]);
   const blocks: MenuOption[] = useMemo(
     () => [
@@ -42,7 +41,7 @@ export function TopBar({ glyphs, blockId, onChangeBlock, selectedSlot, chosenNam
       <div className="ai-row" style={{ flex: 1, minWidth: 0 }}>
         <span style={{ color: "var(--ai-text-muted)", fontSize: 11, minWidth: 33 }}>Show:</span>
         <MenuSelect value={blockId} options={blocks} onChange={onChangeBlock} width={148} />
-        <CodepointReadout selectedSlot={selectedSlot} message={message} hoverListener={hoverListener} />
+        <CodepointReadout selectedSlot={selectedSlot} hoverListener={hoverListener} />
       </div>
       <LettersMenu names={chosenNames.length > 0 ? [...chosenNames] : selectedSlot ? [selectedSlot.name] : []} onDeleted={onChosenDeleted} />
       <WarningsMenu warnings={warnings} onShowProblems={onShowProblems} />

@@ -16,6 +16,17 @@
   align-items: baseline;
 }
 
+.ai-status-notice {
+  flex: none;
+  padding: 4px 8px;
+  max-height: 25%;
+  overflow-y: auto;
+  overflow-wrap: break-word;
+  background: var(--ai-bg-well);
+  color: var(--ai-text);
+  border-bottom: 1px solid var(--ai-border);
+}
+
 .ai-drawer-title {
   flex: 1;
   min-width: 0;
@@ -71,19 +82,23 @@
 
 /* Illustrator covers the last 15 px of a panel's lower right corner, to resize it */
 .ai-native-footer {
-  height: 26px;
-  padding: 0 16px 0 4px;
+  min-height: 26px;
+  padding: 2px 16px 2px 4px;
   background: var(--ai-bg-panel);
   border-top: 1px solid var(--ai-border);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 1px;
   flex-shrink: 0;
-  overflow: hidden;
 }
 
-/* A footer is one flat row, also where its buttons come in two groups */
+.ai-main-col > .ai-native-footer {
+  justify-content: flex-start;
+}
+
+/* Buttons in groups share the space with the other buttons of the footer. */
 .ai-native-footer > .ai-row {
   display: contents;
 }
@@ -100,10 +115,6 @@
 
 .ai-native-footer .ai-flat-icon-btn.ai-text-btn {
   width: auto;
-}
-
-.ai-native-footer .ai-flat-icon-btn[hidden] {
-  display: none;
 }
 
 /* Native Illustrator-style Horizontal Sidebearing Strip (LSB | RSB | W | Auto | Lock) */

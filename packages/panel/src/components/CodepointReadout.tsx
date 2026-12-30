@@ -16,12 +16,9 @@ export type HoverListener = (slot: GlyphSlot | null) => void;
 /** The code point under the pointer. It holds the hover itself, so that moving over the sheet redraws only this. */
 export function CodepointReadout({
   selectedSlot,
-  message,
   hoverListener
 }: {
   selectedSlot: GlyphSlot | null;
-  /** Shown in place of the code point for a few seconds after it changed. */
-  message: string;
   hoverListener: React.RefObject<HoverListener | null>;
 }) {
   const [hoveredSlot, setHoveredSlot] = useState<GlyphSlot | null>(null);
@@ -31,13 +28,6 @@ export function CodepointReadout({
       hoverListener.current = null;
     };
   }, [hoverListener]);
-  const [shownMessage, setShownMessage] = useState("");
-  useEffect(() => {
-    if (!message) return;
-    setShownMessage(message);
-    const id = window.setTimeout(() => setShownMessage(""), MESSAGE_MS);
-    return () => window.clearTimeout(id);
-  }, [message]);
   return (
     <span
       className="ai-mono"
@@ -50,9 +40,20 @@ export function CodepointReadout({
         textOverflow: "ellipsis",
         whiteSpace: "nowrap"
       }}
-      title={shownMessage || undefined}
     >
-      {shownMessage || slotLabel(hoveredSlot ?? selectedSlot)}
+      {slotLabel(hoveredSlot ?? selectedSlot)}
     </span>
   );
+}
+
+/** The whole panel is available for notices, even with a drawer covering the sheet. */
+export function StatusNotice({ message }: { message: string }) {
+  const [shown, setShown] = useState("");
+  useEffect(() => {
+    setShown(message);
+    if (!message) return;
+    const id = window.setTimeout(() => setShown(""), MESSAGE_MS);
+    return () => window.clearTimeout(id);
+  }, [message]);
+  return shown ? <div className="ai-status-notice" role="status" title={shown}>{shown}</div> : null;
 }
