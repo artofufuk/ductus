@@ -70,8 +70,18 @@ export function getKerningValue(project: FontProject, left: string, right: strin
  */
 export function setKerningPair(project: FontProject, left: string, right: string, value: number, masterId?: string, keepsZero = false): FontProject {
   const withPair = (kerning: readonly KerningPair[]) => {
-    const others = kerning.filter((pair) => pair.left !== left || pair.right !== right);
-    return value === 0 && !keepsZero ? others : [...others, { left, right, value, exception: !isLeftClass(left) || !isRightClass(right) }];
+    const next = kerning.filter((pair) => pair.left !== left || pair.right !== right);
+    const isKept = value !== 0 || keepsZero;
+    if (isKept) next.push({ left, right, value, exception: !isLeftClass(left) || !isRightClass(right) });
+    // The index goes on to the new list with the one pair that is another: a key that is held down would build it anew each time
+    const index = pairIndexCache.get(kerning);
+    if (index) {
+      pairIndexCache.delete(kerning);
+      if (isKept) index.set(`${left}\0${right}`, value);
+      else index.delete(`${left}\0${right}`);
+      pairIndexCache.set(next, index);
+    }
+    return next;
   };
   if (masterId === undefined || masterId === defaultMasterId(project)) return { ...project, kerning: withPair(project.kerning) };
   const masters = project.masters.map((master) => (master.id === masterId ? { ...master, kerning: withPair(master.kerning ?? kerningOfMaster(project, master.id)) } : master));

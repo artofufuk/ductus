@@ -1,6 +1,7 @@
 /** Kerning classes and which pair wins. */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import type { FontProject } from "@ductus/shared";
 import { autoKernProject, classOfGlyph, flattenKerning, getKerningValue, hasFeature, instantiateProject, isLeftClass, isRightClass, kerningOfMaster, parseGlyphs, serializeGlyphs, setGlyphClass, setKerningPair, withoutKerningOf } from "../index.js";
 import { makeBaseProject, makeGlyph, rectCCW } from "./helpers.js";
 
@@ -170,5 +171,16 @@ describe("kerning of each master", () => {
     const first = kerningOfMaster(blackSet, "medium");
     const second = kerningOfMaster(blackSet, "medium");
     assert.equal(first, second);
+    assert.equal(kerningOfMaster({ ...blackSet, glyphs: { ...blackSet.glyphs } }, "medium"), first, "an edit of a letter is none of the kerning");
+
+    // An edit looks at each pair once for the new list, and not again for its index
+    reads = 0;
+    let edited: FontProject = project;
+    for (let step = 1; step <= 20; step++) edited = setKerningPair(edited, "L3", "R4", -200 - step);
+    const [value, other, gone] = [getKerningValue(edited, "L3", "R4").value, getKerningValue(edited, "L5", "R0").value, getKerningValue(setKerningPair(edited, "L3", "R4", 0), "L3", "R4")];
+    assert.deepEqual([value, other, gone], [-220, -5, { value: 0, source: "none" }]);
+    assert.ok(reads <= 100_000, `${reads} reads`);
+    // The font before the edits, as after an undo
+    assert.equal(getKerningValue(project, "L3", "R4").value, -(2003 % 120));
   });
 });

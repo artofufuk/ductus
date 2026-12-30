@@ -205,7 +205,8 @@ export function verticalKerningOfMaster(project: FontProject, masterId: string):
   return master.verticalKerning ?? interpolateVerticalKerning(project, master.location) ?? [];
 }
 
-const masterKerningCache = new WeakMap<FontProject, Map<string, KerningPair[]>>();
+/** The kerning between masters, for the masters that it lies between: other edits of the font leave it as it is. */
+const masterKerningCache = new WeakMap<FontMaster[], Pick<FontProject, "kerning" | "kerningClasses" | "axes"> & { byMaster: Map<string, KerningPair[]> }>();
 
 /**
  * The kerning that a master has in the font: that of the project for the
@@ -215,15 +216,16 @@ export function kerningOfMaster(project: FontProject, masterId: string): Kerning
   const master = project.masters.find(({ id }) => id === masterId);
   if (!master || masterId === defaultMasterId(project)) return project.kerning;
   if (master.kerning) return master.kerning;
-  let cached = masterKerningCache.get(project);
-  if (!cached) {
-    cached = new Map();
-    masterKerningCache.set(project, cached);
+  const { masters, kerning, kerningClasses, axes } = project;
+  let known = masterKerningCache.get(masters);
+  if (!known || known.kerning !== kerning || known.kerningClasses !== kerningClasses || known.axes !== axes) {
+    known = { kerning, kerningClasses, axes, byMaster: new Map() };
+    masterKerningCache.set(masters, known);
   }
-  let pairs = cached.get(masterId);
+  let pairs = known.byMaster.get(masterId);
   if (!pairs) {
     pairs = interpolateKerning(project, master.location);
-    cached.set(masterId, pairs);
+    known.byMaster.set(masterId, pairs);
   }
   return pairs;
 }
