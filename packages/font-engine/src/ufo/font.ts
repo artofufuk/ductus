@@ -341,8 +341,13 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
   );
   const extraGroups = groupEntries.filter(([name]) => !isLeftClass(name) && !isRightClass(name)).map(([name]) => name);
   if (extraGroups.length > 0) skipped.add(`Groups besides kerning classes: ${extraGroups.join(", ")}`);
-  const feaCode = files.get("features.fea");
-  if (feaCode && /\binclude\s*\([^)]+\)/i.test(feaCode)) skipped.add("Included feature files (include(...))");
+  const rawFeaCode = files.get("features.fea");
+  let feaCode = rawFeaCode;
+  if (rawFeaCode && /\binclude\s*\([^)]+\)/i.test(rawFeaCode)) {
+    const { text, missing } = expandIncludes(rawFeaCode, "features.fea", files, 0, new Set(["features.fea"]));
+    feaCode = text;
+    if (missing) skipped.add("Included feature files (include(...))");
+  }
   const masterId = fileSegment(styleName);
   const hinting = readHinting(info);
   // Only what the name of the style does not say, or a style with another name would keep the weight of the old one
@@ -383,6 +388,58 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
     for (const item of skipped) options.warnings.push(item);
   }
   return withFeatures(project, feaCode, settings);
+}
+
+const MAX_INCLUDE_DEPTH = 50;
+
+function resolveIncludePath(fromPath: string, target: string): string | null {
+  const cleaned = target.trim().replace(/\\/g, "/");
+  if (!cleaned || cleaned.startsWith("/") || /^[A-Za-z]:/.test(cleaned)) return null;
+  const dirParts = fromPath.replace(/\\/g, "/").split("/").slice(0, -1);
+  const parts = [...dirParts, ...cleaned.split("/")];
+  const resolved: string[] = [];
+  for (const part of parts) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (resolved.length === 0) return null;
+      resolved.pop();
+    } else {
+      resolved.push(part);
+    }
+  }
+  return resolved.length > 0 ? resolved.join("/") : null;
+}
+
+function expandIncludes(
+  code: string,
+  fromPath: string,
+  files: ReadonlyMap<string, string>,
+  depth: number,
+  stack: ReadonlySet<string>
+): { text: string; missing: boolean } {
+  let missing = false;
+  const text = code.replace(/(^|\r?\n)([ \t]*)include\s*\(\s*([^)]+?)\s*\)\s*;/g, (match, lead: string, indent: string, rawTarget: string) => {
+    if (depth >= MAX_INCLUDE_DEPTH) {
+      missing = true;
+      return match;
+    }
+    const target = resolveIncludePath(fromPath, rawTarget);
+    if (!target || stack.has(target)) {
+      missing = true;
+      return match;
+    }
+    const content = files.get(target);
+    if (content === undefined) {
+      missing = true;
+      return match;
+    }
+    const nextStack = new Set(stack);
+    nextStack.add(target);
+    const expanded = expandIncludes(content, target, files, depth + 1, nextStack);
+    if (expanded.missing) missing = true;
+    return `${lead}${indent}${expanded.text}`;
+  });
+  return { text, missing };
 }
 
 /**

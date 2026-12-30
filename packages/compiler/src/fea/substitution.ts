@@ -137,34 +137,62 @@ function ligatureRule(ctx: FeaContext, scope: Scope, rule: Statement, input: str
   return "done";
 }
 
-/** `sub a by b c;`, `sub a by NULL;` and their contextual forms (`sub x a' y by b c;`), without classes. */
+/** `sub a by b c;`, `sub [a b] by NULL;`, `sub [a b] by [c d] x;` and their contextual forms. */
 function multipleRule(ctx: FeaContext, scope: Scope, rule: Statement, items: Item[], outputs: string[][]): Outcome {
-  if (outputs.some((o) => o.length !== 1) || items.some((x) => x.lookups.length > 0)) return "unsupported";
-  const output: number[] = [];
-  for (const [name] of outputs) {
-    const id = ctx.glyphs.id(name, rule);
-    if (id === null) return "done";
-    output.push(id);
-  }
+  if (items.some((x) => x.lookups.length > 0)) return "unsupported";
+  const expandFor = (from: string[], ruleOutputs: string[][]): Substitution[] | null | "done" => {
+    if (ruleOutputs.length === 0) {
+      const pairs: Substitution[] = [];
+      for (const name of from) {
+        if (ctx.glyphs.isOmitted(name)) continue;
+        const input = ctx.glyphs.id(name, rule);
+        if (input === null) return "done";
+        pairs.push({ input: [input], output: [] });
+      }
+      return pairs;
+    }
+    if (ruleOutputs.some((slot) => slot.length !== 1 && slot.length !== from.length)) return null;
+    const pairs: Substitution[] = [];
+    for (let k = 0; k < from.length; k++) {
+      const name = from[k];
+      if (ctx.glyphs.isOmitted(name)) continue;
+      const input = ctx.glyphs.id(name, rule);
+      if (input === null) return "done";
+      const seq: number[] = [];
+      for (const slot of ruleOutputs) {
+        const outName = slot.length === 1 ? slot[0] : slot[k];
+        if (ctx.glyphs.isOmitted(outName)) continue;
+        const outId = ctx.glyphs.id(outName, rule);
+        if (outId === null) return "done";
+        seq.push(outId);
+      }
+      pairs.push({ input: [input], output: seq });
+    }
+    return pairs;
+  };
+
   if (!items.some((x) => x.marked)) {
-    if (items.length !== 1 || items[0].glyphs.length !== 1) return "unsupported";
-    const [name] = items[0].glyphs;
-    const input = ctx.glyphs.id(name, rule);
-    if (input === null) return "done";
-    const lookup = ctx.builder.lookupFor(scope, "subst", accepts(output.length !== 1 ? "multiple" : "single"));
+    if (items.length !== 1) return "unsupported";
+    const pairs = expandFor(items[0].glyphs, outputs);
+    if (pairs === null) return "unsupported";
+    if (pairs === "done" || pairs.length === 0) return "done";
+    const kind = pairs.some((p) => p.output.length !== 1) ? "multiple" : "single";
+    const lookup = ctx.builder.lookupFor(scope, "subst", accepts(kind));
     if (!lookup) return "unsupported";
-    add(ctx, lookup, { input: [input], output }, name, rule);
+    pairs.forEach((pair, k) => add(ctx, lookup, pair, items[0].glyphs[k] ?? "", rule));
     return "done";
   }
   const context = splitContext(items);
-  if (context?.input.length !== 1 || context.input[0].glyphs.length !== 1) return "unsupported";
+  if (context?.input.length !== 1) return "unsupported";
   const resolved = resolveContext(ctx, context, rule);
   if (!resolved) return "done";
+  const pairs = expandFor(context.input[0].glyphs, outputs);
+  if (pairs === null) return "unsupported";
+  if (pairs === "done" || pairs.length === 0) return "done";
   const chain = ctx.builder.lookupFor(scope, "chainsubst");
   if (!chain) return "unsupported";
-  const substitution = { input: resolved.input[0], output };
-  const target = chainedLookup(ctx.builder, chain, "multiple", [substitution]);
-  add(ctx, target.lookup, substitution, context.input[0].glyphs[0], rule);
+  const target = chainedLookup(ctx.builder, chain, "multiple", pairs);
+  pairs.forEach((pair, k) => add(ctx, target.lookup, pair, context.input[0].glyphs[k] ?? "", rule));
   chain.rules.push({ ...resolved, lookups: [{ at: 0, lookup: target.index }] });
   return "done";
 }
@@ -240,23 +268,39 @@ function chainedLookup(
   return { index: builder.add(lookup).index, lookup };
 }
 
-/** `sub a from [b c];` (contextual alternates are not compiled). */
+/** `sub a from [b c];` and contextual `sub x a' y from [b c];`. */
 function alternateRule(ctx: FeaContext, scope: Scope, rule: Statement, from: number): Outcome {
   const t = rule.tokens;
   const items = parseItems(ctx.glyphs, t, 1, from);
   const choice = ctx.glyphs.names(t, from + 1);
-  if (items?.length !== 1 || items[0].marked || items[0].glyphs.length !== 1 || choice?.next !== t.length) return "unsupported";
-  const [name] = items[0].glyphs;
-  const glyph = ctx.glyphs.id(name, rule);
+  if (!items || items.length === 0 || items.some((x) => x.lookups.length > 0) || choice?.next !== t.length) return "unsupported";
   const alternates = ctx.glyphs.ids(choice.value, rule);
-  if (glyph === null || !alternates) return "done";
-  const lookup = ctx.builder.lookupFor(scope, "alternate");
-  if (!lookup) return "unsupported";
-  if (lookup.alternates.has(glyph)) {
-    ctx.diagnostics.warn(rule, `gives '${name}' alternates twice in one lookup; kept the first rule`, "GSUB");
-  } else {
-    lookup.alternates.set(glyph, alternates);
+  if (!alternates) return "done";
+  if (!items.some((x) => x.marked)) {
+    if (items.length !== 1 || items[0].glyphs.length !== 1) return "unsupported";
+    const [name] = items[0].glyphs;
+    const glyph = ctx.glyphs.id(name, rule);
+    if (glyph === null) return "done";
+    const lookup = ctx.builder.lookupFor(scope, "alternate");
+    if (!lookup) return "unsupported";
+    if (lookup.alternates.has(glyph)) {
+      ctx.diagnostics.warn(rule, `gives '${name}' alternates twice in one lookup; kept the first rule`, "GSUB");
+    } else {
+      lookup.alternates.set(glyph, alternates);
+    }
+    return "done";
   }
+  const context = splitContext(items);
+  if (!context || context.input.length !== 1 || context.input[0].glyphs.length !== 1) return "unsupported";
+  const resolved = resolveContext(ctx, context, rule);
+  if (!resolved) return "done";
+  const chain = ctx.builder.lookupFor(scope, "chainsubst");
+  if (!chain) return "unsupported";
+  const [name] = context.input[0].glyphs;
+  const glyph = ctx.glyphs.id(name, rule);
+  if (glyph === null) return "done";
+  const target = ctx.builder.add({ kind: "alternate", flags: chain.flags, alternates: new Map([[glyph, alternates]]), chained: true });
+  chain.rules.push({ ...resolved, lookups: [{ at: 0, lookup: target.index }] });
   return "done";
 }
 

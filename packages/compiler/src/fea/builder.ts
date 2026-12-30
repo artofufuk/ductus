@@ -55,6 +55,8 @@ export class LookupBuilder {
   readonly named = new Map<string, NamedLookup | null>();
   /** Feature tag -> language system -> lookup indices. */
   readonly features: Record<LayoutTable, Map<string, Registrations>> = { GSUB: new Map(), GPOS: new Map() };
+  /** Language system -> required feature tag, per table. */
+  readonly required: Record<LayoutTable, Map<LangSysKey, string>> = { GSUB: new Map(), GPOS: new Map() };
 
   /** Substitutions that `variation` blocks add, by condition set and feature tag. */
   readonly conditional = new Map<string, Map<string, Registrations>>();

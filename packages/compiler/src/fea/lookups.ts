@@ -58,6 +58,8 @@ export interface AlternateLookup {
   kind: "alternate";
   flags: LookupFlags;
   alternates: Map<number, number[]>;
+  /** Created by a contextual rule such as `sub x a' y from [b c];`. */
+  chained?: true;
 }
 
 /** Chaining contextual substitution (GSUB 6), calling GSUB lookups. */

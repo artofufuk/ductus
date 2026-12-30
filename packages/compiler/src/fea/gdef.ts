@@ -8,13 +8,35 @@ import type { Statement } from "./statements.js";
 /** Glyph -> glyph class. */
 export type GlyphClasses = Map<number, number>;
 
+/** Glyph -> contour attachment point indices. */
+export type AttachPoints = Map<number, number[]>;
+
+/** `Attach <glyph|class> <pointIndex> [<pointIndex> ...];`. Adds to `attach`. */
+export function attachDef(glyphs: GlyphScope, statement: Statement, attach: AttachPoints): Outcome {
+  const t = statement.tokens;
+  if (statement.block || t[0]?.text !== "Attach" || t.length < 3) return "unsupported";
+  const target = glyphs.idSet(t, 1);
+  if (!target || target.next >= t.length) return "unsupported";
+  const points: number[] = [];
+  for (let i = target.next; i < t.length; i++) {
+    const pt = Number(t[i].text);
+    if (!Number.isInteger(pt) || pt < 0 || pt > 0xffff) return "unsupported";
+    points.push(pt);
+  }
+  for (const gid of target.value) {
+    const merged = new Set([...(attach.get(gid) ?? []), ...points]);
+    attach.set(gid, [...merged].sort((a, b) => a - b));
+  }
+  return "done";
+}
+
 /**
  * `GlyphClassDef [bases], [ligatures], [marks], [components];`, each of which
  * may be left empty. Adds to `classes`.
  */
 export function glyphClassDef(glyphs: GlyphScope, statement: Statement, classes: GlyphClasses): Outcome {
   const t = statement.tokens;
-  if (statement.block || t[0]?.text !== "GlyphClassDef") return "unsupported"; // Attach, LigatureCaretByPos and the like
+  if (statement.block || t[0]?.text !== "GlyphClassDef") return "unsupported"; // LigatureCaretByPos and the like
   const assigned: GlyphClasses = new Map();
   let i = 1;
   for (const cls of Object.values(GLYPH_CLASS)) {

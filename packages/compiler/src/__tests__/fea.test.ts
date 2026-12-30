@@ -11,7 +11,12 @@ import { join } from "node:path";
 import type { GlyphAnchor } from "@ductus/shared";
 import { compileFeaLayout, compileOTF, compileTTF, glyphRange } from "../index.js";
 import { encodeChainRules } from "../otl/chain.js";
+import { readLayout } from "../read/layout.js";
+import { featureCode } from "../read/rules.js";
+import { View as ValidationView } from "../validate/context.js";
 import { glyph, needsHarfBuzz, project, rect, rng } from "./helpers.js";
+
+const createView = (bytes: Uint8Array) => new ValidationView(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), 0, bytes.byteLength);
 
 const NAMES = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
 const ids = new Map([...NAMES, "m1", "m2"].map((g, i) => [g, i + 2]));
@@ -122,7 +127,6 @@ describe("feature code compiler", () => {
     const lines = res.unsupported.map((u) => u.replace(/^line \d+: /, ""));
     assert.deepEqual(lines, [
       "pos a b 10;",
-      "sub [a b] by f i;",
       "sub a' b' by f i;",
       "sub [a-cc] by d;",
       "sub a' lookup NOPE b;",
@@ -490,7 +494,8 @@ describe("mark and cursive attachment from feature code", () => {
       markIds
     );
     const g = (n: string) => markIds.get(n)!;
-    assert.deepEqual(res.unsupported.map((u) => u.replace(/^line \d+: /, "")), ["lookupflag MarkAttachmentType [m2 m3];", "Attach a 1;"]);
+    assert.deepEqual(res.unsupported.map((u) => u.replace(/^line \d+: /, "")), ["lookupflag MarkAttachmentType [m2 m3];"]);
+    assert.deepEqual([...res.attachList], [[g("a"), [1]]]);
     assert.deepEqual([...res.markAttachClasses], [[g("m1"), 1], [g("m2"), 1]]);
     assert.deepEqual(res.markFilterSets, [[g("m3")], [g("m1"), g("m2")]]);
     assert.ok(res.glyphClassesExplicit);
@@ -775,5 +780,60 @@ print("FEA_OK", checked, skipped, changed)
     // First record must be the 3-axis intersection so all three apply together.
     const firstCondsAt = varAt + v.getUint32(varAt + 8);
     assert.equal(v.getUint16(firstCondsAt), 3);
+  });
+
+  it("supports contextual alternates, class deletion, class-to-sequence, required languages, and GDEF Attach", () => {
+    const ids = new Map([[".notdef", 0], ["a", 1], ["b", 2], ["c", 3], ["d", 4], ["x", 5], ["y", 6]]);
+    const fea = [
+      "languagesystem DFLT dflt;",
+      "languagesystem latn dflt;",
+      "languagesystem latn TRK;",
+      "feature locl {",
+      "  script latn;",
+      "  language TRK exclude_dflt required;",
+      "  sub a by b;",
+      "} locl;",
+      "feature salt {",
+      "  sub x a' y from [b c];",
+      "} salt;",
+      "feature ccmp {",
+      "  sub [a b] by NULL;",
+      "  sub [c d] by [a b] x;",
+      "  sub x [c d]' y by [a b] x;",
+      "} ccmp;",
+      "table GDEF { Attach a 3 1 3; } GDEF;",
+    ].join("\n");
+    const out = compileFeaLayout(fea, ids);
+    assert.deepEqual(out.unsupported, []);
+    assert.equal(out.requiredGsub.get("latn/TRK "), "locl");
+    assert.deepEqual([...out.attachList], [[1, [1, 3]]]);
+    assert.ok(out.gsub !== null);
+    // Verify TRK LangSys stores a valid requiredFeatureIndex instead of 0xffff.
+    const v = new DataView(out.gsub.buffer, out.gsub.byteOffset, out.gsub.byteLength);
+    const scriptsAt = v.getUint16(4);
+    const scriptCount = v.getUint16(scriptsAt);
+    let trkRequired = 0xffff;
+    for (let i = 0; i < scriptCount; i++) {
+      const recAt = scriptsAt + 2 + i * 6;
+      const tag = String.fromCharCode(v.getUint8(recAt), v.getUint8(recAt + 1), v.getUint8(recAt + 2), v.getUint8(recAt + 3));
+      if (tag !== "latn") continue;
+      const scriptAt = scriptsAt + v.getUint16(recAt + 4);
+      const langCount = v.getUint16(scriptAt + 2);
+      for (let l = 0; l < langCount; l++) {
+        const lRec = scriptAt + 4 + l * 6;
+        const lTag = String.fromCharCode(v.getUint8(lRec), v.getUint8(lRec + 1), v.getUint8(lRec + 2), v.getUint8(lRec + 3));
+        if (lTag === "TRK ") {
+          const langAt = scriptAt + v.getUint16(lRec + 4);
+          trkRequired = v.getUint16(langAt + 2);
+        }
+      }
+    }
+    assert.notEqual(trkRequired, 0xffff);
+    // Round-trip via readLayout preserves required flag and featureCode re-emits it.
+    const read = readLayout(createView(out.gsub), "GSUB");
+    const trkUse = read.uses.find((u) => u.script === "latn" && u.language === "TRK " && u.tag === "locl");
+    assert.equal(trkUse?.required, true);
+    const emitted = featureCode([trkUse!], () => ["L_0"]);
+    assert.match(emitted, /language TRK exclude_dflt required;/);
   });
 });

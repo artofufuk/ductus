@@ -25,10 +25,11 @@ function encodeTaggedList(records: { tag: string; table: Uint8Array }[], what: s
   return concatBytes([w.toUint8Array(), ...tables]);
 }
 
-function encodeLangSys(featureIndices: number[]): Uint8Array {
-  const w = new BinaryWriter(6 + featureIndices.length * 2);
-  w.uint16(0).uint16(NO_REQUIRED_FEATURE).uint16(u16(featureIndices.length, "LangSys feature count"));
-  for (const index of featureIndices) w.uint16(index);
+function encodeLangSys(featureIndices: number[], requiredIndex = NO_REQUIRED_FEATURE): Uint8Array {
+  const rest = requiredIndex === NO_REQUIRED_FEATURE ? featureIndices : featureIndices.filter((index) => index !== requiredIndex);
+  const w = new BinaryWriter(6 + rest.length * 2);
+  w.uint16(0).uint16(requiredIndex).uint16(u16(rest.length, "LangSys feature count"));
+  for (const index of rest) w.uint16(index);
   return w.toUint8Array();
 }
 
@@ -40,11 +41,17 @@ function encodeFeature(lookupIndices: number[]): Uint8Array {
 }
 
 /** A Script table; `languages` maps language tags to feature indices, "dflt" being the default. */
-function encodeScript(languages: ReadonlyMap<string, number[]>): Uint8Array {
+function encodeScript(scriptTag: string, languages: ReadonlyMap<string, number[]>, records: readonly { tag: string }[], required?: ReadonlyMap<string, string>): Uint8Array {
+  const reqOf = (lang: string, features: number[]) => {
+    const reqTag = required?.get(`${scriptTag}/${lang}`);
+    if (!reqTag) return NO_REQUIRED_FEATURE;
+    const found = features.find((idx) => records[idx]?.tag === reqTag);
+    return found ?? NO_REQUIRED_FEATURE;
+  };
   const dflt = languages.get("dflt");
-  const defaultTable = dflt ? encodeLangSys(dflt) : new Uint8Array(0);
+  const defaultTable = dflt ? encodeLangSys(dflt, reqOf("dflt", dflt)) : new Uint8Array(0);
   const others = [...languages].filter(([tag]) => tag !== "dflt").sort((a, b) => (a[0] < b[0] ? -1 : 1));
-  const tables = others.map(([, features]) => encodeLangSys(features));
+  const tables = others.map(([lang, features]) => encodeLangSys(features, reqOf(lang, features)));
   const headerSize = 4 + others.length * 6;
   const offsets = offsetsFrom(headerSize + defaultTable.length, tables, "LangSys offset");
   const w = new BinaryWriter(headerSize);
@@ -71,7 +78,8 @@ export function encodeLayoutTable(
   lookups: LayoutLookup[],
   featureMap: ReadonlyMap<string, ReadonlyMap<string, number[]>>,
   table: keyof typeof EXTENSION_TYPE,
-  conditional: readonly ConditionalFeatures[] = []
+  conditional: readonly ConditionalFeatures[] = [],
+  required?: ReadonlyMap<string, string>
 ): Uint8Array {
   const more = (tag: string, key: string) => conditional.map(({ features }) => features.get(tag)?.get(key) ?? []);
   const variations = conditional.map(({ ranges }): FeatureVariation => ({ ranges, features: new Map() }));
@@ -102,7 +110,7 @@ export function encodeLayoutTable(
   }
   const scriptRecords = [...scripts]
     .sort((a, b) => (a[0] < b[0] ? -1 : 1))
-    .map(([tag, languages]) => ({ tag, table: encodeScript(languages) }));
+    .map(([tag, languages]) => ({ tag, table: encodeScript(tag, languages, records, required) }));
   const activeVariations = variations.filter(({ features }) => features.size > 0);
   return assembleLayoutTable(
     encodeTaggedList(scriptRecords, "Script"),

@@ -87,7 +87,7 @@ export function buildPositioning(
   if (lookups.length > 0) {
     // Programs may want the script itself in the table: without hebr, HarfBuzz sets no Hebrew marks at all
     const others = layout?.languageSystems.some((key) => !/^(DFLT|latn)\//.test(key));
-    gpos = layout && (ofCode || others) ? encodeLayoutTable(lookups, mergeFeatures(features, layout, (i) => placeOf.get(i)!), "GPOS") : encodeUniformLayoutTable(lookups, features, "GPOS");
+    gpos = layout && (ofCode || others) ? encodeLayoutTable(lookups, mergeFeatures(features, layout, (i) => placeOf.get(i)!), "GPOS", [], fea?.requiredGpos) : encodeUniformLayoutTable(lookups, features, "GPOS");
   }
   return { gdef, gpos, kerningPairs: kerning.reduce((sum, { pairCount }) => sum + pairCount, 0) };
 }
@@ -117,6 +117,7 @@ function buildGdef(glyphs: CompiledGlyph[], fea: FeaLayout | null, markFilterSet
   const fromCode = fea?.glyphClasses ?? new Map<number, number>();
   return encodeGdef({
     glyphClasses: new Map(fea?.glyphClassesExplicit ? [...fromAnchors, ...fromCode] : [...fromCode, ...fromAnchors]),
+    ...(fea && fea.attachList.size > 0 && { attachList: fea.attachList }),
     ...(fea && { markAttachClasses: fea.markAttachClasses }),
     markFilterSets,
     ...(variationStore && { variationStore }),

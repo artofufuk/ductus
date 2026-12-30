@@ -57,7 +57,7 @@ import { LookupBuilder, tag4, type LangSysKey, type Registrations } from "./buil
 import type { FeaContext } from "./context.js";
 import { Diagnostics, type Outcome } from "./diagnostics.js";
 import { encodeLookup } from "./encode.js";
-import { glyphClassDef, inferGlyphClasses, type GlyphClasses } from "./gdef.js";
+import { attachDef, glyphClassDef, inferGlyphClasses, type AttachPoints, type GlyphClasses } from "./gdef.js";
 import { GlyphScope } from "./glyphs.js";
 import { contextLength, GDEF_FLAG_BITS, substitutionsOf, type Substitution } from "./lookups.js";
 import { parseFea, type Statement } from "./statements.js";
@@ -141,6 +141,12 @@ export interface FeaLayout {
   glyphClasses: Map<number, number>;
   /** The classes come from a GlyphClassDef statement. */
   glyphClassesExplicit: boolean;
+  /** GDEF AttachList: glyph ID -> sorted contour attachment point indices. */
+  attachList: Map<number, number[]>;
+  /** Language system -> required feature tag for GSUB. */
+  requiredGsub: Map<LangSysKey, string>;
+  /** Language system -> required feature tag for GPOS. */
+  requiredGpos: Map<LangSysKey, string>;
   /** GDEF MarkAttachClassDef from `lookupflag MarkAttachmentType`. */
   markAttachClasses: Map<number, number>;
   /** GDEF MarkGlyphSets from `lookupflag UseMarkFilteringSet`, in index order. */
@@ -171,6 +177,7 @@ export function compileFeaLayout(fea: string, glyphIds: ReadonlyMap<string, numb
 
   const blocks = new BlockCompiler(ctx, languageSystems);
   const declaredClasses: GlyphClasses = new Map();
+  const attachList: AttachPoints = new Map();
   let glyphClassesExplicit = false;
   const conditionSets = new Map<string, AxisRange[]>();
   for (const statement of statements) {
@@ -182,9 +189,13 @@ export function compileFeaLayout(fea: string, glyphIds: ReadonlyMap<string, numb
       diagnostics.record(statement, blocks.featureBlock(statement));
     } else if (t[0]?.text === "table" && t.length === 2 && t[1].text === "GDEF" && statement.trailer?.[0]?.text === "GDEF") {
       for (const inner of statement.block) {
-        const outcome = glyphClassDef(glyphs, inner, declaredClasses);
-        diagnostics.record(inner, outcome);
-        if (outcome === "done") glyphClassesExplicit = true;
+        if (inner.tokens[0]?.text === "Attach") {
+          diagnostics.record(inner, attachDef(glyphs, inner, attachList));
+        } else {
+          const outcome = glyphClassDef(glyphs, inner, declaredClasses);
+          diagnostics.record(inner, outcome);
+          if (outcome === "done") glyphClassesExplicit = true;
+        }
       }
     } else if (t[0]?.text === "conditionset") {
       const ranges = conditionSet(statement, options.axes ?? []);
@@ -209,7 +220,7 @@ export function compileFeaLayout(fea: string, glyphIds: ReadonlyMap<string, numb
   const { attachClasses: markAttachClasses, filterSets: markFilterSets } = blocks.markSets;
   const glyphClasses = glyphClassesExplicit ? declaredClasses : inferGlyphClasses(GPOS, glyphs.markGlyphIds());
   return {
-    gsub: GSUB.length > 0 ? encodeLayoutTable(GSUB.map((lookup) => encodeLookup(lookup)), builder.features.GSUB, "GSUB", conditional) : null,
+    gsub: GSUB.length > 0 ? encodeLayoutTable(GSUB.map((lookup) => encodeLookup(lookup)), builder.features.GSUB, "GSUB", conditional, builder.required.GSUB) : null,
     gpos: {
       count: GPOS.length,
       encode: (indexOf) => GPOS.map((lookup) => encodeLookup(lookup, indexOf)),
@@ -222,9 +233,12 @@ export function compileFeaLayout(fea: string, glyphIds: ReadonlyMap<string, numb
     gposLookups: GPOS.length,
     maxContext: Math.max(0, ...all.map(contextLength)),
     substitutions: GSUB.flatMap(substitutionsOf),
-    needsGlyphClasses: glyphClasses.size > 0 || markFilterSets.length > 0 || all.some(({ flags }) => (flags.bits & GDEF_FLAG_BITS) !== 0),
+    needsGlyphClasses: glyphClasses.size > 0 || attachList.size > 0 || markFilterSets.length > 0 || all.some(({ flags }) => (flags.bits & GDEF_FLAG_BITS) !== 0),
     glyphClasses,
     glyphClassesExplicit,
+    attachList,
+    requiredGsub: builder.required.GSUB,
+    requiredGpos: builder.required.GPOS,
     markAttachClasses,
     markFilterSets,
   };

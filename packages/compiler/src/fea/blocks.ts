@@ -1,6 +1,6 @@
 /** Feature and lookup blocks: which rules go under which language systems. */
 import { AaltFeature } from "./aalt.js";
-import { newScope, tag4, type LangSysKey, type Scope } from "./builder.js";
+import { LAYOUT_TABLES, newScope, tag4, type LangSysKey, type Scope } from "./builder.js";
 import type { FeaContext } from "./context.js";
 import type { Outcome } from "./diagnostics.js";
 import { MarkSets } from "./flags.js";
@@ -123,14 +123,20 @@ export class BlockCompiler {
     return "done";
   }
 
-  /** `language TAG;` with optional `include_dflt` or `exclude_dflt`. */
+  /** `language TAG;` with optional `include_dflt`, `exclude_dflt`, or `required`. */
   private languageRule(scope: Scope, { tokens }: Statement): Outcome {
     const flags = tokens.slice(2).map((t) => t.text);
     if (tokens.length < 2 || flags.some((flag) => !LANGUAGE_FLAGS.has(flag))) return "unsupported";
-    this.ctx.builder.setLanguage(scope, tag4(tokens[1].text), !flags.includes("exclude_dflt"));
-    // `required` makes the feature the language's required feature, which this
-    // compiler does not write: the lookups still apply, and the flag is reported.
-    return flags.includes("required") ? "unsupported" : "done";
+    const lang = tag4(tokens[1].text);
+    this.ctx.builder.setLanguage(scope, lang, !flags.includes("exclude_dflt"));
+    if (flags.includes("required") && scope.feature !== null) {
+      const key = `${scope.script}/${lang}`;
+      for (const table of LAYOUT_TABLES) {
+        const existing = this.ctx.builder.required[table].get(key);
+        if (existing === undefined) this.ctx.builder.required[table].set(key, scope.feature);
+      }
+    }
+    return "done";
   }
 
   /** `lookup NAME;` uses a lookup defined before. */

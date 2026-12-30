@@ -17,6 +17,8 @@ export interface FeatureUse {
   /** "dflt" for the default of the script. */
   language: string;
   lookups: number[];
+  /** True when referenced as LangSys.requiredFeatureIndex. */
+  required?: boolean;
 }
 
 /** Lookups that features have in addition in a part of the design space. */
@@ -74,9 +76,12 @@ export function readLayout(t: View | undefined, kind: "GSUB" | "GPOS"): LayoutTa
     const own = list16(t, at + 6, t.u16(at + 4));
     // Some fonts give a language more than one record of a feature: all of their lookups apply
     const byTag = new Map<string, Set<number>>();
-    for (const index of required === 0xffff ? own : [required, ...own]) {
+    const requiredTags = new Set<string>();
+    const indices = required === 0xffff ? own : [required, ...own];
+    indices.forEach((index, pos) => {
       const feature = features[index];
-      if (!feature) continue;
+      if (!feature) return;
+      if (required !== 0xffff && pos === 0) requiredTags.add(feature.tag);
       let list = systemsOf.get(index);
       if (!list) {
         list = [];
@@ -89,8 +94,10 @@ export function readLayout(t: View | undefined, kind: "GSUB" | "GPOS"): LayoutTa
         byTag.set(feature.tag, all);
       }
       for (const lookup of feature.lookups) all.add(lookup);
+    });
+    for (const [tag, all] of byTag) {
+      uses.push({ tag, script, language, lookups: [...all].sort((a, b) => a - b), ...(requiredTags.has(tag) && { required: true }) });
     }
-    for (const [tag, all] of byTag) uses.push({ tag, script, language, lookups: [...all].sort((a, b) => a - b) });
   };
   if (scriptsAt === 0) return { lookups, uses, conditional: [] };
   const scriptCount = t.u16(scriptsAt);

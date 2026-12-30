@@ -592,4 +592,27 @@ describe("vertical text in sources", () => {
     assert.match(joined, /variable-fonts/);
     assert.ok(Object.keys(project.kerningClasses.left).length > 0);
   });
+
+  it("expands safe relative include() feature files and warns on missing or escaping paths", () => {
+    const plist = (body: string) => `${HEADER}<plist version="1.0">${body}</plist>`;
+    const files: Files = new Map([
+      ["fontinfo.plist", plist("<dict><key>familyName</key><string>IncTest</string><key>styleName</key><string>Regular</string></dict>")],
+      ["glyphs/contents.plist", plist("<dict><key>A</key><string>A_.glif</string><key>B</key><string>B_.glif</string></dict>")],
+      ["glyphs/A_.glif", glif("A", '<advance width="500"/>')],
+      ["glyphs/B_.glif", glif("B", '<advance width="500"/>')],
+      ["features.fea", "include(shared/common.fea);\nfeature liga {\n  sub A B by A;\n} liga;\n"],
+      ["shared/common.fea", "include(nested.fea);\n"],
+      ["shared/nested.fea", "@base = [A B];\n"],
+    ]);
+    const warnings: string[] = [];
+    const ok = parseUfo(files, { warnings });
+    assert.deepEqual(warnings, []);
+    assert.match(ok.rawFeaHeader ?? "", /@base = \[A B\];/);
+
+    const escaping: Files = new Map([...files, ["features.fea", "include(../secret.fea);\n"], ["secret.fea", "@bad = [A];\n"]]);
+    const escapeWarnings: string[] = [];
+    const bad = parseUfo(escaping, { warnings: escapeWarnings });
+    assert.ok(escapeWarnings.includes("Included feature files (include(...))"));
+    assert.doesNotMatch(bad.rawFeaHeader ?? "", /@bad/);
+  });
 });
