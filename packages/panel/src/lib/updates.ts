@@ -14,6 +14,10 @@ interface ReleaseAsset {
 }
 
 export interface LatestRelease {
+  body?: string;
+  name?: string;
+  draft?: boolean;
+  prerelease?: boolean;
   tag_name?: string;
   assets?: ReleaseAsset[];
 }
@@ -80,7 +84,7 @@ export function dismissUpdate(version: string) {
   } catch { /* Private storage may be unavailable. */ }
 }
 
-export async function checkForUpdates(notify?: (version: string) => void): Promise<void> {
+export async function checkForUpdates(notify?: (entry: ReleaseNote) => void): Promise<void> {
   if (notify) {
     try {
       const last = Number(localStorage.getItem(noticeKey));
@@ -112,7 +116,10 @@ export async function checkForUpdates(notify?: (version: string) => void): Promi
   const latest = typeof release?.tag_name === "string" ? release.tag_name.replace(/^v/, "").trim() : "";
   if (notify) {
     try {
-      if (/^\d+\.\d+\.\d+$/.test(latest) && isNewer(latest, VERSION) && localStorage.getItem(noticeKey + ".dismissed") !== latest) notify(latest);
+      if (/^\d+\.\d+\.\d+$/.test(latest) && isNewer(latest, VERSION) && localStorage.getItem(noticeKey + ".dismissed") !== latest) {
+        const entry = releaseNote(release);
+        if (entry) notify(entry);
+      }
     } catch { /* Background checks never interrupt drawing. */ }
     return;
   }
@@ -126,4 +133,32 @@ export async function checkForUpdates(notify?: (version: string) => void): Promi
   if (await askUser("Update Available", `Ductus ${latest} is out (you have ${VERSION}). ${question}`)) {
     openInBrowser(url ?? RELEASES_PAGE);
   }
+}
+
+export interface ReleaseNote {
+  version: string;
+  text: string;
+  image?: string;
+}
+
+export function releaseNote(release: LatestRelease): ReleaseNote | null {
+  const tag = release?.tag_name;
+  if (!tag || !/^v?\d+\.\d+\.\d+$/.test(tag) || release.draft || release.prerelease) return null;
+  const media = (Array.isArray(release.assets) ? release.assets : []).find((asset) =>
+    asset?.name && /^preview\.(gif|png|jpe?g|webp)$/i.test(asset.name) &&
+    asset.browser_download_url && isDownload(asset.browser_download_url, tag, asset.name)
+  );
+  const text = (release.body || release.name || "").replace(/!\[[^\]]*\]\([^)]+\)/g, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/^#{1,6}\s+/gm, "").trim();
+  return { version: tag.replace(/^v/, ""), text, ...(media ? { image: media.browser_download_url } : {}) };
+}
+
+export async function releaseHistory(signal: AbortSignal): Promise<ReleaseNote[]> {
+  const response = await fetch("https://api.github.com/repos/artofufuk/ductus/releases?per_page=100", { signal });
+  if (!response.ok) throw new Error(refusalOf(response.status));
+  const rows: LatestRelease[] = await response.json();
+  return rows.map(releaseNote).filter((item): item is ReleaseNote => item !== null);
+}
+
+export function openReleaseArchive() {
+  openInBrowser(REPOSITORY + "releases");
 }
