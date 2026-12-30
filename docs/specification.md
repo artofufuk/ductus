@@ -43,7 +43,7 @@ What Ductus does today, where it does it, and what is not built yet. The interfa
 - `SVG ` glyphs, layers of color glyphs that are cut out of each other, and corners of smart parts (two axes at their ends at once).
 - A preview of PostScript hints in pixels: the one in the panel runs the TrueType instructions.
 - The closed formats of FontLab, FontForge and FontCreator. What an opened file has beyond a project is listed when it is opened.
-- Contextual alternates and a few other statements of the feature language, listed in the [engine API](engine-api.md).
+- A few statements of the feature language, listed in the [engine API](engine-api.md).
 
 ## what it builds on
 
