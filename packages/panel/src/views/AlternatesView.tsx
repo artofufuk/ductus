@@ -39,6 +39,12 @@ function featureTagForSuffix(base: string, ext: string): string | null {
   return isKnownFeatureTag(ext) ? ext : null;
 }
 
+// Keep the input sequence searchable, but show the encoded ligature as one glyph.
+const previewOf = (row: FeatureRow) =>
+  (row.tag === "liga" || row.tag === "dlig") && row.unicode != null && !row.target.includes(".")
+    ? String.fromCodePoint(row.unicode)
+    : row.label;
+
 const DEFAULT_LIGATURES: FeatureRow[] = [
   { tag: "liga", input: "f i", target: "f_i", label: "fi", unicode: 0xfb01 },
   { tag: "liga", input: "f l", target: "f_l", label: "fl", unicode: 0xfb02 },
@@ -123,7 +129,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
   }, [activeQuery, project.glyphs]);
 
   const handleOpenRow = (row: FeatureRow) => {
-    onOpenGlyph(row.target, row.label, row.unicode);
+    onOpenGlyph(row.target, previewOf(row), row.unicode);
   };
 
   const derivedTarget = useMemo(() => {
@@ -150,7 +156,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
       unicode: null
     };
     if (!isRuleActive(row)) toggleRule(row);
-    onOpenGlyph(row.target, row.label, row.unicode);
+    onOpenGlyph(row.target, previewOf(row), row.unicode);
     setNewInput("");
     setShowAddRow(false);
   };
@@ -268,7 +274,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
                   {highlightText(row.input.split(" ").map(charOf).join("  "), activeQuery)}
                 </span>
                 <span className="ai-term-result" style={{ color: active || isSelected ? "var(--ink-ff)" : "var(--ink-88)" }}>
-                  {row.target.includes(".") ? row.target.slice(row.target.indexOf(".", 1) + 1) : row.label}
+                  {row.target.includes(".") ? row.target.slice(row.target.indexOf(".", 1) + 1) : previewOf(row)}
                 </span>
                 {row.tag ? (
                   <button
