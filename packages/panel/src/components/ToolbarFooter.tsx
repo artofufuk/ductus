@@ -28,9 +28,11 @@ export function ToolbarFooter({ children, style }: { children: React.ReactNode; 
     observer.observe(footer);
     const changes = typeof MutationObserver !== "undefined" ? new MutationObserver(measure) : null;
     changes?.observe(footer, { childList: true });
+    window.addEventListener("resize", measure);
     return () => {
       observer.disconnect();
       changes?.disconnect();
+      window.removeEventListener("resize", measure);
     };
   }, []);
 
