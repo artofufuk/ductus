@@ -74,7 +74,7 @@ export const lettersWith = (rows: LetterRow[], query: string): LetterRow[] => (q
 export const pairsWith = (rows: PairRow[], query: string): PairRow[] => (query ? rows.filter(({ left, right }) => includes(query, `${left} ${right}`)) : rows);
 
 /** The pairs that a letter has kerning in, then those that it could have, with every other letter on either side. */
-export function pairRows(glyphs: FontProject["glyphs"], view: Parameters<typeof getKerningValue>[0], name: string): PairRow[] {
+export function pairRows(glyphs: FontProject["glyphs"], view: FontProject, name: string): PairRow[] {
   const rows = new Map<string, PairRow>();
   const add = (row: PairRow) => {
     const key = `${row.left}/${row.right}`;

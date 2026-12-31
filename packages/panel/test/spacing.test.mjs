@@ -62,6 +62,18 @@ describe("the kerning stage", () => {
     assert.deepEqual(at(["A", "V", "A", "A"], { context: 1 }).items.map(({ isContext }) => isContext), [true, false, false, true]);
   });
 
+  it("shows inherited pairs and zero exceptions in the list and in long runs after an edit", () => {
+    const pair = { left: "@MMK_L_A", right: "@MMK_R_V", value: -35 };
+    const view = { ...project, kerningClasses: { left: { [pair.left]: ["A"] }, right: { [pair.right]: ["V"] } }, kerning: [pair, ...kerning] };
+    const edited = { ...view, kerning: [...view.kerning, { left: "A", right: "V", value: 0 }] };
+    for (const [font, value] of [[view, -35], [edited, 0], [view, -35]]) {
+      const rows = pairRows(glyphs, font, "A");
+      assert.equal(rows.find(({ left, right }) => left === "A" && right === "V").value, value);
+      const run = stageLayout(font, ["A", "V", "A", "V", "A"], { context: 0, hasKerning: true });
+      assert.deepEqual(run.items.map((item) => item.kernBefore), [0, value, -40, value, -40]);
+    }
+  });
+
   it("begins at the right with letters that are written from there", () => {
     const alef = { ...glyph("alef-ar", 0x627, 300, 200) };
     const { items, isRightToLeft, totalWidth } = stageLayout({ ...project, glyphs: { ...glyphs, "alef-ar": alef } }, ["alef-ar", "alef-ar"], { context: 0, hasKerning: true });

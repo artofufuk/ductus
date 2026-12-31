@@ -4,12 +4,12 @@
  * CLI, and MCP server.
  */
 import type { FontProject, GlyphData, GlyphLayer } from "@ductus/shared";
-import { decomposeGlyph } from "../components.js";
-import { defaultMasterId, masterLayer } from "../interpolation/index.js";
-import { classOfGlyph, setGlyphClass, setKerningPair } from "../kerning.js";
+import { defaultMasterId, masterDrawing } from "../interpolation/index.js";
+import { classIndexOf, setGlyphClass, setKerningPairs } from "../kerning.js";
 import { contoursBounds, flattenContour } from "../outline/index.js";
+import { hasOutline } from "../packed-glyph.js";
 import { applyMetricsKeys } from "./keys.js";
-import { masterMetrics, partsFirst, partUsers, placeGlyph, setSidebearings, upright } from "./sidebearings.js";
+import { partsFirst, spacingContours, SpacingEdit } from "./sidebearings.js";
 
 const SCANLINE_COUNT = 24;
 
@@ -18,7 +18,6 @@ interface HorizontalProfile {
   xMax: number;
   left: (number | null)[];
   right: (number | null)[];
-  ys: number[];
 }
 
 function buildScanlineYs(project: FontProject): number[] {
@@ -39,42 +38,47 @@ function computeProfile(
   masterId: string
 ): HorizontalProfile | null {
   // Upright, as italics are spaced: the room between two letters is the same at every height
-  const contours = upright(decomposeGlyph(project, glyphName, masterId), masterMetrics(project, masterId));
+  const contours = spacingContours(project, glyphName, masterId);
   if (contours.length === 0) return null;
   const bounds = contoursBounds(contours);
   if (!bounds || !Number.isFinite(bounds.xMin) || !Number.isFinite(bounds.xMax)) return null;
 
-  const polylines = contours
-    .map((c) => flattenContour(c, 16))
-    .filter((pts) => pts.length >= 2);
-  if (polylines.length === 0) return null;
-
   const left: (number | null)[] = new Array(ys.length).fill(null);
   const right: (number | null)[] = new Array(ys.length).fill(null);
-
-  for (let si = 0; si < ys.length; si++) {
-    const y = ys[si];
-    let minX = Infinity;
-    let maxX = -Infinity;
-    for (const pts of polylines) {
-      for (let i = 0; i < pts.length; i++) {
-        const [x1, y1] = pts[i];
-        const [x2, y2] = pts[(i + 1) % pts.length];
-        if ((y1 <= y && y2 > y) || (y2 <= y && y1 > y)) {
-          const t = (y - y1) / (y2 - y1);
-          const x = x1 + t * (x2 - x1);
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-        }
+  let hasSegments = false;
+  // Visit each flattened segment once, only at the sample heights it crosses.
+  // Include its lower end and exclude its upper end, also for descending edges.
+  for (const contour of contours) {
+    const pts = flattenContour(contour, 16);
+    if (pts.length < 2) continue;
+    hasSegments = true;
+    for (let i = 0; i < pts.length; i++) {
+      const [x1, y1] = pts[i];
+      const [x2, y2] = pts[(i + 1) % pts.length];
+      if (y1 === y2) continue;
+      const low = Math.min(y1, y2);
+      const high = Math.max(y1, y2);
+      let start = 0;
+      let end = ys.length;
+      while (start < end) {
+        const mid = (start + end) >>> 1;
+        if (ys[mid] < low) start = mid + 1;
+        else end = mid;
+      }
+      for (let si = start; si < ys.length && ys[si] < high; si++) {
+        const t = (ys[si] - y1) / (y2 - y1);
+        const x = x1 + t * (x2 - x1);
+        if (x < (left[si] ?? Infinity)) left[si] = x;
+        if (x > (right[si] ?? -Infinity)) right[si] = x;
       }
     }
-    if (Number.isFinite(minX) && Number.isFinite(maxX)) {
-      left[si] = minX;
-      right[si] = maxX;
-    }
+  }
+  if (!hasSegments) return null;
+  for (let i = 0; i < ys.length; i++) {
+    if (!Number.isFinite(left[i]) || !Number.isFinite(right[i])) left[i] = right[i] = null;
   }
 
-  return { xMin: bounds.xMin, xMax: bounds.xMax, left, right, ys };
+  return { xMin: bounds.xMin, xMax: bounds.xMax, left, right };
 }
 
 /** Average openness of a glyph's left or right edge, normalized to [0, 1]. */
@@ -143,7 +147,7 @@ function tabularFigures(project: FontProject, ys: number[], masterId: string): M
   for (const glyph of Object.values(project.glyphs)) {
     const group = figureGroupOf(glyph);
     if (group === null) continue;
-    const layer = masterLayer(project, glyph.name, masterId);
+    const layer = masterDrawing(project, glyph.name, masterId);
     if (!layer || !computeProfile(project, glyph.name, ys, masterId)) continue;
     groups.set(group, [...(groups.get(group) ?? []), { name: glyph.name, width: layer.advanceWidth }]);
   }
@@ -168,7 +172,7 @@ export function autoSpaceProject(
   const baseSb = options.baseSidebearing ?? Math.round(upm * 0.065);
   const minSb = options.minSidebearing ?? Math.round(upm * 0.015);
   const ys = buildScanlineYs(project);
-  const users = partUsers(project, masterId);
+  const edit = new SpacingEdit(project, masterId);
 
   // Before any width changes
   const tabularGroups = tabularFigures(project, ys, masterId);
@@ -177,16 +181,15 @@ export function autoSpaceProject(
   const together = [...tabularGroups.values()].filter(({ names }) => !wanted || names.every((name) => wanted.has(name)));
   const isKept = new Set(wanted ? [...tabularGroups.values()].filter((group) => !together.includes(group)).flatMap(({ names }) => names) : []);
 
-  let current = project;
   const spaced: string[] = [];
   let keptMarks = 0;
 
   for (const name of partsFirst(project, Object.keys(project.glyphs), masterId)) {
     if (name === ".notdef" || name === "space" || (wanted && !wanted.has(name)) || isKept.has(name)) continue;
-    const glyph = current.glyphs[name];
-    const layer = masterLayer(current, name, masterId);
+    const glyph = edit.project.glyphs[name];
+    const layer = masterDrawing(edit.project, name, masterId);
     if (!glyph || !layer) continue;
-    const profile = computeProfile(current, name, ys, masterId);
+    const profile = computeProfile(edit.project, name, ys, masterId);
     if (!profile) continue;
     if (isMarkGlyph(glyph, layer)) {
       keptMarks++;
@@ -199,27 +202,26 @@ export function autoSpaceProject(
     const lsb = Math.max(minSb, Math.round(baseSb * (1 - 0.65 * leftOpen)));
     const rsb = Math.max(minSb, Math.round(baseSb * (1 - 0.65 * rightOpen)));
 
-    current = setSidebearings(current, name, { lsb, rsb }, masterId, users);
+    edit.setSides(name, { lsb, rsb }, profile);
     spaced.push(name);
   }
 
   let keptTabular = false;
-  const mm = masterMetrics(current, masterId);
   for (const { names, oldWidth } of together) {
-    const newWidths = names.map((name) => masterLayer(current, name, masterId)?.advanceWidth ?? 0);
+    const newWidths = names.map((name) => masterDrawing(edit.project, name, masterId)?.advanceWidth ?? 0);
     // Whole, since the bounds of italics are not, and figures of nearly one width are no tabular ones the next time
     const tabularWidth = Math.round(Math.max(oldWidth, ...newWidths));
     for (const name of names) {
-      const bounds = contoursBounds(upright(decomposeGlyph(current, name, masterId), mm));
+      const bounds = contoursBounds(spacingContours(edit.project, name, masterId));
       if (!bounds || !Number.isFinite(bounds.xMin) || !Number.isFinite(bounds.xMax)) continue;
       const ink = bounds.xMax - bounds.xMin;
       const lsb = Math.round((tabularWidth - ink) / 2);
-      current = placeGlyph(current, name, { shift: lsb - bounds.xMin, advanceWidth: tabularWidth }, masterId, users);
+      edit.place(name, { shift: lsb - bounds.xMin, advanceWidth: tabularWidth });
     }
     keptTabular = true;
   }
 
-  const cascaded = applyMetricsKeys(current, undefined, masterId);
+  const cascaded = applyMetricsKeys(edit.project, undefined, masterId);
   return { project: cascaded.project, spaced, keptMarks, keptTabular };
 }
 
@@ -261,22 +263,30 @@ function measurePairKern(
   targetGap: number,
   minClearance: number,
   minKern: number,
-  maxKern: number
+  maxKern: number,
+  gaps: number[] = []
 ): { value: number; safeMinKern: number } | null {
-  const gaps: number[] = [];
-  let minGap = Infinity;
+  // Only the smallest fifth is used. Keep at most five gaps in ascending
+  // order, even though the number of shared heights is known only at the end.
+  const limit = Math.ceil(ysLength * NARROWEST);
+  let count = 0;
   for (let i = 0; i < ysLength; i++) {
     const lx = leftEntry.profile.right[i];
     const rx = rightEntry.profile.left[i];
     if (lx === null || rx === null) continue;
     const gap = leftEntry.advance - lx + rx;
-    gaps.push(gap);
-    if (gap < minGap) minGap = gap;
+    let at = Math.min(count++, limit);
+    if (at === limit && gap >= gaps[at - 1]) continue;
+    while (at > 0 && gap < gaps[at - 1]) {
+      if (at < limit) gaps[at] = gaps[at - 1];
+      at--;
+    }
+    gaps[at] = gap;
   }
-  if (gaps.length < 2 || !Number.isFinite(minGap)) return null;
+  const minGap = gaps[0];
+  if (count < 2 || !Number.isFinite(minGap)) return null;
 
-  gaps.sort((a, b) => a - b);
-  const sampleCount = Math.max(1, Math.ceil(gaps.length * NARROWEST));
+  const sampleCount = Math.ceil(count * NARROWEST);
   let opticalGap = 0;
   for (let k = 0; k < sampleCount; k++) opticalGap += gaps[k];
   opticalGap /= sampleCount;
@@ -310,13 +320,21 @@ interface KernCandidate {
 /** The strongest first, but of every script in turn, so that no alphabet takes all places. */
 function byTurns(candidates: readonly KernCandidate[]): KernCandidate[] {
   const scripts = new Map<string, KernCandidate[]>();
-  for (const candidate of [...candidates].sort((a, b) => Math.abs(b.value) - Math.abs(a.value))) {
+  const ranked = [...candidates].sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
+  if (ranked.every((candidate) => candidate.script === ranked[0].script)) return ranked;
+  for (const candidate of ranked) {
     const own = scripts.get(candidate.script);
     if (own) own.push(candidate);
     else scripts.set(candidate.script, [candidate]);
   }
-  const longest = Math.max(0, ...[...scripts.values()].map(({ length }) => length));
-  return Array.from({ length: longest }, (_, i) => [...scripts.values()].flatMap((own) => own[i] ?? [])).flat();
+  const result: KernCandidate[] = [];
+  for (let i = 0; scripts.size; i++) {
+    for (const [script, own] of scripts) {
+      result.push(own[i]);
+      if (i + 1 === own.length) scripts.delete(script);
+    }
+  }
+  return result;
 }
 
 interface KernSide {
@@ -370,8 +388,8 @@ export function autoKernPair(
   const minKern = -Math.round(upm * 0.18);
   const maxKern = Math.round(upm * 0.06);
   const ys = buildScanlineYs(project);
-  const leftLayer = masterLayer(project, left, masterId);
-  const rightLayer = masterLayer(project, right, masterId);
+  const leftLayer = masterDrawing(project, left, masterId);
+  const rightLayer = masterDrawing(project, right, masterId);
   if (!leftLayer || !rightLayer) return null;
   const leftProfile = computeProfile(project, left, ys, masterId);
   const rightProfile = computeProfile(project, right, ys, masterId);
@@ -418,7 +436,7 @@ export function autoKernProject(
     if (glyph.name === ".notdef" || glyph.name === "space" || glyph.export === false) continue;
     const kind = kernSide(glyph);
     if (!kind) continue;
-    const layer = masterLayer(project, glyph.name, masterId);
+    const layer = masterDrawing(project, glyph.name, masterId);
     if (!layer || isMarkGlyph(glyph, layer)) continue;
     const profile = computeProfile(project, glyph.name, ys, masterId);
     if (profile) {
@@ -430,46 +448,40 @@ export function autoKernProject(
   // What another master only takes over was made for other shapes
   const own = masterId === defaultMasterId(project) ? project.kerning : (project.masters.find(({ id }) => id === masterId)?.kerning ?? []);
   const existingKeys = new Set(own.map((p) => `${p.left}|${p.right}`));
-  const leftClassOf = new Map<string, string | null>();
-  const rightClassOf = new Map<string, string | null>();
-  for (const name of profiles.keys()) {
-    leftClassOf.set(name, classOfGlyph(project, "left", name));
-    rightClassOf.set(name, classOfGlyph(project, "right", name));
-  }
-  const hasExisting = (left: string, right: string): boolean => {
-    const lc = leftClassOf.get(left) ?? null;
-    const rc = rightClassOf.get(right) ?? null;
-    if (existingKeys.has(`${left}|${right}`)) return true;
-    if (rc && existingKeys.has(`${left}|${rc}`)) return true;
-    if (lc && existingKeys.has(`${lc}|${right}`)) return true;
-    if (lc && rc && existingKeys.has(`${lc}|${rc}`)) return true;
-    return false;
-  };
+  const leftClassOf = classIndexOf(project.kerningClasses.left);
+  const rightClassOf = classIndexOf(project.kerningClasses.right);
+  const hasExisting = (left: string, right: string, leftKey: string, rightKey: string): boolean =>
+    existingKeys.has(`${left}|${right}`) ||
+    (left !== leftKey && existingKeys.has(`${leftKey}|${right}`)) ||
+    (right !== rightKey && existingKeys.has(`${left}|${rightKey}`)) ||
+    (left !== leftKey && right !== rightKey && existingKeys.has(`${leftKey}|${rightKey}`));
 
   // Kerning between figures of one width would move the columns that the width is for
   const tabular = new Map([...tabularFigures(project, ys, masterId)].flatMap(([group, { names }]) => names.map((name) => [name, group] as const)));
 
+  const gaps: number[] = [];
   /** Pairs of `lefts` and `rights` that `isWanted` takes. */
   const collect = (lefts: readonly KernSide[], rights: readonly KernSide[], isWanted: (left: KernSide, right: KernSide) => boolean): KernCandidate[] => {
-    const groups = new Map<string, { leftKey: string; rightKey: string; script: string; values: number[]; safeFloor: number }>();
+    const groups = new Map<string, { leftKey: string; rightKey: string; script: string; total: number; count: number; safeFloor: number }>();
     for (const left of lefts) for (const right of rights) {
       if (!isWanted(left, right)) continue;
       const [leftName, rightName] = [left.name, right.name];
       if (tabular.has(leftName) && tabular.get(leftName) === tabular.get(rightName)) continue;
       const leftKey = leftClassOf.get(leftName) ?? leftName;
       const rightKey = rightClassOf.get(rightName) ?? rightName;
-      const groupKey = `${leftKey}|${rightKey}`;
-      if (!overwrite && (existingKeys.has(groupKey) || hasExisting(leftName, rightName))) continue;
-      const measured = measurePairKern(profiles.get(leftName)!, profiles.get(rightName)!, ys.length, targetGap, minClearance, minKern, maxKern);
+      if (!overwrite && existingKeys.size && hasExisting(leftName, rightName, leftKey, rightKey)) continue;
+      const measured = measurePairKern(profiles.get(leftName)!, profiles.get(rightName)!, ys.length, targetGap, minClearance, minKern, maxKern, gaps);
       if (!measured) continue;
-      const group = groups.get(groupKey) ?? { leftKey, rightKey, script: left.script ?? right.script ?? "", values: [], safeFloor: -Infinity };
-      group.values.push(measured.value);
+      const groupKey = `${leftKey}|${rightKey}`;
+      const group = groups.get(groupKey) ?? { leftKey, rightKey, script: left.script ?? right.script ?? "", total: 0, count: 0, safeFloor: -Infinity };
+      group.total += measured.value;
+      group.count++;
       if (measured.safeMinKern > group.safeFloor) group.safeFloor = measured.safeMinKern;
       groups.set(groupKey, group);
     }
     const result: KernCandidate[] = [];
     for (const group of groups.values()) {
-      const mean = group.values.reduce((sum, v) => sum + v, 0) / group.values.length;
+      const mean = group.total / group.count;
       const safe = Math.max(mean, group.safeFloor);
       const value = Math.max(minKern, Math.min(maxKern, Math.round(safe / 5) * 5));
       if (Math.abs(value) >= threshold) result.push({ left: group.leftKey, right: group.rightKey, value, script: group.script });
@@ -491,14 +503,7 @@ export function autoKernProject(
   if (chosen.length < maxPairs - kept) add(collect(letters, letters, (left, right) => !(left.isEveryday && right.isEveryday) && isUsual(left, right)), maxPairs - kept - chosen.length);
   add(beside, maxPairs - chosen.length);
 
-  let current = project;
-  let pairsAdded = 0;
-  for (const c of chosen) {
-    current = setKerningPair(current, c.left, c.right, c.value, masterId);
-    pairsAdded++;
-  }
-
-  return { project: current, pairsAdded };
+  return { project: setKerningPairs(project, chosen, masterId), pairsAdded: chosen.length };
 }
 
 /** Letters that classes are named after, in this order. */
@@ -521,21 +526,20 @@ export function autoKerningClasses(project: FontProject, masterId = defaultMaste
   const isLetter = (name: string) => /^[\p{L}\p{Nd}]$/u.test(project.glyphs[name].character ?? "");
   const names = Object.keys(project.glyphs).filter((name) => project.glyphs[name].export !== false && isLetter(name));
   const baseOf = (name: string): string => {
-    const { contours, components } = project.glyphs[name];
-    const base = contours.length === 0 ? components[0]?.baseGlyph : undefined;
+    const glyph = project.glyphs[name];
+    const base = glyph && !hasOutline(glyph) ? glyph.components[0]?.baseGlyph : undefined;
     return base && base !== name && project.glyphs[base] ? base : name;
   };
-  const profiles = new Map(names.flatMap((name) => {
+  type Edge = (number | null)[];
+  const edges = new Map<string, { left: Edge; right: Edge }>();
+  for (const name of names) {
     const profile = computeProfile(project, name, ys, masterId);
-    return profile ? [[name, { profile, advance: masterLayer(project, name, masterId)?.advanceWidth ?? 0 }] as const] : [];
-  }));
-  /** The room beside the letter at every height. */
-  const edgeOf = (name: string, side: "left" | "right"): (number | null)[] | null => {
-    const own = profiles.get(name);
-    // On the left side of a pair the right edge of a letter counts
-    return own ? (side === "left" ? own.profile.right.map((x) => (x === null ? null : own.advance - x)) : own.profile.left) : null;
-  };
-  const alike = (a: (number | null)[], b: (number | null)[]): boolean => {
+    if (!profile) continue;
+    const advance = masterDrawing(project, name, masterId)?.advanceWidth ?? 0;
+    // On the left side of a pair the right edge of a letter counts.
+    edges.set(name, { left: profile.right.map((x) => x === null ? null : advance - x), right: profile.left });
+  }
+  const alike = (a: Edge, b: Edge): boolean => {
     let sum = 0;
     let count = 0;
     for (let i = 0; i < a.length; i++) {
@@ -554,20 +558,35 @@ export function autoKerningClasses(project: FontProject, masterId = defaultMaste
   let next = project;
   let made = 0;
   for (const side of ["left", "right"] as const) {
-    const groups = Object.entries(project.kerningClasses[side]).map(([name, members]) => ({ name, members: [...members], isNew: false }));
-    const taken = new Set(groups.flatMap(({ members }) => members));
-    const free = names.filter((name) => !taken.has(name) && baseOf(name) === name && edgeOf(name, side)).sort((a, b) => rank(a) - rank(b));
+    // The first measurable member stays the model as the group grows.
+    const groups = Object.entries(project.kerningClasses[side]).map(([name, members]) => {
+      let model: Edge | undefined;
+      for (const member of members) {
+        model = edges.get(baseOf(member))?.[side];
+        if (model) break;
+      }
+      return { name, members: [...members], isNew: false, model };
+    });
+    const groupOf = new Map<string, (typeof groups)[number]>();
+    for (const group of groups) for (const member of group.members) if (!groupOf.has(member)) groupOf.set(member, group);
+    const free = names.filter((name) => !groupOf.has(name) && baseOf(name) === name && edges.has(name)).sort((a, b) => rank(a) - rank(b));
     for (const name of free) {
-      const edge = edgeOf(name, side)!;
-      const group = groups.find(({ members }) => {
-        const model = members.map((member) => edgeOf(baseOf(member), side)).find((own) => own);
-        return model ? alike(model, edge) : false;
-      });
+      const edge = edges.get(name)![side];
+      let group = groups.find(({ model }) => model && alike(model, edge));
       if (group) group.members.push(name);
-      else groups.push({ name: `@MMK_${side === "left" ? "L" : "R"}_${name}`, members: [name], isNew: true });
+      else {
+        group = { name: `@MMK_${side === "left" ? "L" : "R"}_${name}`, members: [name], isNew: true, model: edge };
+        groups.push(group);
+      }
+      groupOf.set(name, group);
     }
-    for (const name of names.filter((own) => !taken.has(own) && baseOf(own) !== own)) {
-      groups.find(({ members }) => members.includes(baseOf(name)))?.members.push(name);
+    for (const name of names) {
+      if (groupOf.has(name)) continue;
+      const group = groupOf.get(baseOf(name));
+      if (group) {
+        group.members.push(name);
+        groupOf.set(name, group);
+      }
     }
     for (const { name, members, isNew } of groups) {
       if (isNew && members.length < 2) continue;

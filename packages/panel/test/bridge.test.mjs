@@ -87,6 +87,16 @@ describe("the connection to the MCP server", () => {
     assert.equal(connect({ DUCTUS_WS_PORT: "49998", DUCTUS_WS_TOKEN: "" }).protocols, undefined);
   });
 
+  it("does not close recursively when closing a failed connection reports another error", () => {
+    const socket = connect({ DUCTUS_WS_PORT: "49999" });
+    let calls = 0;
+    socket.close = () => {
+      if (++calls === 1) socket.onerror?.();
+    };
+    socket.onerror();
+    assert.equal(calls, 1);
+  });
+
   it("takes a font in parts, but no more than one can have", async () => {
     const socket = connect({ DUCTUS_WS_PORT: "49999", DUCTUS_WS_TOKEN: "t" });
     const start = async () => (await socket.ask("panel.drawFontStart")).result.id;

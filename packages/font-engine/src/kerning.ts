@@ -14,10 +14,11 @@ export function isRightClass(name: string): boolean {
 const classIndexCache = new WeakMap<Record<string, string[]>, Map<string, string>>();
 const pairIndexCache = new WeakMap<readonly KerningPair[], Map<string, number>>();
 
-function classIndexOf(classes: Record<string, string[]>): Map<string, string> {
-  let index = classIndexCache.get(classes);
-  if (index) return index;
-  index = new Map();
+/** The first class on one side that has each glyph. */
+export function classIndexOf(classes: Record<string, string[]>): ReadonlyMap<string, string> {
+  const known = classIndexCache.get(classes);
+  if (known) return known;
+  const index = new Map<string, string>();
   for (const [name, members] of Object.entries(classes)) {
     for (const glyph of members) {
       if (!index.has(glyph)) index.set(glyph, name);
@@ -69,22 +70,35 @@ export function getKerningValue(project: FontProject, left: string, right: strin
  * With `keepsZero` a value of 0 stays, as an exception to the classes needs it.
  */
 export function setKerningPair(project: FontProject, left: string, right: string, value: number, masterId?: string, keepsZero = false): FontProject {
-  const withPair = (kerning: readonly KerningPair[]) => {
-    const next = kerning.filter((pair) => pair.left !== left || pair.right !== right);
-    const isKept = value !== 0 || keepsZero;
-    if (isKept) next.push({ left, right, value, exception: !isLeftClass(left) || !isRightClass(right) });
-    // The index goes on to the new list with the one pair that is another: a key that is held down would build it anew each time
+  return setKerningPairs(project, [{ left, right, value }], masterId, keepsZero);
+}
+
+/** The same for many pairs in one round. Of two for the same letters the later one counts. */
+export function setKerningPairs(project: FontProject, edits: readonly KerningPair[], masterId?: string, keepsZero = false): FontProject {
+  if (edits.length === 0) return project;
+  const last = new Map(edits.map((edit) => [`${edit.left}\0${edit.right}`, edit]));
+  const withPairs = (kerning: readonly KerningPair[]) => {
+    const next = kerning.filter(({ left, right }) => !last.has(`${left}\0${right}`));
+    // The index goes on to the new list with the pairs that are others: a key that is held down would build it anew each time
     const index = pairIndexCache.get(kerning);
     if (index) {
       pairIndexCache.delete(kerning);
-      if (isKept) index.set(`${left}\0${right}`, value);
-      else index.delete(`${left}\0${right}`);
       pairIndexCache.set(next, index);
+    }
+    for (const edit of edits) {
+      const { left, right, value } = edit;
+      const key = `${left}\0${right}`;
+      if (last.get(key) !== edit) continue;
+      if (value === 0 && !keepsZero) index?.delete(key);
+      else {
+        next.push({ left, right, value, exception: !isLeftClass(left) || !isRightClass(right) });
+        index?.set(key, value);
+      }
     }
     return next;
   };
-  if (masterId === undefined || masterId === defaultMasterId(project)) return { ...project, kerning: withPair(project.kerning) };
-  const masters = project.masters.map((master) => (master.id === masterId ? { ...master, kerning: withPair(master.kerning ?? kerningOfMaster(project, master.id)) } : master));
+  if (masterId === undefined || masterId === defaultMasterId(project)) return { ...project, kerning: withPairs(project.kerning) };
+  const masters = project.masters.map((master) => (master.id === masterId ? { ...master, kerning: withPairs(master.kerning ?? kerningOfMaster(project, master.id)) } : master));
   return { ...project, masters };
 }
 
