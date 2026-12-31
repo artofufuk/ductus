@@ -1,9 +1,12 @@
 /** Exact cubic-Bezier nonzero-winding overlap removal. */
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import type { GlyphContour } from "@ductus/shared";
 import { compileOTF, compileTTF, compileVariableTTF, contoursOverlap, readFont, readSfntTables, removeOverlaps } from "../index.js";
 import { ellipse, glyph, project, rect, rng } from "./helpers.js";
+
+// A font has the second in it when it was made, and two that are compared must have the same
+mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 31) });
 
 function signedArea(c: GlyphContour): number {
   let area = 0;

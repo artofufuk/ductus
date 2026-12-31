@@ -1,6 +1,6 @@
 /** Deterministic CFF and CFF2 charstring subroutinization. */
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import type { FontProject, GlyphContour } from "@ductus/shared";
 import { compileOTF, compileVariableOTF, readFont, readSfntTables } from "../index.js";
 import { encodeSubrNumber, subrBias } from "../glyphs/cff-subr.js";
@@ -8,6 +8,9 @@ import { cffOutlines } from "../read/cff.js";
 import { buildCffTable } from "../tables/cff.js";
 import { View } from "../validate/context.js";
 import { ellipse, glyph, project, rect, rng } from "./helpers.js";
+
+// A font has the second in it when it was made, and two that are compared must have the same
+mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 31) });
 
 function tableBytes(sfnt: Uint8Array, tag: string): Uint8Array {
   const data = readSfntTables(sfnt).tables.find((t) => t.tag === tag)?.data;
