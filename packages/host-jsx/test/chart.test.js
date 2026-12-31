@@ -233,6 +233,21 @@ describe("artboards that make room", () => {
     assert.equal(bold.list.length, 0);
     assert.equal(bold.visible, false);
     assert.equal(bold.locked, true);
+
+    // What somebody has put on a layer of their own and hidden stays, for one letter and for several
+    const sketch = ai.document.layers.add();
+    sketch.name = "Sketches";
+    for (const name of ["D", "E"]) {
+      if (name === "E") open(name);
+      const [dLeft, dTop, dRight, dBottom] = board(name).artboardRect;
+      sketch.visible = true;
+      sketch.pathItems.add().setEntirePath([[dLeft + 10, dTop - 10], [dRight - 10, dBottom + 10]]);
+    }
+    sketch.visible = false;
+    open("F");
+    ai.call("deleteGlyphArtboards", { glyphNames: ["D", "E"] });
+    assert.equal(sketch.list.length, 2);
+    assert.equal(sketch.visible, false);
   });
 
   it("sends a newly created behind layer to back and marks it non-printable even when isFirst is false", () => {

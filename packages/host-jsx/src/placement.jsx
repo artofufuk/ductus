@@ -291,11 +291,17 @@ function addGhost(doc, character, rect, frame, metrics) {
   }
 }
 
-/** Takes away what has its middle on the artboard, on all layers. */
+/** Whether a layer is one that Ductus draws on: hidden, it has the letters of another master. What somebody has hidden otherwise is not lost without being seen. */
+function isLayerToClear(layer) {
+  return layer.visible || isOurLayer(layer) || String(layer.name).indexOf("Master_") === 0;
+}
+
+/** Takes away what has its middle on the artboard, on all layers that are shown and on those of the masters. */
 function clearBoard(doc, rect) {
   var MARGIN = 4;
   for (var i = 0; i < doc.layers.length; i++) {
     var layer = doc.layers[i];
+    if (!isLayerToClear(layer)) continue;
     var wasLocked = layer.locked;
     var wasVisible = layer.visible;
     try {
@@ -327,6 +333,7 @@ function clearBoards(doc, boards) {
   for (var b = 0; b < boards.length; b++) rects.push(boards[b].rect);
   for (var i = 0; i < doc.layers.length; i++) {
     var layer = doc.layers[i];
+    if (!isLayerToClear(layer)) continue;
     var wasLocked = layer.locked;
     var wasVisible = layer.visible;
     try {
