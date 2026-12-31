@@ -135,7 +135,8 @@ export interface NodeEdit {
  */
 export function withNodeCount(project: FontProject, name: string, count: number): NodeEdit {
   const masters = alikeMasters(project, name);
-  let font = project;
+  // The letter alone, for every step copies the list of the glyphs
+  let font: FontProject = { ...project, glyphs: { [name]: project.glyphs[name] } };
   let [changed, moved] = [0, 0];
   const total = () => contoursIn(font, name, masters[0]).reduce((sum, { nodes }) => sum + nodes.length, 0);
   if (masters.length === 0) return { project, changed, moved };
@@ -161,7 +162,7 @@ export function withNodeCount(project: FontProject, name: string, count: number)
     font = reshaped(font, name, masters, (contours) => contours.map((contour, c) => (c === least.contour ? deleteNode(contour, least.node) : contour)));
     moved = Math.max(moved, least.damage);
   }
-  return { project: font, changed, moved };
+  return { project: changed === 0 ? project : { ...project, glyphs: { ...project.glyphs, [name]: font.glyphs[name] } }, changed, moved };
 }
 
 /** A new contour: a copy of one that is there, or a simple shape. */

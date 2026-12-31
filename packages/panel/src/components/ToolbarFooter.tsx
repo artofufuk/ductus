@@ -26,8 +26,9 @@ export function ToolbarFooter({ children, style }: { children: React.ReactNode; 
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(footer);
+    // Buttons stand in groups, and one with words can get other words
     const changes = typeof MutationObserver !== "undefined" ? new MutationObserver(measure) : null;
-    changes?.observe(footer, { childList: true });
+    changes?.observe(footer, { childList: true, characterData: true, subtree: true });
     window.addEventListener("resize", measure);
     return () => {
       observer.disconnect();

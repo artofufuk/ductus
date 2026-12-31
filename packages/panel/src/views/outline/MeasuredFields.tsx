@@ -1,5 +1,5 @@
 import { measureStems, outlineOf, type StemWidths } from "@ductus/font-engine";
-import type { FontProject, GlyphContour, GlyphData } from "@ductus/shared";
+import type { FontProject, GlyphData, GlyphLayer } from "@ductus/shared";
 import { useEffect, useMemo, useState } from "react";
 import { FieldIcon } from "../../components/Icons";
 import { StepperField } from "../../components/StepperField";
@@ -8,11 +8,12 @@ import { contoursOf, hasOtherShapes, MAX_NODES, withNodeCount, withStems, type S
 import { activeDrawing } from "../../state/project-store";
 import { ContourEdit } from "./ContourEdit";
 
-const measured = new WeakMap<GlyphContour[], StemWidths>();
+const measured = new WeakMap<object, StemWidths>();
 
-function measureOnce(contours: GlyphContour[]): StemWidths {
-  let stems = measured.get(contours);
-  if (!stems) measured.set(contours, (stems = measureStems(contours)));
+/** By the glyph or layer: the outline of a packed one is another list each time. */
+function measureOnce(drawing: GlyphData | GlyphLayer): StemWidths {
+  let stems = measured.get(drawing);
+  if (!stems) measured.set(drawing, (stems = measureStems(outlineOf(drawing))));
   return stems;
 }
 
@@ -28,7 +29,7 @@ function median(values: (number | null)[]): number | null {
 export function usualStems(project: FontProject, names: readonly string[] = Object.keys(project.glyphs)): StemWidths {
   const glyphs = names.map((name) => project.glyphs[name]).filter((glyph): glyph is GlyphData => Boolean(glyph));
   const step = Math.max(1, Math.floor(glyphs.length / STEM_SAMPLE));
-  const all = glyphs.filter((_, i) => i % step === 0).map((glyph) => measureOnce(outlineOf(activeDrawing(project, glyph))));
+  const all = glyphs.filter((_, i) => i % step === 0).map((glyph) => measureOnce(activeDrawing(project, glyph)));
   return { vertical: median(all.map((s) => s.vertical)), horizontal: median(all.map((s) => s.horizontal)) };
 }
 
@@ -53,7 +54,7 @@ export function MeasuredFields({ project, glyphName, names, isWholeFont, onChang
   useEffect(() => setContourMode(null), [glyphName]);
   const contours = useMemo(() => (glyphName ? contoursOf(project, glyphName) : []), [project, glyphName]);
   const font = useMemo(() => usualStems(project, isWholeFont ? undefined : names), [project, isWholeFont, names]);
-  const stems = glyphName ? measureOnce(contours) : font;
+  const stems = glyphName && project.glyphs[glyphName] ? measureOnce(activeDrawing(project, project.glyphs[glyphName])) : font;
   const nodes = contours.reduce((sum, contour) => sum + contour.nodes.length, 0);
   const letter = (glyphName && project.glyphs[glyphName]?.character) || glyphName || "";
 
