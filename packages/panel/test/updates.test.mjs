@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -61,6 +61,13 @@ describe("the page of a release", () => {
     files.forEach((file, i) => writeFileSync(file, `installer ${i}`));
     const text = execFileSync(process.execPath, [script, ...files], { encoding: "utf8" });
     files.forEach((file, i) => assert.ok(text.includes(`${createHash("sha256").update(`installer ${i}`).digest("hex")}  ${["Ductus-macOS.pkg", "Ductus-Windows.exe"][i]}\n`), file));
+
+    // The notice of a new version shows the beginning, which says what it is about when the changelog does
+    const section = readFileSync(new URL("../../../CHANGELOG.md", import.meta.url), "utf8").split(/^## .*\n+/m)[1];
+    assert.ok(text.startsWith(section.startsWith("#") || section.startsWith("- ") ? "Installers for" : section.slice(0, 100)));
+    assert.match(text, /\n\nInstallers for Adobe Illustrator|^Installers for/);
+    assert.doesNotMatch(text, /\]\((?!https:)/);
+    assert.equal(text.split("### installers").length, section.split("### installers").length);
 
     const { status, stderr } = spawnSync(process.execPath, [script, join(work, "gone", "Ductus-macOS.pkg")], { encoding: "utf8" });
     assert.equal(status, 1);

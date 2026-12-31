@@ -250,7 +250,7 @@ export interface ReleaseNote {
 
 /** Larger pictures are left out: a notice is not worth so much of somebody's connection. */
 const LARGEST_IMAGE = 12 * 1024 * 1024;
-const LONGEST_NOTES = 20_000;
+const LONGEST_NOTES = 60_000;
 
 /** The notes as plain text. Nothing in them is run, opened or loaded. */
 const plainNotes = (body: string) =>

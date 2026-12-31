@@ -23,11 +23,14 @@ if (installers.length === 0 || unknown.length > 0) {
   process.exit(1);
 }
 
-const [, section] = readFileSync(join(root, "CHANGELOG.md"), "utf8").split(/^(?=## )/m).map((part) => /^## (\S+)[^\n]*\n([\s\S]*)$/.exec(part)).find((own) => own?.[1] === version)?.slice(1) ?? [];
-if (!section) {
+const [, found] = readFileSync(join(root, "CHANGELOG.md"), "utf8").split(/^(?=## )/m).map((part) => /^## (\S+)[^\n]*\n([\s\S]*)$/.exec(part)).find((own) => own?.[1] === version)?.slice(1) ?? [];
+if (!found) {
   console.error(`release-notes: CHANGELOG.md has no section ${version}`);
   process.exit(1);
 }
+
+// The page of a release is not in the folder that these links begin in
+const section = found.replace(/\]\((?!https?:|#)([^)]+)\)/g, `](https://github.com/artofufuk/ductus/blob/v${version}/$1)`);
 
 /** Read from the files that are published, so that nobody copies a wrong one. */
 const checksums = paths.map((path) => {
@@ -39,13 +42,18 @@ const checksums = paths.map((path) => {
   }
 });
 
-console.log(`${installers.length > 1 ? "Installers" : "Installer"} for Adobe Illustrator 2021 to 2027:
+// What the version is about comes first: the panel shows the beginning in its notice of a new version
+const [about, ...parts] = section.trim().split(/^(?=### )/m);
+const opening = about.trim() && !about.startsWith("- ") ? `${about.trim()}\n\n` : "";
+const changes = opening ? parts.join("") : section.trim();
+
+console.log(`${opening}${installers.length > 1 ? "Installers" : "Installer"} for Adobe Illustrator 2021 to 2027:
 
 ${installers.map((name) => `- ${SYSTEMS[name]}: \`${name}\`. ${OPENING[name]}`).join("\n")}
 
 Restart Illustrator after installing and open \`Window > Extensions > Ductus\`. A newer installer replaces an earlier one in place.
 
-${section.trim()}
+${changes.trim()}
 
 ### checksums
 
