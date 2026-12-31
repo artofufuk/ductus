@@ -925,6 +925,13 @@ describe("editing Unicode", () => {
     }
   });
 
+  it("has a character once when one of the other mappings becomes the primary one", async () => {
+    const view = await open("Unicode", font());
+    await edit(view, "U+0030", "FF10");
+    const { unicode, unicodes } = view.font().glyphs.zero;
+    assert.deepEqual([unicode, unicodes], [0xff10, undefined]);
+  });
+
   it("auto-assigns only valid code points from glyph names", async () => {
     const unencoded = (name) => ({ ...one.glyphs.zero, name, unicode: null, character: undefined });
     const glyphs = { ...one.glyphs, uniD800: unencoded("uniD800"), u1F600: unencoded("u1F600") };

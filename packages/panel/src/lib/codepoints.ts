@@ -25,7 +25,9 @@ export function commitUnicode(project: FontProject, name: string, raw: string, d
       return;
     }
     if (cp === glyph.unicode) return;
-    next = { ...glyph, unicode: cp, character: String.fromCodePoint(cp) };
+    // One of the other mappings may become the primary one, and is no other then
+    const others = glyph.unicodes?.filter((other) => other !== cp);
+    next = { ...glyph, unicode: cp, character: String.fromCodePoint(cp), ...(others && { unicodes: others.length > 0 ? others : undefined }) };
   }
   dispatch({
     type: "COMMIT_PROJECT",
