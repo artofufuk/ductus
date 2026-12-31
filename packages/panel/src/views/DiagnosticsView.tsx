@@ -146,11 +146,12 @@ export function DiagnosticsView({ onSelectGlyph, onOpenGlyph }: DiagnosticsViewP
                   key={`${issue.code}-${issue.glyphName ?? idx}-${idx}`}
                   className={`ai-term-row ${isSelected ? "is-selected" : ""}`}
                   style={{
-                    gridTemplateColumns: "25px 20px 38px 34px minmax(0, 1fr)",
+                    // Somebody who searches may look for a code; for others it is in the window of the problem
+                    gridTemplateColumns: showFilter ? "25px 20px 38px 34px minmax(0, 1fr)" : "25px 20px 34px minmax(0, 1fr)",
                     paddingRight: 8
                   }}
                   onClick={() => void show(issue)}
-                  title={`${issue.glyphName ? `${issue.glyphName}: ` : ""}${problemText(issue)}`}
+                  title={`${issue.glyphName ? `${issue.glyphName}: ` : ""}${problemText(issue)} (${errCode})`}
                 >
                   <span className="ai-term-ln">{idx + 1}</span>
                   <span
@@ -165,17 +166,19 @@ export function DiagnosticsView({ onSelectGlyph, onOpenGlyph }: DiagnosticsViewP
                   >
                     <SeverityIcon severity={issue.severity} width={12} height={11} label={issue.severity} />
                   </span>
-                  <span
-                    className={`ai-term-label ai-severity is-${issue.severity}`}
-                    style={{
-                      paddingLeft: 3,
-                      paddingRight: 3,
-                      fontWeight: 600,
-                      fontSize: 10
-                    }}
-                  >
-                    {highlightText(errCode, activeQuery)}
-                  </span>
+                  {showFilter && (
+                    <span
+                      className={`ai-term-label ai-severity is-${issue.severity}`}
+                      style={{
+                        paddingLeft: 3,
+                        paddingRight: 3,
+                        fontWeight: 600,
+                        fontSize: 10
+                      }}
+                    >
+                      {highlightText(errCode, activeQuery)}
+                    </span>
+                  )}
                   <span className="ai-term-label" title={issue.glyphName} style={{ padding: "0 2px", fontWeight: 600 }}>
                     {highlightText(warningLetter(project, issue), activeQuery)}
                   </span>

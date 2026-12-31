@@ -39,11 +39,11 @@ describe("a problem", () => {
     shown = await show(DiagnosticsView, font, { props: { onSelectGlyph: (name) => went.push(["select", name]), onOpenGlyph: (...slot) => went.push(["open", ...slot]) } });
     return went;
   };
-  const row = () => shown.rows().find((own) => own.textContent.includes("W101"));
+  const row = () => shown.rows().find((own) => own.title.includes("W101"));
 
   it("is one row for all of its places in a letter, in plain words, and changes nothing when it is clicked", async () => {
     const went = await open(twice);
-    assert.equal(shown.rows().filter((own) => own.textContent.includes("W101")).length, 1);
+    assert.equal(shown.rows().filter((own) => own.title.includes("W101")).length, 1);
     assert.match(row().textContent, /The path runs the wrong way in 2 places/);
     await shown.pressOn(row());
     assert.deepEqual(went, [["select", "V"]]);

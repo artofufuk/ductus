@@ -69,9 +69,9 @@ const font = (() => {
   return { ...own, sampleText: "Only my own words", glyphs: { ...own.glyphs, ...alphabet } };
 })();
 
-function open() {
+function open(shown = font) {
   document = { body: new Element("body"), documentElement: new Element("html"), listeners: {}, createElement: (tag) => new Element(tag), addEventListener: Element.prototype.addEventListener };
-  const html = buildWebTest(font, { source: "font.ttf", format: "truetype", features: "feature kern { } kern;", isVariable: true });
+  const html = buildWebTest(shown, { source: "font.ttf", format: "truetype", features: "feature kern { } kern;", isVariable: true });
   const script = /<script>([^]*?)<\/script>/.exec(html)[1];
   new Function("document", "matchMedia", script)(document, () => ({ matches: false }));
   const all = () => document.body.all();
@@ -142,6 +142,13 @@ describe("the web test", () => {
     page.button("Style").fire("click");
     for (const listener of document.listeners.mousedown) listener({ target: document.body });
     assert.equal(page.options().length, 0);
+  });
+
+  it("lists the drawn weights as styles, too, in the order of the axis", () => {
+    page = open({ ...font, instances: [{ name: "Medium", location: { wght: 500 } }] });
+    assert.equal(page.button("Style").textContent, "Regular");
+    page.button("Style").fire("click");
+    assert.deepEqual(page.options().map((own) => own.textContent), ["Regular", "Italic", "Medium", "Bold"]);
   });
 
   it("takes any tracking, leading and place on an axis, and says when that is no style", () => {

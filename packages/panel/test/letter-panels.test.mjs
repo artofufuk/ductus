@@ -1,4 +1,5 @@
 /** The panels that show letters by what they are for: anchors, languages, ligatures and accents. */
+import { act } from "react";
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { dialogs, loadViews, pointer, show } from "./dom.mjs";
@@ -78,6 +79,17 @@ describe("the anchors panel", () => {
     assert.deepEqual(view.font().glyphs.A.anchors.map(({ name }) => name), ["top", "bottom"]);
     await view.press("Auto-Place Anchors");
     assert.equal(view.font().glyphs.A.anchors.length, 2);
+  });
+
+  it("deletes the anchor whose field has the keyboard", async () => {
+    const view = await open("Anchors", font, { selected: "A" });
+    await view.pressOn(view.rows()[1]);
+    // The fields are always those of the anchor that is chosen
+    const field = view.field("Y (UPM)");
+    assert.equal(field.value, "0");
+    await act(async () => field.focus());
+    await view.press("Delete Selected Anchor");
+    assert.deepEqual(view.font().glyphs.A.anchors.map(({ name }) => name), ["top"]);
   });
 });
 
@@ -214,7 +226,7 @@ describe("the diacritics panel", () => {
   it("moves an accent with the fields, keeps that, and says before Decompose which masters lose the link", async () => {
     const font = withMasters(engine, buildAllComposites(turkish).project);
     const view = await open("Accents", font, { selected: "Gbreve" });
-    const names = font.masters.map(({ name }) => name).join(", ");
+    const names = font.masters.map(({ name }) => name).join(", ").replace(/, ([^,]*)$/, " and $1");
     assert.ok(view.text().includes(`in ${names}, which no longer follow G and`), view.text().slice(-200));
     const markField = view.elements().find((element) => element.localName === "input" && /: across$/.test(element.getAttribute("aria-label") ?? "") && !element.getAttribute("aria-label").startsWith("G"));
     await view.fill(markField.getAttribute("aria-label"), "444");

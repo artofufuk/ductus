@@ -94,6 +94,19 @@ describe("contours", () => {
 });
 
 describe("the measures in the Outline panel", () => {
+  it("say what is usual in all of the font, whichever letter is chosen", async () => {
+    const usual = async (selected) => {
+      const view = (shown = await show(OutlineView, one, { selected }));
+      const [text] = /Font \d+ \/ \d+/.exec(view.text());
+      await view.close();
+      return text;
+    };
+    const { A, O } = one.glyphs;
+    assert.notDeepEqual(measureStems(A.contours), measureStems(O.contours));
+    assert.equal(await usual("A"), await usual("O"));
+    shown = null;
+  });
+
   it("are those of the letter, beside what is usual in the font, and can be typed over", async () => {
     const view = await open();
     assert.match(view.text(), /Measured in A/);
