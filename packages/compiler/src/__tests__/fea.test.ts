@@ -14,7 +14,7 @@ import { encodeChainRules } from "../otl/chain.js";
 import { readLayout } from "../read/layout.js";
 import { featureCode } from "../read/rules.js";
 import { View as ValidationView } from "../validate/context.js";
-import { glyph, needsHarfBuzz, project, rect, rng } from "./helpers.js";
+import { fontToolsSince, glyph, needsRecentFontTools, needsHarfBuzz, project, rect, rng } from "./helpers.js";
 
 const createView = (bytes: Uint8Array) => new ValidationView(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), 0, bytes.byteLength);
 
@@ -538,7 +538,7 @@ describe("mark and cursive attachment from feature code", () => {
     assert.deepEqual(flags, [[0x100, null], [0x10, 0], [0x14, 1], [0x10, 0]]);
   });
 
-  it("attaches marks and joins cursive glyphs exactly as feaLib's tables do", needsHarfBuzz, () => {
+  it("attaches marks and joins cursive glyphs exactly as feaLib's tables do", needsRecentFontTools.skip ? needsRecentFontTools : needsHarfBuzz, () => {
     const r = rng(1221);
     const glyphs = NAMES.map((n, i) => glyph(n, 0x61 + i, [rect(40, 0, 460 + i * 10, 500)]));
     for (const [k, m] of ["m1", "m2", "m3", "m4"].entries()) {
@@ -685,12 +685,12 @@ print("MARKS_OK", checked, moved)
 });
 
 describe("feature code against feaLib", () => {
-  it("shapes random text exactly as feaLib's tables do", needsHarfBuzz, () => {
+  it("shapes random text exactly as feaLib's tables do", needsRecentFontTools.skip ? needsRecentFontTools : needsHarfBuzz, () => {
     const r = rng(20261221);
     const p = diffProject();
     const dir = mkdtempSync(join(tmpdir(), "ductus-fea-"));
     try {
-      const cases: { fea: string; files: string[] }[] = [];
+      const cases: { fea: string; files: string[]; places: boolean }[] = [];
       for (let k = 0; k < 120; k++) {
         const fea = randomFea(r);
         const options = { features: fea, includeKerning: false, includeMarks: false };
@@ -701,7 +701,9 @@ describe("feature code against feaLib", () => {
         writeFileSync(join(dir, `${k}.ttf`), ttf.bytes);
         writeFileSync(join(dir, `${k}.otf`), compileOTF(p, options).bytes);
         writeFileSync(join(dir, `${k}.fea`), fea);
-        cases.push({ fea, files: [`${k}.ttf`, `${k}.otf`] });
+        // Before 4.69 a class pair of feaLib could hide those that came after it
+        const classPairs = fea.match(/^ *(enum )?pos [[@].*/gm) ?? [];
+        cases.push({ fea, files: [`${k}.ttf`, `${k}.otf`], places: fontToolsSince(4, 69) || classPairs.length < 2 });
       }
       const texts: string[] = [];
       for (let k = 0; k < 60; k++) {
@@ -750,6 +752,8 @@ for case in spec["cases"]:
         for text in spec["texts"]:
             a = shape(ours, text)
             b = shape(theirs, text)
+            if not case["places"]:
+                a, b = ([g[:2] for g in found] for found in (a, b))
             assert a == b, (name, case["fea"], text, a, b)
             if [g for g, *_ in a] != [ord(c) - 0x61 + 2 if c.isalpha() else 0 for c in text]:
                 changed += 1

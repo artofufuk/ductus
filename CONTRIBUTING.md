@@ -39,7 +39,7 @@ cmake -S packages/native-bridge -B packages/native-bridge/build
 cmake --build packages/native-bridge/build && ctest --test-dir packages/native-bridge/build
 ```
 
-Tests that compare with fontTools or HarfBuzz need `python3` with `fonttools`, `brotli` and `uharfbuzz`, and are reported as skipped without them. With `GLYPHOMETRY_BUILD_DIR` set to a glyphometry build (with `glyphometry-glyph-info`, `glyphometry-layout-info` and the `glyphometry` command) the compiler's fonts are checked with glyphometry too:
+Tests that compare with fontTools or HarfBuzz need `python3` with `fonttools`, `brotli` and `uharfbuzz`, and are reported as skipped without them. fontTools 4.69 compares the most. With earlier ones, down to 4.58, what they do in another way is left out, and with those before that more tests are skipped. With `GLYPHOMETRY_BUILD_DIR` set to a glyphometry build (with `glyphometry-glyph-info`, `glyphometry-layout-info` and the `glyphometry` command) the compiler's fonts are checked with glyphometry too:
 
 ```sh
 GLYPHOMETRY_BUILD_DIR=../glyphometry/build npm test --workspace=@ductus/compiler

@@ -10,7 +10,7 @@ import { contourArea, generateFeatures, getKerningValue, instantiateProject, ope
 import { compileAllFormats, compileStaticFont, compileVariableFont, openFontFile, readDesignspace, writeUfoSources } from "../node/index.js";
 import { mayReadSource } from "../ufo/designspace.js";
 import { fileSegment, ufoGlyphFileName } from "../ufo/names.js";
-import { makeBaseProject, makeGlyph, needsFontTools, python, randomNumbers, rectCCW } from "./helpers.js";
+import { makeBaseProject, makeGlyph, needsGlifPen, needsUfoLib, python, randomNumbers, rectCCW } from "./helpers.js";
 
 type Files = Map<string, string>;
 
@@ -160,7 +160,7 @@ describe("UFO sources of other editors", () => {
     assert.equal(glyphs["a>b"].note, "Aİ <&unknown; &#x110000;");
   });
 
-  it("draws quadratic contours as fontTools does, with the on-curve points they leave out", needsFontTools, () => {
+  it("draws quadratic contours as fontTools does, with the on-curve points they leave out", needsGlifPen, () => {
     const random = randomNumbers(5);
     const contours = Array.from({ length: 200 }, (_, i) => {
       const point = (type = "") => `<point x="${Math.round(random() * 1000)}" y="${Math.round(random() * 1000)}"${type && ` type="${type}"`}/>`;
@@ -254,7 +254,7 @@ describe("damaged UFO sources", () => {
 });
 
 describe("external compilers", () => {
-  it("get the default master, wherever it stands in the project", needsFontTools, async () => {
+  it("get the default master, wherever it stands in the project", needsUfoLib, async () => {
     const project = twoMasters();
     // Something that the compiler of Ductus leaves out, and feaLib does not
     project.rawFeaHeader = "table hhea {\n  CaretOffset 10;\n} hhea;";

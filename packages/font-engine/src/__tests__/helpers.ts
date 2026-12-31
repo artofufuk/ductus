@@ -2,17 +2,30 @@
 import { execFileSync } from "node:child_process";
 import type { FontProject, GlyphContour, GlyphData, GlyphNode } from "@ductus/shared";
 
-function pythonHas(modules: string): boolean {
+function pythonRuns(code: string): boolean {
   try {
-    execFileSync("python3", ["-c", `import ${modules}`], { stdio: "ignore" });
+    execFileSync("python3", ["-c", code], { stdio: "ignore" });
     return true;
   } catch {
     return false;
   }
 }
 
+const pythonHas = (modules: string): boolean => pythonRuns(`import ${modules}`);
+
 /** Tests that validate output with python3 + fontTools skip when it is not installed. */
 export const needsFontTools = pythonHas("fontTools") ? {} : { skip: "python3 with fontTools is not installed" };
+/** The same for tests in which fontTools reads UFO files, for which it needed another package before 4.59. */
+export const needsUfoLib = pythonHas("fontTools.ufoLib.glifLib") ? {} : { skip: "python3 with fontTools and its ufoLib is not installed" };
+/** The same for tests in which it draws a letter of a UFO. 4.60 and 4.61 read the file and draw nothing. */
+export const needsGlifPen = pythonRuns(`
+from fontTools.ufoLib.glifLib import readGlyphFromString
+from fontTools.pens.recordingPen import RecordingPointPen
+pen = RecordingPointPen()
+readGlyphFromString('<glyph name="a" format="2"><outline><contour><point x="0" y="0" type="line"/><point x="9" y="0" type="line"/></contour></outline></glyph>', None, pen)
+assert pen.value`)
+  ? {}
+  : { skip: "python3 with a fontTools that draws UFO letters is not installed" };
 /** The same for tests in which fontTools reads WOFF2, for which it needs Brotli. */
 export const needsWoff2Reader = pythonHas("fontTools, brotli") || pythonHas("fontTools, brotlicffi") ? {} : { skip: "python3 with fontTools and brotli is not installed" };
 /** The same for tests that shape text in HarfBuzz. */

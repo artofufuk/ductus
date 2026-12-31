@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildGsubFromFea, compileTTF } from "../index.js";
-import { FEA, glyph, needsFontTools, project, rect, rng, sampleProject } from "./helpers.js";
+import { FEA, fontToolsSince, glyph, needsRecentFontTools, needsFontTools, project, rect, rng, sampleProject } from "./helpers.js";
 
 describe("built-in GSUB compiler", () => {
   const ids = new Map(["f", "i", "fi", "f_f_i", "a", "b"].map((g, i) => [g, i + 1]));
@@ -52,6 +52,15 @@ describe("built-in GSUB compiler", () => {
     assert.equal(res.warnings.length, 2);
     assert.match(res.warnings[0], /'nothere'/);
     assert.match(res.warnings[1], /twice/);
+  });
+
+  it("starts a lookup where a script is named again, and keeps the rules of a language that is", () => {
+    const again = buildGsubFromFea("languagesystem DFLT dflt;\nfeature salt { sub a by b; script DFLT; sub f by i; script DFLT; sub f i by fi; } salt;", ids);
+    assert.deepEqual([again.warnings, again.lookupCount], [[], 3]);
+    const feature = (languages: string) => buildGsubFromFea(`languagesystem DFLT dflt;\nlanguagesystem cyrl SRB;\nfeature salt { sub a by b; script cyrl; sub f by i; ${languages} } salt;`, ids);
+    const once = feature("language SRB;");
+    assert.deepEqual(feature("language SRB; language SRB;"), once);
+    assert.equal(once.lookupCount, 2);
   });
 
   it("matches fontTools feaLib on scripts, languages, features and lookups", needsFontTools, () => {
@@ -161,23 +170,51 @@ function randomFea(r: () => number, glyphs: string[]): string {
   return fea;
 }
 
+/**
+ * Whether `fea` names a script or a language again that its rules are for
+ * already. feaLib 4.66 has this right: the rules after it are in a lookup of
+ * their own, and those of the language stay. Earlier ones go on in the lookup
+ * before, or lose rules.
+ */
+function namesAgain(fea: string): boolean {
+  let script = "DFLT";
+  let languages = new Set<string>();
+  for (const line of fea.split("\n")) {
+    const [, kind, tag] = /^ *(feature|script|language) (\w+)/.exec(line) ?? [];
+    if (kind === "feature") [script, languages] = ["DFLT", new Set()];
+    else if (kind === "script") {
+      if (tag === script) return true;
+      [script, languages] = [tag, new Set()];
+    } else if (kind === "language") {
+      if (languages.has(tag)) return true;
+      languages.add(tag);
+    }
+  }
+  return false;
+}
+
 describe("built-in GSUB compiler against feaLib on random feature files", () => {
-  it("agrees on every script, language, feature and lookup", needsFontTools, () => {
+  it("agrees on every script, language, feature and lookup", needsRecentFontTools, () => {
     const letters = "abcdefghijkl".split("");
     const p = project(letters.map((l, i) => glyph(l, 0x61 + i, [rect(0, 0, 100 + i, 100)])));
     const r = rng(1234);
     const dir = mkdtempSync(join(tmpdir(), "ductus-gsub-fuzz-"));
     try {
       let cases = 0;
+      let again = 0;
       for (let k = 0; k < 60; k++) {
         const fea = randomFea(r, letters);
         const { bytes, report } = compileTTF(p, { features: fea });
         if (report.unsupportedFeatures.length > 0 || report.warnings.length > 0) continue; // feaLib rejects these
+        if (!fontToolsSince(4, 66) && namesAgain(fea)) {
+          again++;
+          continue;
+        }
         writeFileSync(join(dir, `${cases}.ttf`), bytes);
         writeFileSync(join(dir, `${cases}.fea`), fea);
         cases++;
       }
-      assert.ok(cases >= 40, `only ${cases} usable cases`);
+      assert.ok(cases + again >= 40, `only ${cases + again} usable cases`);
       const script = `
 import sys, json, os
 from fontTools.ttLib import TTFont
@@ -211,6 +248,7 @@ def semantics(font):
 
 d = sys.argv[1]
 n = int(sys.argv[2])
+least = int(sys.argv[3])
 matched = 0
 for k in range(n):
     ours = TTFont(os.path.join(d, "%d.ttf" % k))
@@ -231,10 +269,10 @@ for k in range(n):
     a, b = semantics(ours), semantics(fb.font)
     assert a == b, "case %d differs:\\n%s\\n%s" % (k, json.dumps(a), json.dumps(b))
     matched += 1
-assert matched >= 40, "only %d cases compared" % matched
+assert matched >= least, "only %d cases compared" % matched
 print("ALL_MATCH", matched)
 `;
-      const out = execFileSync("python3", ["-c", script, dir, String(cases)]).toString();
+      const out = execFileSync("python3", ["-c", script, dir, String(cases), String(40 - again)]).toString();
       assert.match(out, /ALL_MATCH \d+/);
     } finally {
       rmSync(dir, { recursive: true, force: true });

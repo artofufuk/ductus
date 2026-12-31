@@ -18,6 +18,21 @@ export const needsWoff2Reader = pythonHas("fontTools, brotli") || pythonHas("fon
 /** The same for tests that shape text with fontTools' fonts in HarfBuzz. */
 export const needsHarfBuzz = pythonHas("fontTools, uharfbuzz") ? {} : { skip: "python3 with fontTools and uharfbuzz is not installed" };
 
+const version = (() => {
+  try {
+    return execFileSync("python3", ["-c", "import fontTools; print(fontTools.version)"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split(".").map(Number);
+  } catch {
+    return [0, 0];
+  }
+})();
+/** Whether the installed fontTools is `major.minor` or later. What it writes and reads changes between versions. */
+export const fontToolsSince = (major: number, minor: number): boolean => version[0] > major || (version[0] === major && version[1] >= minor);
+/**
+ * For tests against what earlier versions do in another way: before 4.58 a single
+ * substitution next to ligatures got a lookup of its own in feaLib.
+ */
+export const needsRecentFontTools = fontToolsSince(4, 58) ? {} : { skip: "python3 with fontTools 4.58 or later is not installed" };
+
 export function rng(seed: number): () => number {
   let s = seed >>> 0;
   return () => {

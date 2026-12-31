@@ -9,12 +9,12 @@ import { promisify } from "node:util";
 import type { FontProject } from "@ductus/shared";
 import { parseDesignspace, parseUfo, serializeUfoSources } from "../index.js";
 import { compileAllFormats, readDesignspace, readUfoDirectory, writeUfoSources } from "../node/index.js";
-import { makeGlyph, needsWoff2Reader, rectCCW } from "./helpers.js";
+import { makeGlyph, needsUfoLib, needsWoff2Reader, rectCCW } from "./helpers.js";
 
 const execFileAsync = promisify(execFile);
 
 describe("UFO v3 + Designspace 5.0 round-trip & compileAllFormats", () => {
-  it("round-trips multi-master UFO/Designspace and builds valid TTF, OTF, WOFF2, and Variable TTF", needsWoff2Reader, async () => {
+  it("round-trips multi-master UFO/Designspace and builds valid TTF, OTF, WOFF2, and Variable TTF", needsUfoLib.skip ? needsUfoLib : needsWoff2Reader, async () => {
     const mReg = {
       unitsPerEm: 1000,
       ascender: 800,
