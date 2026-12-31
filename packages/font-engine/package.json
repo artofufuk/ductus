@@ -1,6 +1,6 @@
 {
   "name": "@ductus/font-engine",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Outline geometry, spacing, interpolation, UFO and designspace files, and export for Ductus",
   "license": "Apache-2.0",
   "repository": {

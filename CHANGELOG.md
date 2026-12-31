@@ -1,8 +1,10 @@
 # changes
 
-## unreleased
+## 0.4.0
 
-- The release workflow builds nothing for a release that is published with both installers already. It built them again, and failed when GitHub had no Mac for it.
+This is the largest change to Ductus so far. A font can be saved as a project file, every letter of a large font can be reached, and documents with hundreds of artboards are read to their end. Fonts are smaller and more complete: Arabic letters join, overlapping parts are joined, and Chinese and Japanese variants stay.
+
+Please keep a copy of important documents before you open them with this version. It has more than 800 automatic tests, but nearly all of them have a stand-in in the place of Illustrator. Documents of 0.3.0 and 0.3.1 open as before. If you use the MCP server, update it together with the panel.
 
 ### projects
 
@@ -11,6 +13,7 @@
   - A file takes the place of the last one only after it was read back from the disk. The last ten files of a project are kept, and `Open Earlier Version…` opens one of them in a document of its own.
   - A file that somebody else has saved meanwhile is not replaced without a question.
   - A damaged file, or one of a later version, is not opened, and the font in the panel stays.
+  - On Windows a file that another program holds for a moment is tried again.
 - After a crash the panel offers the copy of work that was in no project file. `Recover Project…` opens any of the copies. The copy has the last edits, too: it was made only with an edit that came 15 seconds after the last one.
 
 ### documents and letters
@@ -23,6 +26,7 @@
 - Opening a font can be stopped with `Stop` or `Escape`. The letters that have no artboard then are in the font.
 - A letter that was deleted and brought back with `Undo` has its artboard, outline and kerning again, and `Redo` deletes it again.
 - A deletion waits until Illustrator has time. If the artboard cannot be deleted at all, the letter stays in the font with its drawing and kerning.
+- A letter that is deleted or put away takes its drawings in the other masters along, whose layers are hidden. What somebody has hidden on a layer of their own stays.
 - Something locked in one letter no longer keeps the others from being changed. The status line names the letter, which stays as it was.
 - Artboards with the name that Illustrator gives them, such as `Zeichenfläche 2`, are no letters in any language.
 - Live fonts of earlier names are taken away, and those that were not written for 30 days. `Remove Live Fonts…` in the menu of the panel deletes all of them.
@@ -43,6 +47,21 @@
 
 ### fonts
 
+- `Remove Overlaps` in the export dialog joins overlapping parts in static fonts. The drawing stays as it is. Where the edges of a joined letter would not close, the letter stays as it was drawn, with a warning ([#76](https://github.com/artofufuk/ductus/issues/76)).
+- OTF files are about half as large, and variable ones with cubic outlines a third: parts that repeat are stored once. The outlines are the same to the unit ([#65](https://github.com/artofufuk/ductus/issues/65)).
+- Arabic and Syriac letters join. The forms are found by names such as `beh-ar.init`, with required ligatures and cursive attachment ([#68](https://github.com/artofufuk/ductus/issues/68)). Kerning does not reach the joined forms yet.
+- Marks stand on their own letter of a ligature, from anchors such as `top_1` and `top_2`. Positions of marks change with the axes of a variable font ([#67](https://github.com/artofufuk/ductus/issues/67)).
+- A master may lack some letters between two others. They are computed there, also for letters that are made of others ([#66](https://github.com/artofufuk/ductus/issues/66)).
+- Letters that change under a condition on two axes have the right form in every place, and static styles have it too ([#69](https://github.com/artofufuk/ductus/issues/69)).
+- Variation sequences of Chinese and Japanese fonts are read, kept in all formats and written ([#72](https://github.com/artofufuk/ductus/issues/72)).
+- Vertical text can be kerned and tightened with feature code, in variable fonts too ([#74](https://github.com/artofufuk/ductus/issues/74)).
+- More feature code counts, such as contextual alternates, required languages, and files that are included inside of a block ([#73](https://github.com/artofufuk/ductus/issues/73)).
+- `.glyphs` files keep all masters, layers in between and the settings of the font ([#70](https://github.com/artofufuk/ductus/issues/70)).
+- Masters of a designspace may differ in their letters, vertical metrics and kerning groups. What only one of them has is left out of a variable font with a warning, and is in the static font of that master ([#71](https://github.com/artofufuk/ductus/issues/71)).
+- Styles of a family with two axes have names that font menus can sort ([#79](https://github.com/artofufuk/ductus/issues/79)).
+- Damaged fonts are refused before they fill the memory or keep the panel busy without end ([#75](https://github.com/artofufuk/ductus/issues/75)).
+- Hints of a variable font are computed more than twice as fast. An export of several files can be cancelled until the first of them is written ([#78](https://github.com/artofufuk/ductus/issues/78)).
+- Kerning a master between two others does not stop the panel any more ([#77](https://github.com/artofufuk/ductus/issues/77)).
 - Spacing and Kerning list pairs faster in large fonts. Automatic spacing, metrics keys, kerning classes and optical kerning do less work for each letter.
 - The limit for WOFF and WOFF2 files is 512 MB when unpacked, and a file that holds more than it says is refused before it fills the memory.
 - PostScript names for exported styles transliterate letters such as `ı`, `ø`, `ł`, `ß`, `æ` and accented characters instead of dropping them, fall back to weight (such as `W500`, `W700`) for non-Latin style names, and add numeric suffixes when two generated names collide. Duplicate explicit instance PostScript names stop the export instead of overwriting a file.
@@ -92,13 +111,15 @@
 - `Problems` and the warnings menu show the affected letter. The copied log includes the glyph name. The list stays while a large font is checked again. Filtering out a selection or opening another font clears it ([#57](https://github.com/artofufuk/ductus/issues/57)).
 - Kerning classes keep punctuation, spaces and alternate glyphs when edited. Empty input or an unknown letter leaves the class and its kerning in place, and a letter that the font has lost stays in its class ([#58](https://github.com/artofufuk/ductus/issues/58)).
 - The kerning stage accepts a leading minus. Press `Return` or leave the field to set the pair in one step, or press `Escape` to cancel ([#59](https://github.com/artofufuk/ductus/issues/59)).
-- Clearing a code point in the `Unicode` list removes the letter’s character and all its mappings from the exported font. The list, the kerning stage and automatic assignment reject UTF-16 surrogates ([#61](https://github.com/artofufuk/ductus/issues/61)).
+- Clearing a code point in the `Unicode` list takes away the character of the letter and all of its mappings, also in the exported font. Another first code point leaves the other mappings as they are. The list, the kerning stage and automatic assignment reject UTF-16 surrogates ([#61](https://github.com/artofufuk/ductus/issues/61)).
 - A click on a ligature or an alternate opens the letter and changes nothing. A switch in the row turns its rule on and off, and only a suffix that is a real feature has one.
 - Menus, and the rows of `Diacritics`, work with the keyboard: arrow keys, `Home`, `End`, letters, `Return` and `Escape`.
 - The fields of `Metadata` and `Anchors` count when they are left or with `Return`, as one step of `Undo`. A version of `1.5` is 1.500, and an anchor can have a negative place.
 - `Problems` lists glyphs that share a character with another one (`W301`).
 - The sheet finds letters by their character, whatever the glyph is called. It made a second, empty glyph for a letter such as `Zhe-cy`.
 - `Languages` has the names of languages and countries in every version of Illustrator.
+- `Nodes` in the Outline panel adds up to 2,000 nodes at once, so that a mistyped number does not stop the panel.
+- An edit of the metadata in the export window keeps what was changed there just before.
 
 - Fonts that one panel passes to another, and the page of `Web Test`, are in a folder that only the user can open: `Ductus/Temporary` in `Application Support`, or in the local `AppData` on Windows. They are deleted after a day. They were in the folder for temporary files, which other accounts may share ([#63](https://github.com/artofufuk/ductus/issues/63)).
 - The check for updates offers only the installer of the release that it has found, at its exact address.
@@ -120,6 +141,7 @@
 
 - `Ductus-macOS.pkg` deletes an older copy in the folder of the user with the rights of that user and not as root. The caches of other extensions stay, whatever has `ductus` in its name, on Windows too ([#63](https://github.com/artofufuk/ductus/issues/63)). When a copy has to stay, as one that was put there with `sudo`, the log of the installer says so.
 - The page of a release has the SHA-256 of both installers.
+- The release workflow builds nothing for a release that is published with both installers already. It built them again, and failed when GitHub had no Mac for it.
 - `Ductus-macOS.pkg` turns the panel on for the accounts of the Mac when nobody is logged in, as with a remote installation, and the setting counts without a new login ([#46](https://github.com/artofufuk/ductus/issues/46)).
 
 ## 0.3.1
