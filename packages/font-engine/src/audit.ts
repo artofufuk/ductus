@@ -1,6 +1,7 @@
 /** Checks of glyph outlines and of whole projects. */
 import { sameNodes, smartAxes } from "@ductus/compiler";
 import type { FontProject, GlyphContour, GlyphData, GlyphNode, QADiagnostic } from "@ductus/shared";
+import { isValidCodepoint } from "./glyph-names.js";
 import { checkCompatibility, defaultMasterId } from "./interpolation/index.js";
 import { findSelfIntersections } from "./intersections.js";
 import { axisExtrema, pointAt, segmentPoints, type Point } from "./outline/bezier.js";
@@ -228,9 +229,6 @@ function contextFindings(project: FontProject, glyphName: string, betweenMasters
 
 const masterFindings = (project: FontProject, glyphName: string): QADiagnostic[] => (project.glyphs[glyphName].layers ? [...checkCompatibility(project, glyphName), ...masterKinks(project, glyphName)] : []);
 
-const isValidUnicode = (cp: unknown): cp is number =>
-  typeof cp === "number" && Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff);
-
 function sameCodepoints(a: GlyphData | undefined, b: GlyphData): boolean {
   if (!a) return false;
   if (a === b) return true;
@@ -255,7 +253,7 @@ function duplicateUnicodeFindings(project: FontProject): QADiagnostic[] {
     const glyph = project.glyphs[name];
     const cps = [glyph.unicode, ...(glyph.unicodes ?? [])];
     for (const cp of cps) {
-      if (!isValidUnicode(cp)) continue;
+      if (!isValidCodepoint(cp)) continue;
       const owner = owners.get(cp);
       if (owner === undefined) {
         owners.set(cp, name);

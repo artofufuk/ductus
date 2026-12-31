@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { afterEach, describe, it } from "node:test";
-import { compileVariableTTF } from "@ductus/compiler";
+import { compileTTF, compileVariableTTF, readFont } from "@ductus/compiler";
 import { clipboard, dialogs, loadViews, show } from "./dom.mjs";
 import { smallFont, withMasters } from "./letters-for-tests.mjs";
 
@@ -858,6 +858,93 @@ describe("the letters panel and the menus of letters", () => {
     t.mock.method(clipboard, "writeText", () => Promise.reject(new Error("no")));
     await view.press("Copy Table");
     assert.equal(view.state().statusMessage, "The clipboard cannot be used now");
+  });
+});
+
+describe("editing Unicode", () => {
+  const font = (extra = {}) => ({
+    ...one,
+    glyphs: { ...one.glyphs, zero: { ...one.glyphs.zero, unicodes: [0xff10], ...extra } },
+  });
+  const edit = async (view, from, text, blur = false) => {
+    await view.pressOn(view.all(".ai-term-hex").find((cell) => cell.textContent === from));
+    await view.typeIn(view.all(".ai-term-edit")[0], text);
+    if (blur) await view.leave();
+    else await view.key("Enter");
+  };
+
+  it("clears the character and every mapping in the exported font in one undo step", async () => {
+    const view = await open("Unicode", font());
+    const exported = () => {
+      const { project } = readFont(compileTTF(view.font()).bytes);
+      return [0x30, 0xff10].map((cp) => engine.glyphNameForCharacter(project, cp));
+    };
+    assert.deepEqual(exported(), ["zero", "zero"]);
+    await edit(view, "U+0030", "");
+    const { unicode, character, unicodes } = view.font().glyphs.zero;
+    assert.deepEqual([unicode, character, unicodes], [null, undefined, undefined]);
+    assert.ok(view.rows().some((row) => row.textContent.endsWith("zero----")));
+    assert.deepEqual(exported(), [undefined, undefined]);
+    await view.run({ type: "UNDO" });
+    assert.deepEqual(exported(), ["zero", "zero"]);
+    assert.equal(view.font().glyphs.zero.character, "0");
+    assert.equal(view.state().past.newest, null);
+  });
+
+  it("clears stale data even without a primary code point and ignores a second clear", async () => {
+    const view = await open("Unicode", font({ unicode: null, character: undefined }));
+    await edit(view, "----", "----", true);
+    const after = view.font();
+    assert.equal(after.glyphs.zero.character, undefined);
+    assert.equal(after.glyphs.zero.unicodes, undefined);
+    await edit(view, "----", "");
+    assert.equal(view.font(), after);
+    await view.run({ type: "UNDO" });
+    assert.deepEqual(view.font().glyphs.zero.unicodes, [0xff10]);
+  });
+
+  it("rejects surrogate code points and incomplete prefixes without changing the glyph or undo history", async () => {
+    const view = await open("Unicode", font());
+    const before = view.font();
+    for (const text of ["D800", "U+DFFF", "0xdc00", "110000", "U+", "0x"]) {
+      await edit(view, "U+0030", text);
+      assert.equal(view.font(), before, text);
+      assert.equal(view.state().past.newest, null);
+      assert.match(view.state().statusMessage, /invalid unicode/i);
+    }
+  });
+
+  it("accepts both sides of the surrogate range and supplementary characters without losing other mappings", async () => {
+    const view = await open("Unicode", font());
+    let from = "U+0030";
+    for (const [text, cp] of [["D7FF", 0xd7ff], ["0xe000", 0xe000], ["U+1F600", 0x1f600], ["10FFFF", 0x10ffff]]) {
+      await edit(view, from, text);
+      const { unicode, character, unicodes } = view.font().glyphs.zero;
+      assert.deepEqual([unicode, character, unicodes], [cp, String.fromCodePoint(cp), [0xff10]]);
+      from = "U+" + cp.toString(16).toUpperCase();
+    }
+  });
+
+  it("auto-assigns only valid code points from glyph names", async () => {
+    const unencoded = (name) => ({ ...one.glyphs.zero, name, unicode: null, character: undefined });
+    const glyphs = { ...one.glyphs, uniD800: unencoded("uniD800"), u1F600: unencoded("u1F600") };
+    const view = await open("Unicode", { ...one, glyphs });
+    await view.press("Auto-Assign Unicode");
+    assert.equal(view.font().glyphs.uniD800.unicode, null);
+    assert.equal(view.font().glyphs.u1F600.character, "😀");
+  });
+
+  it("also rejects surrogates in the kerning stage", async () => {
+    shown = await show(KerningStage, one, { props: { sequence: ["A", "V"], activePairIndex: 0, onSelectPairIndex: nothing } });
+    const field = "Unicode codepoint (editable)";
+    await shown.fill(field, "U+D800");
+    assert.equal(shown.field(field).value, "U+0041");
+    assert.equal(shown.state().past.newest, null);
+    assert.match(shown.state().statusMessage, /invalid unicode/i);
+    await shown.fill(field, "1F600");
+    assert.equal(shown.font().glyphs.A.character, "😀");
+    await shown.fill(field, "");
+    assert.equal(shown.field(field).value, "U+1F600");
   });
 });
 

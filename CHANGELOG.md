@@ -91,6 +91,7 @@
 - `Problems` and the warnings menu show the affected letter. The copied log includes the glyph name. The list stays while a large font is checked again. Filtering out a selection or opening another font clears it ([#57](https://github.com/artofufuk/ductus/issues/57)).
 - Kerning classes keep punctuation, spaces and alternate glyphs when edited. Empty input or an unknown letter leaves the class and its kerning in place, and a letter that the font has lost stays in its class ([#58](https://github.com/artofufuk/ductus/issues/58)).
 - The kerning stage accepts a leading minus. Press `Return` or leave the field to set the pair in one step, or press `Escape` to cancel ([#59](https://github.com/artofufuk/ductus/issues/59)).
+- Clearing a code point in the `Unicode` list removes the letter’s character and all its mappings from the exported font. The list, the kerning stage and automatic assignment reject UTF-16 surrogates ([#61](https://github.com/artofufuk/ductus/issues/61)).
 - A click on a ligature or an alternate opens the letter and changes nothing. A switch in the row turns its rule on and off, and only a suffix that is a real feature has one.
 - Menus, and the rows of `Diacritics`, work with the keyboard: arrow keys, `Home`, `End`, letters, `Return` and `Escape`.
 - The fields of `Metadata` and `Anchors` count when they are left or with `Return`, as one step of `Undo`. A version of `1.5` is 1.500, and an anchor can have a negative place.

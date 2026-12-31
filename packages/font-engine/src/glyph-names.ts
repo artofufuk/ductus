@@ -351,13 +351,17 @@ export function glyphNameForCodepoint(cp: number): string {
   return "u" + cp.toString(16).toUpperCase().padStart(5, "0");
 }
 
+/** A Unicode scalar value. Surrogates are only halves of a UTF-16 pair. */
+export const isValidCodepoint = (cp: unknown): cp is number =>
+  typeof cp === "number" && Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff);
+
 /** The one character that a text is, whether its accent is a character of its own or not. */
 function onlyCharacter(text: string): number | null {
   // A character for compatibility, as U+F900, would become another one
   const [first, ...more] = [...text].length > 1 ? text.normalize("NFC") : text;
   if (first === undefined || more.length > 0) return null;
   const cp = first.codePointAt(0)!;
-  return cp > 0x20 && (cp < 0x7f || cp > 0xa0) && (cp < 0xd800 || cp > 0xdfff) ? cp : null;
+  return cp > 0x20 && (cp < 0x7f || cp > 0xa0) && isValidCodepoint(cp) ? cp : null;
 }
 
 /** Returns the Unicode codepoint for a glyph name, or null if not mapped. Artboards are also named by the character itself, or as U+6C38. */
@@ -367,25 +371,16 @@ export function codepointForGlyphName(name: string): number | null {
   }
   const character = onlyCharacter(name);
   if (character !== null) return character;
-  const uniMatch = /^uni([0-9A-Fa-f]{4})$/.exec(name);
-  if (uniMatch) {
-    return parseInt(uniMatch[1], 16);
-  }
-  const uMatch = /^(?:u|U\+)([0-9A-Fa-f]{4,6})$/.exec(name);
-  if (uMatch) {
-    const cp = parseInt(uMatch[1], 16);
-    if (cp <= 0x10ffff) return cp;
-  }
-  return null;
+  const match = /^uni([0-9A-Fa-f]{4})$/.exec(name) ?? /^(?:u|U\+)([0-9A-Fa-f]{4,6})$/.exec(name);
+  if (!match) return null;
+  const cp = parseInt(match[1], 16);
+  return isValidCodepoint(cp) ? cp : null;
 }
 
 const byCodepointCache = new WeakMap<
   Record<string, GlyphData>,
   { order: readonly string[] | undefined; map: Map<number, string> }
 >();
-
-const isValidCodepoint = (cp: unknown): cp is number =>
-  typeof cp === "number" && Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff);
 
 function addGlyphCodepoints(map: Map<number, string>, name: string, glyph: GlyphData): void {
   const candidates = [glyph.unicode, ...(glyph.unicodes ?? [])];

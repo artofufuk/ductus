@@ -9,7 +9,7 @@ import { useKernMaster } from "../lib/kern-master";
 import { glyphOutline } from "../lib/outlines";
 import { defaultAdvanceForGlyph, defaultSidebearingsForGlyph } from "../lib/glyph-metrics";
 import { getActiveGlyphLayer, useStudio } from "../state/project-store";
-import { codepointText } from "../lib/codepoints";
+import { commitUnicode } from "../lib/codepoints";
 import { withSpacing } from "../lib/spacing";
 import { writeChangesBack } from "../lib/write-back";
 
@@ -146,27 +146,10 @@ export function KerningStage({
   };
 
   const commitInspectedUnicode = (raw: string) => {
-    if (!inspectedGlyph) return;
-    const cleaned = raw.trim().replace(/^U\+/i, "").replace(/^0x/i, "");
-    if (!cleaned || cleaned === "----") return;
-    if (!/^[0-9a-fA-F]{1,6}$/.test(cleaned)) return;
-    const cp = parseInt(cleaned, 16);
-    if (Number.isNaN(cp) || cp < 0 || cp > 0x10ffff || cp === inspectedGlyph.unicode) return;
-    dispatch({
-      type: "COMMIT_PROJECT",
-      project: {
-        ...project,
-        glyphs: {
-          ...project.glyphs,
-          [inspectedGlyph.name]: {
-            ...inspectedGlyph,
-            unicode: cp,
-            character: String.fromCodePoint(cp)
-          }
-        }
-      },
-      message: `${inspectedGlyph.name} → ${codepointText(cp)}`
-    });
+    // Only the Unicode list offers to remove all mappings.
+    const text = raw.trim();
+    if (!inspectedGlyph || !text || text === "----") return;
+    commitUnicode(project, inspectedGlyph.name, raw, dispatch);
   };
 
   const layout = useMemo(() => stageLayout(view, displaySeq, { context: contextOffset, hasKerning: !bypassKerning }), [view, displaySeq, contextOffset, bypassKerning]);
