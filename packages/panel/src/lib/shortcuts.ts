@@ -2,6 +2,7 @@
 const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform ?? "");
 const MOD = isMac ? "\u2318" : "Ctrl";
 const ALT = isMac ? "\u2325" : "Alt";
+export const SELECT_ANOTHER_LETTER = `${MOD} + click`;
 
 export interface ShortcutGroup {
   title: string;
@@ -16,7 +17,7 @@ export const SHORTCUTS: readonly ShortcutGroup[] = [
     where: "In the sheet of the main panel",
     keys: [
       ["Click", "Goes to the artboard of a letter, or makes one"],
-      [`${MOD} + click`, "Chooses one more letter, or lets go of it"],
+      [SELECT_ANOTHER_LETTER, "Chooses one more letter, or lets go of it"],
       ["Shift + click", "Chooses the letter before and this one, for a pair or an edit of both"]
     ]
   },

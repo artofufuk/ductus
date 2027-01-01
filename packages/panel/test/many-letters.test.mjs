@@ -106,7 +106,10 @@ describe("an edit of several letters", () => {
   it("is offered for the letters that are chosen in the sheet", async () => {
     shown = await show(StudioShell, one);
     const tile = (name) => shown.all(".ai-glyph-tile").find((own) => own.title.startsWith(`${name} `));
-    await shown.pressOn(tile("A"), { metaKey: true });
+    const onMac = /Mac/i.test(globalThis.navigator?.platform ?? "");
+    const modifier = onMac ? "⌘" : "Ctrl";
+    assert.ok(tile("A").title.includes(`${modifier} + click or Shift + click to kern`));
+    await shown.pressOn(tile("A"), onMac ? { metaKey: true } : { ctrlKey: true });
     await shown.pressOn(tile("V"), { metaKey: true });
     await shown.press("Outline");
     await shown.settle(300);

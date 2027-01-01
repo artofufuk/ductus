@@ -1,6 +1,7 @@
 import type { FontProject, GlyphData } from "@ductus/shared";
 import { hexOf } from "../lib/codepoints";
 import { withGlyphFor } from "../lib/new-glyph";
+import { SELECT_ANOTHER_LETTER } from "../lib/shortcuts";
 import { withSpacing } from "../lib/spacing";
 import { labelOf, SHEET_FILTERS } from "../lib/letters";
 import { openThreads } from "../lib/reviews";
@@ -145,7 +146,7 @@ const GlyphTile = memo(function GlyphTile({
         slot.unicode !== null
           ? ` (${hexOf(slot.unicode)})`
           : ""
-      }${tag ? `, ${tag.name}` : ""}${openNotes > 0 ? `, ${openNotes} open ${openNotes === 1 ? "note" : "notes"}` : ""}: LSB ${lsb}, RSB ${rsb}, W ${adv} · ⌘/⇧+Click to kern`}
+      }${tag ? `, ${tag.name}` : ""}${openNotes > 0 ? `, ${openNotes} open ${openNotes === 1 ? "note" : "notes"}` : ""}: LSB ${lsb}, RSB ${rsb}, W ${adv} · ${SELECT_ANOTHER_LETTER} or Shift + click to kern`}
     >
       <div className="ai-glyph-tile-stage">
         {tag && (
