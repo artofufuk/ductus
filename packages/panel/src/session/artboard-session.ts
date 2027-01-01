@@ -323,6 +323,12 @@ export class ArtboardSession {
     this.use(slot.name);
     const putAway: string[] = [];
     let opened = await openArtboardOf(slot, project);
+    if (opened.newDocument) {
+      // Follow the new document without loading a blank font over the first letter.
+      this.keeper.document = opened.newDocument;
+      this.keeper.hasNothing();
+      window.__adobe_cep__?.requestOpenExtension?.("com.artofufuk.ductus.panel", "");
+    }
     while (opened.action === "full" && putAway.length < MOST_FOR_ONE) {
       await this.settle();
       // Somebody may have gone to another document in the meantime, where nothing has to make room
@@ -728,12 +734,14 @@ export class ArtboardSession {
 
   private async begin(): Promise<void> {
     // Nobody looks at the document before its font is here, or it would be read twice at once
-    let createdDoc = false;
     this.isLoading = true;
     try {
       await reloadHost();
       const prepared = await prepareDocumentInIllustrator({ familyName: this.font.familyName, layerName: layerNameOf(this.font, this.font.activeMasterId), isLooking: true });
-      createdDoc = prepared.createdDoc;
+      if (!prepared.documentName) {
+        this.lastSignature = "empty";
+        return;
+      }
       await this.takeOver(await documentNameFromIllustrator(), false);
     } finally {
       this.isLoading = false;
@@ -743,8 +751,6 @@ export class ArtboardSession {
     this.lastSignature = sig;
     this.openDocuments = open;
     await this.sync(true);
-    // Illustrator can leave the panel on the Home screen when it opens the first document.
-    if (createdDoc) window.__adobe_cep__?.requestOpenExtension?.("com.artofufuk.ductus.panel", "");
   }
 
   /** What the document looks like. A document with hundreds of letters is looked at bit by bit, and not while something else goes on. */

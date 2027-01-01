@@ -389,11 +389,9 @@ expose({
     try {
       opts = opts || {};
       var doc = fontDocument();
+      var createdDoc = !doc;
       if (doc) doc.activate();
-      else {
-        doc = app.documents.add(DocumentColorSpace.RGB, 1000, 1000);
-        useMeasuresOf(doc);
-      }
+      else doc = addFontDocument(opts.familyName ? String(opts.familyName) + " (Ductus)" : "Ductus Font");
 
       var glyphName = String(opts.glyphName || "A");
       var known = boardNamed(doc, glyphName);
@@ -422,7 +420,12 @@ expose({
         if (drawn) drawn.name = "Glyph_" + glyphName;
       }
       showBoard(doc, added.index);
-      return ok({ action: "created", glyphName: glyphName, index: added.index });
+      var result = { action: "created", glyphName: glyphName, index: added.index };
+      if (createdDoc) {
+        noteShown(doc);
+        result.newDocument = documentKey(doc);
+      }
+      return ok(result);
     } catch (e) {
       // The panel can put other letters away then
       if (e && (e.message === TOO_MANY || e.message === NO_ROOM)) return ok({ action: "full", glyphName: String(opts.glyphName || "A"), index: -1, reason: e.message });

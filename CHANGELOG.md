@@ -6,7 +6,7 @@
 
 - Exporting several styles keeps separate files and PostScript names even when removing characters would give two styles the same name. Export and Web Test avoid Windows device names such as `CON` and `NUL`.
 - Illustrator loads the right Ductus script when a folder in the installation path contains a literal `%20` or another percent escape.
-- When Illustrator opens the first document, Ductus comes along from the Home screen. It could stay behind until it was opened again from the menu.
+- Opening Ductus on the Home screen of Illustrator waits for the first letter before making a document. The panel could disappear while an empty document opened under the first click.
 
 ### installers
 

@@ -112,17 +112,25 @@ describe("the main panel and its document", () => {
     asked.length = 0;
   });
 
-  it("shows the panel in the document workspace only when starting from Home", async (t) => {
+  it("waits on Home until the first letter and keeps it in the new document", async (t) => {
     const requests = [];
     window.__adobe_cep__.requestOpenExtension = (id) => requests.push(id);
     t.after(() => { delete window.__adobe_cep__.requestOpenExtension; });
     ai = illustrator(bundle(), { callMs: 1 });
     ai.document.close();
+    const { session } = open();
+    await session.begin();
+    assert.equal(ai.app.documents.length, 0);
+    assert.deepEqual(requests, []);
+    const slot = { name: "B", char: "B", unicode: 66, drawn: false };
+    const first = await session.openArtboard(slot, session.font);
+    assert.equal(ai.app.documents.length, 1);
+    assert.equal(ai.document.artboards[first.index].name, "B");
+    assert.equal(session.documentName(), ai.call("readFontData", { isNameOnly: true }).document);
+    assert.deepEqual(requests, ["com.artofufuk.ductus.panel"]);
+    assert.equal((await session.openArtboard(slot, session.font)).action, "focused");
     await open().session.begin();
     assert.equal(ai.app.documents.length, 1);
-    assert.deepEqual(requests, ["com.artofufuk.ductus.panel"]);
-    // An existing document already has its workspace.
-    await open().session.begin();
     assert.equal(requests.length, 1);
   });
 
