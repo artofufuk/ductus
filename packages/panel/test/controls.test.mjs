@@ -94,3 +94,18 @@ describe("the fields for vertical text", () => {
     assert.deepEqual(["advanceHeight" in shown.font().glyphs.A, "verticalOrigin" in shown.font().glyphs.A], [false, false]);
   });
 });
+
+describe("the pairs of vertical text", () => {
+  it("are edited without a change to the horizontal ones", async () => {
+    const pair = { left: "A", right: "V", exception: true };
+    const both = { ...one, verticalText: true, kerning: [{ ...pair, value: -60 }], verticalKerning: [{ ...pair, value: -15 }] };
+    shown = await show(modules[NAMES.indexOf("Kerning")].KerningView, both, { selected: "A" });
+    await shown.press("Toggle Vertical Kerning");
+    await shown.pressOn(shown.elements().find(({ title }) => title === "A / V · -15 UPM"));
+    await shown.fill("Kerning of A V (UPM)", "-25");
+    await shown.press("Auto Kern");
+    assert.equal(shown.button("Kerning Exception").disabled, true);
+    const { kerning, verticalKerning } = shown.font();
+    assert.deepEqual([kerning, verticalKerning.map(({ value }) => value)], [both.kerning, [-25]]);
+  });
+});

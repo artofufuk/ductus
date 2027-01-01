@@ -7,7 +7,7 @@ import { parseFeatureCode } from "../features/parse.js";
 import { asOpened } from "../import/opened.js";
 import { decomposeGlyph } from "../components.js";
 import { outlineOf } from "../packed-glyph.js";
-import { kerningOfMaster, widthClassAt } from "../interpolation/index.js";
+import { kerningOfMaster, verticalKerningOfMaster, widthClassAt } from "../interpolation/index.js";
 import { blueValuesOf, zonesOfBlues } from "../hinting.js";
 import { isLeftClass, isRightClass } from "../kerning.js";
 import { parseGlifXml, renderGlifXml } from "./glif.js";
@@ -232,7 +232,7 @@ function lib(project: FontProject, glyphOrder: string[], master?: FontMaster, is
   });
   const skipExport = glyphOrder.filter((name) => project.glyphs[name]?.export === false);
   const uvs = writeUvsLib(project);
-  const vPairs = isDefault ? project.verticalKerning : (master?.verticalKerning ?? project.verticalKerning);
+  const vPairs = isDefault || !master ? project.verticalKerning : verticalKerningOfMaster(project, master.id);
   const vClasses = project.verticalKerningClasses;
   const hasVert = Boolean((vPairs && vPairs.length > 0) || (vClasses && (Object.keys(vClasses.left).length > 0 || Object.keys(vClasses.right).length > 0)));
   return {

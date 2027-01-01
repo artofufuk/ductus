@@ -487,6 +487,8 @@ export function parseDesignspace(
   }
 
   // Where one full master differs, one that does not has to say so, or it would lie between them
+  const verticalOf = ({ project }: (typeof fullSources)[number]) => project!.verticalKerning ?? [];
+  const isVerticalVaried = fullSources.some((source) => JSON.stringify(verticalOf(source)) !== JSON.stringify(verticalOf(base)));
   const isKerningVaried = fullSources.some((source) => JSON.stringify(pairsOf(source)) !== JSON.stringify(pairsOf(base)));
   const { glyphs: mergedGlyphs, addedOrder } = mergeGlyphs(sources, base, warnings);
   const addedRuleGlyphs: string[] = [];
@@ -628,7 +630,7 @@ export function parseDesignspace(
       const { id, styleName, location, project: own, isLayerOnly } = source;
       if (isLayerOnly || !own) return { id, name: styleName, location, metrics: metricsAt(location) };
       const [{ hinting }] = own.masters;
-      return { id, name: styleName, location, metrics: own.metrics, ...(hinting && { hinting }), ...(isKerningVaried && source !== base && { kerning: pairsOf(source) }) };
+      return { id, name: styleName, location, metrics: own.metrics, ...(hinting && { hinting }), ...(isKerningVaried && source !== base && { kerning: pairsOf(source) }), ...(isVerticalVaried && source !== base && { verticalKerning: verticalOf(source) }) };
     }),
     activeMasterId: base.id,
     ...(instances.length > 0 && { instances }),

@@ -272,10 +272,21 @@ describe("features of a UFO", () => {
   const family = () => {
     const project = twoMasters();
     project.kerning = [{ left: "a", right: "b", value: -50, exception: true }];
-    project.masters = project.masters.map((master, i) => (i === 0 ? master : { ...master, kerning: [{ left: "a", right: "b", value: -90, exception: true }] }));
+    project.masters = project.masters.map((master) => (master.id === "regular" ? master : { ...master, kerning: [{ left: "a", right: "b", value: -90, exception: true }] }));
     return project;
   };
   const handWritten = ({ features }: FontProject) => features.filter(({ enabled, autoGenerate }) => enabled && !autoGenerate).map(({ tag }) => tag);
+
+  it("have the vertical kerning of every master", () => {
+    const own = family();
+    const vertical = (value: number) => [{ left: "a", right: "b", value, exception: true }];
+    own.verticalText = true;
+    own.verticalKerning = vertical(-30);
+    own.masters = own.masters.map((master) => (master.id === "regular" ? master : { ...master, verticalKerning: vertical(-70) }));
+    const { designspace, ufos } = sources(own);
+    const { project } = parseDesignspace(designspace, ufos);
+    assert.deepEqual([project.verticalKerning, project.masters.find(({ name }) => name === "Thin")?.verticalKerning], [vertical(-30), vertical(-70)]);
+  });
 
   it("stay generated where the file still has their rules, also after a change to others", () => {
     const { designspace, ufos } = sources(family());
