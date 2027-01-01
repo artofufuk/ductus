@@ -16,7 +16,7 @@ export * from "./audit.js";
 export * from "./ufo/index.js";
 export * from "./convert.js";
 export { openBinaryFont } from "./import/binary.js";
-export { serializeGlyphs } from "./glyphs-app/write.js";
+export { serializeGlyphs, serializeGlyphsWithNotes } from "./glyphs-app/write.js";
 export { parseGlyphs, parseGlyphsPackage } from "./glyphs-app/read.js";
 export { FONT_EXTENSIONS, openFont, openFontInSteps } from "./import/open.js";
 export type { FontFiles } from "./import/open.js";

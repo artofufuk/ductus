@@ -142,8 +142,17 @@ function parsePath(path: Dict): GlyphContour | null {
     [from.outX, from.outY, from.degree] = [third(first.x, from.x), third(first.y, from.y), 3];
     [to.inX, to.inY] = [third(last.x, to.x), third(last.y, to.y)];
   });
+  const colorData = dictOf(dictOf(path.userData)["com.artofufuk.ductus.color"]);
+  const colorFields =
+    Object.keys(colorData).length > 0
+      ? {
+          ...(colorData.fill !== undefined && { fill: colorData.fill as GlyphContour["fill"] }),
+          ...(colorData.gradient !== undefined && { gradient: colorData.gradient as unknown as GlyphContour["gradient"] }),
+          ...(typeof colorData.blend === "string" && { blend: colorData.blend as GlyphContour["blend"] }),
+        }
+      : {};
   // The start of a closed path stands last in the file
-  return { closed, nodes: closed ? [nodes[nodes.length - 1], ...nodes.slice(0, -1)] : nodes };
+  return { closed, nodes: closed ? [nodes[nodes.length - 1], ...nodes.slice(0, -1)] : nodes, ...colorFields };
 }
 
 function parseComponent(source: Dict): GlyphComponent {
@@ -443,14 +452,73 @@ function readGlyphsFont(font: Dict): OpenedFont {
   };
   const placeOf = (master: Dict) =>
     isVersion3 ? listOf(master.axesValues).map((value) => numberOf(value)) : MASTER_AXIS_KEYS.map((key, i) => numberOf(master[key], MASTER_AXIS_DEFAULTS[i]));
+  const fontStems = dictsOf(font.stems);
   const masters = sources.map((master, i): FontMaster => {
-    const hinting = dictOf(master.userData)["com.artofufuk.ductus.hinting"];
+    const masterUserData = dictOf(master.userData);
+    const savedHinting = masterUserData["com.artofufuk.ductus.hinting"];
+    const metrics = parseMetrics(font, master, isVersion3);
+    const savedVhea = dictOf(masterUserData["com.artofufuk.ductus.vhea"]);
+    if (Object.keys(savedVhea).length > 0) {
+      metrics.lines = {
+        ...metrics.lines,
+        vhea: {
+          ascender: numberOf(savedVhea.ascender, Math.round(metrics.unitsPerEm / 2)),
+          descender: numberOf(savedVhea.descender, -Math.round(metrics.unitsPerEm / 2)),
+          lineGap: numberOf(savedVhea.lineGap, metrics.lineGap),
+        },
+      };
+    }
+    const savedWin = dictOf(masterUserData["com.artofufuk.ductus.winBounds"]);
+    if (metrics.lines?.win && (savedWin.top !== undefined || savedWin.bottom !== undefined)) {
+      metrics.lines.win = {
+        ...metrics.lines.win,
+        ...(savedWin.top !== undefined && { top: numberOf(savedWin.top) }),
+        ...(savedWin.bottom !== undefined && { bottom: numberOf(savedWin.bottom) }),
+      };
+    }
+    let hinting: FontMaster["hinting"] = isDict(savedHinting) ? (savedHinting as unknown as FontMaster["hinting"]) : undefined;
+    if (!hinting) {
+      // Read native Glyphs 3 metricValues.over & stems/stemValues, or Glyphs 2 alignmentZones/horizontalStems/verticalStems.
+      const zones: { position: number; overshoot: number }[] = [];
+      if (isVersion3) {
+        for (const mv of dictsOf(master.metricValues)) {
+          const over = numberOf(mv.over, 0);
+          if (over !== 0) zones.push({ position: numberOf(mv.pos, 0), overshoot: over });
+        }
+      } else {
+        for (const raw of listOf(master.alignmentZones)) {
+          const nums = numbersIn(raw);
+          if (nums.length >= 2) zones.push({ position: nums[0], overshoot: nums[1] });
+        }
+      }
+      const hStems: number[] = [];
+      const vStems: number[] = [];
+      if (isVersion3 && fontStems.length > 0) {
+        const stemVals = listOf(master.stemValues).map((v) => numberOf(v, 0));
+        fontStems.forEach((st, idx) => {
+          const val = stemVals[idx];
+          if (!val) return;
+          if (numberOf(st.horizontal, 0) !== 0) hStems.push(val);
+          else vStems.push(val);
+        });
+      } else if (!isVersion3) {
+        for (const v of listOf(master.horizontalStems)) if (numberOf(v, 0)) hStems.push(numberOf(v, 0));
+        for (const v of listOf(master.verticalStems)) if (numberOf(v, 0)) vStems.push(numberOf(v, 0));
+      }
+      if (zones.length > 0 || hStems.length > 0 || vStems.length > 0) {
+        hinting = {
+          ...(zones.length > 0 && { zones }),
+          ...(hStems.length > 0 && { horizontalStems: hStems }),
+          ...(vStems.length > 0 && { verticalStems: vStems }),
+        };
+      }
+    }
     return {
       id: textOf(master.id) ?? `master-${i + 1}`,
       name: nameOfMaster(master),
       location: locationOf(placeOf(master)),
-      metrics: parseMetrics(font, master, isVersion3),
-      ...(isDict(hinting) && { hinting: hinting as unknown as FontMaster["hinting"] }),
+      metrics,
+      ...(hinting && { hinting }),
     };
   });
   if (masters.length === 0) throw new Error("The Glyphs file has no masters");
@@ -530,12 +598,13 @@ function readGlyphsFont(font: Dict): OpenedFont {
             : rawCat && rawCat !== "Mark" && unicode !== null && /\p{Mn}/u.test(String.fromCodePoint(unicode))
               ? ("base" as const)
               : undefined;
+    const savedStatus = textOf(dictOf(source.userData)["com.artofufuk.ductus.status"]);
     glyphs[name] = {
       name,
       unicode,
       ...(unicodes.length > 0 && { unicodes }),
       ...(unicode !== null && { character: String.fromCodePoint(unicode) }),
-      status: "draft",
+      status: savedStatus === "approved" || savedStatus === "review" ? savedStatus : "draft",
       ...own,
       components: own.components ?? [],
       ...(leftKey && { leftMetricsKey: metricsKey(leftKey) }),
@@ -624,6 +693,12 @@ function readGlyphsFont(font: Dict): OpenedFont {
   const { features, header } = parseFeatures(font);
   const fontParameters = parameters(font);
   const fontUserData = dictOf(font.userData);
+  const disabledFeatures = listOf(fontUserData["com.artofufuk.ductus.disabledFeatures"]).flatMap((v) => textOf(v) ?? []);
+  for (const tag of disabledFeatures) {
+    if (!features.some((f) => f.tag === tag)) {
+      features.push({ tag, title: tag, enabled: false, autoGenerate: true, code: "" });
+    }
+  }
   const panoseRaw = fontParameters.get("panose");
   const panose = Array.isArray(panoseRaw) ? panoseRaw.map((v) => numberOf(v)) : undefined;
   const fsTypeRaw = fontParameters.get("fsType");
@@ -688,7 +763,7 @@ function readGlyphsFont(font: Dict): OpenedFont {
     ...(weightClassRaw !== undefined && { weightClass: numberOf(weightClassRaw) }),
     ...(widthClassRaw !== undefined && { widthClass: numberOf(widthClassRaw) }),
     ...(fontNote && { note: fontNote }),
-    ...(Object.values(glyphs).some((glyph) => glyph.advanceHeight !== undefined || glyph.verticalOrigin !== undefined) && { verticalText: true }),
+    ...((numberOf(fontUserData["com.artofufuk.ductus.verticalText"]) !== 0 || Object.values(glyphs).some((glyph) => glyph.advanceHeight !== undefined || glyph.verticalOrigin !== undefined)) && { verticalText: true }),
     ...(instances.length > 0 && axes.length > 0 && { instances }),
     glyphOrder: order.length > 0 ? order : Object.keys(glyphs),
     metrics: base.metrics,

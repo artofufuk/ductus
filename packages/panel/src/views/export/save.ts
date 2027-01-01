@@ -1,5 +1,5 @@
 /** Exports to the disk, and as downloads where there is none. */
-import { serializeGlyphs, serializeUfoSourcesWithNotes, uniqueStyleFonts } from "@ductus/font-engine";
+import { serializeGlyphsWithNotes, serializeUfoSourcesWithNotes, uniqueStyleFonts } from "@ductus/font-engine";
 import type { FontProject } from "@ductus/shared";
 import { reasonOf } from "../../lib/alert";
 import { diskProblem, writeFileAtomically } from "../../lib/atomic-write";
@@ -73,8 +73,9 @@ async function filesOfInSlices({ fonts, name, format, options }: Export, zlib: N
 /** Writes a single file, and returns what was left out. */
 export function saveFile(system: NodeSystem, target: string, wanted: Export): string[] {
   if (wanted.format === "glyphs") {
-    writeFileAtomically(system, target, serializeGlyphs(wanted.fonts[0]));
-    return [];
+    const { text, notes } = serializeGlyphsWithNotes(wanted.fonts[0]);
+    writeFileAtomically(system, target, text);
+    return notes;
   }
   const { files, notes } = filesOf(wanted, system.zlib);
   writeFileAtomically(system, target, files[0].bytes);
@@ -89,12 +90,12 @@ export async function saveFileInSlices(system: NodeSystem, target: string, wante
     onProgress?.(0, `Exporting ${wanted.name}…`);
     await pause(0);
     throwIfCancelled(signal);
-    const text = serializeGlyphs(wanted.fonts[0]);
+    const { text, notes } = serializeGlyphsWithNotes(wanted.fonts[0]);
     throwIfCancelled(signal);
     onProgress?.(0.9, `Writing ${wanted.name}…`);
     writeFileAtomically(system, target, text);
     onProgress?.(1, `Exported ${wanted.name}`);
-    return [];
+    return notes;
   }
   const { files, notes } = await filesOfInSlices(wanted, system.zlib, control);
   throwIfCancelled(signal);
