@@ -197,7 +197,8 @@ const OS2_INT_FIELDS: Readonly<Record<string, keyof FeaOs2Overrides>> = {
   StrikeoutPosition: "strikeoutPosition",
 };
 
-const CODE_PAGE_BITS: Readonly<Record<number, number>> = {
+/** Bits of ulCodePageRange by the number of the code page. */
+export const CODE_PAGE_BITS: Readonly<Record<number, number>> = {
   1252: 0, 1250: 1, 1251: 2, 1253: 3, 1254: 4, 1255: 5, 1256: 6, 1257: 7, 1258: 8,
   874: 16, 932: 17, 936: 18, 949: 19, 950: 20, 1361: 21,
   869: 48, 866: 49, 865: 50, 864: 51, 863: 52, 862: 53, 861: 54, 860: 55, 857: 56, 855: 57, 852: 58, 775: 59, 737: 60, 708: 61, 850: 62, 437: 63,

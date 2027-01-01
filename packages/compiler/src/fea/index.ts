@@ -66,7 +66,7 @@ import { contextLength, GDEF_FLAG_BITS, substitutionsOf, type Substitution } fro
 import { parseFea, type Statement } from "./statements.js";
 
 export { glyphRange } from "./ranges.js";
-export { namesOfCode, parseFeaTables, type FeaTableOverrides } from "./tables.js";
+export { CODE_PAGE_BITS, namesOfCode, parseFeaTables, type FeaTableOverrides } from "./tables.js";
 export type { FeaDiagnostic } from "./diagnostics.js";
 
 /** Features whose positioning compileTTF builds from the project's kerning and anchors. */

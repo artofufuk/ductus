@@ -1,5 +1,5 @@
 /** A project as a source of the Glyphs app, in version 3 of its file format. */
-import { pairDirection, rightToLeftGlyphs } from "@ductus/compiler";
+import { CODE_PAGE_BITS, isMarkCharacter, pairDirection, rightToLeftGlyphs } from "@ductus/compiler";
 import type { FontMaster, FontProject, GlyphComponent, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
 import { decomposeGlyph } from "../components.js";
 import { outlineOf } from "../packed-glyph.js";
@@ -7,6 +7,8 @@ import { featureSources } from "../features/index.js";
 import { defaultMasterId, kerningOfMaster, masterLayer, verticalKerningOfMaster, widthClassAt } from "../interpolation/index.js";
 import { isLeftClass, isRightClass } from "../kerning.js";
 import { denormalize, designValue } from "../ufo/axis-map.js";
+import { glyphsLanguage } from "./languages.js";
+import { NAME_ID_OF_PROPERTY } from "./names.js";
 import { Tuple, writeOpenStep, type Writable } from "./plist.js";
 
 const round = (v: number) => Math.round(v * 1000) / 1000 + 0;
@@ -124,6 +126,22 @@ function indexSmartAxes(glyphs: Record<string, GlyphData>): Map<string, string[]
   return index;
 }
 
+const CODE_PAGE_OF_BIT = new Map(Object.entries(CODE_PAGE_BITS).map(([page, bit]) => [bit, Number(page)]));
+
+/** Names in other languages: those that Glyphs has a place and a word for, by property, and the others. */
+function localizedProperties(names: NonNullable<FontProject["localizedNames"]>): { properties: Map<string, { language: string; value: string }[]>; others: NonNullable<FontProject["localizedNames"]> } {
+  const keyOf = new Map(NAME_ID_OF_PROPERTY.map(([key, nameID]) => [nameID, key]));
+  const properties = new Map<string, { language: string; value: string }[]>();
+  const others: NonNullable<FontProject["localizedNames"]> = [];
+  for (const entry of names) {
+    if (!entry.value) continue;
+    const [key, language] = [keyOf.get(entry.nameID), glyphsLanguage(entry.language)];
+    if (!key || !language || language === "ENG") others.push(entry);
+    else properties.set(key, [...(properties.get(key) ?? []), { language, value: entry.value }]);
+  }
+  return { properties, others };
+}
+
 /** The text of a .glyphs file with every master, kerning, features, instances, and notes on unmapped data. */
 export function serializeGlyphsWithNotes(project: FontProject): { text: string; notes: string[] } {
   const notes: string[] = [];
@@ -201,12 +219,16 @@ export function serializeGlyphsWithNotes(project: FontProject): { text: string; 
         ? { category: "Mark", subCategory: "Nonspacing" }
         : glyph.category === "ligature"
           ? { subCategory: "Ligature" }
-          : glyph.category === "component"
-            ? { category: "Component" }
-            : glyph.category === "base"
-              ? { category: "Letter" }
-              : {};
-    const glyphUserData = glyph.status && glyph.status !== "draft" ? { "com.artofufuk.ductus.status": glyph.status } : undefined;
+          : glyph.category === "base" && cps.some(isMarkCharacter)
+            ? { category: "Letter" }
+            : {};
+    // Glyphs works out the kind of a letter itself: one that is written for a figure or a comma would change it
+    const ownCategory = Object.keys(categoryFields).length === 0 ? glyph.category : undefined;
+    const glyphUserData = {
+      ...(glyph.status && glyph.status !== "draft" && { "com.artofufuk.ductus.status": glyph.status }),
+      ...(ownCategory && { "com.artofufuk.ductus.category": ownCategory }),
+      ...(glyph.nudges && glyph.nudges.length > 0 && { "com.artofufuk.ductus.nudges": glyph.nudges as unknown as Writable }),
+    };
     return {
       ...(glyph.label !== undefined && { color: glyph.label }),
       ...(glyph.export === false && { export: 0 }),
@@ -242,7 +264,7 @@ export function serializeGlyphsWithNotes(project: FontProject): { text: string; 
       note: key(glyph.note),
       ...(axesOf(name).length > 0 && { partsSettings: axesOf(name).map((axis) => ({ bottomValue: 0, name: axis, topValue: SMART_TOP })) }),
       ...(cps.length === 1 ? { unicode: cps[0] } : cps.length > 1 ? { unicode: new Tuple(cps) } : {}),
-      ...(glyphUserData && { userData: glyphUserData }),
+      ...(Object.keys(glyphUserData).length > 0 && { userData: glyphUserData }),
     };
   });
 
@@ -267,14 +289,22 @@ export function serializeGlyphsWithNotes(project: FontProject): { text: string; 
     ...(project.panose && project.panose.length > 0 ? [{ name: "panose", value: project.panose }] : []),
     ...(project.familyClass !== undefined ? [{ name: "openTypeOS2FamilyClass", value: [(project.familyClass >> 8) & 0xff, project.familyClass & 0xff] }] : []),
     ...(project.unicodeRanges && project.unicodeRanges.length > 0 ? [{ name: "unicodeRanges", value: project.unicodeRanges }] : []),
-    ...(project.codePageRanges && project.codePageRanges.length > 0 ? [{ name: "codePageRanges", value: project.codePageRanges }] : []),
+    ...(project.codePageRanges && project.codePageRanges.length > 0 ? [{ name: "codePageRanges", value: project.codePageRanges.flatMap((bit) => CODE_PAGE_OF_BIT.get(bit) ?? []) }] : []),
     ...(project.embedding !== undefined ? [{ name: "fsType", value: Array.from({ length: 16 }, (_, bit) => bit).filter((bit) => (project.embedding! >> bit) & 1) }] : []),
     ...(uvsLines.length > 0 ? [{ name: "Unicode Variation Sequences", value: uvsLines }] : []),
   ];
   const disabledAutoGen = project.features.filter((f) => f.autoGenerate && !f.enabled).map((f) => f.tag);
   const hasColorGlyphs = order.some((name) => project.glyphs[name].contours.some((c) => c.fill !== undefined || c.gradient || c.blend));
   if (hasColorGlyphs) notes.push("Color fills, gradients, and blend modes are stored in userData for Ductus round-trip");
+  const { properties, others } = localizedProperties(project.localizedNames ?? []);
+  const unnamedPages = (project.codePageRanges ?? []).filter((bit) => !CODE_PAGE_OF_BIT.has(bit));
+  const axisNames = axes.filter(({ localizedNames }) => localizedNames && Object.keys(localizedNames).length > 0);
+  const styleNames = (project.instances ?? []).flatMap(({ name, localizedNames }) => (localizedNames && Object.keys(localizedNames).length > 0 ? [{ name, names: localizedNames }] : []));
   const fontUserData: Record<string, Writable> = {
+    ...(others.length > 0 && { "com.artofufuk.ductus.localizedNames": others as unknown as Writable }),
+    ...(unnamedPages.length > 0 && { "com.artofufuk.ductus.codePageBits": unnamedPages }),
+    ...(axisNames.length > 0 && { "com.artofufuk.ductus.axisNames": Object.fromEntries(axisNames.map(({ tag, localizedNames }) => [tag, localizedNames!])) }),
+    ...(styleNames.length > 0 && { "com.artofufuk.ductus.styleNames": styleNames }),
     ...(axes.length > 0 && {
       "com.artofufuk.ductus.axisBounds": Object.fromEntries(axes.map((axis) => [axis.tag, [round(axis.min), round(axis.max)]])),
     }),
@@ -402,32 +432,11 @@ export function serializeGlyphsWithNotes(project: FontProject): { text: string; 
     metrics: METRICS.map(([type]) => ({ type })),
     ...(fontStems.length > 0 && { stems: fontStems }),
     properties: (() => {
-      const localById = new Map<number, { language: string; value: string }[]>();
-      for (const { nameID, language, value } of project.localizedNames ?? []) {
-        if (!value) continue;
-        const list = localById.get(nameID) ?? [];
-        list.push({ language, value });
-        localById.set(nameID, list);
-      }
-      const NAME_ID_FOR_KEY: Record<string, number> = {
-        copyrights: 0,
-        familyNames: 1,
-        styleNames: 2,
-        trademarks: 7,
-        manufacturers: 8,
-        designers: 9,
-        descriptions: 10,
-        manufacturerURLs: 11,
-        designerURLs: 12,
-        licenses: 13,
-        licenseURLs: 14,
-        sampleTexts: 19,
-      };
       const out: Writable[] = [];
       const emitted = new Set<string>();
       for (const [field, key, isLocal] of PROPERTIES) {
         const value = project[field];
-        const extras = isLocal ? localById.get(NAME_ID_FOR_KEY[key] ?? -1) ?? [] : [];
+        const extras = isLocal ? properties.get(key) ?? [] : [];
         if (!value && extras.length === 0) continue;
         emitted.add(key);
         if (isLocal) {
@@ -437,10 +446,8 @@ export function serializeGlyphsWithNotes(project: FontProject): { text: string; 
           out.push({ key, value });
         }
       }
-      for (const [key, nameID] of Object.entries(NAME_ID_FOR_KEY)) {
-        if (emitted.has(key)) continue;
-        const extras = localById.get(nameID);
-        if (extras && extras.length > 0) out.push({ key, values: extras });
+      for (const [key, extras] of properties) {
+        if (!emitted.has(key)) out.push({ key, values: extras });
       }
       return out;
     })(),

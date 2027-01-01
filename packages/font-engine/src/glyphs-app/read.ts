@@ -1,6 +1,7 @@
 /** Sources of the Glyphs app, as versions 1 to 3 of its file format have them, as a multi-master FontProject. */
-import { rightToLeftGlyphs } from "@ductus/compiler";
+import { CODE_PAGE_BITS, rightToLeftGlyphs } from "@ductus/compiler";
 import type {
+  HintNudge,
   DesignAxis,
   FontInstance,
   FontMaster,
@@ -18,6 +19,8 @@ import type {
 } from "@ductus/shared";
 import { asOpened, type OpenedFont } from "../import/opened.js";
 import { mappedAxis } from "../ufo/axis-map.js";
+import { languageOfGlyphs } from "./languages.js";
+import { NAME_ID_OF_PROPERTY } from "./names.js";
 import { dictOf, dictsOf, isDict, listOf, numberOf, parseOpenStep, textOf, type Dict, type Value } from "./plist.js";
 
 /** Tags of axes that version 1 files give without one. */
@@ -55,32 +58,19 @@ function parameters(dict: Dict): Map<string, Value> {
   return new Map(dictsOf(dict.customParameters).flatMap(({ name, value, disabled }) => (value !== undefined && numberOf(disabled) === 0 ? [[String(name), value]] : [])));
 }
 
-const GLYPHS_NAME_IDS: readonly [key: string, nameID: number][] = [
-  ["copyrights", 0],
-  ["familyNames", 1],
-  ["styleNames", 2],
-  ["trademarks", 7],
-  ["manufacturers", 8],
-  ["designers", 9],
-  ["descriptions", 10],
-  ["manufacturerURLs", 11],
-  ["designerURLs", 12],
-  ["licenses", 13],
-  ["licenseURLs", 14],
-  ["sampleTexts", 19],
-];
+const CATEGORIES = ["base", "component"] as const;
 
 /** Localized non-default entries from Glyphs v3 `properties`. */
 function localizedProperties(dict: Dict): { nameID: number; language: string; value: string }[] {
   const out: { nameID: number; language: string; value: string }[] = [];
-  for (const [key, nameID] of GLYPHS_NAME_IDS) {
+  for (const [key, nameID] of NAME_ID_OF_PROPERTY) {
     const found = dictsOf(dict.properties).find((own) => own.key === key);
     if (!found) continue;
     for (const entry of dictsOf(found.values)) {
       const language = textOf(entry.language);
       const value = textOf(entry.value);
       if (!language || !value || language === "dflt" || language === "ENG" || language === "en") continue;
-      out.push({ nameID, language, value });
+      out.push({ nameID, language: languageOfGlyphs(language), value });
     }
   }
   return out;
@@ -587,6 +577,7 @@ function readGlyphsFont(font: Dict): OpenedFont {
     const [unicode = null, ...unicodes] = parseUnicodes(source.unicode, !isVersion3);
     const text = (...keys: string[]) => keys.map((key) => textOf(source[key])).find((value) => value !== undefined && value !== "");
     const [leftKey, rightKey, widthKey, note] = [text("metricLeft", "leftMetricsKey"), text("metricRight", "rightMetricsKey"), text("metricWidth", "widthMetricsKey"), text("note")];
+    const ownData = dictOf(source.userData);
     const [rawCat, rawSubCat] = [text("category"), text("subCategory")];
     const category =
       rawCat === "Mark" && rawSubCat === "Nonspacing"
@@ -597,8 +588,12 @@ function readGlyphsFont(font: Dict): OpenedFont {
             ? ("component" as const)
             : rawCat && rawCat !== "Mark" && unicode !== null && /\p{Mn}/u.test(String.fromCodePoint(unicode))
               ? ("base" as const)
-              : undefined;
-    const savedStatus = textOf(dictOf(source.userData)["com.artofufuk.ductus.status"]);
+              : CATEGORIES.find((own) => own === textOf(ownData["com.artofufuk.ductus.category"]));
+    const savedStatus = textOf(ownData["com.artofufuk.ductus.status"]);
+    const nudges = dictsOf(ownData["com.artofufuk.ductus.nudges"]).flatMap(({ size, at, by }): HintNudge[] => {
+      const own = [size, at, by].map((value) => numberOf(value, NaN));
+      return own.every(Number.isFinite) ? [{ size: own[0], at: own[1], by: own[2] }] : [];
+    });
     glyphs[name] = {
       name,
       unicode,
@@ -612,6 +607,7 @@ function readGlyphsFont(font: Dict): OpenedFont {
       ...(widthKey && { widthMetricsKey: metricsKey(widthKey) }),
       ...(numberOf(source.export, 1) === 0 && { export: false }),
       ...(category !== undefined && { category }),
+      ...(nudges.length > 0 && { nudges }),
       ...(source.color !== undefined && Number.isFinite(numberOf(source.color, NaN)) && { label: numberOf(source.color) }),
       ...(note && { note }),
       ...(Object.keys(others).length > 0 && { layers: others }),
@@ -742,8 +738,25 @@ function readGlyphsFont(font: Dict): OpenedFont {
     return bits.length > 0 ? bits : undefined;
   };
   const unicodeRanges = parseBitList("unicodeRanges");
-  const codePageRanges = parseBitList("codePageRanges");
-  const localizedNames = localizedProperties(font);
+  const codePages = parseBitList("codePageRanges") ?? [];
+  const codePageBits = [...new Set([...codePages.flatMap((page) => CODE_PAGE_BITS[page] ?? []), ...listOf(fontUserData["com.artofufuk.ductus.codePageBits"]).map((bit) => numberOf(bit, -1)).filter((bit) => bit >= 0 && bit < 64)])].sort((a, b) => a - b);
+  const codePageRanges = codePageBits.length > 0 ? codePageBits : undefined;
+  const localizedNames = [
+    ...localizedProperties(font),
+    ...dictsOf(fontUserData["com.artofufuk.ductus.localizedNames"]).flatMap((own) => {
+      const [nameID, language, value] = [numberOf(own.nameID, NaN), textOf(own.language), textOf(own.value)];
+      return Number.isInteger(nameID) && language && value ? [{ nameID, language, value }] : [];
+    }),
+  ];
+  const namesOf = (value: Value | undefined) => Object.fromEntries(Object.entries(dictOf(value)).flatMap(([language, name]) => (textOf(name) ? [[language, textOf(name)!]] : [])));
+  for (const axis of axes) {
+    const names = namesOf(dictOf(fontUserData["com.artofufuk.ductus.axisNames"])[axis.tag]);
+    if (Object.keys(names).length > 0) axis.localizedNames = names;
+  }
+  for (const { name, names } of dictsOf(fontUserData["com.artofufuk.ductus.styleNames"])) {
+    const instance = instances.find((own) => own.name === textOf(name));
+    if (instance && Object.keys(namesOf(names)).length > 0) instance.localizedNames = namesOf(names);
+  }
   const plain = (text: string) => text.replace(/[^A-Za-z0-9]/g, "");
   const project: FontProject = {
     schemaVersion: "1.0",
