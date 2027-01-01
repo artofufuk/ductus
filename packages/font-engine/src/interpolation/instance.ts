@@ -1,6 +1,6 @@
 /** Glyphs and whole projects at a location between the masters. */
-import { isDrawnElsewhereOnly, masterKerning, resolvedKerning, verticalFields } from "@ductus/compiler";
-import type { FontMaster, FontProject, FontVerticalMetrics, Gradient, GlyphData, GlyphLayer, KerningClasses, KerningPair } from "@ductus/shared";
+import { isDrawnElsewhereOnly, mapValue, masterKerning, normalizeValue, resolvedKerning, VariationModel, verticalFields } from "@ductus/compiler";
+import type { DesignAxis, FontMaster, FontProject, FontVerticalMetrics, Gradient, GlyphData, GlyphLayer, KerningClasses, KerningPair } from "@ductus/shared";
 import { defaultLayer, defaultMasterId, masterLayer, normalizeLocation } from "./masters.js";
 import { conditionalEntries } from "../features/variations.js";
 import { postscriptNameOf } from "../postscript-name.js";
@@ -311,6 +311,59 @@ function withConditionalForms(project: FontProject, location: Location, instance
   };
 }
 
+const VARIABLE_SCALAR = /\(\s*([A-Za-z0-9_]+=-?\d+(?:\.\d+)?(?:,[A-Za-z0-9_]+=-?\d+(?:\.\d+)?)*:-?\d+(?:\.\d+)?(?:\s+[A-Za-z0-9_]+=-?\d+(?:\.\d+)?(?:,[A-Za-z0-9_]+=-?\d+(?:\.\d+)?)*:-?\d+(?:\.\d+)?)*)\s*\)/g;
+
+/** Evaluates FEA variable scalars `(wght=400:5 wght=700:20)` at a static `location`. */
+export function evaluateFeatureScalars(code: string, axes: readonly DesignAxis[], location: Location): string {
+  if (!code.includes(":")) return code;
+  const byTag = new Map(axes.map((a) => [a.tag, a]));
+  const normAt: Location = {};
+  for (const axis of axes) {
+    const n = mapValue(axis.map, normalizeValue(location[axis.tag] ?? axis.default, axis.min, axis.default, axis.max));
+    if (n !== 0) normAt[axis.tag] = n;
+  }
+  const axisOrder = axes.map((a) => a.tag);
+  return code.replace(VARIABLE_SCALAR, (match, body: string) => {
+    const entries = body.trim().split(/\s+/);
+    const locs: Location[] = [];
+    const vals: number[] = [];
+    for (const entry of entries) {
+      const colon = entry.indexOf(":");
+      if (colon < 0) return match;
+      const val = Number(entry.slice(colon + 1));
+      if (!Number.isFinite(val)) return match;
+      const loc: Location = {};
+      for (const pair of entry.slice(0, colon).split(",")) {
+        const eq = pair.indexOf("=");
+        const tag = pair.slice(0, eq);
+        const coord = Number(pair.slice(eq + 1));
+        const axis = byTag.get(tag);
+        if (!axis || !Number.isFinite(coord)) return match;
+        const n = mapValue(axis.map, normalizeValue(coord, axis.min, axis.default, axis.max));
+        if (n !== 0) loc[tag] = n;
+      }
+      locs.push(loc);
+      vals.push(val);
+    }
+    if (locs.length === 0) return match;
+    if (!locs.some((loc) => Object.keys(loc).length === 0)) {
+      const axisKeys = new Set(locs.flatMap((loc) => Object.keys(loc)));
+      if (axisKeys.size !== 1) return match;
+      const [onlyAxis] = axisKeys;
+      const sorted = locs.map((loc, idx) => ({ n: loc[onlyAxis] ?? 0, v: vals[idx] })).sort((a, b) => a.n - b.n);
+      const below = [...sorted].reverse().find((p) => p.n < 0);
+      const above = sorted.find((p) => p.n > 0);
+      if (!below || !above) return match;
+      const t = -below.n / (above.n - below.n);
+      locs.push({});
+      vals.push(below.v + (above.v - below.v) * t);
+    }
+    const model = new VariationModel(locs, axisOrder);
+    const scalars = model.masterScalars(normAt);
+    return String(Math.round(scalars.reduce((sum, w, idx) => sum + w * vals[idx], 0)));
+  });
+}
+
 /**
  * Instantiates a static single-master FontProject at the specified design-space location.
  */
@@ -327,6 +380,9 @@ export function instantiateProject(project: FontProject, location: Location, sty
     return [[name, { ...glyph, ...verticalFields(layer), advanceWidth: Math.round(advanceWidth), contours, anchors, components, layers: undefined }]];
   });
   const verticalKerning = interpolateVerticalKerning(project, location);
+  const evalCode = (code: string) => (project.axes.length > 0 ? evaluateFeatureScalars(code, project.axes, location) : code);
+  const features = project.features.map((f) => (f.code.includes(":") ? { ...f, code: evalCode(f.code) } : f));
+  const rawFeaHeader = project.rawFeaHeader ? evalCode(project.rawFeaHeader) : project.rawFeaHeader;
   return withConditionalForms(project, location, {
     ...project,
     styleName,
@@ -338,6 +394,8 @@ export function instantiateProject(project: FontProject, location: Location, sty
     instances: undefined,
     kerning: interpolateKerning(project, location),
     ...(verticalKerning && { verticalKerning }),
+    features,
+    ...(rawFeaHeader !== undefined && { rawFeaHeader }),
     glyphs: Object.fromEntries(glyphs),
   });
 }

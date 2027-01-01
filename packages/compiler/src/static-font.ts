@@ -2,7 +2,7 @@
 import { withoutUndrawn } from "./undrawn.js";
 import type { FontProject } from "@ductus/shared";
 import { colorLayers, colorTables, type ColorLayers } from "./color.js";
-import { compileFeaLayout, type FeaLayout, type LayoutAxis } from "./fea/index.js";
+import { compileFeaLayout, type FeaLayout, type FeaLayoutOptions, type LayoutAxis } from "./fea/index.js";
 import type { CompiledOutlines } from "./glyphs/extents.js";
 import { withSmartParts } from "./glyphs/smart.js";
 import { resolveHinting, type Hinting } from "./hinting/zones.js";
@@ -59,7 +59,7 @@ export function buildStaticFont<O extends CompiledOutlines>(
   const unhinted = new Set([...(colors?.layers ?? [])].flatMap(([name, layers]) => [name, ...layers.map(({ glyph }) => glyph)]));
   const outlines = compileOutlines(project, warnings, options.autohint ? resolveHinting(plain) : null, unhinted);
   const sources = positioningSources(options, project);
-  const layout = compileFeatures(features, outlines, sources, subset?.omitted ?? [], warnings, options.axes, options.omitFeatureLineNumbers);
+  const layout = compileFeatures(features, outlines, sources, subset?.omitted ?? [], warnings, options.axes, options.omitFeatureLineNumbers, options.layoutVariations?.addScalarDeltas);
   const { gdef, gpos, kerningPairs } = buildPositioning(project, outlines, sources, layout, options.layoutVariations);
 
   const isCff = outlines.tables.some(({ tag }) => tag === "CFF ");
@@ -112,11 +112,12 @@ function compileFeatures(
   omitGlyphs: string[],
   warnings: string[],
   axes: readonly LayoutAxis[] | undefined,
-  omitLineNumbers?: boolean
+  omitLineNumbers?: boolean,
+  addScalarDeltas?: FeaLayoutOptions["addScalarDeltas"]
 ): FeaLayout | null {
   if (features === undefined) return null;
   const positioningFromData = Object.entries(sources).flatMap(([tag, fromData]) => (fromData ? tag : []));
-  const layout = compileFeaLayout(features, glyphIds, { positioningFromData, omitGlyphs, axes, omitLineNumbers });
+  const layout = compileFeaLayout(features, glyphIds, { positioningFromData, omitGlyphs, axes, omitLineNumbers, addScalarDeltas });
   warnings.push(...layout.warnings);
   return layout;
 }

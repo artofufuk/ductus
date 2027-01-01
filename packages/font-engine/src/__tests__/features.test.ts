@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { describe, it } from "node:test";
 import { promisify } from "node:util";
-import { generateFeatures, instantiateProject } from "../index.js";
+import { generateFeatures, instantiateProject, setUnitsPerEm } from "../index.js";
 import { makeBaseProject, makeGlyph, needsFontTools, rectCCW } from "./helpers.js";
 
 const execFileAsync = promisify(execFile);
@@ -263,5 +263,21 @@ print("FEA_OK")
     project.verticalKerning = [{ left: "@MMK_L_flat", right: "two", value: -50 }, { left: "one", right: "two", value: -10, exception: true }];
     project.verticalKerningClasses = { left: { "@MMK_L_flat": ["one", "three"] }, right: {} };
     assert.match(generateFeatures(project), /@V_MMK_L_flat = \[one three\];[\s\S]*feature vkrn \{\n {2}pos one two <0 0 0 -10>;\n {2}enum pos @V_MMK_L_flat two <0 0 0 -50>;\n\} vkrn;/);
+  });
+
+  it("evaluates variable positioning scalars in static instances and scales only values on UPM change", () => {
+    const project = makeBaseProject({ A: makeGlyph("A", 0x41, 500, [rectCCW(0, 0, 400, 700)]) });
+    project.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }];
+    project.masters = [
+      { id: "m400", name: "Regular", location: { wght: 400 }, metrics: project.metrics },
+      { id: "m700", name: "Bold", location: { wght: 700 }, metrics: project.metrics },
+    ];
+    project.features = [
+      { tag: "cpsp", title: "cpsp", enabled: true, autoGenerate: false, code: "pos A <(wght=400:5 wght=700:20) 0 (wght=400:10 wght=700:40) 0>;" },
+    ];
+    const mid = instantiateProject(project, { wght: 550 });
+    assert.equal(mid.features.find((f) => f.tag === "cpsp")?.code, "pos A <13 0 25 0>;");
+    const scaled = setUnitsPerEm(project, 2000);
+    assert.equal(scaled.features.find((f) => f.tag === "cpsp")?.code, "pos A <(wght=400:10 wght=700:40) 0 (wght=400:20 wght=700:80) 0>;");
   });
 });

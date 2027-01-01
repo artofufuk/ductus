@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GlyphAnchor } from "@ductus/shared";
-import { compileFeaLayout, compileOTF, compileTTF, glyphRange, readFont } from "../index.js";
+import { compileFeaLayout, compileOTF, compileTTF, compileVariableTTF, glyphRange, readFont } from "../index.js";
 import { encodeChainRules } from "../otl/chain.js";
 import { readLayout } from "../read/layout.js";
 import { featureCode } from "../read/rules.js";
@@ -1029,5 +1029,48 @@ print("FEA_OK", checked, skipped, changed)
     assert.ok(out.warnings.some((w) => w.includes("subtable") && w.includes("no effect")));
     assert.ok(out.warnings.some((w) => w.includes("unsupported ignore rule")));
     assert.ok(out.diagnostics.some((d) => d.severity === "error"));
+  });
+
+  it("compiles and round-trips variable positioning scalars in cpsp and curs through a shared ItemVariationStore", () => {
+    const metrics = { unitsPerEm: 1000, ascender: 800, descender: -200, capHeight: 700, xHeight: 500, baseline: 0, italicAngle: 0, lineGap: 0 };
+    const font = project([
+      glyph("A", 0x41, [rect(0, 0, 500, 700)], { advanceWidth: 500, layers: { bold: { advanceWidth: 500, contours: [rect(0, 0, 540, 700)], anchors: [], components: [] } } }),
+      glyph("B", 0x42, [rect(0, 0, 500, 700)], { advanceWidth: 500, layers: { bold: { advanceWidth: 500, contours: [rect(0, 0, 540, 700)], anchors: [], components: [] } } }),
+    ]);
+    font.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }];
+    font.masters = [
+      { id: "regular", name: "Regular", location: { wght: 400 }, metrics },
+      { id: "bold", name: "Bold", location: { wght: 700 }, metrics },
+    ];
+    font.activeMasterId = "regular";
+    font.kerning = [];
+    const fea = [
+      "languagesystem DFLT dflt;",
+      "feature cpsp {",
+      "  pos A <(wght=400:5 wght=700:20) 0 (wght=400:10 wght=700:40) 0>;",
+      "} cpsp;",
+      "feature curs {",
+      "  pos cursive A <anchor 0 (wght=400:10 wght=700:50)> <anchor 500 0>;",
+      "} curs;",
+    ].join("\n");
+    const compiled = compileVariableTTF(font, { features: fea });
+    assert.deepEqual(compiled.report.unsupportedFeatures, []);
+    const back = readFont(compiled.bytes).project;
+    const allBack = `${back.rawFeaHeader ?? ""}\n${back.features.map((f) => `feature ${f.tag} {\n${f.code}\n} ${f.tag};`).join("\n")}`;
+    assert.ok(allBack.includes("wght=700:20") && allBack.includes("wght=700:40"), allBack);
+    assert.ok(allBack.includes("wght=700:50"), allBack);
+    // Re-compile and verify identical variable scalar code survives a second round-trip.
+    const second = compileVariableTTF(back, { features: allBack });
+    assert.deepEqual(second.report.unsupportedFeatures, []);
+    const backAgain = readFont(second.bytes).project;
+    const allAgain = `${backAgain.rawFeaHeader ?? ""}\n${backAgain.features.map((f) => `feature ${f.tag} {\n${f.code}\n} ${f.tag};`).join("\n")}`;
+    assert.ok(allAgain.includes("wght=700:20") && allAgain.includes("wght=700:40") && allAgain.includes("wght=700:50"), allAgain);
+    // Static font without axes picks default and warns; out-of-range coordinate is rejected.
+    const stat = compileFeaLayout(fea, new Map([[".notdef", 0], ["A", 1], ["B", 2]]));
+    assert.ok(stat.warnings.some((w) => w.includes("without axes")));
+    const bad = compileFeaLayout("feature cpsp { pos A (wght=900:20); } cpsp;", new Map([[".notdef", 0], ["A", 1]]), {
+      axes: [{ tag: "wght", min: 400, max: 700, normalize: (v) => (v - 400) / 300 }],
+    });
+    assert.equal(bad.unsupported.length, 1);
   });
 });

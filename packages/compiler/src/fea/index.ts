@@ -48,6 +48,7 @@
  * flag stay the same, and a new lookup starts after `script`, `language` or a
  * `lookup` reference. A named lookup holds rules of one type and flag only.
  */
+import type { RegionDelta } from "../variable/model.js";
 import type { AxisRange } from "../otl/feature-variations.js";
 import type { LookupIndex } from "../otl/chain.js";
 import { encodeLayoutTable } from "../otl/features.js";
@@ -90,6 +91,8 @@ export interface FeaLayoutOptions {
   axes?: readonly LayoutAxis[] | undefined;
   /** Leave `line N:` prefixes out of diagnostics. */
   omitLineNumbers?: boolean | undefined;
+  /** Optional callback to register FEA variable scalar deltas into a shared ItemVariationStore. */
+  addScalarDeltas?: ((deltas: RegionDelta[]) => number) | undefined;
 }
 
 export interface LayoutAxis {
@@ -165,10 +168,10 @@ export interface FeaLayout {
 export function compileFeaLayout(fea: string, glyphIds: ReadonlyMap<string, number>, options: FeaLayoutOptions = {}): FeaLayout {
   const statements = parseFea(fea);
   const diagnostics = new Diagnostics(options.omitLineNumbers);
-  const glyphs = new GlyphScope(glyphIds, options.omitGlyphs ?? [], diagnostics);
+  const glyphs = new GlyphScope(glyphIds, options.omitGlyphs ?? [], diagnostics, options.axes, options.addScalarDeltas);
   const builder = new LookupBuilder();
   const positioningFromData = new Set([...(options.positioningFromData ?? POSITIONING_FROM_DATA)].map(tag4));
-  const ctx: FeaContext = { glyphs, builder, diagnostics, positioningFromData };
+  const ctx: FeaContext = { glyphs, builder, diagnostics, positioningFromData, axes: options.axes, addScalarDeltas: options.addScalarDeltas };
 
   // Language systems, classes and anchors first, as FEA requires them, with
   // the mark classes that blocks define.

@@ -108,7 +108,13 @@ function compileVariable(source: FontProject, options: VariableCompileOptions, i
   const anchorIndices = anchorVariations(mastered, space, model, rows, anchorWarnings);
   const kerning = varyingKerning(project, defaultIndex, model, rows);
   const verticalKerning = varyingVerticalKerning(project, defaultIndex, model, rows);
-  const variations = rows.isEmpty ? undefined : { anchorIndices, kerningIndex: kerning?.indexOf, verticalKerningIndex: verticalKerning?.indexOf, varStore: rows.encode() };
+  const variations = {
+    anchorIndices,
+    kerningIndex: kerning?.indexOf,
+    verticalKerningIndex: verticalKerning?.indexOf,
+    addScalarDeltas: (deltas: RegionDelta[]) => rows.add(deltas),
+    encodeVarStore: () => (rows.isEmpty ? undefined : rows.encode()),
+  };
   const isHinted = options.autohint === true;
   const keepAll = isPostScript ? new Set<string>() : isHinted ? new Set(Object.keys(project.glyphs)) : glyphsToKeepWhole(mastered.projects, tolerance);
   /** The zones and stems of every master, in the order of those of the default one. */

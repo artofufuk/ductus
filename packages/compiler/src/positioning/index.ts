@@ -60,10 +60,11 @@ export function buildPositioning(
   const fea = layout && (layout.gpos.count > 0 || layout.needsGlyphClasses) ? layout : null;
   const attaches = sources.mark || sources.mkmk || sources.curs === true;
   const hasVertKern = Boolean(sources.vkrn && (project.verticalKerning?.length ?? 0) > 0);
-  const varies = attaches || (sources.kern && variations?.kerningIndex !== undefined) || (hasVertKern && variations?.verticalKerningIndex !== undefined);
+  const varStore = variations?.encodeVarStore ? variations.encodeVarStore() : variations?.varStore;
+  const varies = attaches || varStore !== undefined || (sources.kern && variations?.kerningIndex !== undefined) || (hasVertKern && variations?.verticalKerningIndex !== undefined);
   const markToMark = sources.mkmk ? markLookups(glyphs, fea?.markFilterSets ?? [], variations) : { lookups: [], filterSets: fea?.markFilterSets ?? [] };
   const hasExplicitCategories = glyphs.some(({ glyph }) => glyph.category !== undefined);
-  const gdef = varies || fea?.needsGlyphClasses || hasExplicitCategories ? buildGdef(glyphs, fea, markToMark.filterSets, varies ? variations?.varStore : undefined) : null;
+  const gdef = varies || fea?.needsGlyphClasses || hasExplicitCategories ? buildGdef(glyphs, fea, markToMark.filterSets, varies ? varStore : undefined) : null;
 
   const kerning = sources.kern ? kerningLookups(project, glyphIds, variations?.kerningIndex) : [];
   const vertKerning = hasVertKern ? verticalKerningLookups(project, glyphIds, variations?.verticalKerningIndex) : [];

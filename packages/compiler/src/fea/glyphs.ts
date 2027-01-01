@@ -2,12 +2,15 @@
  * Glyph names, classes, mark classes and anchors as feature code refers to
  * them, resolved against the glyphs of the font.
  */
-import type { Anchor } from "../otl/anchors.js";
-import type { ValueRecord } from "../otl/values.js";
+import type { Anchor, AnchorVariation } from "../otl/anchors.js";
+import type { ValueRecord, ValueVariation } from "../otl/values.js";
+import type { RegionDelta } from "../variable/model.js";
 import type { Diagnostics, Outcome } from "./diagnostics.js";
+import type { LayoutAxis } from "./index.js";
 import { integer, isSpecial, type Token } from "./lexer.js";
 import { CID, cidGlyph, cidRange, glyphRange } from "./ranges.js";
 import type { Statement } from "./statements.js";
+import { parseNumberOrScalar } from "./variable-scalar.js";
 
 /** Something read from a token list, and the index of the token after it. */
 export interface Parsed<T> {
@@ -27,13 +30,15 @@ export class GlyphScope {
   private readonly classes = new Map<string, string[]>();
   readonly markClasses = new Map<string, MarkClass>();
   private readonly anchorDefs = new Map<string, Anchor>();
-  readonly valueRecordDefs = new Map<string, ValueRecord>();
+  readonly valueRecordDefs = new Map<string, { value: ValueRecord; vary?: ValueVariation }>();
   private readonly omitted: ReadonlySet<string>;
 
   constructor(
     private readonly glyphIds: ReadonlyMap<string, number>,
     omitGlyphs: Iterable<string>,
-    private readonly diagnostics: Diagnostics
+    private readonly diagnostics: Diagnostics,
+    readonly axes?: readonly LayoutAxis[],
+    readonly addScalarDeltas?: (deltas: RegionDelta[]) => number
   ) {
     this.omitted = new Set(omitGlyphs);
   }
@@ -201,10 +206,22 @@ export class GlyphScope {
     return "done";
   }
 
-  /** `anchorDef x y NAME;` or `anchorDef x y contourpoint n NAME;` */
+  /** `valueRecordDef <value> NAME;` */
+  defineValueRecord(statement: Statement): Outcome {
+    const t = statement.tokens;
+    if (t.length < 3) return "unsupported";
+    const name = t[t.length - 1].text;
+    if (!name || this.valueRecordDefs.has(name) || isSpecial(name)) return "unsupported";
+    const parsed = parseSimpleValueRecord(t, 1, this, statement);
+    if (!parsed || parsed.next !== t.length - 1) return "unsupported";
+    this.valueRecordDefs.set(name, { value: parsed.value, ...(parsed.vary && { vary: parsed.vary }) });
+    return "done";
+  }
+
+  /** `anchorDef x y NAME;` or `anchorDef x y contourpoint n NAME;` (supports variable scalars). */
   defineAnchor(statement: Statement): Outcome {
     const t = statement.tokens;
-    const position = anchorPosition(t, 1);
+    const position = anchorPosition(t, 1, this, statement);
     if (!position || position.next !== t.length - 1) return "unsupported";
     const name = t[position.next].text;
     if (this.anchorDefs.has(name)) return "unsupported";
@@ -212,29 +229,19 @@ export class GlyphScope {
     return "done";
   }
 
-  /** `valueRecordDef <value> NAME;` */
-  defineValueRecord(statement: Statement): Outcome {
-    const t = statement.tokens;
-    if (t.length < 3) return "unsupported";
-    const name = t[t.length - 1].text;
-    if (!name || this.valueRecordDefs.has(name) || isSpecial(name)) return "unsupported";
-    const parsed = parseSimpleValueRecord(t, 1, this.valueRecordDefs);
-    if (!parsed || parsed.next !== t.length - 1) return "unsupported";
-    this.valueRecordDefs.set(name, parsed.value);
-    return "done";
-  }
-
   /**
    * `<anchor x y>`, `<anchor x y contourpoint n>`, `<anchor x y <device ...> <device ...>>`,
    * `<anchor NAME>`, or `<anchor NULL>`. Device pixel adjustments are validated and omitted
-   * while preserving the design-unit coordinates.
+   * while preserving the design-unit coordinates. Variable scalars populate `anchor.vary`.
    */
   anchor(tokens: Token[], at: number, statement?: Statement): Parsed<Anchor | null> | null {
     if (tokens[at]?.text !== "<" || tokens[at + 1]?.text !== "anchor") return null;
     const word = tokens[at + 2]?.text;
     const named = word === undefined ? undefined : this.anchorDefs.get(word);
     let parsed: Parsed<Anchor | null> | null =
-      word === "NULL" ? { value: null, next: at + 3 } : (anchorPosition(tokens, at + 2) ?? (named ? { value: { ...named }, next: at + 3 } : null));
+      word === "NULL"
+        ? { value: null, next: at + 3 }
+        : (anchorPosition(tokens, at + 2, this, statement) ?? (named ? { value: { ...named, ...(named.vary && { vary: { ...named.vary } }) }, next: at + 3 } : null));
     if (!parsed) return null;
     if (parsed.value && tokens[parsed.next]?.text === "<" && tokens[parsed.next + 1]?.text === "device") {
       const d1 = skipDeviceTable(tokens, parsed.next);
@@ -269,18 +276,36 @@ export function skipDeviceTable(tokens: Token[], at: number): number | null {
   return hasEntry && tokens[i]?.text === ">" ? i + 1 : null;
 }
 
-function parseSimpleValueRecord(tokens: Token[], at: number, defs: ReadonlyMap<string, ValueRecord>): Parsed<ValueRecord> | null {
+function parseSimpleValueRecord(
+  tokens: Token[],
+  at: number,
+  glyphs: GlyphScope,
+  statement?: Statement
+): (Parsed<ValueRecord> & { vary?: ValueVariation }) | null {
   const token = tokens[at];
   if (!token) return null;
-  const advance = integer(token);
-  if (advance !== null) return { value: [0, 0, advance, 0], next: at + 1 };
-  const named = defs.get(token.text);
-  if (named) return { value: [...named], next: at + 1 };
+  const scalarAdv = parseNumberOrScalar(tokens, at, glyphs.axes, glyphs["diagnostics"], statement);
+  if (scalarAdv) {
+    const vary: ValueVariation | undefined =
+      scalarAdv.scalar?.deltas.length && glyphs.addScalarDeltas ? { 2: glyphs.addScalarDeltas(scalarAdv.scalar.deltas) } : undefined;
+    return { value: [0, 0, scalarAdv.num, 0], ...(vary && { vary }), next: scalarAdv.next };
+  }
+  const named = glyphs.valueRecordDefs.get(token.text);
+  if (named) return { value: [...named.value], ...(named.vary && { vary: { ...named.vary } }), next: at + 1 };
   if (token.text !== "<") return null;
   if (tokens[at + 1]?.text === "NULL" && tokens[at + 2]?.text === ">") return { value: [0, 0, 0, 0], next: at + 3 };
-  const fields = tokens.slice(at + 1, at + 5).map(integer);
-  if (fields.length < 4 || fields.includes(null)) return null;
-  let next = at + 5;
+  const fields: ValueRecord = [0, 0, 0, 0];
+  let vary: ValueVariation | undefined;
+  let next = at + 1;
+  for (const fieldIdx of [0, 1, 2, 3] as const) {
+    const parsed = parseNumberOrScalar(tokens, next, glyphs.axes, glyphs["diagnostics"], statement);
+    if (!parsed) return null;
+    fields[fieldIdx] = parsed.num;
+    if (parsed.scalar?.deltas.length && glyphs.addScalarDeltas) {
+      vary = { ...vary, [fieldIdx]: glyphs.addScalarDeltas(parsed.scalar.deltas) };
+    }
+    next = parsed.next;
+  }
   if (tokens[next]?.text === "<" && tokens[next + 1]?.text === "device") {
     for (let k = 0; k < 4; k++) {
       const after = skipDeviceTable(tokens, next);
@@ -289,16 +314,23 @@ function parseSimpleValueRecord(tokens: Token[], at: number, defs: ReadonlyMap<s
     }
   }
   if (tokens[next]?.text !== ">") return null;
-  return { value: fields as ValueRecord, next: next + 1 };
+  return { value: fields, ...(vary && { vary }), next: next + 1 };
 }
 
-/** `x y` with an optional `contourpoint n`. */
-function anchorPosition(tokens: Token[], at: number): Parsed<Anchor> | null {
-  const x = integer(tokens[at]);
-  const y = integer(tokens[at + 1]);
-  if (x === null || y === null) return null;
-  const point = tokens[at + 2]?.text === "contourpoint" ? integer(tokens[at + 3]) : null;
-  return point === null ? { value: { x, y }, next: at + 2 } : { value: { x, y, point }, next: at + 4 };
+/** `x y` with an optional `contourpoint n`, supporting variable scalars. */
+function anchorPosition(tokens: Token[], at: number, glyphs?: GlyphScope, statement?: Statement): Parsed<Anchor> | null {
+  const px = parseNumberOrScalar(tokens, at, glyphs?.axes, glyphs?.["diagnostics"], statement);
+  if (!px) return null;
+  const py = parseNumberOrScalar(tokens, px.next, glyphs?.axes, glyphs?.["diagnostics"], statement);
+  if (!py) return null;
+  const vary: AnchorVariation = {};
+  if (px.scalar?.deltas.length && glyphs?.addScalarDeltas) vary.x = glyphs.addScalarDeltas(px.scalar.deltas);
+  if (py.scalar?.deltas.length && glyphs?.addScalarDeltas) vary.y = glyphs.addScalarDeltas(py.scalar.deltas);
+  const hasVary = vary.x !== undefined || vary.y !== undefined;
+  const point = tokens[py.next]?.text === "contourpoint" ? integer(tokens[py.next + 1]) : null;
+  return point === null
+    ? { value: { x: px.num, y: py.num, ...(hasVary && { vary }) }, next: py.next }
+    : { value: { x: px.num, y: py.num, point, ...(hasVary && { vary }) }, next: py.next + 2 };
 }
 
 function fitsAnchorTable(anchor: Anchor | null): boolean {

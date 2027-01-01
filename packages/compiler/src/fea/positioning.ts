@@ -1,6 +1,6 @@
 /** `pos` rules, attachment excepted, and `ignore` rules. */
 import { pairValue, type PairValue } from "../otl/pairs.js";
-import { sameValue, type ValueRecord } from "../otl/values.js";
+import { sameValue, sameValueVariation, type ValueRecord, type ValueVariation } from "../otl/values.js";
 import { attachmentRule, isAttachment } from "./attachment.js";
 import type { Scope } from "./builder.js";
 import { calledLookups, ignoreContexts, parseItems, resolveContext, splitContext, valueRecord, type FeaContext } from "./context.js";
@@ -43,25 +43,27 @@ export function positioningRule(ctx: FeaContext, scope: Scope, rule: Statement):
   const first = ctx.glyphs.names(t, at);
   if (!first) return "unsupported";
   const value = enumerated ? null : valueRecord(t, first.next, vertical, ctx, rule);
-  if (value?.next === t.length) return singleRule(ctx, scope, rule, first.value, value.value);
+  if (value?.next === t.length) return singleRule(ctx, scope, rule, first.value, value.value, value.vary);
   return pairRule(ctx, scope, rule, at, first, enumerated, vertical);
 }
 
 /** `pos a 20;`, `pos [a b] <0 50 0 0>;` */
-function singleRule(ctx: FeaContext, scope: Scope, rule: Statement, names: string[], value: ValueRecord): Outcome {
+function singleRule(ctx: FeaContext, scope: Scope, rule: Statement, names: string[], value: ValueRecord, vary?: ValueVariation): Outcome {
   const ids = ctx.glyphs.nonEmptyIds(names, rule);
   if (!ids) return "done";
   const lookup = ctx.builder.lookupFor(scope, "singlepos");
   if (!lookup) return "unsupported";
-  addValue(ctx, lookup, ids, value, rule);
+  addValue(ctx, lookup, ids, value, rule, vary);
   return "done";
 }
 
-function addValue(ctx: FeaContext, lookup: SinglePosLookup, ids: number[], value: ValueRecord, rule: Statement): void {
+function addValue(ctx: FeaContext, lookup: SinglePosLookup, ids: number[], value: ValueRecord, rule: Statement, vary?: ValueVariation): void {
   for (const id of ids) {
     const earlier = lookup.values.get(id);
-    if (!earlier) lookup.values.set(id, value);
-    else if (!sameValue(earlier, value)) {
+    if (!earlier) {
+      lookup.values.set(id, value);
+      if (vary) (lookup.variations ??= new Map()).set(id, vary);
+    } else if (!sameValue(earlier, value) || !sameValueVariation(lookup.variations?.get(id), vary)) {
       ctx.diagnostics.warn(rule, "positions a glyph twice in one lookup; kept the first value", "GPOS");
     }
   }
@@ -72,7 +74,7 @@ function pairValueAt(tokens: Token[], at: number, vertical = false, ctx?: FeaCon
   if (tokens[at]?.text === "<" && tokens[at + 1]?.text === "NULL" && tokens[at + 2]?.text === ">") return { value: null, next: at + 3 };
   const value = valueRecord(tokens, at, vertical, ctx, rule);
   if (!value || value.value.some((x) => Math.abs(x) > 32767)) return null;
-  return { value: pairValue(value.value, vertical), next: value.next };
+  return { value: pairValue(value.value, vertical, value.vary), next: value.next };
 }
 
 /**
@@ -137,10 +139,10 @@ function contextualRule(ctx: FeaContext, scope: Scope, rule: Statement, vertical
   const chain = calls && ctx.builder.lookupFor(scope, "chainpos");
   if (!chain) return "unsupported";
   const inlineTargets = chain.rules.flatMap((r) => r.lookups.map((l) => l.lookup));
-  context.input.forEach(({ value }, at) => {
+  context.input.forEach(({ value, vary }, at) => {
     if (!value) return;
-    const target = chainedLookup(ctx, chain, inlineTargets, resolved.input[at], value);
-    addValue(ctx, target.lookup, resolved.input[at], value, rule);
+    const target = chainedLookup(ctx, chain, inlineTargets, resolved.input[at], value, vary);
+    addValue(ctx, target.lookup, resolved.input[at], value, rule, vary);
     calls.push({ at, lookup: target.index });
   });
   calls.sort((a, b) => a.at - b.at);
@@ -153,12 +155,19 @@ function contextualRule(ctx: FeaContext, scope: Scope, rule: Statement, vertical
  * `targets` that does not position a glyph differently (feaLib's
  * find_chainable_single_pos), or a new one, which joins `targets`.
  */
-function chainedLookup(ctx: FeaContext, chain: ChainPosLookup, targets: number[], ids: number[], value: ValueRecord): { index: number; lookup: SinglePosLookup } {
+function chainedLookup(
+  ctx: FeaContext,
+  chain: ChainPosLookup,
+  targets: number[],
+  ids: number[],
+  value: ValueRecord,
+  vary?: ValueVariation
+): { index: number; lookup: SinglePosLookup } {
   for (const index of targets) {
     const lookup = ctx.builder.lookups.GPOS[index];
     if (lookup.kind !== "singlepos" || !lookup.chained) continue;
-    const { values } = lookup;
-    if (ids.every((id) => sameValue(values.get(id) ?? value, value))) return { index, lookup };
+    const { values, variations } = lookup;
+    if (ids.every((id) => sameValue(values.get(id) ?? value, value) && sameValueVariation(variations?.get(id), vary))) return { index, lookup };
   }
   const lookup: SinglePosLookup = { kind: "singlepos", flags: chain.flags, values: new Map(), chained: true };
   const { index } = ctx.builder.add(lookup);

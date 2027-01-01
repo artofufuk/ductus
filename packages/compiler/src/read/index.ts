@@ -184,7 +184,21 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
   }
   let positions: ReturnType<typeof readPositionRules> = { header: "", features: [], warnings: [] };
   try {
-    positions = readPositionRules(gpos, ruleNames, classNames);
+    const positionVariation =
+      store && space && places.length > 1
+        ? {
+            store,
+            places,
+            formatPlace: (place: Place) => {
+              const nonZero = place
+                .map((norm, axisIdx) => (norm !== 0 ? `${itemAt(space.axes, axisIdx).tag}=${plainValue(space.userValue(axisIdx, norm))}` : null))
+                .filter((s): s is string => s !== null);
+              if (nonZero.length > 0) return nonZero.join(",");
+              return space.axes.map((axis) => `${axis.tag}=${plainValue(axis.default)}`).join(",");
+            },
+          }
+        : undefined;
+    positions = readPositionRules(gpos, ruleNames, classNames, positionVariation);
   } catch {
     warnings.push("The font's positioning rules are damaged and were skipped");
   }

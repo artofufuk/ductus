@@ -5,6 +5,7 @@ import type { Anchor, AnchorVariation } from "../otl/anchors.js";
 import { encodeCursive, encodeMarkAttachment, encodeMarkLigature } from "../otl/attachment.js";
 import { encodeCoverageList } from "../otl/coverage.js";
 import { GLYPH_CLASS } from "../otl/gdef.js";
+import type { RegionDelta } from "../variable/model.js";
 import { GLYPH_CATEGORY_CLASS } from "./kerning-parts.js";
 
 /**
@@ -18,8 +19,12 @@ export interface LayoutVariations {
   kerningIndex?: ((left: string, right: string) => number | undefined) | undefined;
   /** For a pair as the project's vertical kerning names it. */
   verticalKerningIndex?: ((left: string, right: string) => number | undefined) | undefined;
-  /** The ItemVariationStore for GDEF. */
-  varStore: Uint8Array;
+  /** The ItemVariationStore for GDEF, or encoded lazily via `encodeVarStore`. */
+  varStore?: Uint8Array | undefined;
+  /** Encodes the shared ItemVariationStore after FEA variable scalars have registered rows. */
+  encodeVarStore?: (() => Uint8Array | undefined) | undefined;
+  /** Registers FEA variable scalar deltas into the shared ItemVariationStore. */
+  addScalarDeltas?: ((deltas: RegionDelta[]) => number) | undefined;
 }
 
 /** An anchor named `_x` makes its glyph a mark of class x. */

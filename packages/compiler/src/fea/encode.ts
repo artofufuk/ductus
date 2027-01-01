@@ -34,7 +34,7 @@ function encodeSubtables(lookup: Lookup, indexOf: LookupIndex | undefined): Pick
     case "reverse":
       return { type: 8, subtables: lookup.rules.map(encodeReverseChain) };
     case "singlepos":
-      return { type: 1, subtables: encodeSinglePositions(lookup.values) };
+      return { type: 1, subtables: encodeSinglePositions(lookup.values, lookup.variations) };
     case "pair":
       return { type: 2, subtables: encodePairs(lookup.glyphPairs.values(), lookup.classPairs, lookup.subtableBreaks) };
     case "cursive":
