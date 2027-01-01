@@ -776,4 +776,26 @@ describe("vertical text in sources", () => {
     assert.deepEqual(back.instances?.[0].localizedNames, { ja: "ミディアム" });
     assert.deepEqual(back.localizedNames, project.localizedNames);
   });
+
+  it("resolves include(../shared.fea) inside a designspace root and rejects escaping paths", async () => {
+    await inTemporaryDirectory(async (directory) => {
+      const { designspacePath, ufoDirs } = await writeUfoSources(twoMasters(), directory);
+      const sharedPath = path.join(directory, "shared.fea");
+      await fs.writeFile(sharedPath, "feature salt { sub a by b; } salt;\n", "utf8");
+      const escaped = path.join(path.dirname(directory), "outside-secret.fea");
+      await fs.writeFile(escaped, "feature hist { sub a by b; } hist;\n", "utf8");
+      try {
+        for (const dir of ufoDirs) {
+          await fs.writeFile(path.join(dir, "features.fea"), "include(../shared.fea);\ninclude(../../outside-secret.fea);\n", "utf8");
+        }
+        const warnings: string[] = [];
+        const project = await readDesignspace(designspacePath, warnings);
+        assert.ok(project.features.some((f) => f.tag === "salt" && f.code.includes("sub a by b;")));
+        assert.ok(!project.features.some((f) => f.tag === "hist"));
+        assert.ok(warnings.some((w) => w.includes("outside-secret.fea")));
+      } finally {
+        await fs.rm(escaped, { force: true });
+      }
+    });
+  });
 });

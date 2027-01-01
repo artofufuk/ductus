@@ -5,13 +5,14 @@
  *
  * GSUB: languagesystem, glyph classes (ranges such as `[a-z]` and CIDs
  * included, as feaLib spells them out), feature blocks with script / language
- * (include_dflt, exclude_dflt), named lookup blocks and `lookup NAME;`
+ * (include_dflt, exclude_dflt, required), named lookup blocks and `lookup NAME;`
  * references, lookupflag (RightToLeft, IgnoreBaseGlyphs, IgnoreLigatures,
  * IgnoreMarks, MarkAttachmentType, UseMarkFilteringSet), `table GDEF` with
- * GlyphClassDef, single substitution (`sub a by b;`, `sub [a b] by [c d];`),
+ * GlyphClassDef and Attach, single substitution (`sub a by b;`, `sub [a b] by [c d];`),
  * ligature substitution (`sub f i by fi;`, classes allowed in components),
- * multiple substitution and deletion (`sub a by b c;`, `sub a by NULL;`),
- * alternate substitution (`sub a from [b c];`), aalt from the features it
+ * multiple substitution and deletion (`sub a by b c;`, `sub [a b] by [c d] x;`,
+ * `sub [a b] by NULL;`), alternate substitution (`sub a from [b c];`,
+ * `sub [a b] from [c d];`, contextual alternates), aalt from the features it
  * names (`feature aalt { feature salt; sub a by b; } aalt;`), reverse
  * chaining single substitution (`rsub a b' c by d;`), chaining contextual
  * substitution with marked input (`sub a b' c by d;`, `sub x a' y by b c;`,
@@ -33,11 +34,11 @@
  * source implies. Positioning in the features that data covers (kern, mark,
  * mkmk and dist by default) is skipped.
  *
- * Everything else (contextual alternate substitution, GDEF statements other
- * than GlyphClassDef, anchors and value records with device tables, named
- * value records, contextual pair positioning, table blocks, include) is
- * reported in `unsupported` and not compiled, so callers can fall back to a
- * full FEA compiler when they need exact parity.
+ * Everything else (GDEF statements other than GlyphClassDef and Attach,
+ * anchors and value records with device tables, named value records,
+ * contextual pair positioning, table blocks, include) is reported in
+ * `unsupported` and not compiled, so callers can fall back to a full FEA
+ * compiler when they need exact parity.
  *
  * Lookup and language-system semantics follow fontTools feaLib: rules before
  * the first `script` statement apply to every declared language system;

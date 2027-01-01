@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GlyphAnchor } from "@ductus/shared";
-import { compileFeaLayout, compileOTF, compileTTF, glyphRange } from "../index.js";
+import { compileFeaLayout, compileOTF, compileTTF, glyphRange, readFont } from "../index.js";
 import { encodeChainRules } from "../otl/chain.js";
 import { readLayout } from "../read/layout.js";
 import { featureCode } from "../read/rules.js";
@@ -935,5 +935,40 @@ print("FEA_OK", checked, skipped, changed)
     assert.equal(trkUse?.required, true);
     const emitted = featureCode([trkUse!], () => ["L_0"]);
     assert.match(emitted, /language TRK exclude_dflt required;/);
+  });
+
+  it("tracks GSUB and GPOS required features independently, handles omitted sequence outputs, and expands alternate input classes", () => {
+    const ids = new Map([[".notdef", 0], ["a", 1], ["b", 2], ["c", 3], ["d", 4], ["x", 5], ["y", 6]]);
+    const fea = [
+      "languagesystem DFLT dflt;",
+      "languagesystem latn TRK;",
+      "feature locl {",
+      "  script latn;",
+      "  language TRK exclude_dflt required;",
+      "  sub a by b;",
+      "} locl;",
+      "feature salt {",
+      "  sub [a b] from [c d];",
+      "  sub x [a b]' y from [c d];",
+      "} salt;",
+      "feature ccmp {",
+      "  sub [a b] by [c d] x;",
+      "} ccmp;",
+    ].join("\n");
+    const out = compileFeaLayout(fea, ids, { omitGlyphs: ["c"] });
+    assert.deepEqual(out.unsupported, []);
+    assert.equal(out.requiredGsub.get("latn/TRK "), "locl");
+    assert.equal(out.requiredGpos.get("latn/TRK "), undefined);
+    // Omitted `c` drops the whole `a -> c x` pair rather than keeping `a -> x`.
+    const ccmpSubsts = out.substitutions.filter((s) => s.input.length === 1 && s.input[0] === 1 && s.output.length === 1 && s.output[0] === 5);
+    assert.equal(ccmpSubsts.length, 0);
+  });
+
+  it("round-trips GDEF Attach points through compileTTF and readFont", () => {
+    const font = project([glyph("A", 0x41, [rect(0, 0, 500, 700)], { advanceWidth: 500 })]);
+    const { bytes, report } = compileTTF(font, { features: "table GDEF {\n  Attach A 0 2;\n} GDEF;" });
+    assert.deepEqual(report.unsupportedFeatures, []);
+    const back = readFont(bytes).project;
+    assert.match(back.rawFeaHeader ?? "", /Attach A 0 2;/);
   });
 });

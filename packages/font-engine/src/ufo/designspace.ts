@@ -293,8 +293,20 @@ export function isNearDesignspace(folder: string, source: string): boolean {
   return isNear(folder, source, 0) || (isNear(folder, source) && /[^\\/.]\.ufo$/i.test(source));
 }
 
+export interface ParseDesignspaceOptions {
+  /**
+   * Resolves `include(...)` paths that leave a UFO directory within the
+   * designspace project root. `ufoFilename` is the `<source filename="...">`.
+   */
+  resolveInclude?: (ufoFilename: string, fromPath: string, target: string) => { path: string; content: string } | null;
+}
+
 /** Parses a designspace document and the UFO file maps it refers to, by file name, into a multi-master FontProject and warnings. */
-export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<string, ReadonlyMap<string, string>>): OpenedFont {
+export function parseDesignspace(
+  designspaceXml: string,
+  ufos: ReadonlyMap<string, ReadonlyMap<string, string>>,
+  options: ParseDesignspaceOptions = {}
+): OpenedFont {
   const root = parseXml(designspaceXml);
   if (root?.tag !== "designspace") throw new Error("Invalid designspace XML: missing <designspace> root element.");
   const warnings: string[] = [];
@@ -369,7 +381,13 @@ export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<strin
     }
     const found: string[] = [];
     const ignoreLayers = usedLayers.get(filename);
-    const project = parseUfo(files, { warnings: found, ...(ignoreLayers && { ignoreLayers }) });
+    const project = parseUfo(files, {
+      warnings: found,
+      ...(ignoreLayers && { ignoreLayers }),
+      ...(options.resolveInclude && {
+        resolveInclude: (fromPath: string, target: string) => options.resolveInclude!(filename, fromPath, target),
+      }),
+    });
     for (const item of found) ufoWarnings.add(item);
     const styleName = node.attrs.stylename || project.styleName;
     return [

@@ -1,6 +1,6 @@
 /** Feature and lookup blocks: which rules go under which language systems. */
 import { AaltFeature } from "./aalt.js";
-import { LAYOUT_TABLES, newScope, tag4, type LangSysKey, type Scope } from "./builder.js";
+import { newScope, tag4, type LangSysKey, type Scope } from "./builder.js";
 import type { FeaContext } from "./context.js";
 import type { Outcome } from "./diagnostics.js";
 import { MarkSets } from "./flags.js";
@@ -130,11 +130,7 @@ export class BlockCompiler {
     const lang = tag4(tokens[1].text);
     this.ctx.builder.setLanguage(scope, lang, !flags.includes("exclude_dflt"));
     if (flags.includes("required") && scope.feature !== null) {
-      const key = `${scope.script}/${lang}`;
-      for (const table of LAYOUT_TABLES) {
-        const existing = this.ctx.builder.required[table].get(key);
-        if (existing === undefined) this.ctx.builder.required[table].set(key, scope.feature);
-      }
+      scope.requiredKeys.add(`${scope.script}/${lang}`);
     }
     return "done";
   }

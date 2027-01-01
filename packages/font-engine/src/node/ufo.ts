@@ -50,15 +50,46 @@ export async function readUfoDirectory(ufoDir: string, warnings: string[] = []):
 export async function readDesignspace(designspacePath: string, warnings: string[] = []): Promise<FontProject> {
   const xml = await fs.readFile(designspacePath, "utf8");
   const baseDir = path.resolve(path.dirname(designspacePath));
+  const realBase = await fs.realpath(baseDir);
   const ufos = new Map<string, Map<string, string>>();
+  const sourceDirs = new Map<string, string>();
   for (const filename of designspaceSources(xml)) {
+    if (!mayReadSource(filename)) {
+      throw new Error(`Designspace source '${filename}' escapes its folder`);
+    }
     const resolved = path.resolve(baseDir, filename);
-    if (!mayReadSource(filename) || !isNearDesignspace(await fs.realpath(baseDir), await fs.realpath(resolved))) {
+    const realResolved = await fs.realpath(resolved);
+    if (!isNearDesignspace(realBase, realResolved)) {
       throw new Error(`Designspace source '${filename}' escapes its folder`);
     }
     ufos.set(filename, await readSourceFiles(resolved, warnings));
+    sourceDirs.set(filename, realResolved);
   }
-  const opened = parseDesignspace(xml, ufos);
+  const externalFea = new Map<string, string>();
+  const resolveInclude = (ufoFilename: string, fromPath: string, target: string): { path: string; content: string } | null => {
+    const cleaned = target.trim().replace(/\\/g, "/");
+    if (!cleaned || cleaned.startsWith("/") || /^[A-Za-z]:/.test(cleaned) || !/\.fea$/i.test(cleaned)) return null;
+    const ufoRoot = sourceDirs.get(ufoFilename);
+    if (!ufoRoot) return null;
+    const fromAbs = path.isAbsolute(fromPath) ? fromPath : path.resolve(ufoRoot, fromPath);
+    const candidate = path.resolve(path.dirname(fromAbs), cleaned);
+    const rel = path.relative(realBase, candidate);
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return null;
+    try {
+      const realTarget = disk.realpathSync(candidate);
+      const realRel = path.relative(realBase, realTarget);
+      if (!realRel || realRel.startsWith("..") || path.isAbsolute(realRel)) return null;
+      let content = externalFea.get(realTarget);
+      if (content === undefined) {
+        content = disk.readFileSync(realTarget, "utf8");
+        externalFea.set(realTarget, content);
+      }
+      return { path: realTarget, content };
+    } catch {
+      return null;
+    }
+  };
+  const opened = parseDesignspace(xml, ufos, { resolveInclude });
   warnings.push(...opened.warnings);
   return opened.project;
 }

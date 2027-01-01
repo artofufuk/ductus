@@ -345,6 +345,12 @@ function readLicense({ openTypeOS2Type: bits, openTypeOS2Panose: panose }: Plist
 export interface ParseUfoOptions {
   warnings?: string[];
   ignoreLayers?: ReadonlySet<string>;
+  /**
+   * Optional resolver for `include(...)` paths that leave the UFO directory
+   * (for example `include(../shared.fea)` inside a `.designspace` project).
+   * Callers must enforce project-root boundaries before returning file content.
+   */
+  resolveInclude?: (fromPath: string, target: string) => { path: string; content: string } | null;
 }
 
 /**
@@ -455,7 +461,7 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
   const rawFeaCode = files.get("features.fea");
   let feaCode = rawFeaCode;
   if (rawFeaCode && /\binclude\s*\([^)]+\)/i.test(rawFeaCode)) {
-    const { text, missing } = expandIncludes(rawFeaCode, files);
+    const { text, missing } = expandIncludes(rawFeaCode, files, options.resolveInclude);
     feaCode = text;
     if (missing.length > 0) skipped.add(`Included feature files: ${missing.slice(0, 5).join(", ")}${missing.length > 5 ? ` and ${missing.length - 5} more` : ""}`);
   }
@@ -554,23 +560,43 @@ function resolveIncludePath(fromPath: string, target: string): string | null {
 const MOST_INCLUDES = 2000;
 const MOST_INCLUDED_CHARACTERS = 20_000_000;
 
-/** The code with the files that it includes, and the names of those that are not there, or not in the UFO. */
-function expandIncludes(code: string, files: ReadonlyMap<string, string>): { text: string; missing: string[] } {
+/** The code with the files that it includes, and the names of those that are not there, or outside the allowed root. */
+function expandIncludes(
+  code: string,
+  files: ReadonlyMap<string, string>,
+  external?: (fromPath: string, target: string) => { path: string; content: string } | null
+): { text: string; missing: string[] } {
   const missing = new Set<string>();
   let includes = 0;
   let characters = 0;
-  const expand = (text: string, from: string, stack: readonly string[]): string =>
+  const expand = (text: string, from: string, stack: readonly string[], isExternal: boolean): string =>
     text.replace(/#[^\r\n]*|"[^"]*"|\binclude\s*\(\s*([^)]*?)\s*\)\s*;?/g, (match, name: string | undefined) => {
       if (name === undefined) return match;
-      const target = resolveIncludePath(from, name);
-      const content = target === null || stack.includes(target) || stack.length > MAX_INCLUDE_DEPTH ? undefined : files.get(target);
-      if (target === null || content === undefined || ++includes > MOST_INCLUDES || (characters += content.length) > MOST_INCLUDED_CHARACTERS) {
+      let resolvedPath: string | null = isExternal ? null : resolveIncludePath(from, name);
+      let content: string | undefined = resolvedPath !== null ? files.get(resolvedPath) : undefined;
+      let nextExternal = isExternal;
+      if (content === undefined && external) {
+        const found = external(from, name);
+        if (found) {
+          resolvedPath = found.path;
+          content = found.content;
+          nextExternal = true;
+        }
+      }
+      if (
+        resolvedPath === null ||
+        content === undefined ||
+        stack.includes(resolvedPath) ||
+        stack.length > MAX_INCLUDE_DEPTH ||
+        ++includes > MOST_INCLUDES ||
+        (characters += content.length) > MOST_INCLUDED_CHARACTERS
+      ) {
         missing.add(name);
         return match;
       }
-      return expand(content, target, [...stack, target]);
+      return expand(content, resolvedPath, [...stack, resolvedPath], nextExternal);
     });
-  return { text: expand(code, "features.fea", ["features.fea"]), missing: [...missing] };
+  return { text: expand(code, "features.fea", ["features.fea"], false), missing: [...missing] };
 }
 
 /**

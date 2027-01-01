@@ -189,7 +189,13 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
     warnings.push("The font's positioning rules are damaged and were skipped");
   }
   warnings.push(...substitutions.warnings, ...positions.warnings);
-  let featureHeader = [substitutions.header, positions.header].filter(Boolean).join("\n\n");
+  let attachHeader = "";
+  try {
+    attachHeader = readAttachList(gdef, nameOf);
+  } catch {
+    warnings.push("The font's GDEF attachment points are damaged and were skipped");
+  }
+  let featureHeader = [attachHeader, substitutions.header, positions.header].filter(Boolean).join("\n\n");
   // Some tags are in both tables, and are one feature here
   const features = substitutions.features.map((feature) => {
     const more = positions.features.find(({ tag }) => tag === feature.tag);
@@ -377,13 +383,34 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
   return { project, warnings };
 }
 
-function topOf(glyph: Pick<GlyphData, "contours"> | undefined): number | undefined {
+const topOf = (glyph: Pick<GlyphData, "contours"> | undefined): number | undefined => {
   if (!glyph) return undefined;
   let max = -Infinity;
   for (const contour of glyph.contours) {
     for (const node of contour.nodes) if (node.y > max) max = node.y;
   }
   return max > -Infinity ? Math.round(max) : undefined;
+};
+
+/** Reads GDEF AttachList (offset 6) into a `table GDEF` block containing `Attach` statements. */
+function readAttachList(gdef: View | undefined, nameOf: (gid: number) => string): string {
+  if (!gdef || gdef.length < 8) return "";
+  const attachAt = gdef.u16(6);
+  if (attachAt === 0 || attachAt + 4 > gdef.length) return "";
+  const table = gdef.part(attachAt, gdef.length - attachAt);
+  const coverageAt = table.u16(0);
+  const count = table.u16(2);
+  if (coverageAt === 0 || count === 0) return "";
+  const glyphs = readCoverage(table, coverageAt);
+  const offsets = list16(table, 4, count);
+  const lines: string[] = [];
+  for (let i = 0; i < Math.min(glyphs.length, offsets.length); i++) {
+    const pointAt = offsets[i];
+    if (pointAt + 2 > table.length) continue;
+    const points = list16(table, pointAt + 2, table.u16(pointAt));
+    if (points.length > 0) lines.push(`  Attach ${nameOf(glyphs[i])} ${points.join(" ")};`);
+  }
+  return lines.length > 0 ? `table GDEF {\n${lines.join("\n")}\n} GDEF;` : "";
 }
 
 /** One name per glyph: that of the font, one by the character, or a number. */
