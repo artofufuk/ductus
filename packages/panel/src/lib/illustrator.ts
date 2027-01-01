@@ -359,12 +359,15 @@ export async function putAwayArtboardsInIllustrator(opts: { names: readonly stri
 /** `full`: the document has no room for another artboard, for the reason given. */
 export interface OpenedArtboard {
   action: "created" | "focused" | "full";
+  /** The document made for the first letter when the panel was opened on Home. */
+  newDocument?: string;
   glyphName: string;
   index: number;
   reason?: string;
 }
 
 export async function openOrCreateGlyphArtboardInIllustrator(opts: {
+  familyName?: string;
   glyphName: string;
   glyphChar?: string;
   metrics: FontVerticalMetrics;

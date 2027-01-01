@@ -37,6 +37,8 @@ describe("a problem", () => {
   const open = async (font) => {
     const went = [];
     shown = await show(DiagnosticsView, font, { props: { onSelectGlyph: (name) => went.push(["select", name]), onOpenGlyph: (...slot) => went.push(["open", ...slot]) } });
+    for (let tries = 0; tries < 50 && !row(); tries++) await shown.settle(20);
+    assert.ok(row(), "The winding warning should be in the list");
     return went;
   };
   const row = () => shown.rows().find((own) => own.title.includes("W101"));
@@ -78,7 +80,6 @@ describe("a problem", () => {
     delete window.__adobe_cep__;
     const many = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`x${i}`, { ...one.glyphs.A, name: `x${i}`, unicode: null, character: `x${i}`, sourceDrawing: drawing }]));
     await open({ ...twice, glyphs: { ...many, ...twice.glyphs } });
-    for (let tries = 0; tries < 50 && !row(); tries++) await shown.settle(20);
     asked = inIllustrator();
     await shown.pressOn(row());
     await shown.settle(5);

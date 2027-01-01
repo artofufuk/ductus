@@ -267,6 +267,8 @@ expose({
       var doc;
       var createdDoc = false;
       if (app.documents.length === 0) {
+        // Opening the panel on Home must not switch workspaces under the first click.
+        if (opts && opts.isLooking) return ok({ createdDoc: false, documentName: "", artboardCount: 0 });
         doc = addFontDocument(opts && opts.familyName ? String(opts.familyName) + " (Ductus)" : "Ductus Font");
         createdDoc = true;
       } else {

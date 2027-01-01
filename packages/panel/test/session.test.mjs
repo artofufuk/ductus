@@ -112,6 +112,49 @@ describe("the main panel and its document", () => {
     asked.length = 0;
   });
 
+  it("waits on Home until the first letter and keeps it in the new document", async (t) => {
+    const requests = [];
+    window.__adobe_cep__.requestOpenExtension = (id) => requests.push(id);
+    t.after(() => { delete window.__adobe_cep__.requestOpenExtension; });
+    ai = illustrator(bundle(), { callMs: 1 });
+    ai.document.close();
+    const { session } = open();
+    await session.begin();
+    assert.equal(ai.app.documents.length, 0);
+    assert.deepEqual(requests, []);
+    const slot = { name: "B", char: "B", unicode: 66, drawn: false };
+    const first = await session.openArtboard(slot, session.font);
+    assert.equal(ai.app.documents.length, 1);
+    assert.equal(ai.document.artboards[first.index].name, "B");
+    assert.equal(session.documentName(), ai.call("readFontData", { isNameOnly: true }).document);
+    // The document opens while Home is still in front. A request made then is lost.
+    assert.deepEqual(requests, []);
+    await session.follow(ai.call("getDocumentSignature", {}));
+    assert.deepEqual(requests, ["com.artofufuk.ductus.panel"]);
+    assert.equal((await session.openArtboard(slot, session.font)).action, "focused");
+    await open().session.begin();
+    assert.equal(ai.app.documents.length, 1);
+    assert.equal(requests.length, 1);
+  });
+
+  it("leaves a visible panel alone after the first artboard", async (t) => {
+    const cep = window.__adobe_cep__;
+    const requests = [];
+    cep.invokeSync = (name) => name === "isWindowVisible" ? "true" : "";
+    cep.requestOpenExtension = (id) => requests.push(id);
+    t.after(() => {
+      delete cep.requestOpenExtension;
+      delete cep.invokeSync;
+    });
+    ai = illustrator(bundle(), { callMs: 1 });
+    ai.document.close();
+    const { session } = open();
+    await session.begin();
+    await session.openArtboard({ name: "A", char: "A", unicode: 65, drawn: false }, session.font);
+    await session.follow(ai.call("getDocumentSignature", {}));
+    assert.deepEqual(requests, []);
+  });
+
   it("draws a font, and trusts what it has drawn", async () => {
     const { session, idle } = open();
     const { drawn, artboards, left } = await session.draw(font());

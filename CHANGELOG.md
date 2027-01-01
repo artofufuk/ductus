@@ -6,6 +6,8 @@
 
 - Exporting several styles keeps separate files and PostScript names even when removing characters would give two styles the same name. Export and Web Test avoid Windows device names such as `CON` and `NUL`.
 - Illustrator loads the right Ductus script when a folder in the installation path contains a literal `%20` or another percent escape.
+- Opening Ductus on the Home screen of Illustrator waits for the first letter before making a document. The panel could disappear while an empty document opened under the first click.
+- On Windows the tip over a letter says `Ctrl + click` to choose another one for kerning. It used to show the Command key of a Mac.
 - The Kerning panel edits pairs of vertical text, for every master ([#74](https://github.com/artofufuk/ductus/issues/74)).
 - A file with several fonts, such as a `.ttc`, asks which one to open ([#112](https://github.com/artofufuk/ductus/issues/112)).
 - The code of the OpenType panel names the line of what it does not understand.
@@ -25,6 +27,11 @@
 - `include(../kern.fea);` reads a file beside a UFO or a designspace, no further away than its sources may be ([#73](https://github.com/artofufuk/ductus/issues/73)).
 - `.glyphs` files keep hint corrections, glyph classes and names in all languages, and use the numbers and language tags of Glyphs ([#70](https://github.com/artofufuk/ductus/issues/70)).
 - A UFO whose masters have kerning of their own keeps it, and generated features stay generated when another program changes the feature file.
+
+### installers
+
+- The Windows installer says where to find Ductus after restarting Illustrator. It used to give the instructions only for an installation with shortcuts, and Ductus makes none.
+- Updating or removing Ductus on Windows leaves other files in the extension folder. A drawing saved there used to be lost with the old version.
 
 ## 0.4.0
 

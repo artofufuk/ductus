@@ -52,6 +52,7 @@ export async function openArtboardOf(slot: GlyphSlot, project: FontProject): Pro
   // One that is made of others needs room for them, too
   const box = contoursBounds(glyph ? outlineWithParts(project, slot.name, project.activeMasterId) : contours);
   return openOrCreateGlyphArtboardInIllustrator({
+    familyName: project.familyName,
     glyphName: slot.name,
     // The faint character to draw over is not for a letter whose parts show it
     glyphChar: box ? " " : slot.char,
