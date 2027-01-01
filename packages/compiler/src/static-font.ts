@@ -13,8 +13,7 @@ import type { TableEntry } from "./sfnt.js";
 import { subsetProject, type SubsetResult } from "./subset.js";
 import { encodeBaseTable } from "./tables/base.js";
 import { buildCmapTable, collectCodepointMap, collectVariationSequences } from "./tables/cmap.js";
-import { tagForWindowsLanguage } from "./tables/name-languages.js";
-import { feaNameLanguage, type FeaTableOverrides } from "./fea/tables.js";
+import { namesOfCode, type FeaTableOverrides } from "./fea/tables.js";
 import { buildHeadTable, buildHheaTable } from "./tables/metrics.js";
 import { buildNameTable } from "./tables/name.js";
 import { buildOS2Table } from "./tables/os2.js";
@@ -25,6 +24,8 @@ export interface StaticFont<O extends CompiledOutlines> {
   outlines: O;
   tables: TableEntry[];
   report: CompileReport;
+  /** What was compiled, with what the tables of the feature code change. */
+  project: FontProject;
 }
 
 export interface StaticFontOptions extends CompileOTFOptions {
@@ -76,6 +77,7 @@ export function buildStaticFont<O extends CompiledOutlines>(
   const caretOffset = layout?.tableOverrides.hhea.caretOffset ?? 0;
   return {
     outlines,
+    project: effectiveProject,
     tables: [
       ...outlines.tables,
       { tag: "head", data: buildHeadTable(effectiveProject, outlines, Math.floor(Date.now() / 1000), isHinted) },
@@ -110,20 +112,6 @@ function positioningSources(options: CompileOTFOptions, project: FontProject): P
   return { kern, vkrn, mark, mkmk: options.includeMarkToMark ?? mark, curs: options.includeCursive };
 }
 
-const NAME_FIELD_BY_ID: Readonly<Record<number, keyof FontProject>> = {
-  0: "copyright",
-  1: "familyName",
-  2: "styleName",
-  6: "postscriptName",
-  8: "manufacturer",
-  9: "designer",
-  10: "description",
-  11: "manufacturerURL",
-  12: "designerURL",
-  13: "license",
-  14: "licenseURL",
-};
-
 function applyTableOverrides(project: FontProject, overrides: FeaTableOverrides): FontProject {
   const hasAny =
     overrides.names.length > 0 ||
@@ -141,20 +129,9 @@ function applyTableOverrides(project: FontProject, overrides: FeaTableOverrides)
       ...(project.metrics.lines && { lines: { ...project.metrics.lines } }),
     },
   };
-  const localized = [...(project.localizedNames ?? [])];
-  for (const entry of overrides.names) {
-    const isEnglish = (entry.platformID === 3 && entry.languageID === 0x0409) || (entry.platformID === 1 && entry.languageID === 0);
-    const field = isEnglish ? NAME_FIELD_BY_ID[entry.nameID] : undefined;
-    if (field) {
-      (next as unknown as Record<string, unknown>)[field] = entry.value;
-    } else {
-      const language = entry.platformID === 3 ? (tagForWindowsLanguage(entry.languageID) ?? feaNameLanguage(entry)) : feaNameLanguage(entry);
-      const existing = localized.findIndex((n) => n.nameID === entry.nameID && n.language === language);
-      if (existing >= 0) localized[existing] = { nameID: entry.nameID, language, value: entry.value };
-      else localized.push({ nameID: entry.nameID, language, value: entry.value });
-    }
-  }
-  if (localized.length > 0) next.localizedNames = localized;
+  const { fields, localizedNames } = namesOfCode(overrides.names, project.localizedNames);
+  Object.assign(next, fields);
+  if (localizedNames.length > 0) next.localizedNames = localizedNames;
   if (overrides.head.fontRevision !== undefined) {
     next.versionMajor = Math.floor(overrides.head.fontRevision);
     next.versionMinor = Math.round((overrides.head.fontRevision - next.versionMajor) * 1000);

@@ -1,5 +1,5 @@
 /** UFO v3 directories, as maps from file path to text. */
-import { feaNameLanguage, parseFeaTables, styleFlags, tagForWindowsLanguage, verticalFields, windowsLanguageForTag, type StyleFlags, isDrawnElsewhereOnly } from "@ductus/compiler";
+import { namesOfCode, parseFeaTables, styleFlags, tagForWindowsLanguage, verticalFields, windowsLanguageForTag, type StyleFlags, isDrawnElsewhereOnly } from "@ductus/compiler";
 import type { FontMaster, FontProject, FontVerticalMetrics, GlyphData, KerningPair, MasterHinting, VariationSequence } from "@ductus/shared";
 import { generateFeatures } from "../features/index.js";
 import { parseFeatureCode } from "../features/parse.js";
@@ -604,26 +604,10 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
       project.versionMajor = Math.floor(overrides.head.fontRevision);
       project.versionMinor = Math.round((overrides.head.fontRevision - project.versionMajor) * 1000);
     }
-    const nameFieldMap: Readonly<Record<number, keyof FontProject>> = {
-      0: "copyright", 1: "familyName", 2: "styleName", 6: "postscriptName",
-      8: "manufacturer", 9: "designer", 10: "description", 11: "manufacturerURL",
-      12: "designerURL", 13: "license", 14: "licenseURL",
-    };
-    const extraLocalized = [...(project.localizedNames ?? [])];
-    for (const entry of overrides.names) {
-      const isEn = (entry.platformID === 3 && entry.languageID === 0x0409) || (entry.platformID === 1 && entry.languageID === 0);
-      const field = isEn ? nameFieldMap[entry.nameID] : undefined;
-      if (field) {
-        conflict(field, (project as unknown as Record<string, unknown>)[field], entry.value);
-        (project as unknown as Record<string, unknown>)[field] = entry.value;
-      } else {
-        const language = entry.platformID === 3 ? (tagForWindowsLanguage(entry.languageID) ?? feaNameLanguage(entry)) : feaNameLanguage(entry);
-        const idx = extraLocalized.findIndex((n) => n.nameID === entry.nameID && n.language === language);
-        if (idx >= 0) extraLocalized[idx] = { nameID: entry.nameID, language, value: entry.value };
-        else extraLocalized.push({ nameID: entry.nameID, language, value: entry.value });
-      }
-    }
-    if (extraLocalized.length > 0) project.localizedNames = extraLocalized;
+    const { fields, localizedNames } = namesOfCode(overrides.names, project.localizedNames);
+    for (const [field, value] of Object.entries(fields)) conflict(field, project[field as keyof FontProject], value);
+    Object.assign(project, fields);
+    if (localizedNames.length > 0) project.localizedNames = localizedNames;
     if (overrides.vhea.vertTypoAscender !== undefined || overrides.vhea.vertTypoDescender !== undefined || overrides.vhea.vertTypoLineGap !== undefined) {
       project.verticalText = true;
       project.metrics.lines = {

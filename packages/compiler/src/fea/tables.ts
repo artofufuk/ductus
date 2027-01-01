@@ -1,5 +1,6 @@
-/** Parsing of OpenType `table` blocks (`name`, `OS/2`, `head`, `hhea`, `vhea`, `vmtx`, `BASE`, `STAT`) and `feature size`. */
-import { tagForWindowsLanguage } from "../tables/name-languages.js";
+/** Parsing of OpenType `table` blocks (`name`, `OS/2`, `head`, `hhea`, `vhea`, `vmtx`, `BASE`). `STAT` and `feature size` are not among them: what is not compiled is reported. */
+import type { FontProject, LocalizedName } from "@ductus/shared";
+import { MAC_LANG_TO_TAG, tagForWindowsLanguage } from "../tables/name-languages.js";
 import type { Diagnostics, Outcome } from "./diagnostics.js";
 import { integer, type Token } from "./lexer.js";
 import { parseFea, type Statement } from "./statements.js";
@@ -29,39 +30,11 @@ export interface FeaBaseData {
   vert?: FeaBaseAxis;
 }
 
-export interface FeaStatName {
+export interface FeaPlatformName {
   platformID: number;
   encodingID: number;
   languageID: number;
   value: string;
-}
-
-export interface FeaStatAxis {
-  tag: string;
-  ordering: number;
-  names: FeaStatName[];
-}
-
-export interface FeaStatAxisValue {
-  format: 1 | 2 | 3 | 4;
-  flags: number;
-  names: FeaStatName[];
-  axisValues: { tag: string; value: number; rangeMin?: number; rangeMax?: number; linked?: number }[];
-}
-
-export interface FeaStatData {
-  elidedFallbackNameID?: number;
-  elidedFallbackNames?: FeaStatName[];
-  designAxes: FeaStatAxis[];
-  axisValues: FeaStatAxisValue[];
-}
-
-export interface FeaSizeParams {
-  designSize: number;
-  subfamilyID: number;
-  rangeStart: number;
-  rangeEnd: number;
-  menuNames: FeaStatName[];
 }
 
 export interface FeaOs2Overrides {
@@ -80,8 +53,6 @@ export interface FeaOs2Overrides {
   capHeight?: number;
   codePageRanges?: number[];
   unicodeRanges?: number[];
-  lowerOpSize?: number;
-  upperOpSize?: number;
   subscriptXSize?: number;
   subscriptYSize?: number;
   subscriptXOffset?: number;
@@ -102,8 +73,6 @@ export interface FeaTableOverrides {
   vhea: { vertTypoAscender?: number; vertTypoDescender?: number; vertTypoLineGap?: number };
   vmtx: { originY: Map<string, number>; advanceY: Map<string, number> };
   base?: FeaBaseData;
-  stat?: FeaStatData;
-  size?: FeaSizeParams;
 }
 
 export function emptyTableOverrides(): FeaTableOverrides {
@@ -117,7 +86,7 @@ export function emptyTableOverrides(): FeaTableOverrides {
   };
 }
 
-export const SUPPORTED_TABLE_BLOCKS = new Set(["name", "OS/2", "head", "hhea", "vhea", "vmtx", "BASE", "STAT"]);
+export const SUPPORTED_TABLE_BLOCKS = new Set(["name", "OS/2", "head", "hhea", "vhea", "vmtx", "BASE"]);
 
 /** Parses a FEA quoted string and expands `\XXXX` hex escapes (UTF-16BE / Latin-1 per FEA spec). */
 export function unescapeFeaString(raw: string): string {
@@ -139,7 +108,7 @@ function parseNum(token: Token | undefined): number | null {
   return null;
 }
 
-function parsePlatformName(tokens: Token[], start: number): { entry: FeaStatName } | null {
+function parsePlatformName(tokens: Token[], start: number): { entry: FeaPlatformName } | null {
   if (tokens.length < start + 1) return null;
   const last = tokens[tokens.length - 1];
   if (!last.text.startsWith('"')) return null;
@@ -156,8 +125,7 @@ function parsePlatformName(tokens: Token[], start: number): { entry: FeaStatName
 export function parseTableBlock(
   statement: Statement,
   out: FeaTableOverrides,
-  diagnostics: Diagnostics,
-  axes?: readonly string[]
+  diagnostics: Diagnostics
 ): Outcome {
   const tag = statement.tokens[1]?.text;
   if (!tag || statement.tokens.length !== 2 || statement.trailer?.[0]?.text !== tag || !SUPPORTED_TABLE_BLOCKS.has(tag)) {
@@ -186,52 +154,9 @@ export function parseTableBlock(
     case "BASE":
       parseBaseBlock(body, out, diagnostics);
       return "done";
-    case "STAT":
-      parseStatBlock(body, out, diagnostics, axes);
-      return "done";
     default:
       return "unsupported";
   }
-}
-
-/** Parses `feature size { parameters ...; sizemenuname ...; } size;` into `out.size`. */
-export function parseSizeFeature(statement: Statement, out: FeaTableOverrides, diagnostics: Diagnostics): Outcome {
-  const body = statement.block ?? [];
-  const size: FeaSizeParams = { designSize: 0, subfamilyID: 0, rangeStart: 0, rangeEnd: 0, menuNames: [] };
-  let hasParams = false;
-  for (const inner of body) {
-    const t = inner.tokens;
-    const head = t[0]?.text;
-    if (head === "parameters") {
-      const a = parseNum(t[1]);
-      const b = parseNum(t[2]);
-      if (a === null || b === null) {
-        diagnostics.record(inner, "unsupported");
-        continue;
-      }
-      size.designSize = Math.round(a);
-      size.subfamilyID = Math.round(b);
-      if (t.length >= 5) {
-        const c = parseNum(t[3]);
-        const d = parseNum(t[4]);
-        if (c === null || d === null) {
-          diagnostics.record(inner, "unsupported");
-          continue;
-        }
-        size.rangeStart = Math.round(c);
-        size.rangeEnd = Math.round(d);
-      }
-      hasParams = true;
-    } else if (head === "sizemenuname") {
-      const parsed = parsePlatformName(t, 1);
-      if (parsed) size.menuNames.push(parsed.entry);
-      else diagnostics.record(inner, "unsupported");
-    } else {
-      diagnostics.record(inner, "unsupported");
-    }
-  }
-  if (hasParams || size.menuNames.length > 0) out.size = size;
-  return "done";
 }
 
 function parseNameStmt(stmt: Statement, out: FeaTableOverrides, diagnostics: Diagnostics): void {
@@ -260,8 +185,6 @@ const OS2_INT_FIELDS: Readonly<Record<string, keyof FeaOs2Overrides>> = {
   winDescent: "winDescent",
   XHeight: "xHeight",
   CapHeight: "capHeight",
-  LowerOpSize: "lowerOpSize",
-  UpperOpSize: "upperOpSize",
   SubscriptXSize: "subscriptXSize",
   SubscriptYSize: "subscriptYSize",
   SubscriptXOffset: "subscriptXOffset",
@@ -434,88 +357,6 @@ function parseBaseBlock(body: Statement[], out: FeaTableOverrides, diagnostics: 
   }
 }
 
-function parseStatBlock(body: Statement[], out: FeaTableOverrides, diagnostics: Diagnostics, knownAxes?: readonly string[]): void {
-  const stat: FeaStatData = out.stat ?? (out.stat = { designAxes: [], axisValues: [] });
-  const axisSet = knownAxes && knownAxes.length > 0 ? new Set(knownAxes) : null;
-  for (const stmt of body) {
-    const t = stmt.tokens;
-    const head = t[0]?.text;
-    if (head === "ElidedFallbackNameID" && t.length === 2) {
-      const id = integer(t[1]);
-      if (id !== null) stat.elidedFallbackNameID = id;
-      else diagnostics.record(stmt, "unsupported");
-    } else if (head === "ElidedFallbackName" && stmt.block) {
-      const names: FeaStatName[] = [];
-      for (const inner of stmt.block) {
-        if (inner.tokens[0]?.text === "name") {
-          const parsed = parsePlatformName(inner.tokens, 1);
-          if (parsed) names.push(parsed.entry);
-          else diagnostics.record(inner, "unsupported");
-        } else {
-          diagnostics.record(inner, "unsupported");
-        }
-      }
-      stat.elidedFallbackNames = names;
-    } else if (head === "DesignAxis" && stmt.block && t.length === 3) {
-      const tag = t[1].text.padEnd(4, " ").slice(0, 4);
-      const ordering = integer(t[2]);
-      if (ordering === null) {
-        diagnostics.record(stmt, "unsupported");
-        continue;
-      }
-      if (axisSet && !axisSet.has(tag.trim())) {
-        diagnostics.warn(stmt, `axis '${tag.trim()}' does not match fvar axes`);
-      }
-      const names: FeaStatName[] = [];
-      for (const inner of stmt.block) {
-        if (inner.tokens[0]?.text === "name") {
-          const parsed = parsePlatformName(inner.tokens, 1);
-          if (parsed) names.push(parsed.entry);
-          else diagnostics.record(inner, "unsupported");
-        } else {
-          diagnostics.record(inner, "unsupported");
-        }
-      }
-      stat.designAxes.push({ tag, ordering, names });
-    } else if (head === "AxisValue" && stmt.block) {
-      let flags = 0;
-      const names: FeaStatName[] = [];
-      const axisValues: FeaStatAxisValue["axisValues"] = [];
-      for (const inner of stmt.block) {
-        const it = inner.tokens;
-        if (it[0]?.text === "name") {
-          const parsed = parsePlatformName(it, 1);
-          if (parsed) names.push(parsed.entry);
-        } else if (it[0]?.text === "flag") {
-          const val = parseNum(it[1]);
-          if (val !== null) flags |= Math.round(val);
-        } else if (it[0]?.text === "location" && it.length >= 3) {
-          const tag = it[1].text.padEnd(4, " ").slice(0, 4);
-          const v1 = parseNum(it[2]);
-          const v2 = parseNum(it[3]);
-          const v3 = parseNum(it[4]);
-          if (v1 !== null) {
-            if (v2 !== null && v3 !== null) axisValues.push({ tag, value: v2, rangeMin: v1, rangeMax: v3 });
-            else if (v2 !== null) axisValues.push({ tag, value: v1, linked: v2 });
-            else axisValues.push({ tag, value: v1 });
-          }
-        }
-      }
-      const format: 1 | 2 | 3 | 4 =
-        axisValues.length > 1
-          ? 4
-          : axisValues[0]?.rangeMin !== undefined
-            ? 2
-            : axisValues[0]?.linked !== undefined
-              ? 3
-              : 1;
-      stat.axisValues.push({ format, flags, names, axisValues });
-    } else {
-      diagnostics.record(stmt, "unsupported");
-    }
-  }
-}
-
 /** Standalone parser for UFO/source readers that extract project fields from `features.fea`. */
 export function parseFeaTables(fea: string): FeaTableOverrides {
   const out = emptyTableOverrides();
@@ -530,15 +371,52 @@ export function parseFeaTables(fea: string): FeaTableOverrides {
     if (!stmt.block) continue;
     if (stmt.tokens[0]?.text === "table" && stmt.tokens.length === 2) {
       parseTableBlock(stmt, out, sink);
-    } else if (stmt.tokens[0]?.text === "feature" && stmt.tokens[1]?.text === "size") {
-      parseSizeFeature(stmt, out, sink);
     }
   }
   return out;
 }
 
-/** Helper converting a FEA name entry into a BCP-47 tag when Windows language ID is known. */
-export function feaNameLanguage(entry: FeaNameEntry): string {
-  if (entry.platformID === 3) return tagForWindowsLanguage(entry.languageID) ?? "en";
-  return entry.languageID === 0 ? "en" : `x-mac-${entry.languageID}`;
+const NAME_FIELDS: Readonly<Record<number, keyof FontProject>> = {
+  0: "copyright",
+  1: "familyName",
+  2: "styleName",
+  6: "postscriptName",
+  7: "trademark",
+  8: "manufacturer",
+  9: "designer",
+  10: "description",
+  11: "manufacturerURL",
+  12: "designerURL",
+  13: "license",
+  14: "licenseURL",
+  19: "sampleText",
+};
+
+/** The language of a name as a BCP-47 tag, where Windows or the Mac have a number for it. */
+function languageOf({ platformID, languageID }: FeaNameEntry): string {
+  return (platformID === 1 ? MAC_LANG_TO_TAG[languageID] : tagForWindowsLanguage(languageID)) ?? `x-${platformID === 1 ? "mac" : "win"}-${languageID}`;
+}
+const isEnglish = ({ platformID, languageID }: FeaNameEntry) => (platformID === 1 ? languageID === 0 : languageID === 0x0409);
+
+/**
+ * What `table name` says, as fields of a project and as names that have none:
+ * a full name or a version in English is kept beside those of other languages,
+ * and written as it is. Where a name is there for Windows and the Mac, that
+ * for Windows counts, which is the one that fonts have here.
+ */
+export function namesOfCode(entries: readonly FeaNameEntry[], before: readonly LocalizedName[] = []): { fields: Partial<Record<keyof FontProject, string>>; localizedNames: LocalizedName[] } {
+  const fields: Partial<Record<keyof FontProject, string>> = {};
+  const localizedNames = [...before];
+  for (const entry of [...entries].sort((a, b) => Number(a.platformID !== 1) - Number(b.platformID !== 1))) {
+    const field = isEnglish(entry) ? NAME_FIELDS[entry.nameID] : undefined;
+    if (field) {
+      fields[field] = entry.value;
+      continue;
+    }
+    const name = { nameID: entry.nameID, language: isEnglish(entry) ? "en" : languageOf(entry), value: entry.value };
+    const known = localizedNames.findIndex(({ nameID, language }) => nameID === name.nameID && language === name.language);
+    if (known >= 0) localizedNames[known] = name;
+    else localizedNames.push(name);
+  }
+  return { fields, localizedNames };
 }

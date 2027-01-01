@@ -52,7 +52,7 @@ import type { RegionDelta } from "../variable/model.js";
 import type { AxisRange } from "../otl/feature-variations.js";
 import type { LookupIndex } from "../otl/chain.js";
 import { encodeLayoutTable } from "../otl/features.js";
-import { emptyTableOverrides, parseSizeFeature, parseTableBlock, SUPPORTED_TABLE_BLOCKS, type FeaTableOverrides } from "./tables.js";
+import { emptyTableOverrides, parseTableBlock, SUPPORTED_TABLE_BLOCKS, type FeaTableOverrides } from "./tables.js";
 import type { LayoutLookup } from "../otl/layout.js";
 import { overlayConditionalFeatures } from "../otl/overlay-variations.js";
 import { BlockCompiler } from "./blocks.js";
@@ -66,7 +66,7 @@ import { contextLength, GDEF_FLAG_BITS, substitutionsOf, type Substitution } fro
 import { parseFea, type Statement } from "./statements.js";
 
 export { glyphRange } from "./ranges.js";
-export { feaNameLanguage, parseFeaTables, type FeaTableOverrides } from "./tables.js";
+export { namesOfCode, parseFeaTables, type FeaTableOverrides } from "./tables.js";
 export type { FeaDiagnostic } from "./diagnostics.js";
 
 /** Features whose positioning compileTTF builds from the project's kerning and anchors. */
@@ -191,18 +191,13 @@ export function compileFeaLayout(fea: string, glyphIds: ReadonlyMap<string, numb
   let glyphClassesExplicit = false;
   const conditionSets = new Map<string, AxisRange[]>();
   const tableOverrides = emptyTableOverrides();
-  const axisTags = (options.axes ?? []).map((a) => a.tag);
   for (const statement of statements) {
     if (!statement.block) continue;
     const t = statement.tokens;
     if (t[0]?.text === "lookup") {
       diagnostics.record(statement, blocks.lookupBlock(null, statement));
     } else if (t[0]?.text === "feature") {
-      if (t.length === 2 && t[1].text === "size" && statement.trailer?.[0]?.text === "size") {
-        diagnostics.record(statement, parseSizeFeature(statement, tableOverrides, diagnostics));
-      } else {
-        diagnostics.record(statement, blocks.featureBlock(statement));
-      }
+      diagnostics.record(statement, t[1]?.text === "size" ? "unsupported" : blocks.featureBlock(statement));
     } else if (t[0]?.text === "table" && t.length === 2 && t[1].text === "GDEF" && statement.trailer?.[0]?.text === "GDEF") {
       for (const inner of statement.block) {
         if (inner.tokens[0]?.text === "Attach") {
@@ -214,7 +209,7 @@ export function compileFeaLayout(fea: string, glyphIds: ReadonlyMap<string, numb
         }
       }
     } else if (t[0]?.text === "table" && t.length === 2 && SUPPORTED_TABLE_BLOCKS.has(t[1].text) && statement.trailer?.[0]?.text === t[1].text) {
-      diagnostics.record(statement, parseTableBlock(statement, tableOverrides, diagnostics, axisTags));
+      diagnostics.record(statement, parseTableBlock(statement, tableOverrides, diagnostics));
     } else if (t[0]?.text === "conditionset") {
       const ranges = conditionSet(statement, options.axes ?? []);
       if (ranges) conditionSets.set(t[1].text, ranges);

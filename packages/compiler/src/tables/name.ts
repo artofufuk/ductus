@@ -53,6 +53,7 @@ export function projectNames(project: FontProject): NameRecord[] {
     [7, project.trademark],
     [8, project.manufacturer],
     [9, project.designer],
+    [10, project.description],
     [11, project.manufacturerURL],
     [12, project.designerURL],
     [13, project.license],
@@ -94,6 +95,7 @@ function normalizedLocalized(entries: readonly NameRecord[]): NameRecord[] {
     }
   }
   for (const [language, map] of byLang) {
+    if (language === "en") continue;
     const family = map.get(16) ?? map.get(1);
     const style = map.get(17) ?? map.get(2);
     if (family && !map.has(1)) out.push({ nameID: 1, language, value: family });
@@ -135,7 +137,8 @@ export function buildNameTable(project: FontProject, warnings: string[], extra: 
   }
   for (const record of normalizedLocalized(project.localizedNames ?? [])) {
     const resolved = resolve(record);
-    if (!byKey.has(keyOf(resolved))) byKey.set(keyOf(resolved), resolved);
+    // One in English is there because somebody wrote it, where the others are put together from the fields
+    if (!byKey.has(keyOf(resolved)) || record.language === "en") byKey.set(keyOf(resolved), resolved);
   }
   for (const record of extra) {
     if (!record.value) continue;

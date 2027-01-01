@@ -208,16 +208,17 @@ function compileVariable(source: FontProject, options: VariableCompileOptions, i
   function finish(outlineTables: TableEntry[], advances: RegionDelta[][], variedGlyphs: number): CompileResult<VariableCompileReport> {
     const metrics = metricVariations(compiled, model);
     const nameWarnings: string[] = [];
-    const axes = buildAxisTables(space.axes, defaultProject.instances ?? [], nameWarnings, {
-      familyName: defaultProject.familyName,
-      styleName: defaultProject.styleName,
-      isItalic: styleFlags(defaultProject).isItalic,
-      existingNames: projectNames(defaultProject),
+    const named = base.project;
+    const axes = buildAxisTables(space.axes, named.instances ?? [], nameWarnings, {
+      familyName: named.familyName,
+      styleName: named.styleName,
+      isItalic: styleFlags(named).isItalic,
+      existingNames: projectNames(named),
     });
     const tables = [
       ...base.tables.filter(({ tag }) => tag !== "name" && tag !== "CFF "),
       ...outlineTables,
-      { tag: "name", data: buildNameTable(defaultProject, nameWarnings, axes.names) },
+      { tag: "name", data: buildNameTable(named, nameWarnings, axes.names) },
       { tag: "fvar", data: axes.fvar },
       { tag: "HVAR", data: encodeHvar(advances, axisOrder) },
       ...(project.verticalText ? [{ tag: "VVAR", data: verticalVariations() }] : []),
