@@ -7,6 +7,7 @@
 - Exporting several styles keeps separate files and PostScript names even when removing characters would give two styles the same name. Export and Web Test avoid Windows device names such as `CON` and `NUL`.
 - Illustrator loads the right Ductus script when a folder in the installation path contains a literal `%20` or another percent escape.
 - Opening Ductus on the Home screen of Illustrator waits for the first letter before making a document. The panel could disappear while an empty document opened under the first click.
+- A font that is edited while no document is open can be saved and exported. When another document is opened, a copy of it is kept for `Recover Project…`. A letter that gets a new document takes the rest of its font along.
 - On Windows the tip over a letter says `Ctrl + click` to choose another one for kerning. It used to show the Command key of a Mac.
 - The Kerning panel edits pairs of vertical text, for every master ([#74](https://github.com/artofufuk/ductus/issues/74)).
 - A file with several fonts, such as a `.ttc`, asks which one to open ([#112](https://github.com/artofufuk/ductus/issues/112)).
