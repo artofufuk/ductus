@@ -739,4 +739,20 @@ describe("vertical text in sources", () => {
     assert.deepEqual(back.unicodeRanges, [0, 7]);
     assert.deepEqual(back.codePageRanges, [0, 62]);
   });
+
+  it("round-trips localized names in UFO openTypeNameRecords", () => {
+    const project = makeBaseProject({ A: makeGlyph("A", 0x41, 600, [rectCCW(0, 0, 500, 700)]) });
+    project.localizedNames = [
+      { nameID: 1, language: "ja", value: "IPAゴシック" },
+      { nameID: 1, language: "zh-Hant", value: "文泉驛正黑" },
+      { nameID: 1, language: "tr", value: "Kesit Şık" },
+    ];
+    const files = new Map(
+      [...serializeUfoSources(project)]
+        .filter(([file]) => file.includes(".ufo/"))
+        .map(([file, text]) => [file.slice(file.indexOf(".ufo/") + 5), text])
+    );
+    const back = parseUfo(files);
+    assert.deepEqual(back.localizedNames, project.localizedNames);
+  });
 });

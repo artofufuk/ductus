@@ -1,5 +1,5 @@
 /** UFO v3 directories, as maps from file path to text. */
-import { styleFlags, verticalFields, type StyleFlags, isDrawnElsewhereOnly } from "@ductus/compiler";
+import { styleFlags, tagForWindowsLanguage, verticalFields, windowsLanguageForTag, type StyleFlags, isDrawnElsewhereOnly } from "@ductus/compiler";
 import type { FontMaster, FontProject, FontVerticalMetrics, GlyphData, KerningPair, MasterHinting, VariationSequence } from "@ductus/shared";
 import { generateFeatures } from "../features/index.js";
 import { parseFeatureCode } from "../features/parse.js";
@@ -150,6 +150,16 @@ function fontInfo(project: FontProject, master: FontMaster, isDefault: boolean):
       const value = master.metrics[field];
       return [key, typeof value === "number" ? Math.round(value) : undefined];
     })),
+    ...(project.localizedNames && project.localizedNames.length > 0 && {
+      openTypeNameRecords: project.localizedNames.map(({ nameID, language, value }) => ({
+        nameID,
+        platformID: 3,
+        encodingID: 1,
+        languageID: windowsLanguageForTag(language) ?? 0x0409,
+        string: value,
+        ...(windowsLanguageForTag(language) === null && { language }),
+      })),
+    }),
     openTypeOS2WeightClass: weightClass,
     openTypeOS2WidthClass: widthClass,
   };
@@ -469,6 +479,20 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
     Array.isArray(value) ? value.filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0) : undefined;
   const unicodeRanges = numList(info.openTypeOS2UnicodeRanges);
   const codePageRanges = numList(info.openTypeOS2CodePageRanges);
+  const rawNameRecords = info.openTypeNameRecords;
+  const localizedNames = Array.isArray(rawNameRecords)
+    ? rawNameRecords.flatMap((entry) => {
+        if (!isDict(entry) || typeof entry.nameID !== "number" || typeof entry.string !== "string" || !entry.string) return [];
+        const language =
+          typeof entry.language === "string" && entry.language
+            ? entry.language
+            : typeof entry.languageID === "number"
+              ? tagForWindowsLanguage(entry.languageID)
+              : null;
+        if (!language || language === "en" || language === "en-US") return [];
+        return [{ nameID: entry.nameID, language, value: entry.string }];
+      })
+    : [];
   const project: FontProject = {
     schemaVersion: "1.0",
     id: fileSegment(`${familyName}-${styleName}`).toLowerCase(),
@@ -478,6 +502,7 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
     versionMajor: numberOr(info.versionMajor, 1),
     versionMinor: numberOr(info.versionMinor, 0),
     ...Object.fromEntries(INFO_STRINGS.flatMap(([field, key]) => (typeof info[key] === "string" ? [[field, info[key]]] : []))),
+    ...(localizedNames.length > 0 && { localizedNames }),
     ...readLicense(info),
     ...(familyClass !== undefined && familyClass !== 0 && { familyClass }),
     ...(unicodeRanges && unicodeRanges.length > 0 && { unicodeRanges }),

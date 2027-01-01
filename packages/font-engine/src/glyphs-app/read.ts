@@ -55,6 +55,37 @@ function parameters(dict: Dict): Map<string, Value> {
   return new Map(dictsOf(dict.customParameters).flatMap(({ name, value, disabled }) => (value !== undefined && numberOf(disabled) === 0 ? [[String(name), value]] : [])));
 }
 
+const GLYPHS_NAME_IDS: readonly [key: string, nameID: number][] = [
+  ["copyrights", 0],
+  ["familyNames", 1],
+  ["styleNames", 2],
+  ["trademarks", 7],
+  ["manufacturers", 8],
+  ["designers", 9],
+  ["descriptions", 10],
+  ["manufacturerURLs", 11],
+  ["designerURLs", 12],
+  ["licenses", 13],
+  ["licenseURLs", 14],
+  ["sampleTexts", 19],
+];
+
+/** Localized non-default entries from Glyphs v3 `properties`. */
+function localizedProperties(dict: Dict): { nameID: number; language: string; value: string }[] {
+  const out: { nameID: number; language: string; value: string }[] = [];
+  for (const [key, nameID] of GLYPHS_NAME_IDS) {
+    const found = dictsOf(dict.properties).find((own) => own.key === key);
+    if (!found) continue;
+    for (const entry of dictsOf(found.values)) {
+      const language = textOf(entry.language);
+      const value = textOf(entry.value);
+      if (!language || !value || language === "dflt" || language === "ENG" || language === "en") continue;
+      out.push({ nameID, language, value });
+    }
+  }
+  return out;
+}
+
 /** A property of version 3, in the default language where it has several. */
 function property(dict: Dict, key: string): string | undefined {
   const found = dictsOf(dict.properties).find((own) => own.key === key);
@@ -637,6 +668,7 @@ function readGlyphsFont(font: Dict): OpenedFont {
   };
   const unicodeRanges = parseBitList("unicodeRanges");
   const codePageRanges = parseBitList("codePageRanges");
+  const localizedNames = localizedProperties(font);
   const plain = (text: string) => text.replace(/[^A-Za-z0-9]/g, "");
   const project: FontProject = {
     schemaVersion: "1.0",
@@ -647,6 +679,7 @@ function readGlyphsFont(font: Dict): OpenedFont {
     versionMajor: numberOf(font.versionMajor, 1),
     versionMinor: numberOf(font.versionMinor, 0),
     ...info,
+    ...(localizedNames.length > 0 && { localizedNames }),
     ...(panose && panose.length === 10 && { panose }),
     ...(familyClass !== undefined && familyClass !== 0 && { familyClass }),
     ...(unicodeRanges && { unicodeRanges }),

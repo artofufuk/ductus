@@ -734,4 +734,36 @@ describe("license fields", () => {
     const autoBack = readFont(compileTTF(auto).bytes).project;
     assert.ok(!autoBack.codePageRanges?.includes(3));
   });
+
+  it("round-trips localized names in format 0, format 1 langTag, and variable axis/instance labels", () => {
+    const font = project([
+      glyph("A", 0x41, [rect(50, 0, 550, 700)], {
+        layers: { w700: { advanceWidth: 650, contours: [rect(50, 0, 600, 700)], anchors: [] } },
+      }),
+    ]);
+    font.localizedNames = [
+      { nameID: 1, language: "ja", value: "IPAゴシック" },
+      { nameID: 1, language: "zh-Hans", value: "文泉驿正黑" },
+      { nameID: 1, language: "tr", value: "Kesit Şık" },
+      { nameID: 1, language: "tok", value: "sitelen pona" },
+    ];
+    font.axes = [{ tag: "wght", name: "Weight", localizedNames: { ja: "太さ" }, min: 400, default: 400, max: 700 }];
+    font.instances = [{ name: "Bold", localizedNames: { ja: "ボールド" }, location: { wght: 700 } }];
+    font.masters = [
+      { id: "w400", name: "Regular", location: { wght: 400 }, metrics: font.metrics },
+      { id: "w700", name: "Bold", location: { wght: 700 }, metrics: font.metrics },
+    ];
+    const compiled = compileVariableTTF(font);
+    const nameData = readSfntTables(compiled.bytes).tables.find((t) => t.tag === "name")!.data;
+    const nameView = new DataView(nameData.buffer, nameData.byteOffset, nameData.byteLength);
+    assert.equal(nameView.getUint16(0), 1, "custom BCP-47 tag requires format 1 name table");
+    const { project: back } = readFont(compiled.bytes);
+    const hasName = (lang: string, value: string) => back.localizedNames?.some((n) => n.nameID === 1 && n.language === lang && n.value === value);
+    assert.ok(hasName("ja", "IPAゴシック"));
+    assert.ok(hasName("zh-Hans", "文泉驿正黑"));
+    assert.ok(hasName("tr", "Kesit Şık"));
+    assert.ok(hasName("tok", "sitelen pona"));
+    assert.equal(back.axes[0].localizedNames?.ja, "太さ");
+    assert.equal(back.instances?.[0].localizedNames?.ja, "ボールド");
+  });
 });

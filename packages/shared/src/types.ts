@@ -227,9 +227,17 @@ export interface FontVerticalMetrics {
   superscriptYOffset?: number | undefined;
 }
 
+/** A localized entry for the OpenType name table (language is BCP-47, e.g. "ja", "zh-Hans", "tr"). */
+export interface LocalizedName {
+  nameID: number;
+  language: string;
+  value: string;
+}
+
 export interface DesignAxis {
   tag: string;       // e.g. "wght", "wdth", "opsz", "slnt"
   name: string;      // e.g. "Weight"
+  localizedNames?: Record<string, string> | undefined;
   min: number;
   default: number;
   max: number;
@@ -322,6 +330,7 @@ export interface VariationSequence {
 
 export interface FontInstance {
   name: string;          // style name, e.g. "SemiBold"
+  localizedNames?: Record<string, string> | undefined;
   postscriptName?: string;
   location: Record<string, number>; // axis tag -> user value
 }
@@ -357,6 +366,8 @@ export interface FontProject {
   embedding?: number | undefined;
   /** The font is for text from top to bottom, too, as in Chinese, Japanese and Korean: it gets `vhea` and `vmtx`. */
   verticalText?: boolean | undefined;
+  /** Localized name table entries outside default US English. */
+  localizedNames?: LocalizedName[] | undefined;
   /** The ten PANOSE numbers. */
   panose?: number[] | undefined;
   /** OS/2 sFamilyClass: `(classID << 8) | subclassID`. */

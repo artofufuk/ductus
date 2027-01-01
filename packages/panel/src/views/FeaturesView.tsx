@@ -341,6 +341,73 @@ export function FeaturesView({ onExport }: { onExport?: () => void }) {
             </div>
           ))}
         </details>
+        <details style={{ marginTop: 6 }}>
+          <summary style={{ cursor: "pointer", fontSize: 11, opacity: 0.85, padding: "4px 0" }}>
+            Localized Names{(project.localizedNames?.length ?? 0) > 0 ? ` (${project.localizedNames!.length})` : ""}
+          </summary>
+          {(project.localizedNames ?? []).map((entry, idx) => (
+            <div key={idx} className="ai-form-row" style={{ gap: 4 }}>
+              <input
+                className="ai-form-input ai-mono"
+                aria-label={`Localized name ${idx + 1} language`}
+                style={{ width: 52, flex: "none" }}
+                value={entry.language}
+                placeholder="ja"
+                onChange={(e) => {
+                  const next = (project.localizedNames ?? []).map((item, i) => (i === idx ? { ...item, language: e.target.value } : item));
+                  updateFontInfo({ localizedNames: next });
+                }}
+              />
+              <select
+                className="ai-form-input"
+                aria-label={`Localized name ${idx + 1} field`}
+                style={{ width: 72, flex: "none" }}
+                value={entry.nameID}
+                onChange={(e) => {
+                  const next = (project.localizedNames ?? []).map((item, i) => (i === idx ? { ...item, nameID: Number(e.target.value) } : item));
+                  updateFontInfo({ localizedNames: next });
+                }}
+              >
+                <option value={1}>Family</option>
+                <option value={2}>Style</option>
+                <option value={4}>Full</option>
+                <option value={0}>Copyright</option>
+                <option value={9}>Designer</option>
+                <option value={13}>License</option>
+              </select>
+              <input
+                className="ai-form-input"
+                aria-label={`Localized name ${idx + 1} text`}
+                style={{ flex: 1, minWidth: 0 }}
+                value={entry.value}
+                onChange={(e) => {
+                  const next = (project.localizedNames ?? []).map((item, i) => (i === idx ? { ...item, value: e.target.value } : item));
+                  updateFontInfo({ localizedNames: next });
+                }}
+              />
+              <button
+                type="button"
+                className="ai-flat-icon-btn"
+                title="Remove localized name"
+                aria-label={`Remove localized name ${idx + 1}`}
+                onClick={() => {
+                  const next = (project.localizedNames ?? []).filter((_, i) => i !== idx);
+                  updateFontInfo({ localizedNames: next.length > 0 ? next : undefined });
+                }}
+              >
+                <Icon name="trash" />
+              </button>
+            </div>
+          ))}
+          <button
+            type="button"
+            className="ai-kern-chip"
+            style={{ marginTop: 4, cursor: "pointer" }}
+            onClick={() => updateFontInfo({ localizedNames: [...(project.localizedNames ?? []), { nameID: 1, language: "ja", value: "" }] })}
+          >
+            Add Localized Name
+          </button>
+        </details>
       </div>
 
       {/* Uniform 26px Native Footer with pure-vector 14px icons */}

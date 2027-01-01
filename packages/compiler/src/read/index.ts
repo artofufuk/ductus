@@ -14,7 +14,7 @@ import { readColorLayers } from "./color.js";
 import { fontTables, type FontDecoders } from "./container.js";
 import { trueTypeOutlines, type OutlineReader } from "./glyf.js";
 import { list16, membersOf, readClasses, readCoverage, readLayout } from "./layout.js";
-import { nameFields, readCmap, readNames, readPostNames, readVariationSequences } from "./names.js";
+import { nameFields, readAllNames, readCmap, readPostNames, readVariationSequences } from "./names.js";
 import { at as itemAt } from "./present.js";
 import { anchorAt, kerningVaries, readAnchors, readKerning, readVerticalKerning, verticalKerningVaries, type ReadAnchor } from "./positioning.js";
 import { GLYPH_CLASS } from "../otl/gdef.js";
@@ -113,9 +113,9 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
   const nameOf = (gid: number) => glyphNames[gid] ?? ".notdef";
 
   // The design space
-  const names = readNames(table("name"));
+  const { names, localizedNames, byIdAndLang } = readAllNames(table("name"), warnings);
   const fvar = table("fvar");
-  const space = fvar ? readAxes(fvar, table("avar"), (id) => names.get(id)) : null;
+  const space = fvar ? readAxes(fvar, table("avar"), (id) => names.get(id), (id) => byIdAndLang.get(id)) : null;
   const gvar = table("gvar");
   const trueType = outlines ? null : trueTypeOutlines(glyf!, needed("loca"), head.i16(50) === 1, gvar, nameOf);
   const outlineOf: OutlineReader = outlines?.read ?? trueType!.read;
@@ -351,6 +351,7 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
     versionMajor: revision >>> 16,
     versionMinor: Math.round(((revision & 0xffff) / 65536) * 1000),
     ...nameFields(names),
+    ...(localizedNames.length > 0 && { localizedNames }),
     ...vendorOf(os2),
     ...licenseOf(os2),
     ...readOs2Ranges(os2),

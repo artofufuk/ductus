@@ -59,7 +59,12 @@ function beforeMap(map: [number, number][], value: number): number {
   return value;
 }
 
-export function readAxes(fvar: View, avar: View | undefined, nameOf: (id: number) => string | undefined): FontAxes {
+export function readAxes(
+  fvar: View,
+  avar: View | undefined,
+  nameOf: (id: number) => string | undefined,
+  localizedOf?: (id: number) => Record<string, string> | undefined
+): FontAxes {
   const start = fvar.u16(4);
   const count = fvar.u16(8);
   const axisSize = fvar.u16(10);
@@ -68,7 +73,16 @@ export function readAxes(fvar: View, avar: View | undefined, nameOf: (id: number
   const axes = Array.from({ length: count }, (_, i): DesignAxis => {
     const at = start + i * axisSize;
     const tag = String.fromCharCode(fvar.u8(at), fvar.u8(at + 1), fvar.u8(at + 2), fvar.u8(at + 3));
-    return { tag, name: nameOf(fvar.u16(at + 18)) ?? tag, min: fixed(fvar, at + 4), default: fixed(fvar, at + 8), max: fixed(fvar, at + 12) };
+    const nameId = fvar.u16(at + 18);
+    const localized = localizedOf?.(nameId);
+    return {
+      tag,
+      name: nameOf(nameId) ?? tag,
+      ...(localized && Object.keys(localized).length > 0 && { localizedNames: localized }),
+      min: fixed(fvar, at + 4),
+      default: fixed(fvar, at + 8),
+      max: fixed(fvar, at + 12),
+    };
   });
   const instancesAt = start + count * axisSize;
   const instanceCount = fvar.u16(12);
@@ -77,9 +91,12 @@ export function readAxes(fvar: View, avar: View | undefined, nameOf: (id: number
   fvar.checkCount(instancesAt, instanceCount, instanceSize);
   const instances = Array.from({ length: instanceCount }, (_, i): FontInstance => {
     const at = instancesAt + i * instanceSize;
+    const nameId = fvar.u16(at);
+    const localized = localizedOf?.(nameId);
     const postscriptName = instanceSize >= count * 4 + 6 ? nameOf(fvar.u16(at + 4 + count * 4)) : undefined;
     return {
-      name: nameOf(fvar.u16(at)) ?? `Instance ${i + 1}`,
+      name: nameOf(nameId) ?? `Instance ${i + 1}`,
+      ...(localized && Object.keys(localized).length > 0 && { localizedNames: localized }),
       ...(postscriptName && { postscriptName }),
       location: Object.fromEntries(axes.map(({ tag }, a) => [tag, fixed(fvar, at + 4 + a * 4)])),
     };

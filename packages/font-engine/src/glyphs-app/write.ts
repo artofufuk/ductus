@@ -340,11 +340,49 @@ export function serializeGlyphs(project: FontProject): string {
       kerningVertical: Object.fromEntries(masters.map((master) => [uuids.get(master.id)!, verticalKerningOf(master)])),
     }),
     metrics: METRICS.map(([type]) => ({ type })),
-    properties: PROPERTIES.flatMap(([field, key, isLocal]): Writable[] => {
-      const value = project[field];
-      if (!value) return [];
-      return [isLocal ? { key, values: [{ language: "dflt", value }] } : { key, value }];
-    }),
+    properties: (() => {
+      const localById = new Map<number, { language: string; value: string }[]>();
+      for (const { nameID, language, value } of project.localizedNames ?? []) {
+        if (!value) continue;
+        const list = localById.get(nameID) ?? [];
+        list.push({ language, value });
+        localById.set(nameID, list);
+      }
+      const NAME_ID_FOR_KEY: Record<string, number> = {
+        copyrights: 0,
+        familyNames: 1,
+        styleNames: 2,
+        trademarks: 7,
+        manufacturers: 8,
+        designers: 9,
+        descriptions: 10,
+        manufacturerURLs: 11,
+        designerURLs: 12,
+        licenses: 13,
+        licenseURLs: 14,
+        sampleTexts: 19,
+      };
+      const out: Writable[] = [];
+      const emitted = new Set<string>();
+      for (const [field, key, isLocal] of PROPERTIES) {
+        const value = project[field];
+        const extras = isLocal ? localById.get(NAME_ID_FOR_KEY[key] ?? -1) ?? [] : [];
+        if (!value && extras.length === 0) continue;
+        emitted.add(key);
+        if (isLocal) {
+          const values = [...(value ? [{ language: "dflt", value }] : []), ...extras];
+          out.push({ key, values });
+        } else if (value) {
+          out.push({ key, value });
+        }
+      }
+      for (const [key, nameID] of Object.entries(NAME_ID_FOR_KEY)) {
+        if (emitted.has(key)) continue;
+        const extras = localById.get(nameID);
+        if (extras && extras.length > 0) out.push({ key, values: extras });
+      }
+      return out;
+    })(),
     ...(project.postscriptName && { postscriptFontName: project.postscriptName }),
     unitsPerEm: project.metrics.unitsPerEm,
     ...(Object.keys(fontUserData).length > 0 && { userData: fontUserData }),
