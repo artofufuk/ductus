@@ -350,4 +350,32 @@ print("FEA_OK")
     const idx = (tag: string) => fea.indexOf(`feature ${tag} {`);
     assert.ok(idx("ccmp") < idx("fina") && idx("fina") < idx("medi") && idx("medi") < idx("init") && idx("init") < idx("calt") && idx("calt") < idx("liga"));
   });
+
+  it("generates ccmp for soft-dotted letters, precomposed decompositions, preserved-dot languages, and .case marks", () => {
+    const box = [rectCCW(0, 0, 400, 600)];
+    const project = makeBaseProject({
+      A: makeGlyph("A", 0x41, 500, box, { anchors: [{ name: "top", x: 250, y: 700 }] }),
+      i: makeGlyph("i", 0x69, 250, box, { anchors: [{ name: "top", x: 125, y: 520 }, { name: "bottom", x: 125, y: 0 }] }),
+      j: makeGlyph("j", 0x6a, 250, box, { anchors: [{ name: "top", x: 125, y: 520 }] }),
+      dotlessi: makeGlyph("dotlessi", 0x0131, 250, box, { anchors: [{ name: "top", x: 125, y: 520 }] }),
+      dotlessj: makeGlyph("dotlessj", 0x0237, 250, box, { anchors: [{ name: "top", x: 125, y: 520 }] }),
+      idotbelow: makeGlyph("idotbelow", 0x1ecb, 250, box, { anchors: [{ name: "top", x: 125, y: 520 }] }),
+      acutecomb: makeGlyph("acutecomb", 0x0301, 0, box, { category: "mark", anchors: [{ name: "_top", x: 0, y: 520 }] }),
+      "acutecomb.case": makeGlyph("acutecomb.case", null, 0, box, { category: "mark", anchors: [{ name: "_top", x: 0, y: 700 }] }),
+      dotbelowcomb: makeGlyph("dotbelowcomb", 0x0323, 0, box, { category: "mark", anchors: [{ name: "_bottom", x: 0, y: 0 }] }),
+    });
+    const fea = generateFeatures(project);
+    assert.match(fea, /feature ccmp \{/);
+    assert.match(fea, /UseMarkFilteringSet \[acutecomb acutecomb\.case\]/);
+    assert.match(fea, /sub i' \[acutecomb acutecomb\.case\] by dotlessi;/);
+    assert.match(fea, /sub j' \[acutecomb acutecomb\.case\] by dotlessj;/);
+    assert.match(fea, /sub idotbelow' \[acutecomb acutecomb\.case\] by dotlessi dotbelowcomb;/);
+    for (const lang of ["TRK", "AZE", "CRT", "KAZ", "TAT", "LTH"]) {
+      assert.match(fea, new RegExp(`language ${lang} exclude_dflt;`));
+    }
+    assert.match(fea, /sub \[A\] \[acutecomb\]' by \[acutecomb\.case\];/);
+    // Disabled ccmp must not be emitted.
+    project.features = [{ tag: "ccmp", title: "ccmp", enabled: false, autoGenerate: true, code: "" }];
+    assert.doesNotMatch(generateFeatures(project), /feature ccmp \{/);
+  });
 });
