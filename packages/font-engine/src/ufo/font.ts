@@ -1,6 +1,7 @@
 /** UFO v3 directories, as maps from file path to text. */
 import { namesOfCode, parseFeaTables, styleFlags, tagForWindowsLanguage, verticalFields, windowsLanguageForTag, type StyleFlags, isDrawnElsewhereOnly } from "@ductus/compiler";
 import type { FontMaster, FontProject, FontVerticalMetrics, GlyphData, KerningPair, MasterHinting, VariationSequence } from "@ductus/shared";
+import { applyFeatureCode } from "../features/edit.js";
 import { generateFeatures } from "../features/index.js";
 import { parseFeatureCode } from "../features/parse.js";
 import { asOpened } from "../import/opened.js";
@@ -708,21 +709,27 @@ function expandIncludes(
   return { text: expand(code, "features.fea", ["features.fea"], false), missing: [...missing] };
 }
 
+/** Features that are built from the kerning and the anchors of a font. */
+export const FROM_DATA: readonly string[] = ["kern", "mark", "mkmk"];
+
 /**
  * Gives `project` the features of its UFO. A UFO that was written here says
- * which of them are generated; that holds as long as nobody has changed the
- * feature file.
+ * which of them are generated. Where another program has changed the feature
+ * file, or an earlier version wrote it, that still holds for each feature
+ * with the rules that are generated.
  */
 function withFeatures(project: FontProject, code: string | undefined, settings: PlistValue | undefined): FontProject {
   if (code === undefined || code.trim() === "") return typeof settings === "string" || code === undefined ? project : asOpened(project);
   if (typeof settings === "string") {
     try {
       const own: FontProject = { ...project, ...(JSON.parse(settings) as Pick<FontProject, "features" | "rawFeaHeader">) };
-      if (Array.isArray(own.features) && generateFeatures(own) === code) return own;
+      if (Array.isArray(own.features)) return applyFeatureCode(own, code);
     } catch {
       // Damaged settings: the feature file has it all
     }
   }
-  const { header, features } = parseFeatureCode(code);
+  const { header, features: written } = parseFeatureCode(code);
+  // `# Automatic Code` and nothing else is where a program puts the rules that it generates
+  const features = written.filter(({ tag, code: rules }) => !FROM_DATA.includes(tag) || rules.replace(/#[^\n]*/g, "").trim() !== "");
   return asOpened({ ...project, features, ...(header && { rawFeaHeader: header }) });
 }

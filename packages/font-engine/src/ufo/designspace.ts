@@ -1,11 +1,12 @@
 /** Designspace 5.0 documents, which tie the UFO of each master together. */
 import { isDrawnElsewhereOnly } from "@ductus/compiler";
 import type { DesignAxis, FontInstance, FontMaster, FontProject, GlyphData, KerningClasses, KerningPair } from "@ductus/shared";
+import { parseFeatureCode } from "../features/parse.js";
 import { FOLDERS_UP, foldersUp, isNear } from "../import/near.js";
 import type { OpenedFont } from "../import/opened.js";
 import { defaultMasterId, instantiateProject } from "../interpolation/index.js";
 import { denormalize, designValue, mappedAxis, type MappedAxis } from "./axis-map.js";
-import { layerDirectory, parseGlyphs, parseUfo, serializeMasterUfo } from "./font.js";
+import { FROM_DATA, layerDirectory, parseGlyphs, parseUfo, serializeMasterUfo } from "./font.js";
 import { fileSegment, uniqueNames } from "./names.js";
 import { formatNumber, listOf, parseNumber, parseXml, xmlAttributes, xmlEscape, type XmlNode } from "./xml.js";
 
@@ -172,6 +173,29 @@ interface ParsedSource {
   glyphs: Record<string, GlyphData>;
   isLayerOnly: boolean;
   copyFlags: Set<string>;
+  /** Its feature file, as it is. */
+  featureCode?: string | undefined;
+}
+
+/** The feature code of a source that has nothing to do with its drawings. */
+const plainRules = ({ featureCode = "" }: ParsedSource) => {
+  const { header, features } = parseFeatureCode(featureCode);
+  return JSON.stringify([header.replace(/markClass[^;]*;/g, "").replace(/\s+/g, " "), features.filter(({ tag }) => !FROM_DATA.includes(tag))]);
+};
+const haveSameRules = (a: ParsedSource, b: ParsedSource) => a.featureCode === b.featureCode || plainRules(a) === plainRules(b);
+
+/**
+ * The features of a family, from one of its sources. Where every master has
+ * rules of its own for kerning or marks, those of one would hold for all of
+ * them, so these come from the kerning and the anchors, which each has too.
+ */
+function featuresOf(source: ParsedSource, all: readonly ParsedSource[]): FontProject["features"] {
+  const { features } = source.project!;
+  if (all.every(({ featureCode }) => featureCode === source.featureCode)) return features;
+  const rulesOf = ({ featureCode = "" }: ParsedSource, tag: string) => parseFeatureCode(featureCode).features.find((own) => own.tag === tag)?.code;
+  const hasData = (tag: string) =>
+    tag === "kern" ? all.some(({ project }) => (project?.kerning.length ?? 0) > 0) : Object.values(source.glyphs).some(({ anchors }) => anchors.some(({ name }) => name.startsWith("_")));
+  return features.filter(({ tag, autoGenerate }) => autoGenerate || !FROM_DATA.includes(tag) || !hasData(tag) || all.every((own) => rulesOf(own, tag) === rulesOf(source, tag)));
 }
 
 /** The layer data extracted from a source glyph, keeping all GlyphLayer fields (including vertical metrics). */
@@ -428,6 +452,7 @@ export function parseDesignspace(
         glyphs: project.glyphs,
         isLayerOnly: false,
         copyFlags,
+        featureCode: files.get("features.fea"),
       },
     ];
   });
@@ -456,7 +481,7 @@ export function parseDesignspace(
     if (own.metrics.unitsPerEm !== base.project.metrics.unitsPerEm) {
       warnings.push(`Source '${source.filename}' has unitsPerEm ${own.metrics.unitsPerEm}; expected ${base.project.metrics.unitsPerEm}`);
     }
-    if (source !== featuresSource && JSON.stringify(own.features) !== JSON.stringify(featuresSource.project!.features)) {
+    if (source !== featuresSource && !haveSameRules(source, featuresSource)) {
       warnings.push(`Source '${source.filename}' has different OpenType features than '${featuresSource.filename}'`);
     }
   }
@@ -589,7 +614,7 @@ export function parseDesignspace(
     ...base.project,
     familyName: base.familyName,
     styleName: base.styleName,
-    features: featuresSource.project!.features,
+    features: featuresOf(featuresSource, fullSources),
     ...(mergedLocalizedNames.length > 0 && { localizedNames: mergedLocalizedNames }),
     ...(() => {
       const combined = [featuresSource.project!.rawFeaHeader, ...ruleFeaBlocks].filter(Boolean).join("\n\n");
