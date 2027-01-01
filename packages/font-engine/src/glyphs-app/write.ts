@@ -172,9 +172,20 @@ export function serializeGlyphs(project: FontProject): string {
     const glyph = project.glyphs[name];
     const cps = [glyph.unicode, ...(glyph.unicodes ?? [])].filter((cp) => cp !== null && cp !== undefined);
     const key = (value: string | undefined) => value || undefined;
+    const categoryFields =
+      glyph.category === "mark"
+        ? { category: "Mark", subCategory: "Nonspacing" }
+        : glyph.category === "ligature"
+          ? { subCategory: "Ligature" }
+          : glyph.category === "component"
+            ? { category: "Component" }
+            : glyph.category === "base"
+              ? { category: "Letter" }
+              : {};
     return {
       ...(glyph.label !== undefined && { color: glyph.label }),
       ...(glyph.export === false && { export: 0 }),
+      ...categoryFields,
       glyphname: name,
       ...groupOf.get(name),
       layers: [

@@ -1,10 +1,11 @@
 /** Mark attachment from glyph anchors, as generateFeatures() writes the mark and mkmk features. */
-import type { GlyphAnchor } from "@ductus/shared";
+import type { GlyphAnchor, GlyphData } from "@ductus/shared";
 import type { CompiledGlyph } from "../glyphs/extents.js";
 import type { Anchor, AnchorVariation } from "../otl/anchors.js";
 import { encodeCursive, encodeMarkAttachment, encodeMarkLigature } from "../otl/attachment.js";
 import { encodeCoverageList } from "../otl/coverage.js";
 import { GLYPH_CLASS } from "../otl/gdef.js";
+import { GLYPH_CATEGORY_CLASS } from "./kerning-parts.js";
 
 /**
  * Anchor coordinates and kerning that vary between the masters of a variable
@@ -23,6 +24,8 @@ export interface LayoutVariations {
 
 /** An anchor named `_x` makes its glyph a mark of class x. */
 const isMarkAnchor = (anchor: GlyphAnchor) => anchor.name.startsWith("_");
+const isMarkForAttachment = (glyph: Pick<GlyphData, "anchors" | "category">): boolean =>
+  glyph.category !== undefined ? glyph.category === "mark" : (glyph.anchors ?? []).some(isMarkAnchor);
 const LIGATURE_ANCHOR = /^([^_].*)_(\d+)$/;
 
 /** Parses `top_2` into `["top", 1]` (0-based component index), or null for non-ligature anchors. */
@@ -67,7 +70,7 @@ function anchorsOf(glyphs: CompiledGlyph[], target: "base" | "mark", variations?
   const bases: AnchorsByClass = new Map();
   for (const { gid, name, glyph } of glyphs) {
     const anchors = glyph.anchors ?? [];
-    const isMark = anchors.some(isMarkAnchor);
+    const isMark = isMarkForAttachment(glyph);
     for (const source of anchors) {
       const vary = variations?.anchorIndices?.(name, source.name);
       const anchor: Anchor = { x: source.x, y: source.y, ...(vary && { vary }) };
@@ -106,7 +109,7 @@ export function ligatureSubtables(glyphs: CompiledGlyph[], letters: ReadonlyMap<
   const usedClasses = new Set<string>();
   for (const { gid, name, glyph } of glyphs) {
     const anchors = glyph.anchors ?? [];
-    if (anchors.some(isMarkAnchor)) {
+    if (isMarkForAttachment(glyph)) {
       for (const source of anchors) {
         if (!isMarkAnchor(source) || source.name === "_") continue;
         const vary = variations?.anchorIndices?.(name, source.name);
@@ -180,7 +183,7 @@ export function cursiveSubtables(glyphs: CompiledGlyph[], variations?: LayoutVar
   const rows: { gid: number; entry: Anchor | null; exit: Anchor | null; isRtl: boolean }[] = [];
   for (const { gid, name, glyph } of glyphs) {
     const anchors = glyph.anchors ?? [];
-    if (anchors.some(isMarkAnchor)) continue;
+    if (isMarkForAttachment(glyph)) continue;
     const entrySrc = anchors.find((a) => a.name === "entry");
     const exitSrc = anchors.find((a) => a.name === "exit");
     if (!entrySrc && !exitSrc) continue;
@@ -205,6 +208,10 @@ export function glyphClassesFromAnchors(glyphs: CompiledGlyph[]): Map<number, nu
   const classes = new Map<number, number>();
   for (const { gid, name, glyph } of glyphs) {
     const anchors = glyph.anchors ?? [];
+    if (glyph.category !== undefined) {
+      classes.set(gid, GLYPH_CATEGORY_CLASS[glyph.category]);
+      continue;
+    }
     if (anchors.length === 0) continue;
     const isLigature = anchors.some((a) => /_\d+$/.test(a.name)) || (name.includes("_") && !name.startsWith("_"));
     classes.set(gid, anchors.some(isMarkAnchor) ? GLYPH_CLASS.mark : isLigature ? GLYPH_CLASS.ligature : GLYPH_CLASS.base);

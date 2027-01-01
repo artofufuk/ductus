@@ -6,6 +6,7 @@ import { encodeLayoutTable, encodeUniformLayoutTable } from "../otl/features.js"
 import { encodeGdef } from "../otl/gdef.js";
 import type { LayoutLookup } from "../otl/layout.js";
 import { kerningLookups, verticalKerningLookups } from "./kerning.js";
+import { GLYPH_CATEGORY_CLASS, isMarkCharacter } from "./kerning-parts.js";
 import { cursiveSubtables, glyphClassesFromAnchors, ligatureSubtables, markLookups, markSubtables, type LayoutVariations } from "./marks.js";
 
 export type { LayoutVariations } from "./marks.js";
@@ -61,7 +62,8 @@ export function buildPositioning(
   const hasVertKern = Boolean(sources.vkrn && (project.verticalKerning?.length ?? 0) > 0);
   const varies = attaches || (sources.kern && variations?.kerningIndex !== undefined) || (hasVertKern && variations?.verticalKerningIndex !== undefined);
   const markToMark = sources.mkmk ? markLookups(glyphs, fea?.markFilterSets ?? [], variations) : { lookups: [], filterSets: fea?.markFilterSets ?? [] };
-  const gdef = varies || fea?.needsGlyphClasses ? buildGdef(glyphs, fea, markToMark.filterSets, varies ? variations?.varStore : undefined) : null;
+  const hasExplicitCategories = glyphs.some(({ glyph }) => glyph.category !== undefined);
+  const gdef = varies || fea?.needsGlyphClasses || hasExplicitCategories ? buildGdef(glyphs, fea, markToMark.filterSets, varies ? variations?.varStore : undefined) : null;
 
   const kerning = sources.kern ? kerningLookups(project, glyphIds, variations?.kerningIndex) : [];
   const vertKerning = hasVertKern ? verticalKerningLookups(project, glyphIds, variations?.verticalKerningIndex) : [];
@@ -126,12 +128,29 @@ function mergeFeatures(fromData: { tag: string; lookups: number[] }[], fea: FeaL
   return merged;
 }
 
-/** Glyph classes from the anchors win over those the feature code implies, and its GlyphClassDef over both. */
+/** Explicit `table GDEF` wins, then per-glyph `category`, then anchor inference, then implicit FEA inference. */
 function buildGdef(glyphs: CompiledGlyph[], fea: FeaLayout | null, markFilterSets: number[][], variationStore: Uint8Array | undefined): Uint8Array | null {
   const fromAnchors = glyphClassesFromAnchors(glyphs);
+  const fromCategories = new Map<number, number>();
+  for (const { gid, glyph } of glyphs) {
+    if (glyph.category !== undefined) fromCategories.set(gid, GLYPH_CATEGORY_CLASS[glyph.category]);
+  }
   const fromCode = fea?.glyphClasses ?? new Map<number, number>();
+  const glyphClasses = new Map(
+    fea?.glyphClassesExplicit
+      ? [...fromAnchors, ...fromCategories, ...fromCode]
+      : [...fromCode, ...fromAnchors, ...fromCategories]
+  );
+  // Ensure combining characters marked non-mark are explicitly represented, and leave untouched fonts identical.
+  if (fromCategories.size > 0) {
+    for (const { gid, glyph } of glyphs) {
+      if (!glyphClasses.has(gid) && typeof glyph.unicode === "number" && isMarkCharacter(glyph.unicode)) {
+        glyphClasses.set(gid, 3);
+      }
+    }
+  }
   return encodeGdef({
-    glyphClasses: new Map(fea?.glyphClassesExplicit ? [...fromAnchors, ...fromCode] : [...fromCode, ...fromAnchors]),
+    glyphClasses,
     ...(fea && fea.attachList.size > 0 && { attachList: fea.attachList }),
     ...(fea && { markAttachClasses: fea.markAttachClasses }),
     markFilterSets,

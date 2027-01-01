@@ -184,16 +184,24 @@ function readUvsLib(raw: PlistValue | undefined, glyphs: Record<string, GlyphDat
   return out.sort((a, b) => a.selector - b.selector || a.base - b.base);
 }
 
+const CATEGORIES_LIB_KEY = "public.openTypeCategories";
+const VALID_CATEGORIES = new Set(["base", "ligature", "mark", "component"]);
+
 function lib(project: FontProject, glyphOrder: string[]): PlistDict {
   const metricsKeys = glyphOrder.flatMap((name) => {
     const keys = present(METRICS_KEY_FIELDS.map(([side, field]) => [side, project.glyphs[name][field]]));
     return Object.keys(keys).length > 0 ? [[name, keys] as const] : [];
+  });
+  const categories = glyphOrder.flatMap((name) => {
+    const category = project.glyphs[name]?.category;
+    return category ? [[name, category] as const] : [];
   });
   const skipExport = glyphOrder.filter((name) => project.glyphs[name]?.export === false);
   const uvs = writeUvsLib(project);
   return {
     "public.glyphOrder": glyphOrder,
     ...(skipExport.length > 0 && { "public.skipExportGlyphs": skipExport }),
+    ...(categories.length > 0 && { [CATEGORIES_LIB_KEY]: Object.fromEntries(categories) }),
     ...(uvs && { [UVS_LIB_KEY]: uvs }),
     [FEATURES]: featureSettings(project),
     ...(metricsKeys.length > 0 && { [METRICS_KEYS]: Object.fromEntries(metricsKeys) }),
@@ -377,13 +385,20 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
   if (Object.keys(preservedLines).length > 0) metrics.lines = preservedLines;
 
   const libDict = plist("lib.plist");
-  const { "public.glyphOrder": order, "public.skipExportGlyphs": skipExport, [UVS_LIB_KEY]: rawUvs, [METRICS_KEYS]: metricsKeys, [FEATURES]: settings } = libDict;
-  const knownLibKeys = new Set(["public.glyphOrder", "public.skipExportGlyphs", UVS_LIB_KEY, METRICS_KEYS, FEATURES]);
+  const { "public.glyphOrder": order, "public.skipExportGlyphs": skipExport, [CATEGORIES_LIB_KEY]: rawCategories, [UVS_LIB_KEY]: rawUvs, [METRICS_KEYS]: metricsKeys, [FEATURES]: settings } = libDict;
+  const knownLibKeys = new Set(["public.glyphOrder", "public.skipExportGlyphs", CATEGORIES_LIB_KEY, UVS_LIB_KEY, METRICS_KEYS, FEATURES]);
   if (Object.keys(libDict).some((key) => !knownLibKeys.has(key))) skipped.add("Data of other tools");
   const glyphs = parseGlyphs(files, "glyphs", skipped);
   if (Array.isArray(skipExport)) {
     for (const name of strings(skipExport)) {
       if (glyphs[name]) glyphs[name].export = false;
+    }
+  }
+  if (isDict(rawCategories)) {
+    for (const [name, value] of Object.entries(rawCategories)) {
+      if (glyphs[name] && typeof value === "string" && VALID_CATEGORIES.has(value)) {
+        glyphs[name].category = value as FontProject["glyphs"][string]["category"];
+      }
     }
   }
   for (const [name, keys] of Object.entries(isDict(metricsKeys) ? metricsKeys : {})) {

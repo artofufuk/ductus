@@ -464,6 +464,17 @@ function readGlyphsFont(font: Dict): OpenedFont {
     const [unicode = null, ...unicodes] = parseUnicodes(source.unicode, !isVersion3);
     const text = (...keys: string[]) => keys.map((key) => textOf(source[key])).find((value) => value !== undefined && value !== "");
     const [leftKey, rightKey, widthKey, note] = [text("metricLeft", "leftMetricsKey"), text("metricRight", "rightMetricsKey"), text("metricWidth", "widthMetricsKey"), text("note")];
+    const [rawCat, rawSubCat] = [text("category"), text("subCategory")];
+    const category =
+      rawCat === "Mark" && rawSubCat === "Nonspacing"
+        ? ("mark" as const)
+        : rawSubCat === "Ligature"
+          ? ("ligature" as const)
+          : rawCat === "Component" || rawSubCat === "Component"
+            ? ("component" as const)
+            : rawCat && rawCat !== "Mark" && unicode !== null && /\p{Mn}/u.test(String.fromCodePoint(unicode))
+              ? ("base" as const)
+              : undefined;
     glyphs[name] = {
       name,
       unicode,
@@ -476,6 +487,7 @@ function readGlyphsFont(font: Dict): OpenedFont {
       ...(rightKey && { rightMetricsKey: metricsKey(rightKey) }),
       ...(widthKey && { widthMetricsKey: metricsKey(widthKey) }),
       ...(numberOf(source.export, 1) === 0 && { export: false }),
+      ...(category !== undefined && { category }),
       ...(source.color !== undefined && Number.isFinite(numberOf(source.color, NaN)) && { label: numberOf(source.color) }),
       ...(note && { note }),
       ...(Object.keys(others).length > 0 && { layers: others }),

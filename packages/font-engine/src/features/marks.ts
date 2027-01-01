@@ -40,8 +40,8 @@ export function markRules({ glyphs }: FontProject, exported: ReadonlySet<string>
   const ligatures: { name: string; count: number; components: Map<number, { anchorClass: string; position: string }[]> }[] = [];
   const cursive = { rtl: [] as string[], ltr: [] as string[] };
   for (const name of exported) {
-    const { anchors, unicode } = glyphs[name];
-    const isMark = anchors.some((anchor) => anchor.name.startsWith("_"));
+    const { anchors, unicode, category } = glyphs[name];
+    const isMark = category !== undefined ? category === "mark" : anchors.some((anchor) => anchor.name.startsWith("_"));
     const ligComponents = new Map<number, { anchorClass: string; position: string }[]>();
     let maxLigIdx = 0;
     const entry = anchors.find((a) => a.name === "entry");

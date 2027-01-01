@@ -126,6 +126,7 @@ function characterOf({ character, unicode }: GlyphData): string {
 }
 
 function isMarkGlyph(glyph: GlyphData, layer: GlyphLayer): boolean {
+  if (glyph.category !== undefined) return glyph.category === "mark";
   const character = characterOf(glyph);
   if (MARK_CHAR.test(character)) return true;
   if ((layer.anchors ?? []).some((anchor) => anchor.name.startsWith("_"))) return true;

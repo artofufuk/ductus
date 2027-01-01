@@ -144,6 +144,7 @@ function mergeGlyphs(sources: ParsedSource[], base: ParsedSource, warnings: stri
           ...(sourceGlyph.unicodes && sourceGlyph.unicodes.length > 0 && { unicodes: sourceGlyph.unicodes }),
           ...(sourceGlyph.character !== undefined && { character: sourceGlyph.character }),
           ...(sourceGlyph.export === false && { export: false }),
+          ...(sourceGlyph.category !== undefined && { category: sourceGlyph.category }),
           status: "draft",
           advanceWidth: 0,
           contours: [],
@@ -168,6 +169,11 @@ function mergeGlyphs(sources: ParsedSource[], base: ParsedSource, warnings: stri
         }
         if (Boolean(sourceGlyph.export === false) !== Boolean(glyph.export === false)) {
           warnings.push(`Glyph '${name}' has a different export flag in '${source.filename}'`);
+        }
+        if (sourceGlyph.category !== undefined && glyph.category !== undefined && sourceGlyph.category !== glyph.category) {
+          warnings.push(`Glyph '${name}' has a different category in '${source.filename}'`);
+        } else if (sourceGlyph.category !== undefined && glyph.category === undefined) {
+          glyph.category = sourceGlyph.category;
         }
       }
       glyph.layers = { ...glyph.layers, [source.id]: layer };

@@ -1,4 +1,4 @@
-import type { FontProject } from "@ductus/shared";
+import type { FontProject, GlyphCategory } from "@ductus/shared";
 import type { StudioAction } from "../../state/project-store";
 import { Icon } from "../Icons";
 import { KernMasterSelect } from "../KernMasterSelect";
@@ -53,6 +53,26 @@ export function StageInfo({ activeKern, activeKernVal, activeLeft, activeRight, 
           {inspectedInfo.name}
         </span>
         <ValueField className="ai-infobox-input ai-infobox-uni" title="Unicode codepoint (editable)" value={codepointText(inspectedInfo.unicode)} onCommit={commitInspectedUnicode} />
+        <select
+          className="ai-infobox-input"
+          aria-label="Glyph Category"
+          title="OpenType GDEF glyph class"
+          value={project.glyphs[inspectedInfo.name]?.category ?? ""}
+          onChange={(e) => {
+            const glyph = project.glyphs[inspectedInfo.name];
+            if (!glyph) return;
+            const value = e.target.value as GlyphCategory | "";
+            const { category: _old, ...rest } = glyph;
+            const nextGlyph = value ? { ...rest, category: value } : rest;
+            dispatch({ type: "COMMIT_PROJECT", project: { ...project, glyphs: { ...project.glyphs, [glyph.name]: nextGlyph } }, message: `${glyph.name}: ${value || "auto"}` });
+          }}
+        >
+          <option value="">Auto</option>
+          <option value="base">Base</option>
+          <option value="mark">Mark</option>
+          <option value="ligature">Ligature</option>
+          <option value="component">Component</option>
+        </select>
         <span className="ai-infobox-sep" />
         {SPACES.map(([kind, label, title]) => (
           <label key={kind} className="ai-infobox-field" title={title}>

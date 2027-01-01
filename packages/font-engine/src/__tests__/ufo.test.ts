@@ -680,4 +680,36 @@ describe("vertical text in sources", () => {
     const again = serializeUfoSources(project);
     assert.deepEqual([...again.keys()].filter((file) => /B_\.glif/.test(file)).map((file) => /Bold/.test(file)), [true]);
   });
+
+  it("round-trips public.openTypeCategories and warns when designspace masters disagree", () => {
+    const project = makeBaseProject({
+      acutecomb: makeGlyph("acutecomb", 0x0301, 500, [rectCCW(100, 600, 300, 750)], { category: "base" }),
+      f_i: makeGlyph("f_i", null, 550, [rectCCW(0, 0, 450, 700)], { category: "ligature" }),
+    });
+    const ufoFiles = new Map(
+      [...serializeUfoSources(project)]
+        .filter(([file]) => file.includes(".ufo/"))
+        .map(([file, text]) => [file.slice(file.indexOf(".ufo/") + 5), text])
+    );
+    const warnings: string[] = [];
+    const back = parseUfo(ufoFiles, { warnings });
+    assert.deepEqual(warnings, []);
+    assert.equal(back.glyphs.acutecomb.category, "base");
+    assert.equal(back.glyphs.f_i.category, "ligature");
+
+    const boldProject = makeBaseProject({
+      acutecomb: makeGlyph("acutecomb", 0x0301, 500, [rectCCW(100, 600, 300, 750)], { category: "mark" }),
+      f_i: makeGlyph("f_i", null, 550, [rectCCW(0, 0, 450, 700)], { category: "ligature" }),
+    });
+    boldProject.styleName = "Bold";
+    const boldFiles = new Map(
+      [...serializeUfoSources(boldProject)]
+        .filter(([file]) => file.includes(".ufo/"))
+        .map(([file, text]) => [file.slice(file.indexOf(".ufo/") + 5), text])
+    );
+    const source = (file: string, wght: number, more = "") => `<source filename="${file}.ufo" name="${file}" stylename="${file}">${more}<location><dimension name="Weight" xvalue="${wght}"/></location></source>`;
+    const xml = `${HEADER}<designspace format="5.0"><axes><axis tag="wght" name="Weight" minimum="400" maximum="700" default="400"/></axes><sources>${source("Regular", 400)}${source("Bold", 700, '<info copy="1"/>')}</sources></designspace>`;
+    const ds = parseDesignspace(xml, new Map([["Regular.ufo", ufoFiles], ["Bold.ufo", boldFiles]]));
+    assert.ok(ds.warnings.some((text) => text.includes("acutecomb") && /category/.test(text)));
+  });
 });

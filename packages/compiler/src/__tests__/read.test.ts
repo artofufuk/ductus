@@ -168,8 +168,13 @@ table GDEF { GlyphClassDef [A o], [f_i], [acutecomb V],; } GDEF;`;
     const first = readFont(compileTTF(font, { features: code, includeKerning: false, includeMarks: false }).bytes);
     assert.deepEqual(first.warnings, []);
     const { rawFeaHeader = "", features } = first.project;
-    for (const rule of [/pos cursive o <anchor 0 10> <anchor 500 20>;/, /pos base A <anchor 300 700> mark @\w+;/, /pos A' lookup pos_\d+ o' V;|pos A' o' lookup|pos A' lookup/, /lookupflag RightToLeft IgnoreMarks;/, /GlyphClassDef [^;]*\[(V acutecomb|acutecomb V)\]/])
+    for (const rule of [/pos cursive o <anchor 0 10> <anchor 500 20>;/, /pos base A <anchor 300 700> mark @\w+;/, /pos A' lookup pos_\d+ o' V;|pos A' o' lookup|pos A' lookup/, /lookupflag RightToLeft IgnoreMarks;/])
       assert.match(rawFeaHeader, rule);
+    assert.equal(first.project.glyphs.A.category, "base");
+    assert.equal(first.project.glyphs.o.category, "base");
+    assert.equal(first.project.glyphs.f_i.category, "ligature");
+    assert.equal(first.project.glyphs.V.category, "mark");
+    assert.equal(first.project.glyphs.acutecomb.category, "mark");
     assert.deepEqual(first.project.glyphs.f_i.anchors.map((a) => [a.name, a.x, a.y]), [["top_1", 90, 700]]);
     assert.deepEqual(features.map(({ tag }) => tag).sort(), ["abvm", "curs", "dist"]);
     const again = (source: FontProject) => {
@@ -642,5 +647,28 @@ describe("license fields", () => {
     assert.deepEqual(bold.verticalKerning, [{ left: "uni4E00", right: "uni4E8C", value: -120, exception: true }]);
     assert.deepEqual(back.metrics.lines?.vhea, { ascender: 500, descender: -500, lineGap: 0 });
     assert.deepEqual(bold.metrics.lines?.vhea, { ascender: 600, descender: -400, lineGap: 40 });
+  });
+
+  it("emits and round-trips explicit GDEF glyph categories including base combining characters and components", () => {
+    const font = project([
+      glyph("macroncomb", 0x0304, [rect(100, 650, 900, 720)], { advanceWidth: 1024, category: "base" }),
+      glyph("dotbelow.low", null, [rect(200, -180, 320, -60)], { advanceWidth: 0, category: "mark" }),
+      glyph("f_i", null, [rect(50, 0, 500, 700)], { advanceWidth: 550, category: "ligature" }),
+      glyph("part.stem", null, [rect(0, 0, 80, 700)], { advanceWidth: 0, category: "component" }),
+    ]);
+    const compiled = compileTTF(font);
+    const tables = readSfntTables(compiled.bytes);
+    assert.ok(tables.tables.some((t) => t.tag === "GDEF"), "expected GDEF table when explicit categories exist");
+    const { project: back } = readFont(compiled.bytes);
+    assert.equal(back.glyphs.macroncomb.category, "base");
+    assert.equal(back.glyphs["dotbelow.low"].category, "mark");
+    assert.equal(back.glyphs.f_i.category, "ligature");
+    assert.equal(back.glyphs["part.stem"].category, "component");
+    assert.equal(back.glyphs.macroncomb.advanceWidth, 1024);
+
+    // Explicit table GDEF in feature code wins over glyph.category
+    const overridden = compileTTF(font, { features: "table GDEF {\n  GlyphClassDef , , [macroncomb], ;\n} GDEF;" });
+    const { project: overriddenBack } = readFont(overridden.bytes);
+    assert.equal(overriddenBack.glyphs.macroncomb.category, "mark");
   });
 });

@@ -1,5 +1,8 @@
 export type Point2D = [number, number];
 
+/** OpenType GDEF glyph class. Omitted means infer from anchors and Unicode. */
+export type GlyphCategory = "base" | "ligature" | "mark" | "component";
+
 /**
  * Exact Illustrator pathPoint representation, directly compatible with
  * artofufuk/glyphometry's `build_font` / `open_design` drawing schema.
@@ -175,6 +178,8 @@ export interface GlyphData extends VerticalMetrics {
   widthMetricsKey?: string;
   /** Exclude from export (working or helper glyph) */
   export?: boolean;
+  /** Explicit OpenType GDEF glyph class. Omitted means infer from anchors and Unicode. */
+  category?: GlyphCategory | undefined;
   /** Corrections of the hints at single sizes. */
   nudges?: HintNudge[] | undefined;
   /** A color label to keep track of the work, 1 to 6. */
