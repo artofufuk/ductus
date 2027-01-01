@@ -249,6 +249,8 @@ export function subsetProject(project: FontProject, subset: SubsetOptions, featu
       glyphOrder: project.glyphOrder?.filter((name) => kept.has(name)),
       ...(variationSequences !== undefined && { variationSequences: variationSequences.length > 0 ? variationSequences : undefined }),
       ...pruneKerning(project, kept),
+      // What the whole font is made for says nothing about a few letters of it
+      ...(glyphs.length < names.length && { unicodeRanges: undefined, codePageRanges: undefined }),
     },
     omitted: [...everyName].filter((name) => !kept.has(name)),
     features: source,

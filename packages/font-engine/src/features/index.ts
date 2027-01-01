@@ -4,7 +4,8 @@ import { kerningRules } from "./kerning.js";
 import { markRules } from "./marks.js";
 import { languageSystems } from "./systems.js";
 import { conditionalForms, exportedGlyphs, hasConditionalForms, isLeftToGenerator } from "./variations.js";
-import { dottedITarget, SUBSTITUTIONS } from "./substitutions.js";
+import { PROPORTIONAL_TAGS, proportionalRules } from "./proportional.js";
+import { dottedITarget, preservedDotSystems, SUBSTITUTIONS } from "./substitutions.js";
 
 export { conditionalEntries, isLeftToGenerator } from "./variations.js";
 
@@ -102,47 +103,16 @@ export function hasManualPositioning(project: FontProject, tag: "kern" | "vkrn" 
   return project.features.some((f) => f.tag === tag && f.enabled && !f.autoGenerate && f.code.trim() !== "");
 }
 
-function proportionalRules(project: FontProject, exported: ReadonlySet<string>): { palt: string[]; vpal: string[]; halt: string[]; vhal: string[] } {
-  const upm = Math.round(project.metrics.unitsPerEm || 1000);
-  const half = Math.round(upm / 2);
-  const palt: string[] = [];
-  const vpal: string[] = [];
-  const halt: string[] = [];
-  const vhal: string[] = [];
-  const isKana = (cp: number) => (cp >= 0x3040 && cp <= 0x30ff) || (cp >= 0x31f0 && cp <= 0x31ff);
-  const isFullPunct = (cp: number) => (cp >= 0x3001 && cp <= 0x301f) || (cp >= 0xff01 && cp <= 0xff60);
-  const isOpen = (cp: number) => [0x3008, 0x300a, 0x300c, 0x300e, 0x3010, 0x3014, 0xff08, 0xff3b, 0xff5b].includes(cp);
-  for (const name of exported) {
-    const g = project.glyphs[name];
-    const cp = g?.unicode;
-    if (typeof cp !== "number") continue;
-    if (isFullPunct(cp) && Math.abs(g.advanceWidth - upm) <= upm * 0.05) {
-      halt.push(isOpen(cp) ? `pos ${name} <-${half} 0 -${half} 0>;` : `pos ${name} <0 0 -${half} 0>;`);
-      if (project.verticalText && Math.abs((g.advanceHeight ?? upm) - upm) <= upm * 0.05) {
-        vhal.push(isOpen(cp) ? `pos ${name} <0 ${half} 0 -${half}>;` : `pos ${name} <0 0 0 -${half}>;`);
-      }
-    } else if (isKana(cp) && g.contours.length > 0 && Math.abs(g.advanceWidth - upm) <= upm * 0.05) {
-      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-      for (const c of g.contours) for (const n of c.nodes) {
-        if (n.x < minX) minX = n.x;
-        if (n.x > maxX) maxX = n.x;
-        if (n.y < minY) minY = n.y;
-        if (n.y > maxY) maxY = n.y;
-      }
-      const pad = Math.round(upm * 0.04);
-      const lTrim = Math.max(0, Math.round(minX) - pad);
-      const rTrim = Math.max(0, Math.round(g.advanceWidth - maxX) - pad);
-      if (lTrim + rTrim > 0) palt.push(`pos ${name} <-${lTrim} 0 -${lTrim + rTrim} 0>;`);
-      if (project.verticalText) {
-        const height = g.advanceHeight ?? upm;
-        const origin = g.verticalOrigin ?? Math.round((project.metrics.ascender + project.metrics.descender + height) / 2);
-        const tTrim = Math.max(0, Math.round(origin - maxY) - pad);
-        const bTrim = Math.max(0, Math.round(height - (origin - minY)) - pad);
-        if (tTrim + bTrim > 0) vpal.push(`pos ${name} <0 ${tTrim} 0 -${tTrim + bTrim}>;`);
-      }
-    }
-  }
-  return { palt, vpal, halt, vhal };
+/** Hand-written features in the order of the project, up to the last one of `tag` and from there on. */
+function splitAfter(features: OpenTypeFeatureSpec[], tag: string): [OpenTypeFeatureSpec[], OpenTypeFeatureSpec[]] {
+  const at = features.map((own) => own.tag).lastIndexOf(tag) + 1;
+  return [features.slice(0, at), features.slice(at)];
+}
+
+/** Of the classes that are made from kerning and anchors, those that hand-written code names. */
+function classesNamedIn(code: string, classes: () => string[]): string[] {
+  const names = new Set(code.match(/@[\w.-]+/g));
+  return names.size === 0 ? [] : classes().filter((line) => names.has(/^(?:markClass .*?(?=@[^@]*$))?(@[\w.-]+)/.exec(line)?.[1] ?? ""));
 }
 
 /**
@@ -158,21 +128,24 @@ export function generateFeatures(project: FontProject, options: GenerateFeatures
   const omitPos = Boolean(options.omitGeneratedPositioning);
 
   const hasLocalForms = isGenerated("locl") && dottedITarget(exported) !== undefined;
-  const kerning = omitPos ? { classes: [], kern: [], vkrn: [] } : kerningRules(project, exported);
-  const prop = omitPos ? { palt: [], vpal: [], halt: [], vhal: [] } : proportionalRules(project, exported);
+  const localSystems = [...(hasLocalForms ? ["latn TRK", "latn AZE"] : []), ...(isGenerated("ccmp") ? preservedDotSystems(exported, project) : [])];
+  const proportional = PROPORTIONAL_TAGS.some(isGenerated) ? proportionalRules(project, exported) : null;
   const written = [project.rawFeaHeader ?? "", ...project.features.filter(({ enabled, autoGenerate }) => enabled && !autoGenerate).map(({ code }) => `feature x {\n${code}`)].join("\n");
   const manual = project.features.filter(({ enabled, autoGenerate, code }) => enabled && !autoGenerate && code.trim() !== "");
-  const manualCcmp = manual.filter(({ tag }) => tag === "ccmp").flatMap(manualFeature);
-  const manualCalt = manual.filter(({ tag }) => tag === "calt").flatMap(manualFeature);
-  const manualOther = manual.filter(({ tag }) => tag !== "ccmp" && tag !== "calt").flatMap(manualFeature);
+  // Code is in the order in which it was written. What takes letters apart comes before the generated joining forms,
+  // and what depends on the neighbors before the generated ligatures
+  const [withCcmp, afterCcmp] = splitAfter(manual, "ccmp");
+  const [withCalt, others] = splitAfter(afterCcmp, "calt");
   const beforeCalt = SUBSTITUTIONS.filter(([tag]) => tag !== "liga" && tag !== "dlig" && !/^ss\d\d$/.test(tag));
   const afterCalt = SUBSTITUTIONS.filter(([tag]) => tag === "liga" || tag === "dlig" || /^ss\d\d$/.test(tag));
   const earlySubsts = beforeCalt.flatMap(([tag, rules]) => generated(tag, rules(exported, project)));
   const lateSubsts = afterCalt.flatMap(([tag, rules]) => generated(tag, rules(exported, project)));
-  const allSubsts = [...manualCcmp, ...earlySubsts, ...manualCalt, ...lateSubsts];
-  const marks = omitPos ? { classes: [], mark: [], mkmk: [], curs: [] } : markRules(project, exported, `${allSubsts.join("\n")}\n${written}`);
+  const allSubsts = [...withCcmp.flatMap(manualFeature), ...earlySubsts, ...withCalt.flatMap(manualFeature), ...lateSubsts];
+  const marksOf = () => markRules(project, exported, `${allSubsts.join("\n")}\n${written}`);
+  const kerning = omitPos ? { classes: classesNamedIn(written, () => kerningRules(project, exported).classes), kern: [], vkrn: [] } : kerningRules(project, exported);
+  const marks = omitPos ? { classes: classesNamedIn(written, () => marksOf().classes), mark: [], mkmk: [], curs: [] } : marksOf();
   const lines = [
-    ...section(languageSystems(project, written, hasLocalForms ? ["latn TRK", "latn AZE"] : [])),
+    ...section(languageSystems(project, written, localSystems)),
     ...section([project.rawFeaHeader?.trim() ?? ""].filter(Boolean)),
     ...section(kerning.classes),
     ...section(isGenerated("mark") || isGenerated("mkmk") ? marks.classes : []),
@@ -182,11 +155,8 @@ export function generateFeatures(project: FontProject, options: GenerateFeatures
     ...generated("mkmk", marks.mkmk),
     ...generated("kern", kerning.kern),
     ...generated("vkrn", kerning.vkrn),
-    ...generated("palt", prop.palt),
-    ...generated("vpal", prop.vpal),
-    ...generated("halt", prop.halt),
-    ...generated("vhal", prop.vhal),
-    ...manualOther,
+    ...PROPORTIONAL_TAGS.flatMap((tag) => generated(tag, proportional?.[tag] ?? [])),
+    ...others.flatMap(manualFeature),
     ...(hasConditionalForms(project) ? conditionalForms(exported, project.axes) : []),
   ];
   return `${lines.join("\n").trimEnd()}\n`;

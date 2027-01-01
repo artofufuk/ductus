@@ -2,6 +2,7 @@
 import type { FontProject, GlyphContour } from "@ductus/shared";
 import { compactContours } from "../outline/index.js";
 import { isPacked } from "../packed-glyph.js";
+import { PROPORTIONAL_TAGS } from "../features/proportional.js";
 import { SUBSTITUTIONS } from "../features/substitutions.js";
 
 export interface OpenedFont {
@@ -37,7 +38,7 @@ export function withCompactOutlines(opened: OpenedFont): OpenedFont {
  */
 export function asOpened(project: FontProject): FontProject {
   const own = new Set(project.features.map(({ tag }) => tag));
-  const off = SUBSTITUTIONS.flatMap(([tag]) =>
+  const off = [...SUBSTITUTIONS.map(([tag]) => tag), ...PROPORTIONAL_TAGS].flatMap((tag) =>
     own.has(tag) ? [] : [{ tag, title: tag, enabled: false, autoGenerate: true, code: "" }]
   );
   return { ...project, features: [...project.features, ...off] };

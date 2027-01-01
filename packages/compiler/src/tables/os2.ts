@@ -256,6 +256,31 @@ function codePageRange1(codepoints: ReadonlyMap<number, number>): number {
   return (bits === 0 ? CODE_PAGE.latin1 : bits) >>> 0;
 }
 
+/** The blocks of Unicode that a code page is about, by the bits of both. */
+const BLOCKS_OF_CODE_PAGE: readonly (readonly [codePage: number, blocks: readonly number[]])[] = [
+  [CODE_PAGE.latin2, [2]], [CODE_PAGE.turkish, [2]], [CODE_PAGE.baltic, [2]], [CODE_PAGE.vietnamese, [29]], [CODE_PAGE.greek, [7]], [CODE_PAGE.cyrillic, [9]],
+  [CODE_PAGE.hebrew, [11]], [CODE_PAGE.arabic, [13]], [CODE_PAGE.thai, [24]], [CODE_PAGE.japanese, [49, 50]], [CODE_PAGE.simplifiedChinese, [59]], [CODE_PAGE.korean, [56]],
+];
+
+/**
+ * What the font says it is made for. A font that was opened keeps its own
+ * words, and gets those of a script that it has all letters of by now.
+ */
+function rangesOf(project: FontProject, codepoints: ReadonlyMap<number, number>): { blocks: number[]; codePages: number[] } {
+  const found = codePageRange1(codepoints);
+  const blocks = project.unicodeRanges ? bitWords(project.unicodeRanges, 4) : unicodeRanges(codepoints.keys());
+  const codePages = project.codePageRanges ? bitWords(project.codePageRanges, 2) : [found, 0];
+  // A bit of Latin alone is what a font without any other gets, too
+  const added = found & ~CODE_PAGE.latin1;
+  if (project.codePageRanges) codePages[0] = (codePages[0] | added) >>> 0;
+  if (project.unicodeRanges) {
+    for (const [codePage, bits] of BLOCKS_OF_CODE_PAGE) {
+      if (added & codePage) for (const bit of bits) blocks[bit >> 5] = (blocks[bit >> 5] | (1 << (bit & 31))) >>> 0;
+    }
+  }
+  return { blocks, codePages };
+}
+
 /** First and last code point, in the 16 bits OS/2 has for each. */
 function charRange(codepoints: Iterable<number>): { first: number; last: number } {
   let first = 0xffff;
@@ -310,8 +335,8 @@ export function buildOS2Table(
   w.int16(m.strikeoutPosition ?? defaults.strikeoutPosition);
   w.int16(project.familyClass ?? 0); // sFamilyClass
   for (let i = 0; i < 10; i++) w.uint8(Math.max(0, Math.min(255, Math.round(project.panose?.[i] ?? 0) || 0)));
-  const uRanges = project.unicodeRanges !== undefined ? bitWords(project.unicodeRanges, 4) : unicodeRanges(codepoints.keys());
-  for (const word of uRanges) w.uint32(word);
+  const ranges = rangesOf(project, codepoints);
+  for (const word of ranges.blocks) w.uint32(word);
   w.tag(vendorTag(project));
   w.uint16(selection);
   w.uint16(first).uint16(last);
@@ -321,8 +346,7 @@ export function buildOS2Table(
   // Windows cuts off what is higher. Where the font has let that happen it goes on, or its lines would move
   w.uint16(Math.max(0, win?.ascent ?? Math.round(m.ascender), yMax > (win?.top ?? 0) ? yMax : 0)); // usWinAscent
   w.uint16(Math.max(0, win?.descent ?? Math.abs(Math.round(m.descender)), -yMin > (win?.bottom ?? 0) ? -yMin : 0)); // usWinDescent
-  const [cp1, cp2] = project.codePageRanges !== undefined ? bitWords(project.codePageRanges, 2) : [codePageRange1(codepoints), 0];
-  w.uint32(cp1).uint32(cp2);
+  for (const word of ranges.codePages) w.uint32(word);
   w.int16(m.xHeight || 0).int16(m.capHeight || 0);
   w.uint16(0); // usDefaultChar
   w.uint16(0x0020); // usBreakChar

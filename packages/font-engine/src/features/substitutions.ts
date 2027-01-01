@@ -153,16 +153,23 @@ const stylisticSets = Array.from({ length: 20 }, (_, i): [string, Rules] => {
 
 const PRESERVED_DOT_LANGS = ["TRK", "AZE", "CRT", "KAZ", "TAT", "LTH"] as const;
 
-const SOFT_DOTTED_PARTNERS: readonly (readonly [cp: number, names: readonly string[], targets: readonly string[]])[] = [
-  [0x0069, ["i"], ["dotlessi", "idotless"]],
-  [0x006a, ["j"], ["dotlessj", "jdotless"]],
-  [0x0456, ["uni0456", "i-cy", "ii-cy"], ["dotlessi", "idotless", "i-cy.dotless"]],
-  [0x0458, ["uni0458", "je-cy"], ["dotlessj", "jdotless", "je-cy.dotless"]],
+/** Letters that Unicode calls soft-dotted: the dot makes room for an accent. With the letters that they are without it. */
+const DOTLESS_I = ["dotlessi", "idotless"];
+const DOTLESS_J = ["dotlessj", "jdotless", "uni0237"];
+const SOFT_DOTTED: readonly (readonly [cp: number, names: readonly string[], targets: readonly string[]])[] = [
+  [0x0069, ["i"], DOTLESS_I],
+  [0x006a, ["j"], DOTLESS_J],
+  [0x0456, ["i-cy", "ii-cy"], DOTLESS_I],
+  [0x0458, ["je-cy"], DOTLESS_J],
+  [0x03f3, ["yotgreek"], DOTLESS_J],
+  ...[0x012f, 0x0249, 0x0268, 0x029d, 0x02b2, 0x1d62, 0x1d96, 0x1da4, 0x1da8, 0x1e2d, 0x1ecb, 0x2071, 0x2c7c].map((cp) => [cp, [], []] as const),
 ];
 
-const SOFT_DOTTED_DECOMPOSITIONS: readonly (readonly [cp: number, names: readonly string[], baseTargets: readonly string[], markCp: number, markNames: readonly string[]])[] = [
-  [0x1ecb, ["uni1ECB", "idotbelow"], ["dotlessi", "idotless"], 0x0323, ["dotbelowcomb", "uni0323"]],
-  [0x012f, ["iogonek"], ["dotlessi", "idotless"], 0x0328, ["ogonekcomb", "uni0328"]],
+/** Letters that have no form without the dot in most fonts: the plain one and the mark below it. */
+const SOFT_DOTTED_PARTS: readonly (readonly [cp: number, names: readonly string[], markCp: number, markNames: readonly string[]])[] = [
+  [0x1ecb, ["idotbelow"], 0x0323, ["dotbelowcomb"]],
+  [0x012f, ["iogonek"], 0x0328, ["ogonekcomb"]],
+  [0x1e2d, ["itildebelow"], 0x0330, ["tildebelowcomb"]],
 ];
 
 /** Derives mark glyphs that attach above bases from anchor positions (O(N) over glyphs). */
@@ -186,63 +193,79 @@ function aboveMarkGlyphs(glyphs: Glyphs, project: FontProject): string[] {
   return marks.filter((m) => m.classes.some((c) => aboveClasses.has(c))).map((m) => m.name);
 }
 
-const ccmpRules: Rules = (glyphs, project) => {
-  if (!project) return [];
+/** Glyphs by their character, the first one of each. */
+function byCharacter(glyphs: Glyphs, project: FontProject): (cp: number, names?: readonly string[]) => string | undefined {
   const byCp = new Map<number, string>();
   for (const name of glyphs) {
     const cp = project.glyphs[name]?.unicode;
     if (typeof cp === "number" && !byCp.has(cp)) byCp.set(cp, name);
   }
-  const rules: string[] = [];
-  // Substitute `.case` combining marks over uppercase letters across all scripts/languages.
-  const uppercase: string[] = [];
-  const baseMarks: string[] = [];
-  const caseMarks: string[] = [];
-  for (const name of glyphs) {
-    const g = project.glyphs[name];
-    const cp = g?.unicode;
-    if (typeof cp === "number" && cp < 0x1000 && /\p{Lu}/u.test(String.fromCodePoint(cp))) {
-      uppercase.push(name);
-    }
-    if (name.endsWith(".case")) {
-      const base = name.slice(0, -5);
-      const baseGlyph = project.glyphs[base];
-      if (baseGlyph && (baseGlyph.category === "mark" || baseGlyph.anchors.some((a) => a.name.startsWith("_")))) {
-        baseMarks.push(base);
-        caseMarks.push(name);
-      }
-    }
+  return (cp, names = []) => byCp.get(cp) ?? [`uni${cp.toString(16).toUpperCase().padStart(4, "0")}`, ...names].find((name) => glyphs.has(name));
+}
+
+/** `sub i' [acutecomb gravecomb] by dotlessi;` for each letter that gives its dot away. */
+function dotRules(glyphs: Glyphs, project: FontProject, aboveMarks: readonly string[]): string[] {
+  const find = byCharacter(glyphs, project);
+  const list = `[${aboveMarks.join(" ")}]`;
+  const rules = new Map<string, string>();
+  for (const [cp, names, targets] of SOFT_DOTTED) {
+    const letter = find(cp, names);
+    const plain = letter && [`${letter}.dotless`, ...targets].find((name) => glyphs.has(name));
+    if (plain) rules.set(letter, `sub ${letter}' ${list} by ${plain};`);
   }
-  if (uppercase.length > 0 && baseMarks.length > 0) {
-    rules.push(`sub [${uppercase.join(" ")}] [${baseMarks.join(" ")}]' by [${caseMarks.join(" ")}];`);
+  for (const [cp, names, markCp, markNames] of SOFT_DOTTED_PARTS) {
+    const [letter, mark, plain] = [find(cp, names), find(markCp, markNames), DOTLESS_I.find((name) => glyphs.has(name))];
+    if (letter && mark && plain && !rules.has(letter)) rules.set(letter, `sub ${letter}' ${list} by ${plain} ${mark};`);
+  }
+  return [...rules.values()];
+}
+
+const usesScripts = (project: FontProject) =>
+  [project.rawFeaHeader ?? "", ...project.features.filter(({ enabled, autoGenerate }) => enabled && !autoGenerate).map(({ code }) => code)].some((code) => /(^|[;{}\s])script\s+\w+\s*;/.test(code));
+
+/**
+ * The languages in which the dot stays below an accent. A font has to name
+ * them for that. Rules that hand-written code gives a script would not reach
+ * a language that is named only here, so then it is left to that code.
+ */
+export const preservedDotSystems = (glyphs: Glyphs, project: FontProject): string[] =>
+  !usesScripts(project) && dotRules(glyphs, project, aboveMarkGlyphs(glyphs, project)).length > 0 ? PRESERVED_DOT_LANGS.map((language) => `latn ${language}`) : [];
+
+const ccmpRules: Rules = (glyphs, project) => {
+  if (!project) return [];
+  const capitals: string[] = [];
+  const marks: string[] = [];
+  const highMarks: string[] = [];
+  for (const name of glyphs) {
+    const { unicode: cp } = project.glyphs[name];
+    if (typeof cp === "number" && cp < 0x10000 && /\p{Lu}/u.test(String.fromCodePoint(cp))) capitals.push(name);
+    const base = name.endsWith(".case") ? name.slice(0, -5) : "";
+    const mark = glyphs.has(base) ? project.glyphs[base] : undefined;
+    if (mark && (mark.category === "mark" || mark.anchors.some((anchor) => anchor.name.startsWith("_")))) {
+      marks.push(base);
+      highMarks.push(name);
+    }
   }
   const aboveMarks = aboveMarkGlyphs(glyphs, project);
-  if (aboveMarks.length > 0) {
-    const markList = `[${aboveMarks.join(" ")}]`;
-    const dotSubs: string[] = [];
-    for (const [cp, names, targets] of SOFT_DOTTED_PARTNERS) {
-      const src = byCp.get(cp) ?? names.find((n) => glyphs.has(n));
-      const dst = targets.find((n) => glyphs.has(n));
-      if (src && dst && glyphs.has(src)) dotSubs.push(`sub ${src}' ${markList} by ${dst};`);
-    }
-    for (const [cp, names, baseTargets, markCp, markNames] of SOFT_DOTTED_DECOMPOSITIONS) {
-      const src = byCp.get(cp) ?? names.find((n) => glyphs.has(n));
-      const base = baseTargets.find((n) => glyphs.has(n));
-      const mark = byCp.get(markCp) ?? markNames.find((n) => glyphs.has(n));
-      if (src && base && mark && glyphs.has(src)) dotSubs.push(`sub ${src}' ${markList} by ${base} ${mark};`);
-    }
-    if (dotSubs.length > 0) {
-      // Keep the dot in Turkish, Azeri, Crimean Tatar, Kazakh, Tatar, and Lithuanian.
-      rules.push(
-        "lookup ccmp_soft_dotted {",
-        `  lookupflag UseMarkFilteringSet ${markList};`,
-        ...dotSubs.map((line) => `  ${line}`),
-        "} ccmp_soft_dotted;",
-        "script latn;",
-        ...PRESERVED_DOT_LANGS.map((lang) => `language ${lang} exclude_dflt;`)
-      );
-    }
+  const dots = aboveMarks.length > 0 ? dotRules(glyphs, project, aboveMarks) : [];
+  const rules: string[] = [];
+  const hasHighMarks = capitals.length > 0 && marks.length > 0;
+  if (hasHighMarks) {
+    // Marks that have no such form, such as a dot below, do not come between; one that was raised raises the next
+    rules.push(
+      "lookup ccmp_high_marks {",
+      `  lookupflag UseMarkFilteringSet [${[...marks, ...highMarks].join(" ")}];`,
+      `  sub [${[...capitals, ...highMarks].join(" ")}] [${marks.join(" ")}]' by [${highMarks.join(" ")}];`,
+      "} ccmp_high_marks;"
+    );
   }
+  if (dots.length === 0) return rules;
+  rules.push("lookup ccmp_soft_dotted {", `  lookupflag UseMarkFilteringSet [${aboveMarks.join(" ")}];`, ...dots.map((line) => `  ${line}`), "} ccmp_soft_dotted;");
+  if (usesScripts(project)) return rules;
+  // A language without any rule is not written, and programs would take those of the script
+  const plain = DOTLESS_I.find((name) => glyphs.has(name));
+  const kept = hasHighMarks ? "lookup ccmp_high_marks;" : plain ? `sub ${plain} by ${plain};` : undefined;
+  if (kept) rules.push("script latn;", ...PRESERVED_DOT_LANGS.flatMap((language) => [`language ${language} exclude_dflt;`, kept]));
   return rules;
 };
 

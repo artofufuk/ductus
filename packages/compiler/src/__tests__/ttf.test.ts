@@ -397,12 +397,12 @@ assert best[0x0041] == "A"
 assert best[0x011E] == "Gbreve"
 assert best[0x1F600] == "u1F600"
 
-# Verify OS/2 v4 flags & Turkish codepage bit
+# Verify OS/2 v4 flags; one letter of Turkish is no Turkish font
 os2 = font["OS/2"]
 assert os2.version == 4
 assert (os2.fsSelection & 0x0080) != 0, "Missing USE_TYPO_METRICS"
 assert (os2.fsSelection & 0x0040) != 0, "Missing REGULAR"
-assert (os2.ulCodePageRange1 & (1 << 4)) != 0, "Missing Turkish codepage bit"
+assert (os2.ulCodePageRange1 & (1 << 4)) == 0, "Turkish codepage bit"
 
 # Verify name & post v2.0
 assert font["name"].getDebugName(1) == "DuctusTest"
@@ -565,5 +565,16 @@ print(json.dumps({"ok": True, "tables": sorted(font.keys())}))
     const exView = new DataView(exOs2.buffer, exOs2.byteOffset, exOs2.byteLength);
     assert.equal(exView.getUint32(78), (1 << 0) | (1 << 4));
     assert.equal(exView.getUint32(82), 1 << (62 - 32));
+    // An opened font that gets a script says so, and a part of it says what it has itself
+    const greek = Object.fromEntries(Array.from({ length: 0x3c9 - 0x391 + 1 }, (_, i) => [`u${i}`, glyphWith(`u${i}`, 0x391 + i)]));
+    const grown = { ...makeBaseProject({ A: glyphWith("A", 0x41), ...greek }), codePageRanges: [0], unicodeRanges: [0] };
+    const wordsOf = (bytes: Uint8Array) => {
+      const os2 = readSfntTables(bytes).tables.find((t) => t.tag === "OS/2")!.data;
+      const view = new DataView(os2.buffer, os2.byteOffset, os2.byteLength);
+      return [view.getUint32(42), view.getUint32(78)];
+    };
+    assert.deepEqual(wordsOf(compileTTF(grown).bytes), [(1 << 0) | (1 << 7), (1 << 0) | (1 << 3)]);
+    const claims = { ...grown, codePageRanges: [0, 17], unicodeRanges: [0, 49] };
+    assert.deepEqual(wordsOf(compileTTF(claims, { subset: { codepoints: [0x41] } }).bytes), [1, 1]);
   });
 });

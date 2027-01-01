@@ -309,9 +309,13 @@ print("FEA_OK")
     assert.equal(light.rawFeaHeader, undefined);
     const heavy = instantiateProject(project, { wght: 750, wdth: 115 });
     // First matching variation block wins for overlapping rclt conditions.
-    assert.equal(heavy.features.find((f) => f.tag === "rclt")?.code, "sub A by A.heavy;");
+    assert.match(heavy.rawFeaHeader ?? "", /feature rclt \{\nsub A by A\.heavy;\n\} rclt;/);
     // rvrn maps to ccmp for static fonts, preserving contextual rules.
-    assert.equal(heavy.features.find((f) => f.tag === "ccmp")?.code, "sub A' B by B.alt;");
+    assert.match(heavy.rawFeaHeader ?? "", /feature ccmp \{\nsub A' B by B\.alt;\n\} ccmp;/);
+    assert.equal(heavy.features.some((f) => f.tag === "ccmp"), false); // what is made from glyph names stays
+    project.features = [{ tag: "ccmp", title: "ccmp", enabled: true, autoGenerate: false, code: "sub B by A;" }];
+    assert.equal(instantiateProject(project, { wght: 750, wdth: 115 }).features[0].code, "sub B by A;\nsub A' B by B.alt;");
+    project.features = [];
     // setUnitsPerEm must not scale conditionset bounds.
     const scaled = setUnitsPerEm(project, 2000);
     assert.ok(scaled.rawFeaHeader?.includes("wght 600 900;"));
@@ -373,7 +377,7 @@ print("FEA_OK")
     for (const lang of ["TRK", "AZE", "CRT", "KAZ", "TAT", "LTH"]) {
       assert.match(fea, new RegExp(`language ${lang} exclude_dflt;`));
     }
-    assert.match(fea, /sub \[A\] \[acutecomb\]' by \[acutecomb\.case\];/);
+    assert.match(fea, /sub \[A acutecomb\.case\] \[acutecomb\]' by \[acutecomb\.case\];/);
     // Disabled ccmp must not be emitted.
     project.features = [{ tag: "ccmp", title: "ccmp", enabled: false, autoGenerate: true, code: "" }];
     assert.doesNotMatch(generateFeatures(project), /feature ccmp \{/);
@@ -382,7 +386,9 @@ print("FEA_OK")
   it("generates palt, vpal, halt, and vhal rules for kana and full-width punctuation", () => {
     const project = makeBaseProject({
       uni3042: makeGlyph("uni3042", 0x3042, 1000, [rectCCW(150, 100, 850, 750)], { advanceHeight: 1000, verticalOrigin: 850 }),
-      uni300C: makeGlyph("uni300C", 0x300c, 1000, [rectCCW(500, 0, 900, 800)], { advanceHeight: 1000, verticalOrigin: 850 }),
+      "uni300C.vert": makeGlyph("uni300C.vert", null, 1000, [rectCCW(100, -150, 500, 300)], { advanceHeight: 1000, verticalOrigin: 850 }),
+      uniFF01: makeGlyph("uniFF01", 0xff01, 1000, [rectCCW(450, 0, 550, 800)], { advanceHeight: 1000, verticalOrigin: 850 }),
+      uni300C: makeGlyph("uni300C", 0x300c, 1000, [rectCCW(500, 400, 900, 800)], { advanceHeight: 1000, verticalOrigin: 850 }),
     });
     project.verticalText = true;
     const fea = generateFeatures(project);
@@ -391,6 +397,7 @@ print("FEA_OK")
     assert.match(fea, /feature halt \{/);
     assert.match(fea, /feature vhal \{/);
     assert.match(fea, /pos uni300C <-500 0 -500 0>;/);
-    assert.match(fea, /pos uni300C <0 500 0 -500>;/);
+    assert.doesNotMatch(fea, /pos uniFF01/); // a mark of its own, which half a square would cut
+    assert.match(fea, /pos uni300C\.vert <0 500 0 -500>;/);
   });
 });

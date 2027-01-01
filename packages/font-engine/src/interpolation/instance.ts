@@ -456,22 +456,24 @@ function evaluateFeatureVariations(
   }
 
   let nextFeatures = features;
+  const blocks: string[] = [];
   if (winningVariations.size > 0) {
     nextFeatures = [...features];
     for (const [varTag, body] of winningVariations) {
       if (!body) continue;
       const targetTag = varTag === "rvrn" ? "ccmp" : varTag;
       const idx = nextFeatures.findIndex((f) => f.tag === targetTag);
-      if (idx >= 0) {
+      if (idx < 0 || nextFeatures[idx].autoGenerate) {
+        // Beside the rules that are made from the names of the glyphs, and before them
+        blocks.push(`feature ${targetTag} {\n${body}\n} ${targetTag};`);
+      } else {
         const existing = nextFeatures[idx];
         const combined = existing.code.trim() ? `${existing.code.trim()}\n${body}` : body;
         nextFeatures[idx] = { ...existing, enabled: true, autoGenerate: false, code: combined };
-      } else {
-        nextFeatures.push({ tag: targetTag, title: targetTag, enabled: true, autoGenerate: false, code: body });
       }
     }
   }
-  const cleanedHeader = keptChunks.join("").replace(/\n{3,}/g, "\n\n").trim();
+  const cleanedHeader = [keptChunks.join(""), ...blocks].join("\n\n").replace(/\n{3,}/g, "\n\n").trim();
   return { features: nextFeatures, rawFeaHeader: cleanedHeader || undefined };
 }
 

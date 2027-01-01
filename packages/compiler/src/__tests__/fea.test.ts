@@ -1082,7 +1082,7 @@ print("FEA_OK", checked, skipped, changed)
     assert.ok(out.warnings.some((w) => w.includes("no axes")));
   });
 
-  it("compiles name, OS/2, hhea, head, vhea, vmtx, BASE, STAT, and feature size blocks with empty unsupportedFeatures", () => {
+  it("compiles name, OS/2, hhea, head, vhea, vmtx, and BASE blocks, and says what it leaves out", () => {
     const font = project([glyph("A", 0x41, [rect(0, 0, 500, 700)], { advanceWidth: 500 })]);
     const fea = [
       'table name { nameid 9 "Joe Doe"; nameid 1 3 1 0x411 "\\3042"; } name;',
@@ -1096,7 +1096,7 @@ print("FEA_OK", checked, skipped, changed)
       'feature size { parameters 100 1 80 120; sizemenuname "Text"; } size;',
     ].join("\n");
     const compiled = compileTTF(font, { features: fea });
-    assert.deepEqual(compiled.report.unsupportedFeatures, []);
+    assert.deepEqual(compiled.report.unsupportedFeatures, ["line 8: table STAT { ... }", "line 9: feature size { ... }"]);
     const { project: back } = readFont(compiled.bytes);
     assert.equal(back.designer, "Joe Doe");
     assert.equal(back.weightClass, 450);

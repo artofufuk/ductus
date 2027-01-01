@@ -257,7 +257,7 @@ describe("external compilers", () => {
   it("get the default master, wherever it stands in the project", needsUfoLib, async () => {
     const project = twoMasters();
     // Something that the compiler of Ductus leaves out, and feaLib does not
-    project.rawFeaHeader = "table hhea {\n  CaretOffset 10;\n} hhea;";
+    project.rawFeaHeader = "feature size {\n  parameters 100 0;\n} size;";
     await inTemporaryDirectory(async (directory) => {
       const results = await compileAllFormats(project, directory, ["ttf", "variable-ttf"], { externalForUnsupportedFeatures: true });
       assert.deepEqual(results.map(({ ok, compiler }) => [ok, compiler]), [[true, "fonttools"], [true, "fonttools"]], JSON.stringify(results));
