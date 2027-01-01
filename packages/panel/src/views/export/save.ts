@@ -49,7 +49,11 @@ function filesOf({ fonts, name, format, options }: Export, zlib: NodeSystem["zli
   return { files: made.flatMap(({ files }) => files), notes: made.flatMap(({ notes }) => notes) };
 }
 
-async function filesOfInSlices({ fonts, name, format, options }: Export, zlib: NodeSystem["zlib"] = null, control: ExportControl = {}): Promise<{ files: FontFile[]; notes: string[] }> {
+type LazyExport = Export | (() => Export);
+
+const resolveExport = (wanted: LazyExport): Export => (typeof wanted === "function" ? wanted() : wanted);
+
+async function filesOfInSlices({ fonts, name, format, options }: Export, zlib: NodeSystem["zlib"] = null, control: ExportControl = {}, skipFirstPause = false): Promise<{ files: FontFile[]; notes: string[] }> {
   const { signal, onProgress } = control;
   throwIfCancelled(signal);
   const compress = zlib && ((data: Uint8Array) => new Uint8Array(zlib.brotliCompressSync(data)));
@@ -61,7 +65,7 @@ async function filesOfInSlices({ fonts, name, format, options }: Export, zlib: N
     const font = named[i];
     const fileName = named.length > 1 ? safeFileBase(font.postscriptName) : name;
     onProgress?.(i / named.length, named.length > 1 ? `Exporting ${i + 1}/${named.length}: ${fileName}` : `Exporting ${fileName}…`);
-    await pause(0);
+    if (!(skipFirstPause && i === 0)) await pause(0);
     throwIfCancelled(signal);
     const made = fontFilesOf(font, fileName, format, options, compress);
     files.push(...made.files);
@@ -83,13 +87,15 @@ export function saveFile(system: NodeSystem, target: string, wanted: Export): st
 }
 
 /** Writes a single file in slices so the UI stays responsive and can cancel. */
-export async function saveFileInSlices(system: NodeSystem, target: string, wanted: Export, control: ExportControl = {}): Promise<string[]> {
+export async function saveFileInSlices(system: NodeSystem, target: string, wantedInput: LazyExport, control: ExportControl = {}): Promise<string[]> {
   const { signal, onProgress } = control;
   throwIfCancelled(signal);
+  onProgress?.(0, "Preparing…");
+  await pause(0);
+  throwIfCancelled(signal);
+  const wanted = resolveExport(wantedInput);
   if (wanted.format === "glyphs") {
     onProgress?.(0, `Exporting ${wanted.name}…`);
-    await pause(0);
-    throwIfCancelled(signal);
     const { text, notes } = serializeGlyphsWithNotes(wanted.fonts[0]);
     throwIfCancelled(signal);
     onProgress?.(0.9, `Writing ${wanted.name}…`);
@@ -97,7 +103,7 @@ export async function saveFileInSlices(system: NodeSystem, target: string, wante
     onProgress?.(1, `Exported ${wanted.name}`);
     return notes;
   }
-  const { files, notes } = await filesOfInSlices(wanted, system.zlib, control);
+  const { files, notes } = await filesOfInSlices(wanted, system.zlib, control, true);
   throwIfCancelled(signal);
   onProgress?.(0.95, `Writing ${wanted.name}…`);
   writeFileAtomically(system, target, files[0].bytes);
@@ -181,7 +187,7 @@ export function saveFolder(system: NodeSystem, target: string, wanted: Export): 
  * until the first file is written: from there on it is finished, because a
  * folder with files of two exports in it is worse than either.
  */
-export async function saveFolderInSlices(system: NodeSystem, target: string, wanted: Export, control: ExportControl = {}): Promise<string[]> {
+export async function saveFolderInSlices(system: NodeSystem, target: string, wantedInput: LazyExport, control: ExportControl = {}): Promise<string[]> {
   const { signal, onProgress } = control;
   throwIfCancelled(signal);
   const { fs, path, zlib } = system;
@@ -190,11 +196,13 @@ export async function saveFolderInSlices(system: NodeSystem, target: string, wan
     fs.mkdirSync(path.dirname(file), { recursive: true });
     writeFileAtomically(system, file, content);
   };
+  onProgress?.(0, "Preparing…");
+  await pause(0);
+  throwIfCancelled(signal);
+  const wanted = resolveExport(wantedInput);
   const [first] = wanted.fonts;
   if (isSource(wanted.format)) {
     onProgress?.(0, `Preparing ${wanted.name}…`);
-    await pause(0);
-    throwIfCancelled(signal);
     const { files: ufoFiles, notes: ufoNotes } = serializeUfoSourcesWithNotes(first);
     const ufoDirs = new Set<string>();
     const writtenGlifs = new Map<string, Set<string>>();
@@ -242,7 +250,7 @@ export async function saveFolderInSlices(system: NodeSystem, target: string, wan
   const { files, notes } = await filesOfInSlices(wanted, zlib, {
     signal,
     onProgress: (fraction, label) => onProgress?.(fraction * 0.85, label),
-  });
+  }, true);
   throwIfCancelled(signal);
   for (let i = 0; i < files.length; i++) {
     const { name, bytes } = files[i];
@@ -263,9 +271,15 @@ export async function saveFolderInSlices(system: NodeSystem, target: string, wan
 }
 
 /** In a browser there is no save dialog: the files are downloaded. */
-export async function download(wanted: Export, control: ExportControl = {}): Promise<void> {
+export async function download(wantedInput: LazyExport, control: ExportControl = {}): Promise<void> {
+  const { signal } = control;
+  throwIfCancelled(signal);
+  control.onProgress?.(0, "Preparing…");
+  await pause(0);
+  throwIfCancelled(signal);
+  const wanted = resolveExport(wantedInput);
   if (isSource(wanted.format)) throw new Error("Sources can be exported in Illustrator only");
-  const { files } = await filesOfInSlices(wanted, null, control);
+  const { files } = await filesOfInSlices(wanted, null, control, true);
   for (const { name, bytes, mime } of files) {
     throwIfCancelled(control.signal);
     const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mime }));

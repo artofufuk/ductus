@@ -97,8 +97,9 @@ function compileVariable(source: FontProject, options: VariableCompileOptions, i
   const { masters, defaultIndex } = space;
   const model = variationModel(space);
   const tolerance = curveTolerance(options, inputWarnings);
+  const isHinted = options.autohint === true;
   const problems: string[] = [];
-  const mastered = masterProjects(project, space, isPostScript ? null : tolerance, problems, model);
+  const mastered = masterProjects(project, space, isPostScript ? null : tolerance, problems, model, isHinted && !isPostScript);
   throwIfAny(problems);
 
   // The default master is the font; the others contribute outlines, metrics
@@ -115,10 +116,9 @@ function compileVariable(source: FontProject, options: VariableCompileOptions, i
     addScalarDeltas: (deltas: RegionDelta[]) => rows.add(deltas),
     encodeVarStore: () => (rows.isEmpty ? undefined : rows.encode()),
   };
-  const isHinted = options.autohint === true;
   const keepAll = isPostScript ? new Set<string>() : isHinted ? new Set(Object.keys(project.glyphs)) : glyphsToKeepWhole(mastered.projects, tolerance);
   /** The zones and stems of every master, in the order of those of the default one. */
-  const hinting = isHinted ? hintingOfMasters(isPostScript ? mastered.projects : masterProjects(project, space, null, [], model).projects, space, project) : null;
+  const hinting = isHinted ? hintingOfMasters(mastered.rawProjects ?? mastered.projects, space, project) : null;
   let unhinted: ReadonlySet<string> = new Set();
   const defaultProject = {
     ...mastered.projects[defaultIndex],

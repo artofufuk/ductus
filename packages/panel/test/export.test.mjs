@@ -8,7 +8,7 @@ import { after, afterEach, describe, it } from "node:test";
 import { dialogs, loadViews, show } from "./dom.mjs";
 import { smallFont, withMasters } from "./letters-for-tests.mjs";
 
-const [{ createBlankProject }, engine, { ExportView }, { StudioShell }, { takeOver }, { FeaturesView }] = await loadViews("@ductus/font-engine", "/src/views/ExportView.tsx", "/src/components/StudioShell.tsx", "/src/lib/handover.ts", "/src/views/FeaturesView.tsx");
+const [{ createBlankProject }, engine, { ExportView }, { StudioShell }, { takeOver }, { FeaturesView }, saveMod] = await loadViews("@ductus/font-engine", "/src/views/ExportView.tsx", "/src/components/StudioShell.tsx", "/src/lib/handover.ts", "/src/views/FeaturesView.tsx", "/src/views/export/save.ts");
 const one = smallFont(createBlankProject());
 const three = withMasters(engine, one);
 
@@ -687,5 +687,83 @@ describe("the export window of Illustrator", () => {
     await shown.press("Export Font");
     await shown.settle(300);
     assert.ok(shown.all(".ai-dialog").length === 1);
+  });
+});
+
+describe("sliced and cancellable exports", () => {
+  const system = {
+    fs: require("node:fs"),
+    path: require("node:path"),
+    os: require("node:os"),
+    zlib: require("node:zlib"),
+  };
+
+  it("produces identical bytes between saveFile and saveFileInSlices across TTF, OTF, WOFF2, and hinted variable TTF", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: 1_700_000_000_000 });
+    try {
+      const cases = [
+        ["ttf", one],
+        ["otf", one],
+        ["woff2", one],
+        ["variable", three],
+      ];
+      for (const [format, font] of cases) {
+        const wanted = {
+          name: `Match-${format}`,
+          format,
+          fonts: [font],
+          options: { autohint: true, includeColor: true, includeKerningAndMarks: true, removeOverlaps: false, subset: undefined },
+        };
+        const directPath = join(folder, `direct-${format}.bin`);
+        const slicedPath = join(folder, `sliced-${format}.bin`);
+        saveMod.saveFile(system, directPath, wanted);
+        await saveMod.saveFileInSlices(system, slicedPath, wanted);
+        assert.deepEqual(readFileSync(slicedPath), readFileSync(directPath), `byte mismatch for ${format}`);
+      }
+    } finally {
+      t.mock.timers.reset();
+    }
+  });
+
+  it("leaves existing files and folders untouched when cancelled mid-export", async () => {
+    const existingFile = join(folder, "keep-me.ttf");
+    const sentinel = Buffer.from("ORIGINAL-FONT-DATA");
+    writeFileSync(existingFile, sentinel);
+    const fileController = new AbortController();
+    const wantedFile = {
+      name: "CancelFile",
+      format: "ttf",
+      fonts: [one],
+      options: { autohint: true, includeColor: true, includeKerningAndMarks: true, removeOverlaps: false, subset: undefined },
+    };
+    await assert.rejects(
+      saveMod.saveFileInSlices(system, existingFile, wantedFile, {
+        signal: fileController.signal,
+        onProgress: () => fileController.abort(),
+      }),
+      saveMod.ExportCancelledError
+    );
+    assert.deepEqual(readFileSync(existingFile), sentinel);
+
+    const existingFolder = join(folder, "keep-folder");
+    mkdirSync(join(existingFolder, "fonts"), { recursive: true });
+    const existingInFolder = join(existingFolder, "fonts", "old.otf");
+    writeFileSync(existingInFolder, sentinel);
+    const folderController = new AbortController();
+    const wantedFolder = {
+      name: "CancelFolder",
+      format: "otf",
+      fonts: [one, { ...one, styleName: "Bold", postscriptName: "MyFont-Bold" }],
+      options: { autohint: false, includeColor: true, includeKerningAndMarks: true, removeOverlaps: false, subset: undefined },
+    };
+    await assert.rejects(
+      saveMod.saveFolderInSlices(system, existingFolder, wantedFolder, {
+        signal: folderController.signal,
+        onProgress: () => folderController.abort(),
+      }),
+      saveMod.ExportCancelledError
+    );
+    assert.deepEqual(readFileSync(existingInFolder), sentinel);
+    assert.deepEqual(readdirSync(join(existingFolder, "fonts")), ["old.otf"]);
   });
 });
