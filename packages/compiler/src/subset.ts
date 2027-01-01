@@ -12,8 +12,7 @@
  * compiled font holds no empty lookup, class or coverage.
  */
 import type { FontProject, GlyphData, KerningClasses } from "@ductus/shared";
-import { compileFeaLayout } from "./fea/index.js";
-import { mapValue, normalizeValue } from "./variable/model.js";
+import { compileFeaLayout, layoutAxes } from "./fea/index.js";
 import { resolveOrderedGlyphs } from "./glyphs/order.js";
 import { codepointsOf, namedVariationSequences } from "./tables/cmap.js";
 
@@ -214,7 +213,7 @@ export function subsetProject(project: FontProject, subset: SubsetOptions, featu
   const ordered = resolveOrderedGlyphs(project);
   const names = ordered.map((glyph) => glyph.name);
   const request = resolveRequest(ordered, subset);
-  const axes = project.axes.length > 0 ? project.axes.map(({ tag, min, max, default: initial, map }) => ({ tag, min, max, normalize: (v: number) => mapValue(map, normalizeValue(v, min, initial, max)) })) : undefined;
+  const axes = project.axes.length > 0 ? layoutAxes(project.axes) : undefined;
   const substitutions = source === undefined ? [] : compileFeaLayout(source, new Map(names.map((name, gid) => [name, gid])), axes ? { axes } : undefined).substitutions;
   const byName = new Set([...ALWAYS_KEPT, ...(subset.glyphs ?? [])]);
   const wanted = new Set(subset.codepoints ?? []);

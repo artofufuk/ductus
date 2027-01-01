@@ -48,7 +48,8 @@
  * flag stay the same, and a new lookup starts after `script`, `language` or a
  * `lookup` reference. A named lookup holds rules of one type and flag only.
  */
-import type { RegionDelta } from "../variable/model.js";
+import type { DesignAxis } from "@ductus/shared";
+import { mapValue, normalizeValue, quantize, type RegionDelta } from "../variable/model.js";
 import type { AxisRange } from "../otl/feature-variations.js";
 import type { LookupIndex } from "../otl/chain.js";
 import { encodeLayoutTable } from "../otl/features.js";
@@ -104,6 +105,10 @@ export interface LayoutAxis {
   /** From a value of the axis to the scale from -1 to 1. */
   normalize(value: number): number;
 }
+
+/** The axes of a project, for feature code that is about them. */
+export const layoutAxes = (axes: readonly DesignAxis[]): LayoutAxis[] =>
+  axes.map(({ tag, min, max, default: initial, map }) => ({ tag, min, max, normalize: (value) => quantize(mapValue(map, normalizeValue(value, min, initial, max))) }));
 
 export interface FeaLayout {
   /** Encoded GSUB table, or null when no substitution was compiled. */

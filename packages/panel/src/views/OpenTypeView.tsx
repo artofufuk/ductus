@@ -2,7 +2,7 @@ import { highlightText } from "../lib/highlight";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
-import { compileFeaLayout, type FeaDiagnostic } from "@ductus/compiler";
+import { compileFeaLayout, layoutAxes, type FeaDiagnostic } from "@ductus/compiler";
 import { applyFeatureCode, generateFeatures, hasFeature, setFeatureEnabled } from "@ductus/font-engine";
 import { copyText } from "../lib/clipboard";
 import { useStudio } from "../state/project-store";
@@ -81,6 +81,7 @@ function FilterIcon() {
 export function OpenTypeView() {
   const { state, dispatch } = useStudio();
   const { project } = state;
+  const { axes } = project;
 
   const [showFilter, setShowFilter] = useState(false);
   const [filter, setFilter] = useState("");
@@ -124,18 +125,22 @@ export function OpenTypeView() {
   }, [project.glyphOrder, project.glyphs]);
 
   const [diagnostics, setDiagnostics] = useState<FeaDiagnostic[]>([]);
+  /** How long the last look took: in a large font the next one waits longer, so that typing stays quick. */
+  const lookTime = useRef(0);
   useEffect(() => {
     if (!showCode) return;
     const timer = window.setTimeout(() => {
+      const start = performance.now();
       try {
-        const result = compileFeaLayout(unifiedFea, glyphIds, { positioningFromData: [] });
+        const result = compileFeaLayout(unifiedFea, glyphIds, { positioningFromData: [], ...(axes.length > 0 && { axes: layoutAxes(axes) }) });
         setDiagnostics(result.diagnostics);
       } catch (err) {
         setDiagnostics([{ line: 1, severity: "error", message: err instanceof Error ? err.message : String(err) }]);
       }
-    }, 250);
+      lookTime.current = performance.now() - start;
+    }, Math.min(3000, 250 + lookTime.current * 4));
     return () => window.clearTimeout(timer);
-  }, [showCode, unifiedFea, glyphIds]);
+  }, [showCode, unifiedFea, glyphIds, axes]);
 
   const diagnosticsByLine = useMemo(() => {
     const map = new Map<number, FeaDiagnostic[]>();

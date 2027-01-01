@@ -54,7 +54,8 @@ import { encodeCvar, encodeGvar, optimizeTuple, type TupleVariation } from "./gv
 import { encodeHvar, encodeMvar, encodeVvar } from "./item-variations.js";
 import { IncompatibleMastersError, masterProjects, resolveDesignSpace, throwIfAny, type DesignSpace } from "./masters.js";
 import { metricVariations } from "./metrics.js";
-import { mapValue, normalizeValue, quantize, VariationModel, type RegionDelta, type Support } from "./model.js";
+import { layoutAxes } from "../fea/index.js";
+import { VariationModel, type RegionDelta, type Support } from "./model.js";
 import { buildAxisTables } from "./names.js";
 
 export interface VariableCompileOptions extends Omit<CompileOptions, "format"> {
@@ -131,7 +132,7 @@ function compileVariable(source: FontProject, options: VariableCompileOptions, i
       ...options,
       subsetResult: subset && { ...subset, project: defaultProject },
       layoutVariations: variations,
-      axes: space.axes.map(({ tag, min, max, default: initial, map }) => ({ tag, min, max, normalize: (value) => quantize(mapValue(map, normalizeValue(value, min, initial, max))) })),
+      axes: layoutAxes(space.axes),
       colors,
       keepPostNames: isPostScript,
     },

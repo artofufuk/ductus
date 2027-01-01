@@ -9,7 +9,7 @@ export { contoursOverlap, removeOverlaps } from "./glyphs/remove-overlaps.js";
 export { sameNodes, smartAxes, smartLayer, withSmartParts } from "./glyphs/smart.js";
 export { subsetProject } from "./subset.js";
 export type { SubsetOptions, SubsetReport, SubsetResult } from "./subset.js";
-export { buildGsubFromFea, compileFeaLayout, CODE_PAGE_BITS, glyphRange, namesOfCode, parseFeaTables } from "./fea/index.js";
+export { buildGsubFromFea, compileFeaLayout, CODE_PAGE_BITS, glyphRange, layoutAxes, namesOfCode, parseFeaTables } from "./fea/index.js";
 export type { FeaDiagnostic, FeaLayout, FeaLayoutOptions, FeaTableOverrides, GsubBuildResult } from "./fea/index.js";
 export { encodeBaseTable } from "./tables/base.js";
 export { standardPlace, verticalFields, verticalPlace, type VerticalPlace } from "./tables/vertical.js";
