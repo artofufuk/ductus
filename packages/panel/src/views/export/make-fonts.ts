@@ -1,6 +1,6 @@
 /** From the font in the panel to the files of an export. */
 import { compileOTF, compileTTF, compileVariableOTF, compileVariableTTF, encodeWoff2 } from "@ductus/compiler";
-import { addExtremes, correctDirection, generateFeatures, hasFeature, isLeftToGenerator, masterProject, roundContours, styleProject, uniqueStyleFonts } from "@ductus/font-engine";
+import { addExtremes, correctDirection, masterProject, positioningCompileOptions, roundContours, styleProject, uniqueStyleFonts } from "@ductus/font-engine";
 import type { FontInstance, FontProject, GlyphContour } from "@ductus/shared";
 import { isSource, isVariable, type ExportFormat } from "./formats";
 
@@ -51,29 +51,14 @@ export function prepared(font: FontProject, format: ExportFormat): FontProject {
   return { ...font, glyphs: Object.fromEntries(glyphs) };
 }
 
-const POSITIONING = ["kern", "vkrn", "mark", "mkmk"];
-
-/** The font with the features switched off that move letters. */
-const withoutPositioning = (font: FontProject): FontProject => ({
-  ...font,
-  features: [...font.features.filter(({ tag }) => !POSITIONING.includes(tag)), ...POSITIONING.map((tag) => ({ tag, title: tag, code: "", enabled: false, autoGenerate: true }))]
-});
-
-/** The files of one font, and `notes` on what the compiler left out. `compress` is Brotli, which only Illustrator has. */
 export function fontFilesOf(font: FontProject, name: string, format: ExportFormat, options: FontOptions, compress: ((data: Uint8Array) => Uint8Array) | null): { files: FontFile[]; notes: string[] } {
   const { includeKerningAndMarks, removeOverlaps = false, ...rest } = options;
-  const features = generateFeatures(includeKerningAndMarks ? font : withoutPositioning(font));
   const notes: string[] = [];
   const settings = {
     ...rest,
     removeOverlaps: isVariable(format) ? false : removeOverlaps,
     quadraticTolerance: 1,
-    features,
-    includeKerning: includeKerningAndMarks && hasFeature(font, "kern", features),
-    includeMarks: includeKerningAndMarks && hasFeature(font, "mark", features),
-    includeVerticalKerning: includeKerningAndMarks && isLeftToGenerator(font, "vkrn"),
-    // It joins letters, so it stays without the kerning too
-    includeCursive: isLeftToGenerator(font, "curs"),
+    ...positioningCompileOptions(font, includeKerningAndMarks),
     omitFeatureLineNumbers: !includeKerningAndMarks
   };
   const make = (compile: typeof compileOTF): Uint8Array => {

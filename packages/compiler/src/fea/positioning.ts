@@ -27,7 +27,10 @@ export function positioningRule(ctx: FeaContext, scope: Scope, rule: Statement):
   const t = rule.tokens;
   const enumerated = t[0].text === "enum";
   if (enumerated && !isPos(t[1])) return "unsupported";
-  if (isFromData(ctx, scope)) return "done";
+  if (isFromData(ctx, scope)) {
+    ctx.diagnostics.warn(rule, `skipped because '${scope.feature}' is built from project data`, "GPOS");
+    return "done";
+  }
   const vertical = scope.feature !== null && VERTICAL_FEATURES.has(scope.feature);
 
   const at = enumerated ? 2 : 1;
@@ -167,7 +170,10 @@ function chainedLookup(ctx: FeaContext, chain: ChainPosLookup, targets: number[]
 export function ignoreRule(ctx: FeaContext, scope: Scope, rule: Statement): Outcome {
   const positions = isPos(rule.tokens[1]);
   if (!positions && !isSub(rule.tokens[1])) return "unsupported";
-  if (positions && isFromData(ctx, scope)) return "done";
+  if (positions && isFromData(ctx, scope)) {
+    ctx.diagnostics.warn(rule, `skipped because '${scope.feature}' is built from project data`, "GPOS");
+    return "done";
+  }
   const contexts = ignoreContexts(ctx, rule, 2);
   if (typeof contexts === "string") return contexts;
   const chain = ctx.builder.lookupFor(scope, positions ? "chainpos" : "chainsubst");

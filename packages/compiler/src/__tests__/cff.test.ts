@@ -52,7 +52,7 @@ describe("CFF charstrings", () => {
 
 describe("OpenType CFF output", () => {
   it("builds an OTTO font whose tables are consistent", () => {
-    const { bytes, report } = compileOTF(sampleProject(), { features: FEA });
+    const { bytes, report } = compileOTF(sampleProject(), { features: FEA, includeKerning: false });
     assert.deepEqual(report.warnings, []);
     const { flavor, tables } = readSfntTables(bytes);
     assert.equal(flavor, 0x4f54544f);

@@ -1,4 +1,4 @@
-import { autoKernProject, kernedPair, kerningCode, kernPair, setKerningException, setKerningPair } from "@ductus/font-engine";
+import { autoKernProject, hasManualPositioning, kernedPair, kerningCode, kernPair, setKerningException, setKerningPair } from "@ductus/font-engine";
 import type { FontProject } from "@ductus/shared";
 import { useEffect, useMemo, useState } from "react";
 import { KerningClasses } from "../components/KerningClasses";
@@ -109,6 +109,11 @@ function Pairs({ selectedSequence = NOBODY, onSelectPair, onShowClasses }: Kerni
 
   return (
     <>
+      {hasManualPositioning(project, "kern") && (
+        <div className="ai-empty-note" role="status" style={{ padding: "4px 8px", borderBottom: "1px solid var(--ai-border)", fontSize: 11 }}>
+          Manual kern feature code replaces these pairs on export.
+        </div>
+      )}
       {active && <PairHead view={view} pair={active} kerned={kerned} onKern={(value) => kern(active.left, active.right, value)} />}
       {search !== null && <PairSearch query={search} onChange={setSearch} onClose={() => setSearch(null)} />}
       {isAdding && <NewPair onAdd={addPair} onClose={() => setAdding(false)} />}

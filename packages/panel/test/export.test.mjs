@@ -563,6 +563,23 @@ describe("the pages of the export dialog", () => {
     await view.press(/^Checks/);
     assert.ok(view.rows().length >= 0);
   });
+
+  it("compiles hand-written kern feature code during export (#101)", async () => {
+    const manual = {
+      ...one,
+      kerning: [],
+      features: [
+        ...one.features.filter((f) => f.tag !== "kern"),
+        { tag: "kern", title: "Kerning", enabled: true, autoGenerate: false, code: "pos A V -120;" },
+      ],
+    };
+    const view = await open(manual);
+    save.answer = "ManualKern.otf";
+    await view.press("Export…");
+    await waitExport(view);
+    const written = fontIn("ManualKern.otf");
+    assert.equal(engine.getKerningValue(written, "A", "V").value, -120);
+  });
 });
 
 describe("a font that is opened again", () => {

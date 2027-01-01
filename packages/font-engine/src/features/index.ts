@@ -67,22 +67,58 @@ export function featureSources(project: FontProject): { header: string; features
   return { header: project.rawFeaHeader?.trim() ?? "", features: [...generated, ...written.map(({ tag, code, enabled }) => ({ tag, code: code.trim(), enabled }))] };
 }
 
+export interface GenerateFeaturesOptions {
+  /** Omit auto-generated kern/vkrn/mark/mkmk/curs blocks when the caller builds them directly from project data. */
+  omitGeneratedPositioning?: boolean;
+}
+
+const POSITIONING_TAGS = ["kern", "vkrn", "mark", "mkmk"] as const;
+
+/** Shared positioning compile flags used by Node, export, live font, and proof compilation. */
+export function positioningCompileOptions(project: FontProject, includePositioning = true) {
+  const fromData = (tag: string) => includePositioning && isLeftToGenerator(project, tag);
+  const source = includePositioning
+    ? project
+    : {
+        ...project,
+        features: [
+          ...project.features.filter(({ tag }) => !(POSITIONING_TAGS as readonly string[]).includes(tag)),
+          ...POSITIONING_TAGS.map((tag) => ({ tag, title: tag, code: "", enabled: false, autoGenerate: true })),
+        ],
+      };
+  return {
+    features: generateFeatures(source, { omitGeneratedPositioning: true }),
+    includeKerning: fromData("kern"),
+    includeVerticalKerning: fromData("vkrn"),
+    includeMarks: fromData("mark"),
+    includeMarkToMark: fromData("mkmk"),
+    // Cursive joins letters, so keep it enabled even when kerning/marks are switched off.
+    includeCursive: isLeftToGenerator(project, "curs"),
+  };
+}
+
+/** True when a positioning feature has enabled manual code replacing generated data. */
+export function hasManualPositioning(project: FontProject, tag: "kern" | "vkrn" | "mark" | "mkmk" | "curs"): boolean {
+  return project.features.some((f) => f.tag === tag && f.enabled && !f.autoGenerate && f.code.trim() !== "");
+}
+
 /**
  * Generates complete, valid Adobe OpenType Feature File (FEA) source for a FontProject:
  * languagesystems, kerning classes, kern, mark/mkmk, locl (TRK/AZE), liga, dlig,
  * smcp, c2sc, ss01..ss20, frac, case, tnum, onum, sups, subs, ordn, zero,
  * plus any manual features (autoGenerate === false).
  */
-export function generateFeatures(project: FontProject): string {
+export function generateFeatures(project: FontProject, options: GenerateFeaturesOptions = {}): string {
   const exported = exportedGlyphs(project);
   const isGenerated = (tag: string) => isLeftToGenerator(project, tag);
   const generated = (tag: string, rules: string[]) => (isGenerated(tag) ? featureBlock(tag, rules) : []);
+  const omitPos = Boolean(options.omitGeneratedPositioning);
 
   const hasLocalForms = isGenerated("locl") && dottedITarget(exported) !== undefined;
-  const kerning = kerningRules(project, exported);
+  const kerning = omitPos ? { classes: [], kern: [], vkrn: [] } : kerningRules(project, exported);
   const written = [project.rawFeaHeader ?? "", ...project.features.filter(({ enabled, autoGenerate }) => enabled && !autoGenerate).map(({ code }) => `feature x {\n${code}`)].join("\n");
   const substitutions = SUBSTITUTIONS.flatMap(([tag, rules]) => generated(tag, rules(exported, project)));
-  const marks = markRules(project, exported, `${substitutions.join("\n")}\n${written}`);
+  const marks = omitPos ? { classes: [], mark: [], mkmk: [], curs: [] } : markRules(project, exported, `${substitutions.join("\n")}\n${written}`);
   const lines = [
     ...section(languageSystems(project, written, hasLocalForms ? ["latn TRK", "latn AZE"] : [])),
     ...section([project.rawFeaHeader?.trim() ?? ""].filter(Boolean)),

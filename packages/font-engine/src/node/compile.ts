@@ -11,7 +11,7 @@ import {
   type SubsetOptions,
 } from "@ductus/compiler";
 import type { FontProject } from "@ductus/shared";
-import { generateFeatures, isLeftToGenerator } from "../features/index.js";
+import { positioningCompileOptions } from "../features/index.js";
 
 /** Options of compileStaticFont() and compileVariableFont(). */
 export interface StaticFontOptions {
@@ -38,14 +38,8 @@ export function woff2Brotli(data: Uint8Array): Uint8Array {
 
 /** Feature code and data switches shared by the static and variable builds. */
 function compileOptions(project: FontProject, options: StaticFontOptions): CompileOTFOptions {
-  const fromData = (tag: string) => isLeftToGenerator(project, tag);
   return {
-    features: generateFeatures(project),
-    includeKerning: fromData("kern"),
-    includeMarks: fromData("mark"),
-    includeMarkToMark: fromData("mkmk"),
-    includeCursive: fromData("curs"),
-    includeVerticalKerning: fromData("vkrn"),
+    ...positioningCompileOptions(project, true),
     ...options,
   };
 }
