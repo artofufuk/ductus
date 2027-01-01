@@ -6,7 +6,7 @@ import { parseFeatureCode } from "../features/parse.js";
 import { asOpened } from "../import/opened.js";
 import { decomposeGlyph } from "../components.js";
 import { outlineOf } from "../packed-glyph.js";
-import { kerningOfMaster, masterLayer, widthClassAt } from "../interpolation/index.js";
+import { kerningOfMaster, widthClassAt } from "../interpolation/index.js";
 import { blueValuesOf, zonesOfBlues } from "../hinting.js";
 import { isLeftClass, isRightClass } from "../kerning.js";
 import { parseGlifXml, renderGlifXml } from "./glif.js";
@@ -270,26 +270,48 @@ function glyphFileNames(names: string[]): Map<string, string> {
 
 /** The UFO of one master, with paths relative to its directory. */
 export function serializeMasterUfo(project: FontProject, master: FontMaster, isDefault: boolean): Map<string, string> {
-  const glyphOrder = allGlyphNames(project);
-  // A letter that the default master does not have stays out of its UFO, or it would be a blank one there
-  const fileNames = glyphFileNames(glyphOrder.filter((name) => !isDefault || !isDrawnElsewhereOnly(project.glyphs[name])));
+  const fullOrder = allGlyphNames(project);
+  // Default master skips glyphs drawn elsewhere only; non-default masters omit un-drawn sparse glyphs.
+  const glyphOrder = fullOrder.filter((name) =>
+    isDefault ? !isDrawnElsewhereOnly(project.glyphs[name]) : project.glyphs[name].layers?.[master.id] !== undefined
+  );
+  const presentGlyphs = new Set(glyphOrder);
+  const fileNames = glyphFileNames(glyphOrder);
+  const filterSide = (side: Record<string, string[]>) => {
+    const out: Record<string, string[]> = {};
+    for (const [name, members] of Object.entries(side)) {
+      const kept = members.filter((g) => presentGlyphs.has(g));
+      if (kept.length > 0) out[name] = kept;
+    }
+    return out;
+  };
+  const masterClasses = {
+    left: filterSide(project.kerningClasses.left),
+    right: filterSide(project.kerningClasses.right),
+  };
+  const hasSide = (side: "left" | "right", name: string) =>
+    (side === "left" ? isLeftClass(name) : isRightClass(name)) ? Boolean(masterClasses[side][name]) : presentGlyphs.has(name);
+  const masterPairs = (isDefault ? project.kerning : kerningOfMaster(project, master.id)).filter(
+    (pair) => hasSide("left", pair.left) && hasSide("right", pair.right)
+  );
+  const masterProjectView: FontProject = { ...project, kerningClasses: masterClasses };
   const files = new Map([
     ["metainfo.plist", serializePlist({ creator: "com.artofufuk.ductus", formatVersion: 3 })],
     ["fontinfo.plist", serializePlist(fontInfo(project, master, isDefault))],
     ["layercontents.plist", serializePlist([["public.default", "glyphs"]])],
     ["lib.plist", serializePlist(lib(project, glyphOrder, master, isDefault))],
-    ["groups.plist", serializePlist(groups(project))],
-    ["kerning.plist", serializePlist(kerning(isDefault ? project.kerning : kerningOfMaster(project, master.id)))],
+    ["groups.plist", serializePlist(groups(masterProjectView))],
+    ["kerning.plist", serializePlist(kerning(masterPairs))],
     ["features.fea", generateFeatures(project)],
   ]);
   for (const [name, file] of fileNames) {
     const glyph = project.glyphs[name];
-    const layer = masterLayer(project, name, master.id) ?? glyph;
+    const layer = isDefault ? glyph : glyph.layers![master.id];
     const { advanceWidth, anchors } = layer;
     // A UFO has no parts with settings, nor those that are no glyphs of the font: such a letter is drawn out in every master
     const isDrawnOut = [glyph, ...Object.values(glyph.layers ?? {})].some((own) => own.components?.some(({ baseGlyph, smart }) => smart || project.glyphs[baseGlyph]?.export === false));
     const [contours, components] = isDrawnOut ? [decomposeGlyph(project, name, glyph.layers?.[master.id] ? master.id : undefined), []] : [outlineOf(layer), layer.components ?? []];
-    files.set(`glyphs/${file}`, renderGlifXml({ ...glyph, ...verticalFields(masterLayer(project, name, master.id) ?? glyph), advanceWidth, contours, anchors, components }));
+    files.set(`glyphs/${file}`, renderGlifXml({ ...glyph, ...verticalFields(layer), advanceWidth, contours, anchors, components }));
   }
   files.set("glyphs/contents.plist", serializePlist(Object.fromEntries(fileNames)));
   return files;

@@ -1,4 +1,5 @@
 /** Designspace 5.0 documents, which tie the UFO of each master together. */
+import { isDrawnElsewhereOnly } from "@ductus/compiler";
 import type { DesignAxis, FontInstance, FontMaster, FontProject, GlyphData, KerningClasses, KerningPair } from "@ductus/shared";
 import { FOLDERS_UP, foldersUp, isNear } from "../import/near.js";
 import type { OpenedFont } from "../import/opened.js";
@@ -93,10 +94,10 @@ function renderDesignspace(project: FontProject, sources: Source[]): string {
 }
 
 /**
- * Serializes a FontProject into a map from path to text: one UFO v3 directory
- * per master ("<Family>-<Master>.ufo/...") and "<Family>.designspace".
+ * Serializes a FontProject into UFO v3 directories and a `.designspace` manifest,
+ * along with notes when an extreme (axis-endpoint) master lacks a drawn glyph.
  */
-export function serializeUfoSources(project: FontProject): Map<string, string> {
+export function serializeUfoSourcesWithNotes(project: FontProject): { files: Map<string, string>; notes: string[] } {
   const family = fileSegment(project.familyName);
   const defaultId = defaultMasterId(project);
   const only: FontMaster = {
@@ -112,12 +113,38 @@ export function serializeUfoSources(project: FontProject): Map<string, string> {
     isDefault: master.id === defaultId,
   }));
 
+  const notes: string[] = [];
   const files = new Map<string, string>();
+  const glyphEntries = Object.entries(project.glyphs);
   for (const { master, directory, isDefault } of sources) {
     for (const [path, text] of serializeMasterUfo(project, master, isDefault)) files.set(`${directory}/${path}`, text);
+    if (!isDefault && project.axes.length > 0) {
+      const isExtreme = project.axes.some((axis) => {
+        const at = master.location[axis.tag] ?? axis.default;
+        return at === axis.min || at === axis.max;
+      });
+      if (isExtreme) {
+        const missing = glyphEntries
+          .filter(([, glyph]) => !isDrawnElsewhereOnly(glyph) && (glyph.contours.length > 0 || glyph.components.length > 0) && glyph.layers?.[master.id] === undefined)
+          .map(([name]) => name);
+        if (missing.length > 0) {
+          const sample = missing.slice(0, 6).join(", ");
+          const extra = missing.length > 6 ? ` (+${missing.length - 6} more)` : "";
+          notes.push(`Extreme master '${master.name}' is missing drawn glyph${missing.length === 1 ? "" : "s"}: ${sample}${extra}`);
+        }
+      }
+    }
   }
   files.set(`${family}.designspace`, renderDesignspace(project, sources));
-  return files;
+  return { files, notes };
+}
+
+/**
+ * Serializes a FontProject into a map from path to text: one UFO v3 directory
+ * per master ("<Family>-<Master>.ufo/...") and "<Family>.designspace".
+ */
+export function serializeUfoSources(project: FontProject): Map<string, string> {
+  return serializeUfoSourcesWithNotes(project).files;
 }
 
 function parseAxis(node: XmlNode): MappedAxis {

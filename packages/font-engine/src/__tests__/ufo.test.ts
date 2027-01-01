@@ -6,7 +6,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { compileTTF, readFont } from "@ductus/compiler";
 import type { FontProject } from "@ductus/shared";
-import { contourArea, generateFeatures, getKerningValue, instantiateProject, openFont, parseDesignspace, parseGlyphs, parseUfo, serializeGlyphs, serializeUfoSources, setUnitsPerEm } from "../index.js";
+import { contourArea, generateFeatures, getKerningValue, instantiateProject, openFont, parseDesignspace, parseGlyphs, parseUfo, serializeGlyphs, serializeUfoSources, serializeUfoSourcesWithNotes, setUnitsPerEm } from "../index.js";
 import { compileAllFormats, compileStaticFont, compileVariableFont, openFontFile, readDesignspace, writeUfoSources } from "../node/index.js";
 import { mayReadSource } from "../ufo/designspace.js";
 import { fileSegment, ufoGlyphFileName } from "../ufo/names.js";
@@ -838,5 +838,47 @@ describe("vertical text in sources", () => {
     const back = parseUfo(files);
     assert.deepEqual(back.verticalKerning, project.verticalKerning);
     assert.deepEqual(back.verticalKerningClasses, project.verticalKerningClasses);
+  });
+
+  it("preserves sparse intermediate masters in UFO/designspace without inventing default drawings and warns on missing extreme glyphs", () => {
+    const project = makeBaseProject({
+      A: makeGlyph("A", 0x41, 500, [rectCCW(0, 0, 400, 700)], {
+        layers: {
+          m700: { advanceWidth: 700, contours: [rectCCW(0, 0, 600, 700)], anchors: [], components: [] },
+        },
+      }),
+      B: makeGlyph("B", 0x42, 500, [rectCCW(0, 0, 400, 700)], {
+        layers: {
+          m550: { advanceWidth: 600, contours: [rectCCW(0, 0, 500, 700)], anchors: [], components: [] },
+          m700: { advanceWidth: 700, contours: [rectCCW(0, 0, 600, 700)], anchors: [], components: [] },
+        },
+      }),
+      C: makeGlyph("C", 0x43, 500, [rectCCW(0, 0, 400, 700)]),
+    });
+    project.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }];
+    project.masters = [
+      { id: "m400", name: "Regular", location: { wght: 400 }, metrics: project.metrics },
+      { id: "m550", name: "Medium", location: { wght: 550 }, metrics: project.metrics },
+      { id: "m700", name: "Bold", location: { wght: 700 }, metrics: project.metrics },
+    ];
+    project.kerningClasses = { left: { "@MMK_L_AB": ["A", "B"] }, right: {} };
+    project.kerning = [{ left: "A", right: "C", value: -40, exception: true }];
+
+    const { files, notes } = serializeUfoSourcesWithNotes(project);
+    // Extreme master Bold lacks C -> export note must name it.
+    assert.ok(notes.some((n) => n.includes("Bold") && n.includes("C")), notes.join("; "));
+    // Medium UFO must omit A and C from glyphOrder, groups.plist, and kerning.plist.
+    const medLib = [...files.entries()].find(([k]) => k.includes("Medium") && k.endsWith("/lib.plist"))![1];
+    assert.ok(medLib.includes("<string>B</string>") && !medLib.includes("<string>A</string>"));
+    const medGroups = [...files.entries()].find(([k]) => k.includes("Medium") && k.endsWith("/groups.plist"))![1];
+    assert.ok(medGroups.includes("<string>B</string>") && !medGroups.includes("<string>A</string>"));
+    const medKern = [...files.entries()].find(([k]) => k.includes("Medium") && k.endsWith("/kerning.plist"))![1];
+    assert.ok(!medKern.includes("<key>A</key>"));
+
+    // Round-trip keeps A sparse at 550 so widths interpolate smoothly 500 -> 550 -> 600 -> 650 -> 700.
+    const back = roundTrip(project);
+    assert.equal(back.glyphs.A.layers?.m550, undefined);
+    const widths = [400, 475, 550, 625, 700].map((wght) => instantiateProject(back, { wght }).glyphs.A.advanceWidth);
+    assert.deepEqual(widths, [500, 550, 600, 650, 700]);
   });
 });

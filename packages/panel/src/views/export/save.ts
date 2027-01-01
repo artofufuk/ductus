@@ -1,5 +1,5 @@
 /** Exports to the disk, and as downloads where there is none. */
-import { serializeGlyphs, serializeUfoSources, uniqueStyleFonts } from "@ductus/font-engine";
+import { serializeGlyphs, serializeUfoSourcesWithNotes, uniqueStyleFonts } from "@ductus/font-engine";
 import type { FontProject } from "@ductus/shared";
 import { reasonOf } from "../../lib/alert";
 import { diskProblem, writeFileAtomically } from "../../lib/atomic-write";
@@ -126,7 +126,7 @@ export function saveFolder(system: NodeSystem, target: string, wanted: Export): 
   };
   const [first] = wanted.fonts;
   if (isSource(wanted.format)) {
-    const ufoFiles = serializeUfoSources(first);
+    const { files: ufoFiles, notes: ufoNotes } = serializeUfoSourcesWithNotes(first);
     const ufoDirs = new Set<string>();
     const writtenGlifs = new Map<string, Set<string>>();
     for (const rel of ufoFiles.keys()) {
@@ -160,7 +160,7 @@ export function saveFolder(system: NodeSystem, target: string, wanted: Export): 
         // No existing glyphs directory.
       }
     }
-    return [];
+    return ufoNotes;
   }
   const { files, notes } = filesOf(wanted, zlib);
   for (const { name, bytes } of files) write(path.join("fonts", name), bytes);
@@ -194,7 +194,7 @@ export async function saveFolderInSlices(system: NodeSystem, target: string, wan
     onProgress?.(0, `Preparing ${wanted.name}…`);
     await pause(0);
     throwIfCancelled(signal);
-    const ufoFiles = serializeUfoSources(first);
+    const { files: ufoFiles, notes: ufoNotes } = serializeUfoSourcesWithNotes(first);
     const ufoDirs = new Set<string>();
     const writtenGlifs = new Map<string, Set<string>>();
     for (const rel of ufoFiles.keys()) {
@@ -236,7 +236,7 @@ export async function saveFolderInSlices(system: NodeSystem, target: string, wan
       }
     }
     onProgress?.(1, `Exported ${wanted.name}`);
-    return [];
+    return ufoNotes;
   }
   const { files, notes } = await filesOfInSlices(wanted, zlib, {
     signal,
