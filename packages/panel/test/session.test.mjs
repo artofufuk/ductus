@@ -112,6 +112,20 @@ describe("the main panel and its document", () => {
     asked.length = 0;
   });
 
+  it("shows the panel in the document workspace only when starting from Home", async (t) => {
+    const requests = [];
+    window.__adobe_cep__.requestOpenExtension = (id) => requests.push(id);
+    t.after(() => { delete window.__adobe_cep__.requestOpenExtension; });
+    ai = illustrator(bundle(), { callMs: 1 });
+    ai.document.close();
+    await open().session.begin();
+    assert.equal(ai.app.documents.length, 1);
+    assert.deepEqual(requests, ["com.artofufuk.ductus.panel"]);
+    // An existing document already has its workspace.
+    await open().session.begin();
+    assert.equal(requests.length, 1);
+  });
+
   it("draws a font, and trusts what it has drawn", async () => {
     const { session, idle } = open();
     const { drawn, artboards, left } = await session.draw(font());

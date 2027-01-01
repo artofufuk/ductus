@@ -51,6 +51,24 @@ describe("updates", () => {
   });
 });
 
+describe("the Windows installer", () => {
+  const setup = readFileSync(new URL("../../../scripts/installer.iss", import.meta.url), "utf8");
+
+  it("says where to open Ductus when setup makes no shortcuts", () => {
+    const message = /^FinishedLabelNoIcons=(.+)$/m.exec(setup)?.[1] ?? "";
+    assert.match(message, /Restart Adobe Illustrator/);
+    assert.match(message, /Window > Extensions > Ductus/);
+  });
+
+  it("does not empty the installation folder on update or removal", () => {
+    // An older uninstaller has a rule to delete everything under {app}.
+    assert.match(setup, /^UninstallLogMode=overwrite$/mi);
+    const deletes = setup.split(/^\[/m).filter((part) => /^(?:Install|Uninstall)Delete\]/i.test(part)).join("\n");
+    assert.doesNotMatch(deletes, /Name:\s*"\{app\}(?:\\\*)?"/i);
+    assert.doesNotMatch(deletes, /filesandordirs;.*\{app\}/i);
+  });
+});
+
 describe("the page of a release", () => {
   const script = fileURLToPath(new URL("../../../scripts/release-notes.mjs", import.meta.url));
   const work = mkdtempSync(join(tmpdir(), "ductus-release-"));

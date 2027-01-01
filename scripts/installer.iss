@@ -28,9 +28,13 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayName=Ductus
+; Do not inherit the instruction of earlier versions to remove the whole folder.
+UninstallLogMode=overwrite
 
 [InstallDelete]
-Type: filesandordirs; Name: "{app}\*"
+; Only the bundled script and stylesheet change names between builds.
+Type: files; Name: "{app}\client\assets\index-*.js"
+Type: files; Name: "{app}\client\assets\style-*.css"
 Type: filesandordirs; Name: "{localappdata}\Temp\cep_cache\*_com.artofufuk.ductus.*"
 
 [Files]
@@ -48,8 +52,5 @@ Root: HKCU; Subkey: "Software\Adobe\CSXS.15"; ValueType: string; ValueName: "Pla
 Root: HKCU; Subkey: "Software\Adobe\CSXS.16"; ValueType: string; ValueName: "PlayerDebugMode"; ValueData: "1"
 Root: HKCU; Subkey: "Software\Adobe\CSXS.17"; ValueType: string; ValueName: "PlayerDebugMode"; ValueData: "1"
 
-[UninstallDelete]
-Type: filesandordirs; Name: "{app}"
-
 [Messages]
-FinishedLabel=Ductus has been installed.%n%nRestart Adobe Illustrator and open Window > Extensions > Ductus.
+FinishedLabelNoIcons=Ductus has been installed.%n%nRestart Adobe Illustrator and open Window > Extensions > Ductus.

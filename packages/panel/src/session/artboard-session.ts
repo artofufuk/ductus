@@ -728,10 +728,12 @@ export class ArtboardSession {
 
   private async begin(): Promise<void> {
     // Nobody looks at the document before its font is here, or it would be read twice at once
+    let createdDoc = false;
     this.isLoading = true;
     try {
       await reloadHost();
-      await prepareDocumentInIllustrator({ familyName: this.font.familyName, layerName: layerNameOf(this.font, this.font.activeMasterId), isLooking: true });
+      const prepared = await prepareDocumentInIllustrator({ familyName: this.font.familyName, layerName: layerNameOf(this.font, this.font.activeMasterId), isLooking: true });
+      createdDoc = prepared.createdDoc;
       await this.takeOver(await documentNameFromIllustrator(), false);
     } finally {
       this.isLoading = false;
@@ -741,6 +743,8 @@ export class ArtboardSession {
     this.lastSignature = sig;
     this.openDocuments = open;
     await this.sync(true);
+    // Illustrator can leave the panel on the Home screen when it opens the first document.
+    if (createdDoc) window.__adobe_cep__?.requestOpenExtension?.("com.artofufuk.ductus.panel", "");
   }
 
   /** What the document looks like. A document with hundreds of letters is looked at bit by bit, and not while something else goes on. */
