@@ -1073,4 +1073,12 @@ print("FEA_OK", checked, skipped, changed)
     });
     assert.equal(bad.unsupported.length, 1);
   });
+
+  it("warns when encountering a variation block in a font without axes", () => {
+    const out = compileFeaLayout(
+      "conditionset h { wght 600 700; } h;\nvariation rclt h { sub A by B; } rclt;",
+      new Map([[".notdef", 0], ["A", 1], ["B", 2]])
+    );
+    assert.ok(out.warnings.some((w) => w.includes("no axes")));
+  });
 });

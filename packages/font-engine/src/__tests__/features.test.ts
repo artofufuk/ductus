@@ -280,4 +280,41 @@ print("FEA_OK")
     const scaled = setUnitsPerEm(project, 2000);
     assert.equal(scaled.features.find((f) => f.tag === "cpsp")?.code, "pos A <(wght=400:10 wght=700:40) 0 (wght=400:20 wght=700:80) 0>;");
   });
+
+  it("evaluates conditionset and variation blocks in static instances and keeps conditionset bounds unscaled on UPM change", () => {
+    const project = makeBaseProject({
+      A: makeGlyph("A", 0x41, 500, [rectCCW(0, 0, 400, 700)]),
+      "A.alt": makeGlyph("A.alt", null, 500, [rectCCW(0, 0, 420, 700)]),
+      "A.heavy": makeGlyph("A.heavy", null, 500, [rectCCW(0, 0, 450, 700)]),
+      B: makeGlyph("B", 0x42, 500, [rectCCW(0, 0, 400, 700)]),
+      "B.alt": makeGlyph("B.alt", null, 500, [rectCCW(0, 0, 430, 700)]),
+    });
+    project.axes = [
+      { tag: "wght", name: "Weight", min: 400, default: 400, max: 900 },
+      { tag: "wdth", name: "Width", min: 75, default: 100, max: 125 },
+    ];
+    project.masters = [
+      { id: "m0", name: "Regular", location: { wght: 400, wdth: 100 }, metrics: project.metrics },
+      { id: "m1", name: "Black", location: { wght: 900, wdth: 100 }, metrics: project.metrics },
+    ];
+    project.rawFeaHeader = [
+      "conditionset heavy { wght 600 900; } heavy;",
+      "conditionset wide_heavy { wght 700 900; wdth 110 125; } wide_heavy;",
+      "variation rclt heavy { sub A by A.heavy; } rclt;",
+      "variation rclt wide_heavy { sub A by A.alt; } rclt;",
+      "variation rvrn heavy { sub A' B by B.alt; } rvrn;",
+    ].join("\n");
+    const light = instantiateProject(project, { wght: 450, wdth: 100 });
+    assert.equal(light.features.find((f) => f.tag === "rclt"), undefined);
+    assert.equal(light.rawFeaHeader, undefined);
+    const heavy = instantiateProject(project, { wght: 750, wdth: 115 });
+    // First matching variation block wins for overlapping rclt conditions.
+    assert.equal(heavy.features.find((f) => f.tag === "rclt")?.code, "sub A by A.heavy;");
+    // rvrn maps to ccmp for static fonts, preserving contextual rules.
+    assert.equal(heavy.features.find((f) => f.tag === "ccmp")?.code, "sub A' B by B.alt;");
+    // setUnitsPerEm must not scale conditionset bounds.
+    const scaled = setUnitsPerEm(project, 2000);
+    assert.ok(scaled.rawFeaHeader?.includes("wght 600 900;"));
+    assert.ok(scaled.rawFeaHeader?.includes("wdth 110 125;"));
+  });
 });

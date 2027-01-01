@@ -364,6 +364,113 @@ export function evaluateFeatureScalars(code: string, axes: readonly DesignAxis[]
   });
 }
 
+/** Evaluates FEA `conditionset` and `variation` blocks at a static `location`. */
+function evaluateFeatureVariations(
+  axes: readonly DesignAxis[],
+  location: Location,
+  features: FontProject["features"],
+  rawFeaHeader: string | undefined
+): { features: FontProject["features"]; rawFeaHeader: string | undefined } {
+  if (!rawFeaHeader || (!/\bvariation\s+\w+/.test(rawFeaHeader) && !/\bconditionset\s+\w+/.test(rawFeaHeader))) {
+    return { features, rawFeaHeader };
+  }
+  const byTag = new Map(axes.map((a) => [a.tag, a]));
+  const conditionSets = new Map<string, boolean>();
+  const winningVariations = new Map<string, string>();
+  const keptChunks: string[] = [];
+
+  let i = 0;
+  const len = rawFeaHeader.length;
+  while (i < len) {
+    // Try matching top-level conditionset or variation block.
+    const rest = rawFeaHeader.slice(i);
+    const match = /^(\s*)(conditionset\s+(\S+)|variation\s+(\S+)\s+(\S+))\s*\{/.exec(rest);
+    if (match) {
+      const prefix = match[1];
+      const condName = match[3];
+      const varTag = match[4];
+      const varCond = match[5];
+      let depth = 1;
+      let j = i + match[0].length;
+      const bodyStart = j;
+      while (j < len && depth > 0) {
+        const ch = rawFeaHeader[j];
+        if (ch === "#") {
+          while (j < len && rawFeaHeader[j] !== "\n") j++;
+          continue;
+        }
+        if (ch === '"') {
+          j++;
+          while (j < len && rawFeaHeader[j] !== '"') j++;
+        } else if (ch === "{") depth++;
+        else if (ch === "}") depth--;
+        j++;
+      }
+      const body = rawFeaHeader.slice(bodyStart, j - 1);
+      const afterBrace = rawFeaHeader.slice(j);
+      const trailerMatch = /^\s*([^;\s]+)\s*;/.exec(afterBrace);
+      const end = trailerMatch ? j + trailerMatch[0].length : j;
+      if (condName) {
+        let holds = true;
+        const statements = body.replace(/#[^\n]*/g, "").split(";").map((s) => s.trim()).filter(Boolean);
+        for (const stmt of statements) {
+          const parts = stmt.split(/\s+/);
+          if (parts.length !== 3) {
+            holds = false;
+            break;
+          }
+          const axis = byTag.get(parts[0]);
+          const min = Number(parts[1]);
+          const max = Number(parts[2]);
+          if (!axis || !Number.isFinite(min) || !Number.isFinite(max)) {
+            holds = false;
+            break;
+          }
+          const at = location[axis.tag] ?? axis.default;
+          if (at < min || at > max) {
+            holds = false;
+            break;
+          }
+        }
+        conditionSets.set(condName, holds);
+      } else if (varTag && varCond) {
+        if (conditionSets.get(varCond) && !winningVariations.has(varTag)) {
+          winningVariations.set(varTag, body.trim());
+        }
+      }
+      if (prefix.includes("\n")) keptChunks.push("\n");
+      i = end;
+      continue;
+    }
+    const nl = rawFeaHeader.indexOf("\n", i);
+    if (nl < 0) {
+      keptChunks.push(rawFeaHeader.slice(i));
+      break;
+    }
+    keptChunks.push(rawFeaHeader.slice(i, nl + 1));
+    i = nl + 1;
+  }
+
+  let nextFeatures = features;
+  if (winningVariations.size > 0) {
+    nextFeatures = [...features];
+    for (const [varTag, body] of winningVariations) {
+      if (!body) continue;
+      const targetTag = varTag === "rvrn" ? "ccmp" : varTag;
+      const idx = nextFeatures.findIndex((f) => f.tag === targetTag);
+      if (idx >= 0) {
+        const existing = nextFeatures[idx];
+        const combined = existing.code.trim() ? `${existing.code.trim()}\n${body}` : body;
+        nextFeatures[idx] = { ...existing, enabled: true, autoGenerate: false, code: combined };
+      } else {
+        nextFeatures.push({ tag: targetTag, title: targetTag, enabled: true, autoGenerate: false, code: body });
+      }
+    }
+  }
+  const cleanedHeader = keptChunks.join("").replace(/\n{3,}/g, "\n\n").trim();
+  return { features: nextFeatures, rawFeaHeader: cleanedHeader || undefined };
+}
+
 /**
  * Instantiates a static single-master FontProject at the specified design-space location.
  */
@@ -381,8 +488,9 @@ export function instantiateProject(project: FontProject, location: Location, sty
   });
   const verticalKerning = interpolateVerticalKerning(project, location);
   const evalCode = (code: string) => (project.axes.length > 0 ? evaluateFeatureScalars(code, project.axes, location) : code);
-  const features = project.features.map((f) => (f.code.includes(":") ? { ...f, code: evalCode(f.code) } : f));
-  const rawFeaHeader = project.rawFeaHeader ? evalCode(project.rawFeaHeader) : project.rawFeaHeader;
+  const scaledFeatures = project.features.map((f) => (f.code.includes(":") ? { ...f, code: evalCode(f.code) } : f));
+  const scaledHeader = project.rawFeaHeader ? evalCode(project.rawFeaHeader) : project.rawFeaHeader;
+  const { features, rawFeaHeader } = evaluateFeatureVariations(project.axes, location, scaledFeatures, scaledHeader);
   return withConditionalForms(project, location, {
     ...project,
     styleName,
@@ -395,7 +503,7 @@ export function instantiateProject(project: FontProject, location: Location, sty
     kerning: interpolateKerning(project, location),
     ...(verticalKerning && { verticalKerning }),
     features,
-    ...(rawFeaHeader !== undefined && { rawFeaHeader }),
+    ...(rawFeaHeader !== undefined ? { rawFeaHeader } : { rawFeaHeader: undefined }),
     glyphs: Object.fromEntries(glyphs),
   });
 }

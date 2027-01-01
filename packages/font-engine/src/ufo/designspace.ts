@@ -438,51 +438,91 @@ export function parseDesignspace(
   const isKerningVaried = fullSources.some((source) => JSON.stringify(pairsOf(source)) !== JSON.stringify(pairsOf(base)));
   const { glyphs: mergedGlyphs, addedOrder } = mergeGlyphs(sources, base, warnings);
   const addedRuleGlyphs: string[] = [];
+  const ruleFeaBlocks: string[] = [];
+  const rulesEl = root.children.find(({ tag }) => tag === "rules");
+  const ruleProcessing = rulesEl?.attrs.processing === "last" ? "rclt" : "rvrn";
 
-  for (const ruleNode of listOf(root, "rules", "rule")) {
+  for (const [ruleIdx, ruleNode] of listOf(root, "rules", "rule").entries()) {
     const ruleName = ruleNode.attrs.name || "unnamed";
     const conditionsets = ruleNode.children.filter(({ tag }) => tag === "conditionset");
     const subs = ruleNode.children.filter(({ tag }) => tag === "sub");
-    if (conditionsets.length !== 1 || subs.length === 0) {
+    if (conditionsets.length === 0 || subs.length === 0) {
       warnings.push(`Designspace rule '${ruleName}' was not read`);
       continue;
     }
-    const conditions = conditionsets[0].children.filter(({ tag }) => tag === "condition");
-    if (conditions.length !== 1) {
-      warnings.push(`Designspace rule '${ruleName}' was not read`);
-      continue;
-    }
-    const cond = conditions[0].attrs;
-    const parsedAxis = byName.get(cond.name ?? "");
-    const hasMin = cond.minimum !== undefined && Number.isFinite(parseNumber(cond.minimum, NaN));
-    const maxVal = cond.maximum !== undefined ? parseNumber(cond.maximum, NaN) : undefined;
-    const userMin = parsedAxis && hasMin ? parsedAxis.userValue(parseNumber(cond.minimum)) : NaN;
+    const singleSet = conditionsets.length === 1 ? conditionsets[0].children.filter(({ tag }) => tag === "condition") : [];
+    const cond = singleSet.length === 1 ? singleSet[0].attrs : undefined;
+    const parsedAxis = cond ? byName.get(cond.name ?? "") : undefined;
+    const hasMin = cond?.minimum !== undefined && Number.isFinite(parseNumber(cond.minimum, NaN));
+    const maxVal = cond?.maximum !== undefined ? parseNumber(cond.maximum, NaN) : undefined;
+    const userMin = parsedAxis && hasMin ? parsedAxis.userValue(parseNumber(cond!.minimum)) : NaN;
     const userMax = parsedAxis && maxVal !== undefined && Number.isFinite(maxVal) ? parsedAxis.userValue(maxVal) : undefined;
-    // The name that stands for it has whole numbers above the lowest, see conditionalForms()
-    const isNamed = parsedAxis && Number.isInteger(userMin) && userMin >= 0 && userMin > parsedAxis.axis.min && userMin <= parsedAxis.axis.max;
-    if (!parsedAxis || !hasMin || !isNamed || (userMax !== undefined && userMax < parsedAxis.axis.max)) {
-      warnings.push(`Designspace rule '${ruleName}' was not read`);
+    // Simple single-axis lower-bound rule with integer threshold can stay as a named conditional glyph.
+    const isNamed =
+      ruleProcessing === "rvrn" &&
+      parsedAxis &&
+      Number.isInteger(userMin) &&
+      userMin >= 0 &&
+      userMin > parsedAxis.axis.min &&
+      userMin <= parsedAxis.axis.max &&
+      (userMax === undefined || userMax >= parsedAxis.axis.max);
+    if (isNamed && parsedAxis) {
+      let ok = true;
+      for (const sub of subs) {
+        const from = sub.attrs.name;
+        const to = sub.attrs.with;
+        const altName = `${from}.${parsedAxis.axis.tag}${userMin}`;
+        if (!from || !to || !mergedGlyphs[from] || !mergedGlyphs[to] || (altName !== to && mergedGlyphs[altName])) {
+          ok = false;
+          continue;
+        }
+        const { unicodes: _u, character: _c, ...alt } = mergedGlyphs[to];
+        mergedGlyphs[altName] = {
+          ...alt,
+          name: altName,
+          unicode: null,
+        };
+        if (altName !== to && !addedRuleGlyphs.includes(altName)) addedRuleGlyphs.push(altName);
+      }
+      if (!ok) warnings.push(`Designspace rule '${ruleName}' was not read`);
       continue;
     }
-    let ok = true;
-    for (const sub of subs) {
+
+    // General rule (multi-condition, max bound, non-integer threshold, or processing="last"): emit FEA conditionset + variation.
+    const subLines = subs.flatMap((sub) => {
       const from = sub.attrs.name;
       const to = sub.attrs.with;
-      const altName = `${from}.${parsedAxis.axis.tag}${userMin}`;
-      // A glyph that has the name already is another drawing
-      if (!from || !to || !mergedGlyphs[from] || !mergedGlyphs[to] || (altName !== to && mergedGlyphs[altName])) {
-        ok = false;
-        continue;
-      }
-      const { unicodes: _u, character: _c, ...alt } = mergedGlyphs[to];
-      mergedGlyphs[altName] = {
-        ...alt,
-        name: altName,
-        unicode: null,
-      };
-      if (altName !== to && !addedRuleGlyphs.includes(altName)) addedRuleGlyphs.push(altName);
+      return from && to && mergedGlyphs[from] && mergedGlyphs[to] ? [`  sub ${from} by ${to};`] : [];
+    });
+    if (subLines.length === 0) {
+      warnings.push(`Designspace rule '${ruleName}' was not read`);
+      continue;
     }
-    if (!ok) warnings.push(`Designspace rule '${ruleName}' was not read`);
+    let translated = false;
+    for (const [csIdx, csNode] of conditionsets.entries()) {
+      const csConds = csNode.children.filter(({ tag }) => tag === "condition");
+      const rangeLines: string[] = [];
+      let valid = true;
+      for (const cNode of csConds) {
+        const axis = byName.get(cNode.attrs.name ?? "");
+        if (!axis) {
+          valid = false;
+          break;
+        }
+        const min = cNode.attrs.minimum !== undefined ? axis.userValue(parseNumber(cNode.attrs.minimum)) : axis.axis.min;
+        const max = cNode.attrs.maximum !== undefined ? axis.userValue(parseNumber(cNode.attrs.maximum)) : axis.axis.max;
+        if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) {
+          valid = false;
+          break;
+        }
+        rangeLines.push(`  ${axis.axis.tag} ${formatNumber(min)} ${formatNumber(max)};`);
+      }
+      if (!valid || rangeLines.length === 0) continue;
+      const setName = `ds_rule_${ruleIdx}_${csIdx}`;
+      ruleFeaBlocks.push(`conditionset ${setName} {\n${rangeLines.join("\n")}\n} ${setName};\nvariation ${ruleProcessing} ${setName} {\n${subLines.join("\n")}\n} ${ruleProcessing};`);
+      translated = true;
+    }
+    if (!translated) warnings.push(`Designspace rule '${ruleName}' was not read`);
   }
 
   const instances = listOf(root, "instances", "instance").map((node): FontInstance => {
@@ -524,7 +564,10 @@ export function parseDesignspace(
     styleName: base.styleName,
     features: featuresSource.project!.features,
     ...(mergedLocalizedNames.length > 0 && { localizedNames: mergedLocalizedNames }),
-    ...(featuresSource.project!.rawFeaHeader !== undefined && { rawFeaHeader: featuresSource.project!.rawFeaHeader }),
+    ...(() => {
+      const combined = [featuresSource.project!.rawFeaHeader, ...ruleFeaBlocks].filter(Boolean).join("\n\n");
+      return combined ? { rawFeaHeader: combined } : {};
+    })(),
     kerningClasses,
     kerning: pairsOf(base),
     glyphOrder,

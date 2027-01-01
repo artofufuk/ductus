@@ -375,7 +375,8 @@ describe("vertical text in sources", () => {
     assert.equal(project.glyphs.dollar.layers?.mid, undefined);
     assert.ok(project.glyphs["dollar.wght700"], "expected simple rule to create dollar.wght700");
     assert.ok(warnings.some((w) => w.includes("{missing}")));
-    assert.ok(warnings.some((w) => w.includes("dollarBounded")));
+    assert.ok(project.rawFeaHeader?.includes("wght 500 700;"), project.rawFeaHeader);
+    assert.ok(project.rawFeaHeader?.includes("sub dollar by dollar.alt;"), project.rawFeaHeader);
   });
 
   it("warns on unsupported UFO data and round-trips description, weightClass, markColor, and skipExportGlyphs", () => {
@@ -457,14 +458,16 @@ describe("vertical text in sources", () => {
     assert.equal(parseUfo(source("Bold", weight(720), { I: 400 })).weightClass, 720);
   });
 
-  it("names the rules of a designspace that no glyph name can stand for", () => {
+  it("translates complex designspace rules to FEA conditionsets and warns when glyph name collides", () => {
     const rule = (name: string, minimum: number, by = "I.alt") => `<rule name="${name}"><conditionset><condition name="Own" minimum="${minimum}"/></conditionset><sub name="I" with="${by}"/></rule>`;
     const read = (axis: string, rules: string) => parseDesignspace(designspaceOf(axis, rules), both());
     const fine = read(WEIGHT, rule("fine", 700) + rule("half", 700.5) + rule("always", 400) + rule("taken", 700));
-    assert.deepEqual(fine.warnings.filter((warning) => warning.includes("rule")), ["half", "always", "taken"].map((name) => `Designspace rule '${name}' was not read`));
+    assert.deepEqual(fine.warnings.filter((warning) => warning.includes("rule")), ["Designspace rule 'taken' was not read"]);
     assert.deepEqual(Object.keys(fine.project.glyphs).filter((name) => name.includes("wght")), ["I.wght700"]);
+    assert.ok(fine.project.rawFeaHeader?.includes("wght 700.5 900;"));
+    assert.ok(fine.project.rawFeaHeader?.includes("wght 400 900;"));
     const slanted = read('<axis tag="slnt" name="Own" minimum="-900" default="400" maximum="900"/>', rule("slanted", -10));
-    assert.ok(slanted.warnings.includes("Designspace rule 'slanted' was not read"));
+    assert.ok(slanted.project.rawFeaHeader?.includes("slnt -10 900;"));
   });
 
   it("says that a color was left out which no label comes close to", () => {

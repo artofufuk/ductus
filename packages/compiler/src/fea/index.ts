@@ -208,7 +208,11 @@ export function compileFeaLayout(fea: string, glyphIds: ReadonlyMap<string, numb
       if (ranges) conditionSets.set(t[1].text, ranges);
       diagnostics.record(statement, ranges ? "done" : "unsupported");
     } else if (t[0]?.text === "variation") {
-      diagnostics.record(statement, options.axes ? blocks.variationBlock(statement, new Set(conditionSets.keys())) : "done");
+      if (!options.axes || options.axes.length === 0) {
+        diagnostics.warn(statement, "ignored because the font has no axes", "GSUB");
+      } else {
+        diagnostics.record(statement, blocks.variationBlock(statement, new Set(conditionSets.keys())));
+      }
     } else {
       diagnostics.record(statement, "unsupported");
     }
