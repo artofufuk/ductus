@@ -17,9 +17,10 @@ import { trueTypeOutlines, type OutlineReader } from "./glyf.js";
 import { list16, membersOf, readClasses, readCoverage, readLayout } from "./layout.js";
 import { nameFields, readAllNames, readCmap, readNames, readPostNames, readVariationSequences } from "./names.js";
 import { at as itemAt } from "./present.js";
-import { anchorAt, flatMarkLookups, kerningVaries, readAnchors, readKerning, readVerticalKerning, verticalKerningVaries, type ReadAnchor } from "./positioning.js";
+import { anchorAt, kerningVaries, readAnchors, readKerning, readVerticalKerning, verticalKerningVaries, type ReadAnchor } from "./positioning.js";
 import { GLYPH_CLASS } from "../otl/gdef.js";
 import { CLASS_GLYPH_CATEGORY, isMarkCharacter } from "../positioning/kerning-parts.js";
+import { flatMarkLookups } from "./flat-marks.js";
 import { readPositionRules } from "./position-rules.js";
 import { ClassNames, type GlyphNames } from "./rules.js";
 import { readSubstitutions } from "./substitution.js";
@@ -213,10 +214,16 @@ function* read(bytes: Uint8Array, options: ReadFontOptions, collectionLabel: { v
   } catch {
     warnings.push("The font's positioning table (GPOS) is damaged and was skipped");
   }
+  const classOf = gdef && gdef.u16(4) !== 0 ? readClasses(gdef, gdef.u16(4)) : new Map<number, number>();
   let flatMarks = new Set<number>();
   let anchors = new Map<number, ReadAnchor[]>();
   try {
-    flatMarks = flatMarkLookups(gpos);
+    const gidOf = new Map(glyphNames.map((name, gid) => [name, gid]));
+    flatMarks = flatMarkLookups(gpos, {
+      codepointOf: (gid) => codepoints.get(gid)?.[0],
+      characterOf: (gid) => characterOf(gid, codepoints, glyphNames, gidOf),
+      ...(classOf.size > 0 && { isMark: (gid: number) => classOf.get(gid) === GLYPH_CLASS.mark }),
+    });
     anchors = readAnchors(gpos, (gid) => codepoints.get(gid)?.[0], flatMarks);
   } catch {
     flatMarks = new Set();
@@ -369,12 +376,16 @@ function* read(bytes: Uint8Array, options: ReadFontOptions, collectionLabel: { v
     if (glyphs[name]?.unicode === null && !mentioned.has(name) && !inUse.has(name)) delete glyphs[name];
   }
   // Store all four GDEF glyph classes directly on each glyph so base combining characters, marks, ligatures, and components survive round-trip.
-  const classOf = gdef && gdef.u16(4) !== 0 ? readClasses(gdef, gdef.u16(4)) : new Map<number, number>();
   const isMark = (gid: number) => (classOf.size > 0 ? classOf.get(gid) === GLYPH_CLASS.mark : (codepoints.get(gid) ?? []).some(isMarkCharacter));
   for (const [gid, cls] of classOf) {
     const category = CLASS_GLYPH_CATEGORY[cls];
     const glyph = glyphs[nameOf(gid)];
     if (category && glyph) glyph.category = category;
+  }
+  // A mark without a class is a letter to the rules of this font, and would be a mark to those of a compiled one
+  for (const [gid, own] of classOf.size > 0 ? codepoints : []) {
+    const glyph = glyphs[nameOf(gid)];
+    if (glyph && !classOf.has(gid) && own.some(isMarkCharacter)) glyph.category = "base";
   }
   if (damaged.length > 0) warnings.push(`Outlines that could not be read: ${[...new Set(damaged)].slice(0, 8).join(", ")}`);
 
@@ -462,6 +473,21 @@ function* read(bytes: Uint8Array, options: ReadFontOptions, collectionLabel: { v
   if (project.metrics.capHeight === 0) project.metrics.capHeight = topOf(glyphs.H) ?? 700;
   if (project.metrics.xHeight === 0) project.metrics.xHeight = topOf(glyphs.x) ?? 500;
   return { project, warnings };
+}
+
+/** The character of a glyph, or of the one that its name makes it a form or a part of: `beh-ar.init`, `uni0628.fina`, `lam_alef-ar`. */
+function characterOf(gid: number, codepoints: ReadonlyMap<number, number[]>, names: readonly string[], gidOf: ReadonlyMap<string, number>): number | undefined {
+  const own = codepoints.get(gid)?.[0];
+  if (own !== undefined) return own;
+  const stem = names[gid]?.split(".")[0] ?? "";
+  for (const name of [stem, stem.split("_")[0] ?? ""]) {
+    const other = gidOf.get(name);
+    const cp = other === undefined ? undefined : codepoints.get(other)?.[0];
+    if (cp !== undefined) return cp;
+  }
+  const hex = /^(?:uni([0-9A-F]{4})|u([0-9A-F]{4,6})$)/.exec(stem);
+  const cp = hex ? parseInt(hex[1] ?? hex[2] ?? "", 16) : undefined;
+  return cp !== undefined && cp <= 0x10ffff ? cp : undefined;
 }
 
 const topOf = (glyph: Pick<GlyphData, "contours"> | undefined): number | undefined => {

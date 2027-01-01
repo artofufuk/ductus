@@ -361,109 +361,11 @@ const isBelow = (cp: number) =>
   (cp >= 0x316 && cp <= 0x319) || (cp >= 0x31c && cp <= 0x320) || (cp >= 0x323 && cp <= 0x326) || (cp >= 0x329 && cp <= 0x333) || cp === 0x339 || (cp >= 0x33a && cp <= 0x33c);
 const isAttached = (cp: number) => cp === 0x327 || cp === 0x328 || cp === 0x321 || cp === 0x322;
 
-/**
- * Determines which `mark` (type 4/5) and `mkmk` (type 6) lookups can be
- * represented losslessly as flat editable anchors across all declared
- * language systems, without conflicting flags, mark filtering sets, or
- * overlapping `(base, mark)` offsets. Any lookup excluded here is emitted
- * verbatim as FEA by `readPositionRules()`.
- */
-export function flatMarkLookups(gpos: LayoutTable): Set<number> {
-  const flat = new Set<number>();
-  const allSystems = new Set(gpos.uses.map((u) => `${u.script}/${u.language}`));
-  const checkTag = (tag: "mark" | "mkmk", allowedTypes: number[]) => {
-    const uses = gpos.uses.filter((u) => u.tag === tag);
-    const systemsByLookup = new Map<number, Set<string>>();
-    for (const use of uses) {
-      const sysKey = `${use.script}/${use.language}`;
-      for (const idx of use.lookups) {
-        const lookup = gpos.lookups[idx];
-        if (!lookup || !allowedTypes.includes(lookup.type)) continue;
-        let set = systemsByLookup.get(idx);
-        if (!set) {
-          set = new Set();
-          systemsByLookup.set(idx, set);
-        }
-        set.add(sysKey);
-      }
-    }
-    const indices = [...systemsByLookup.keys()].sort((a, b) => a - b);
-    const pairOffsets = new Map<string, string>();
-    const conflicted = new Set<number>();
-    const pairOwner = new Map<string, number>();
-    const filterSets = new Set<number>();
-    if (tag === "mkmk") {
-      for (const idx of indices) {
-        const lookup = gpos.lookups[idx];
-        if (lookup && (lookup.flag & 0x10)) filterSets.add(lookup.markSet);
-      }
-    }
-
-    for (const idx of indices) {
-      const lookup = gpos.lookups[idx];
-      if (!lookup) continue;
-      const systems = systemsByLookup.get(idx)!;
-      // Must apply uniformly to every language system declared in the table.
-      const uniform = allSystems.size <= 1 || [...allSystems].every((sys) => systems.has(sys));
-      // Allowed lookup flags: 0 for mark; 0 or USE_MARK_FILTERING_SET (0x10) for mkmk (single shared filtering set).
-      const flagOk = tag === "mark" ? lookup.flag === 0 : (lookup.flag & ~0x10) === 0 && filterSets.size <= 1;
-      if (!uniform || !flagOk) {
-        conflicted.add(idx);
-        continue;
-      }
-      for (const sub of lookup.subtables) {
-        if (lookup.type === LOOKUP.markToLigature) {
-          for (const { marks, ligatures } of ligatureAttachmentsOf(sub)) {
-            for (const [markGid, [, ,]] of marks) {
-              const markEntry = marks.find(([g]) => g === markGid)![1];
-              for (const { gid: baseGid, component, at } of ligatures) {
-                const key = `L:${baseGid}:${component}:${markGid}`;
-                const delta = `${at[0] - markEntry[0]},${at[1] - markEntry[1]}`;
-                const prev = pairOffsets.get(key);
-                if (prev !== undefined && prev !== delta) {
-                  conflicted.add(idx);
-                  conflicted.add(pairOwner.get(key)!);
-                } else {
-                  pairOffsets.set(key, delta);
-                  pairOwner.set(key, idx);
-                }
-              }
-            }
-          }
-        } else {
-          for (const { marks, bases } of attachmentsOf(sub)) {
-            for (const [markGid, mAt] of marks) {
-              for (const [baseGid, bAt] of bases) {
-                const key = `${baseGid}:${markGid}`;
-                const delta = `${bAt[0] - mAt[0]},${bAt[1] - mAt[1]}`;
-                const prev = pairOffsets.get(key);
-                if (prev !== undefined && prev !== delta) {
-                  conflicted.add(idx);
-                  conflicted.add(pairOwner.get(key)!);
-                } else {
-                  pairOffsets.set(key, delta);
-                  pairOwner.set(key, idx);
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-    for (const idx of indices) {
-      if (!conflicted.has(idx)) flat.add(idx);
-    }
-  };
-  checkTag("mark", [LOOKUP.markToBase, LOOKUP.markToLigature]);
-  checkTag("mkmk", [LOOKUP.markToMark]);
-  return flat;
-}
-
 /** Anchors by glyph ID, named after where the marks of their class go: `top` on a base and `_top` on a mark. */
 export function readAnchors(
   gpos: LayoutTable,
   codepointOf: (gid: number) => number | undefined,
-  flatLookups: ReadonlySet<number> = flatMarkLookups(gpos)
+  flatLookups: ReadonlySet<number>
 ): Map<number, ReadAnchor[]> {
   const anchors = new Map<number, ReadAnchor[]>();
   const place = (gid: number, name: string) => anchors.get(gid)?.find((anchor) => anchor.name === name);
@@ -565,7 +467,7 @@ export function readAnchors(
 type Movement = [x: VariationRow | null, y: VariationRow | null];
 type VariationRow = [outer: number, inner: number];
 type Place = readonly [x: number, y: number, vary: Movement | null];
-type Placed = [gid: number, at: Place];
+export type Placed = [gid: number, at: Place];
 
 export interface ReadAnchor extends GlyphAnchor {
   vary?: Movement;
@@ -578,7 +480,7 @@ export function anchorAt({ name, x, y, vary }: ReadAnchor, deltaAt?: DeltaAt): G
 }
 
 /** The marks and bases of each mark class of a subtable. */
-function attachmentsOf(t: View): { marks: Placed[]; bases: Placed[] }[] {
+export function attachmentsOf(t: View): { marks: Placed[]; bases: Placed[] }[] {
   const [marks, bases] = [readCoverage(t, t.u16(2)), readCoverage(t, t.u16(4))];
   const classCount = t.u16(6);
   const [marksAt, basesAt] = [t.u16(8), t.u16(10)];
@@ -600,7 +502,7 @@ function attachmentsOf(t: View): { marks: Placed[]; bases: Placed[] }[] {
 }
 
 /** The marks and ligature component anchors of each mark class of a MarkLigPos subtable. */
-function ligatureAttachmentsOf(t: View): { marks: Placed[]; ligatures: { gid: number; component: number; at: Place }[] }[] {
+export function ligatureAttachmentsOf(t: View): { marks: Placed[]; ligatures: { gid: number; component: number; at: Place }[] }[] {
   const [marks, ligs] = [readCoverage(t, t.u16(2)), readCoverage(t, t.u16(4))];
   const classCount = t.u16(6);
   const [marksAt, ligsAt] = [t.u16(8), t.u16(10)];
