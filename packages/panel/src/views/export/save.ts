@@ -1,8 +1,10 @@
 /** Exports to the disk, and as downloads where there is none. */
+import { sanitizePostScriptName } from "@ductus/compiler";
 import { serializeGlyphsWithNotes, serializeUfoSourcesWithNotes, uniqueStyleFonts } from "@ductus/font-engine";
 import type { FontProject } from "@ductus/shared";
 import { reasonOf } from "../../lib/alert";
 import { diskProblem, writeFileAtomically } from "../../lib/atomic-write";
+import { safeFileBase } from "../../lib/file-names";
 import { pause } from "../../lib/slices";
 import type { NodeSystem } from "../../lib/system";
 import { isSource, isVariable, type ExportFormat } from "./formats";
@@ -35,17 +37,33 @@ const throwIfCancelled = (signal?: AbortSignal) => {
   if (signal?.aborted) throw new ExportCancelledError();
 };
 
-const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
-
-function safeFileBase(name: string): string {
-  const cleaned = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/g, "") || "font";
-  return RESERVED_NAME.test(cleaned) ? `_${cleaned}` : cleaned;
+/** File names and the names inside the fonts lose different characters. Keep both sets unique. */
+function namedFonts(fonts: readonly FontProject[], name: string) {
+  if (fonts.length <= 1) return fonts.map((font) => ({ font, fileName: safeFileBase(name) }));
+  const named = uniqueStyleFonts(fonts);
+  const originals = named.map((font) => font.postscriptName);
+  const compiled = named.map((font) => {
+    const postscriptName = sanitizePostScriptName(font.postscriptName);
+    return postscriptName === font.postscriptName ? font : { ...font, postscriptName };
+  });
+  // Keep an already usable name even when another style would turn into it.
+  const unchanged = compiled.map((font, i) => font.postscriptName === originals[i] ? originals[i] : undefined);
+  const styles = unchanged.every(Boolean) ? named : uniqueStyleFonts(compiled, unchanged);
+  const used = new Set(originals.map((original) => original.toLowerCase()));
+  return styles.map((font, i) => {
+    const base = safeFileBase(originals[i]);
+    let fileName = base;
+    if (base !== originals[i]) {
+      for (let n = 2; used.has(fileName.toLowerCase()); n++) fileName = `${base}-${n}`;
+      used.add(fileName.toLowerCase());
+    }
+    return { font, fileName };
+  });
 }
 
 function filesOf({ fonts, name, format, options }: Export, zlib: NodeSystem["zlib"] = null): { files: FontFile[]; notes: string[] } {
   const compress = zlib && ((data: Uint8Array) => new Uint8Array(zlib.brotliCompressSync(data)));
-  const named = fonts.length > 1 ? uniqueStyleFonts(fonts) : fonts;
-  const made = named.map((font) => fontFilesOf(font, named.length > 1 ? safeFileBase(font.postscriptName) : name, format, options, compress));
+  const made = namedFonts(fonts, name).map(({ font, fileName }) => fontFilesOf(font, fileName, format, options, compress));
   return { files: made.flatMap(({ files }) => files), notes: made.flatMap(({ notes }) => notes) };
 }
 
@@ -57,13 +75,12 @@ async function filesOfInSlices({ fonts, name, format, options }: Export, zlib: N
   const { signal, onProgress } = control;
   throwIfCancelled(signal);
   const compress = zlib && ((data: Uint8Array) => new Uint8Array(zlib.brotliCompressSync(data)));
-  const named = fonts.length > 1 ? uniqueStyleFonts(fonts) : fonts;
+  const named = namedFonts(fonts, name);
   const files: FontFile[] = [];
   const notes: string[] = [];
   for (let i = 0; i < named.length; i++) {
     throwIfCancelled(signal);
-    const font = named[i];
-    const fileName = named.length > 1 ? safeFileBase(font.postscriptName) : name;
+    const { font, fileName } = named[i];
     onProgress?.(i / named.length, named.length > 1 ? `Exporting ${i + 1}/${named.length}: ${fileName}` : `Exporting ${fileName}…`);
     if (!(skipFirstPause && i === 0)) await pause(0);
     throwIfCancelled(signal);

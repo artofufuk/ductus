@@ -117,6 +117,11 @@ describe("files for this user alone", () => {
     try {
       assert.ok(leaveProject("sync", font));
       assert.deepEqual(files.readdirSync(join(home, "Library", "Local", "Ductus", "Temporary")), ["sync"]);
+      openWebTest({ ...font, postscriptName: "NUL" });
+      const [program, [page]] = opened[0];
+      assert.equal(program, "explorer.exe");
+      assert.equal(basename(page), "_NUL.html");
+      assert.ok(files.readFileSync(page, "utf8").startsWith("<!doctype html>"));
     } finally {
       if (before === undefined) delete process.env.LOCALAPPDATA;
       else process.env.LOCALAPPDATA = before;

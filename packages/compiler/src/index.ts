@@ -13,6 +13,7 @@ export { buildGsubFromFea, compileFeaLayout, feaNameLanguage, glyphRange, parseF
 export type { FeaDiagnostic, FeaLayout, FeaLayoutOptions, FeaTableOverrides, GsubBuildResult } from "./fea/index.js";
 export { encodeBaseTable } from "./tables/base.js";
 export { standardPlace, verticalFields, verticalPlace, type VerticalPlace } from "./tables/vertical.js";
+export { sanitizePostScriptName } from "./tables/name.js";
 export { colorLayers } from "./color.js";
 export { moveGradient, paintKey, plainColor } from "./gradient.js";
 export { automaticHinting, resolveHinting, type Hinting } from "./hinting/zones.js";

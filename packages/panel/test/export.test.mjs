@@ -9,6 +9,7 @@ import { dialogs, loadViews, show } from "./dom.mjs";
 import { smallFont, withMasters } from "./letters-for-tests.mjs";
 
 const [{ createBlankProject }, engine, { ExportView }, { StudioShell }, { takeOver }, { FeaturesView }, saveMod, { CollectionPickerDialog }, { pickFontFromPath }, compiler] = await loadViews("@ductus/font-engine", "/src/views/ExportView.tsx", "/src/components/StudioShell.tsx", "/src/lib/handover.ts", "/src/views/FeaturesView.tsx", "/src/views/export/save.ts", "/src/components/CollectionPickerDialog.tsx", "/src/lib/open-font.ts", "@ductus/compiler");
+const { saveFolder } = saveMod;
 const one = smallFont(createBlankProject());
 const three = withMasters(engine, one);
 
@@ -105,6 +106,47 @@ describe("the export dialog", () => {
     assert.deepEqual(files, ["Test-Kalin.otf", "Test-Kalin2.otf", "Test-W500.otf", "Test-W700.otf"]);
     const names = files.map((file) => fontIn("Named", "fonts", file).postscriptName);
     assert.deepEqual(names, ["Test-Kalin", "Test-Kalin2", "Test-W500", "Test-W700"]);
+  });
+
+  it("keeps each style when Windows file names coincide after replacing forbidden characters", async () => {
+    const instances = [
+      { name: "Regular", location: { wght: 400 }, postscriptName: "Family?A" },
+      { name: "Bold", location: { wght: 700 }, postscriptName: "Family_A" },
+      { name: "Heavy", location: { wght: 800 }, postscriptName: "Family*A" },
+    ];
+    const view = await open({ ...three, instances });
+    await view.choose("Regular", "All 3 Styles");
+    save.answer = "İstanbul #1";
+    await view.press("Export…");
+    await waitExport(view);
+    const files = readdirSync(join(folder, save.answer, "fonts"));
+    assert.equal(files.length, instances.length);
+    assert.equal(new Set(files.map((name) => name.toLowerCase())).size, instances.length);
+    const written = files.map((file) => fontIn(save.answer, "fonts", file));
+    assert.deepEqual(written.map((font) => font.styleName).sort(), ["Bold", "Heavy", "Regular"]);
+    assert.deepEqual(written.map((font) => font.postscriptName).sort(), ["FamilyA", "FamilyA2", "Family_A"]);
+    assert.equal(fontIn(save.answer, "fonts", "Family_A.otf").styleName, "Bold");
+    assert.match(readFileSync(join(folder, save.answer, "specimen.html"), "utf8"), /fonts\/Family_A-2\.otf/);
+  });
+
+  it("suggests safe names for Windows devices even before another extension", async () => {
+    const view = await open({ ...three, instances: [{ name: "Regular", location: { wght: 400 }, postscriptName: "Con.Book" }] });
+    save.answer = null;
+    await view.press("Export…");
+    await waitExport(view);
+    assert.deepEqual(save.asked, [["_Con.Book.otf", "otf"]]);
+  });
+
+  it("keeps Windows device names and their escaped counterparts apart in a release folder", () => {
+    const fonts = ["CON", "_con", "CON.", "lpt1.Book", "LPT1Book"].map((postscriptName) => ({ ...one, postscriptName }));
+    const system = { fs: require("node:fs"), path: require("node:path"), zlib: require("node:zlib") };
+    const target = join(folder, "Devices");
+    saveFolder(system, target, { fonts, name: "Test", format: "ttf", options: { autohint: false, includeKerningAndMarks: true } });
+    const files = readdirSync(join(target, "fonts")).sort();
+    assert.deepEqual(files, ["LPT1Book.ttf", "_CON-2.ttf", "_CON-3.ttf", "_con.ttf", "_lpt1.Book.ttf"]);
+    const names = files.map((file) => fontIn("Devices", "fonts", file).postscriptName.toLowerCase());
+    assert.equal(new Set(names).size, fonts.length);
+    assert.equal(fontIn("Devices", "fonts", "LPT1Book.ttf").postscriptName, "LPT1Book");
   });
 
   it("writes variable fonts, web fonts and sources", async () => {

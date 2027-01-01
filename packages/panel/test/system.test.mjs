@@ -16,7 +16,29 @@ globalThis.window = Object.assign(globalThis, {
   },
 });
 
-const [{ askWhatToOpen, askWhereToSave, fontFiles }, { openFont }] = await loadModules("/src/lib/system.ts", "@ductus/font-engine");
+const [{ askWhatToOpen, askWhereToSave, fontFiles }, { openFont }, { reloadHost }] = await loadModules(
+  "/src/lib/system.ts", "@ductus/font-engine", "/src/lib/cep.ts"
+);
+
+describe("the Illustrator host script", () => {
+  it("keeps literal percent escapes in the extension folder when Illustrator decodes the path", async () => {
+    const folder = "C:/Tasarım%20#1";
+    for (const raw of ["file:///C:/Tasar%C4%B1m%2520%231", "file://C:/Tasar%C4%B1m%2520%231", "C:\\Tasarım%20#1", folder]) {
+      let called;
+      window.__adobe_cep__ = {
+        getSystemPath: () => raw,
+        evalScript: (script, done) => { called = script; done("loaded"); },
+      };
+      try {
+        await reloadHost();
+        const argument = JSON.parse(called.match(/^\$\.evalFile\((.+)\);/)[1]);
+        assert.equal(decodeURIComponent(argument).replaceAll("\\", "/"), folder + "/host/index.jsx", raw);
+      } finally {
+        delete window.__adobe_cep__;
+      }
+    }
+  });
+});
 
 describe("dialog path normalization", () => {
   it("preserves UNC hosts and normalizes local file URIs", () => {
