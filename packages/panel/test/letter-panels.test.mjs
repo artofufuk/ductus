@@ -2,7 +2,7 @@
 import { act } from "react";
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { dialogs, loadViews, pointer, show } from "./dom.mjs";
+import { clipboard, dialogs, loadViews, pointer, show } from "./dom.mjs";
 import { smallFont, withMasters } from "./letters-for-tests.mjs";
 
 const NAMES = ["Accents", "Alternates", "Anchors", "Languages", "OpenType"];
@@ -152,6 +152,73 @@ describe("the languages panel", () => {
 
 describe("the ligatures panel", () => {
   const rowOf = (text) => shown.rows().find((row) => row.title.startsWith(text));
+
+  it("leaves parts, letters kept out of the font and empty ligature inputs out of the list", async () => {
+    const hidden = ["_part.arch", "_part.arch.Width", "_stem_left", "f__b", "f_", "f_.ss01", ".notdef"];
+    const font = fontOf(
+      ...hidden.map((name) => letter(name, null, [])),
+      letter("A.ss02", null, [], { export: false }),
+      letter("f_i", 0xfb01, [], { export: false }),
+      letter("fl", 0xfb02, [], { export: false }),
+      letter("f_b", null, []),
+      letter("A.ss01", null, [])
+    );
+    const view = await open("Alternates", font);
+    for (const name of [...hidden, "A.ss02", "f_i", "fl"]) assert.ok(!rowOf(name + " "), name);
+    assert.ok(rowOf("f_b (liga)"));
+    assert.ok(rowOf("A.ss01 (ss01)"));
+    await view.press("Copy FEA");
+    assert.match(clipboard.text, /sub f b by f_b;/);
+    assert.doesNotMatch(clipboard.text, /_part|_stem|f__b|A\.ss02|by (f_i|fl);/);
+    await view.press("Enable Standard");
+    assert.ok(!engine.hasFeatureRule(view.font(), "liga", "sub f i by f_i;"));
+    assert.ok(!engine.hasFeatureRule(view.font(), "liga", "sub f l by fl;"));
+    assert.ok(engine.hasFeatureRule(view.font(), "liga", "sub f f by f_f;"));
+  });
+
+  it("leaves out rules whose input is kept out of the font, even when the target has another name", async () => {
+    const view = await open("Alternates", fontOf(
+      letter("i", 0x69, [], { export: false }),
+      letter("fi", 0xfb01, []),
+      letter("i.ss01", null, []),
+      letter("i_b", null, [])
+    ));
+    for (const name of ["fi", "i.ss01", "i_b", "i_j"]) assert.ok(!rowOf(name + " "), name);
+    await view.press("Copy FEA");
+    assert.doesNotMatch(clipboard.text, /sub [^;]*\bi\b/);
+    await view.press("Enable Standard");
+    assert.ok(!engine.hasFeatureRule(view.font(), "liga", "sub f i by fi;"));
+    assert.ok(engine.hasFeatureRule(view.font(), "liga", "sub f l by f_l;"));
+  });
+
+  it("refuses a helper or an excluded target in Add Rule and keeps an explicit tag", async () => {
+    const view = await open("Alternates", fontOf(capital("A"), letter("A.ss02", null, [], { export: false })));
+    await view.press("Add Rule");
+    await view.fill("Feature Tag", "ss02", null);
+    for (const input of ["_stem_left", "A"]) {
+      await view.fill("Input Glyphs", input);
+      assert.match(view.state().statusMessage, /cannot be used/);
+      assert.deepEqual(opened, []);
+    }
+    await view.fill("Feature Tag", "salt", null);
+    await view.press("Click or press Enter to create artboard & rule");
+    assert.equal(opened[0][0], "A.salt");
+    assert.ok(engine.hasFeatureRule(view.font(), "salt", "sub A by A.salt;"));
+  });
+
+  it("uses the same tag for the suggested name, the artboard and the switch when the tag is cleared", async () => {
+    const view = await open("Alternates", fontOf(capital("A"), letter("A.ss01", null, []), letter("f_b", null, [])));
+    for (const [input, tag, target] of [["A", "ss01", "A.ss01"], ["f b", "liga", "f_b"]]) {
+      await view.press("Add Rule");
+      await view.fill("Feature Tag", "", null);
+      await view.fill("Input Glyphs", input, null);
+      assert.equal(view.button("Click or press Enter to create artboard & rule").textContent, target);
+      await view.key("Enter");
+      assert.equal(opened.at(-1)[0], target);
+      assert.ok(engine.hasFeatureRule(view.font(), tag, `sub ${input} by ${target};`));
+      assert.equal(view.button(`Toggle ${tag} rule for ${target}`).getAttribute("aria-checked"), "true");
+    }
+  });
 
   it("finds every ligature by its letters", async () => {
     const view = await open("Alternates", turkish);

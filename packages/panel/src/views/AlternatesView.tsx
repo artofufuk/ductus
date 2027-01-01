@@ -4,7 +4,8 @@ import { GlyphPicture } from "../components/GlyphPicture";
 import { Icon } from "../components/Icons";
 import { Windowed } from "../components/Windowed";
 import { ToolbarFooter } from "../components/ToolbarFooter";
-import { codepointForGlyphName, glyphNameForCharacter, hasFeatureRule, setFeatureRule } from "@ductus/font-engine";
+import { codepointForGlyphName, glyphNameForCharacter, hasFeatureRule, isPart, setFeatureRule } from "@ductus/font-engine";
+import type { FontProject } from "@ductus/shared";
 import { copyText } from "../lib/clipboard";
 import { useStudio } from "../state/project-store";
 
@@ -27,6 +28,13 @@ const KNOWN_FEATURE_TAGS = new Set([
 ]);
 
 const VALID_CUSTOM_TAG = /^[A-Za-z0-9]{1,4}$/;
+
+/** Letters can be drawn later. Parts, missing names and letters left out of the font cannot take part in a rule. */
+function excludedGlyph(project: FontProject, row: FeatureRow): string | undefined {
+  return [row.target, ...row.input.split(" ")].find((name) =>
+    isPart(name) || project.glyphs[name]?.export === false || name.split(".", 1)[0].split("_").includes("")
+  );
+}
 
 function isKnownFeatureTag(tag: string): boolean {
   return KNOWN_FEATURE_TAGS.has(tag) || /^ss(0[1-9]|1[0-9]|20)$/.test(tag) || /^cv(0[1-9]|[1-9][0-9])$/.test(tag);
@@ -90,39 +98,28 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
     dispatch({ type: "COMMIT_PROJECT", project: setFeatureRule(project, row.tag, ruleOf(row), !isRuleActive(row)) });
   };
 
-  const rows = useMemo<FeatureRow[]>(() => {
-    const map = new Map<string, FeatureRow>();
-    for (const row of DEFAULT_LIGATURES) {
+  const defaults = useMemo(() => {
+    return DEFAULT_LIGATURES.map((row) => {
       // A font may have it under the name of its character, such as "fi" or "uniFB01"
       const own = project.glyphs[row.target] || row.unicode === null ? undefined : glyphNameForCharacter(project, row.unicode);
-      const target = own ?? row.target;
-      map.set(target, own ? { ...row, target } : row);
-    }
+      return own ? { ...row, target: own } : row;
+    }).filter((row) => excludedGlyph(project, row) === undefined);
+  }, [project.glyphs, project.glyphOrder]);
+
+  const rows = useMemo<FeatureRow[]>(() => {
+    const map = new Map(defaults.map((row) => [row.target, row]));
     for (const g of Object.values(project.glyphs)) {
-      if (g.name.startsWith(".")) continue;
-      if ((g.name.includes(".") || g.name.includes("_")) && !map.has(g.name)) {
-        if (g.name.includes(".")) {
-          const dot = g.name.indexOf(".");
-          const base = g.name.slice(0, dot);
-          const ext = g.name.slice(dot + 1);
-          const tag = featureTagForSuffix(base, ext);
-          map.set(g.name, {
-            tag,
-            input: base.includes("_") ? base.split("_").join(" ") : base,
-            target: g.name,
-            label: g.name,
-            unicode: g.unicode
-          });
-        } else {
-          map.set(g.name, {
-            tag: "liga",
-            input: g.name.split("_").join(" "),
-            target: g.name,
-            label: g.name.replace(/_/g, ""),
-            unicode: g.unicode
-          });
-        }
-      }
+      const dot = g.name.indexOf(".");
+      if (dot === 0 || (dot < 0 && !g.name.includes("_")) || map.has(g.name)) continue;
+      const base = dot < 0 ? g.name : g.name.slice(0, dot);
+      const row: FeatureRow = {
+        tag: dot < 0 ? "liga" : featureTagForSuffix(base, g.name.slice(dot + 1)),
+        input: base.split("_").join(" "),
+        target: g.name,
+        label: dot < 0 ? g.name.replace(/_/g, "") : g.name,
+        unicode: g.unicode
+      };
+      if (excludedGlyph(project, row) === undefined) map.set(g.name, row);
     }
     const q = activeQuery.toLowerCase();
     return Array.from(map.values()).filter(
@@ -135,23 +132,17 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
         r.target.toLowerCase().includes(q) ||
         r.label.toLowerCase().includes(q)
     );
-  }, [activeQuery, project.glyphs]);
+  }, [activeQuery, defaults, project.glyphs]);
 
   const handleOpenRow = (row: FeatureRow) => {
     onOpenGlyph(row.target, previewOf(row), row.unicode);
   };
 
-  const derivedTarget = useMemo(() => {
-    const tokens = newInput.trim().split(/\s+/).filter(Boolean);
-    if (tokens.length === 0) return "";
-    const tag = newTag.trim() || "liga";
-    if (tokens.length > 1) return tokens.join("_");
-    return `${tokens[0]}.${tag}`;
-  }, [newInput, newTag]);
+  const tokens = newInput.trim().split(/\s+/).filter(Boolean);
+  const tag = newTag.trim() || (tokens.length > 1 ? "liga" : "ss01");
+  const derivedTarget = tokens.length === 1 ? `${tokens[0]}.${tag}` : tokens.join("_");
 
   const handleAddRule = () => {
-    const tokens = newInput.trim().split(/\s+/).filter(Boolean);
-    const tag = newTag.trim() || (tokens.length > 1 ? "liga" : "ss01");
     if (!VALID_CUSTOM_TAG.test(tag)) {
       dispatch({ type: "SET_STATUS", message: `Feature tag '${tag}' must be 1 to 4 letters or digits` });
       return;
@@ -164,6 +155,11 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
       label: tokens.length > 1 ? tokens.join("") : derivedTarget,
       unicode: null
     };
+    const invalid = excludedGlyph(project, row);
+    if (invalid !== undefined) {
+      dispatch({ type: "SET_STATUS", message: `'${invalid}' cannot be used in a substitution. Choose an exported glyph with a complete name.` });
+      return;
+    }
     if (!isRuleActive(row)) toggleRule(row);
     onOpenGlyph(row.target, previewOf(row), row.unicode);
     setNewInput("");
@@ -171,7 +167,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
   };
 
   const handleEnableStandardLiga = () => {
-    const next = DEFAULT_LIGATURES.filter((row) => row.tag === "liga").reduce((own, row) => setFeatureRule(own, row.tag!, ruleOf(row), true), project);
+    const next = defaults.filter((row) => row.tag === "liga").reduce((own, row) => setFeatureRule(own, row.tag!, ruleOf(row), true), project);
     dispatch({ type: "COMMIT_PROJECT", project: next, message: "Enabled standard ligatures" });
   };
 

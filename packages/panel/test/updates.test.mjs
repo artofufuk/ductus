@@ -63,7 +63,11 @@ describe("the page of a release", () => {
     files.forEach((file, i) => assert.ok(text.includes(`${createHash("sha256").update(`installer ${i}`).digest("hex")}  ${["Ductus-macOS.pkg", "Ductus-Windows.exe"][i]}\n`), file));
 
     // The notice of a new version shows the beginning, which says what it is about when the changelog does
-    const section = readFileSync(new URL("../../../CHANGELOG.md", import.meta.url), "utf8").split(/^## .*\n+/m)[1];
+    // Unreleased changes can precede the version whose installers are being published.
+    const changelog = readFileSync(new URL("../../../CHANGELOG.md", import.meta.url), "utf8");
+    const release = changelog.split(/^## /m).find((entry) => entry.split(/\s/, 1)[0] === VERSION);
+    assert.ok(release, `Missing changelog section for ${VERSION}`);
+    const section = release.slice(release.indexOf("\n") + 1).trimStart();
     assert.ok(text.startsWith(section.startsWith("#") || section.startsWith("- ") ? "Installers for" : section.slice(0, 100)));
     assert.match(text, /\n\nInstallers for Adobe Illustrator|^Installers for/);
     assert.doesNotMatch(text, /\]\((?!https:)/);
