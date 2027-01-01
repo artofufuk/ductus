@@ -131,6 +131,8 @@ export interface MarkLigLookup {
 export interface CursiveLookup {
   kind: "cursive";
   flags: LookupFlags;
+  /** Sizes of `attachments` at which a `subtable;` statement stands. */
+  subtableBreaks?: number[];
   attachments: Map<number, [Anchor | null, Anchor | null]>;
 }
 

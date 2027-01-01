@@ -22,6 +22,13 @@ export function encodeLookup(lookup: Lookup, indexOf?: LookupIndex): LayoutLooku
   return { ...encodeSubtables(lookup, indexOf), ...flags };
 }
 
+/** Glyphs between two `subtable;` statements: a letter joins only those of its own part. */
+function segmentsOf<Value>(all: Map<number, Value>, breaks: readonly number[] = []): Map<number, Value>[] {
+  const entries = [...all];
+  const places = [0, ...breaks, entries.length];
+  return places.slice(1).flatMap((end, i) => (end > places[i] ? [new Map(entries.slice(places[i], end))] : []));
+}
+
 /** The lookup type and subtables. */
 function encodeSubtables(lookup: Lookup, indexOf: LookupIndex | undefined): Pick<LayoutLookup, "type" | "subtables"> {
   switch (lookup.kind) {
@@ -38,7 +45,7 @@ function encodeSubtables(lookup: Lookup, indexOf: LookupIndex | undefined): Pick
     case "pair":
       return { type: 2, subtables: encodePairs(lookup.glyphPairs.values(), lookup.classPairs, lookup.subtableBreaks) };
     case "cursive":
-      return { type: 3, subtables: encodeCursive(byGlyph(lookup.attachments, ([entry, exit]): Omit<CursiveRow, "gid"> => ({ entry, exit }))) };
+      return { type: 3, subtables: segmentsOf(lookup.attachments, lookup.subtableBreaks).flatMap((attachments) => encodeCursive(byGlyph(attachments, ([entry, exit]): Omit<CursiveRow, "gid"> => ({ entry, exit })))) };
     case "markbase":
       return { type: 4, subtables: encodeAttachments(lookup) };
     case "marklig": {

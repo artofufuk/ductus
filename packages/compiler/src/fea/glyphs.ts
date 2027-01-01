@@ -276,6 +276,12 @@ export function skipDeviceTable(tokens: Token[], at: number): number | null {
   return hasEntry && tokens[i]?.text === ">" ? i + 1 : null;
 }
 
+/** The value that `valueRecordDef` gave a name, a copy of it. */
+export function valueRecordNamed(name: string | undefined, next: number, glyphs: GlyphScope | undefined): (Parsed<ValueRecord> & { vary?: ValueVariation }) | null {
+  const named = name === undefined ? undefined : glyphs?.valueRecordDefs.get(name);
+  return named ? { value: [...named.value], ...(named.vary && { vary: { ...named.vary } }), next } : null;
+}
+
 function parseSimpleValueRecord(
   tokens: Token[],
   at: number,
@@ -290,10 +296,12 @@ function parseSimpleValueRecord(
       scalarAdv.scalar?.deltas.length && glyphs.addScalarDeltas ? { 2: glyphs.addScalarDeltas(scalarAdv.scalar.deltas) } : undefined;
     return { value: [0, 0, scalarAdv.num, 0], ...(vary && { vary }), next: scalarAdv.next };
   }
-  const named = glyphs.valueRecordDefs.get(token.text);
-  if (named) return { value: [...named.value], ...(named.vary && { vary: { ...named.vary } }), next: at + 1 };
+  const named = valueRecordNamed(token.text, at + 1, glyphs);
+  if (named) return named;
   if (token.text !== "<") return null;
   if (tokens[at + 1]?.text === "NULL" && tokens[at + 2]?.text === ">") return { value: [0, 0, 0, 0], next: at + 3 };
+  const inBrackets = tokens[at + 2]?.text === ">" ? valueRecordNamed(tokens[at + 1]?.text, at + 3, glyphs) : null;
+  if (inBrackets) return inBrackets;
   const fields: ValueRecord = [0, 0, 0, 0];
   let vary: ValueVariation | undefined;
   let next = at + 1;

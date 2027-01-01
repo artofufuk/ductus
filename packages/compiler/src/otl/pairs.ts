@@ -285,14 +285,12 @@ class Batch {
   }
 }
 
-/** Consecutive rules, a new batch starting where a rule overlaps a different class or at an explicit `subtable;` break. */
-function batchRules(rules: ClassPair[], subtableBreaks?: readonly number[]): Batch[] {
-  const breaks = subtableBreaks && subtableBreaks.length > 0 ? new Set(subtableBreaks) : null;
+/** Consecutive rules, a new batch starting where a rule overlaps a different class. */
+function batchRules(rules: readonly ClassPair[]): Batch[] {
   const batches: Batch[] = [];
-  for (let i = 0; i < rules.length; i++) {
-    const rule = rules[i];
+  for (const rule of rules) {
     let batch = batches[batches.length - 1];
-    if (!batch || breaks?.has(i) || !batch.accepts(rule)) {
+    if (!batch || !batch.accepts(rule)) {
       batch = new Batch();
       batches.push(batch);
     }
@@ -368,10 +366,13 @@ function encodeOverlapping(batches: Batch[]): Uint8Array[] {
 
 /**
  * The subtables of a pair positioning lookup: glyph pairs first, then class
- * pairs as fontTools feaLib 4.69 builds them.
+ * pairs as fontTools feaLib 4.69 builds them. What stands between two
+ * `subtable;` statements stays apart: a letter that a subtable begins with is
+ * not looked for in those after it, and that is what the statement is for.
  */
 export function encodePairs(glyphPairs: Iterable<GlyphPair>, classPairs: ClassPair[], subtableBreaks?: readonly number[]): Uint8Array[] {
-  const groups = connectedBatches(batchRules(classPairs, subtableBreaks));
+  const places = [0, ...(subtableBreaks ?? []), classPairs.length];
+  const groups = places.slice(1).flatMap((end, i) => connectedBatches(batchRules(classPairs.slice(places[i], end))));
   return [
     ...encodeGlyphPairs(glyphPairs),
     ...groups.flatMap((group) => (group.length === 1 ? encodeClassRules(group[0].rules) : encodeOverlapping(group))),

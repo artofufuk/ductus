@@ -311,7 +311,9 @@ function withConditionalForms(project: FontProject, location: Location, instance
   };
 }
 
-const VARIABLE_SCALAR = /\(\s*([A-Za-z0-9_]+=-?\d+(?:\.\d+)?(?:,[A-Za-z0-9_]+=-?\d+(?:\.\d+)?)*:-?\d+(?:\.\d+)?(?:\s+[A-Za-z0-9_]+=-?\d+(?:\.\d+)?(?:,[A-Za-z0-9_]+=-?\d+(?:\.\d+)?)*:-?\d+(?:\.\d+)?)*)\s*\)/g;
+const IN_PARENTHESES = /\(([^()]*)\)/g;
+/** One place and its value, such as `wght=400,wdth=100:5`. */
+const SCALAR_ENTRY = /^\w+=-?\d+(?:\.\d+)?(?:,\w+=-?\d+(?:\.\d+)?)*:-?\d+(?:\.\d+)?$/;
 
 /** Evaluates FEA variable scalars `(wght=400:5 wght=700:20)` at a static `location`. */
 export function evaluateFeatureScalars(code: string, axes: readonly DesignAxis[], location: Location): string {
@@ -323,8 +325,10 @@ export function evaluateFeatureScalars(code: string, axes: readonly DesignAxis[]
     if (n !== 0) normAt[axis.tag] = n;
   }
   const axisOrder = axes.map((a) => a.tag);
-  return code.replace(VARIABLE_SCALAR, (match, body: string) => {
-    const entries = body.trim().split(/\s+/);
+  return code.replace(IN_PARENTHESES, (match, body: string) => {
+    // Spaces may stand between all parts of an entry
+    const entries = body.split(/([=,:])/).map((part) => part.trim()).join("").split(/\s+/);
+    if (!entries.every((entry) => SCALAR_ENTRY.test(entry))) return match;
     const locs: Location[] = [];
     const vals: number[] = [];
     for (const entry of entries) {

@@ -4,7 +4,7 @@ import type { ValueRecord, ValueVariation } from "../otl/values.js";
 import type { RegionDelta } from "../variable/model.js";
 import type { LookupBuilder } from "./builder.js";
 import type { Diagnostics, Outcome } from "./diagnostics.js";
-import { skipDeviceTable, type GlyphScope, type Parsed } from "./glyphs.js";
+import { skipDeviceTable, valueRecordNamed, type GlyphScope, type Parsed } from "./glyphs.js";
 import type { LayoutAxis } from "./index.js";
 import { type Token } from "./lexer.js";
 import type { LayoutTable } from "./lookups.js";
@@ -39,7 +39,7 @@ export interface ItemContext {
   lookahead: Item[];
 }
 
-/** A value record: a number (the x or y advance), variable scalar, named valueRecordDef, <NULL>, or <x y xAdv yAdv [4 device tables]>. */
+/** A value record: a number (the x or y advance), variable scalar, named valueRecordDef (`NAME` or `<NAME>`), <NULL>, or <x y xAdv yAdv [4 device tables]>. */
 export function valueRecord(
   tokens: Token[],
   at: number,
@@ -60,10 +60,12 @@ export function valueRecord(
       next: scalarAdv.next,
     };
   }
-  const named = ctx?.glyphs.valueRecordDefs.get(token.text);
-  if (named) return { value: [...named.value], ...(named.vary && { vary: { ...named.vary } }), next: at + 1 };
+  const named = valueRecordNamed(token.text, at + 1, ctx?.glyphs);
+  if (named) return named;
   if (token.text !== "<") return null;
   if (tokens[at + 1]?.text === "NULL" && tokens[at + 2]?.text === ">") return { value: [0, 0, 0, 0], next: at + 3 };
+  const inBrackets = tokens[at + 2]?.text === ">" ? valueRecordNamed(tokens[at + 1]?.text, at + 3, ctx?.glyphs) : null;
+  if (inBrackets) return inBrackets;
   const fields: ValueRecord = [0, 0, 0, 0];
   let vary: ValueVariation | undefined;
   let next = at + 1;

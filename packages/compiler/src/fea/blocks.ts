@@ -111,11 +111,11 @@ export class BlockCompiler {
     if (head === "anchorDef") return this.ctx.glyphs.defineAnchor(statement);
     if (head === "valueRecordDef") return this.ctx.glyphs.defineValueRecord(statement);
     if (head === "subtable" && t.length === 1) {
-      if (scope.current?.kind === "pair") {
+      if (scope.current?.kind === "pair" || scope.current?.kind === "cursive") {
         const breaks = scope.current.subtableBreaks ?? (scope.current.subtableBreaks = []);
-        breaks.push(scope.current.classPairs.length);
+        breaks.push(scope.current.kind === "pair" ? scope.current.classPairs.length : scope.current.attachments.size);
       } else {
-        this.ctx.diagnostics.warn(statement, "has no effect outside a pair positioning lookup; kept surrounding rules");
+        this.ctx.diagnostics.warn(statement, "has no effect outside a lookup of pairs or cursive joining; kept surrounding rules");
       }
       return "done";
     }
