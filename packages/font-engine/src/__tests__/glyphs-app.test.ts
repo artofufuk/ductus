@@ -210,6 +210,60 @@ describe("fonts opened by their path", () => {
     assert.throws(() => parseGlyphs("/*/"), /expected|value|nested/i);
   });
 
+  it("loses nothing of a font, field by field", () => {
+    const box = [rectCCW(0, 0, 400, 700)];
+    const base = makeBaseProject({
+      A: { ...makeGlyph("A", 0x41, 500, box), category: "base", nudges: [{ size: 12, at: 700, by: 1 }], note: "round?", label: 2 },
+      one: { ...makeGlyph("one", 0x31, 500, box), category: "base" },
+      macroncomb: { ...makeGlyph("macroncomb", 0x304, 300, box), category: "base" },
+      acutecomb: { ...makeGlyph("acutecomb", 0x301, 0, box), category: "mark", anchors: [{ name: "_top", x: 0, y: 500 }] },
+      f_i: { ...makeGlyph("f_i", null, 600, box), category: "ligature" },
+      _part: { ...makeGlyph("_part", null, 300, box), category: "component", export: false },
+    });
+    const layers = { b: { advanceWidth: 560, contours: box, anchors: [], components: [] } };
+    const project: FontProject = {
+      ...base,
+      styleName: "Regular",
+      glyphOrder: Object.keys(base.glyphs),
+      glyphs: Object.fromEntries(Object.entries(base.glyphs).map(([name, own]) => [name, { ...own, layers: { b: { ...layers.b, anchors: own.anchors } } }])),
+      axes: [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700, localizedNames: { tr: "Kal\u0131nl\u0131k" } }],
+      masters: [
+        { id: "r", name: "Regular", location: { wght: 400 }, metrics: base.metrics },
+        { id: "b", name: "Bold", location: { wght: 700 }, metrics: base.metrics },
+      ],
+      activeMasterId: "r",
+      instances: [{ name: "Medium", location: { wght: 500 }, localizedNames: { tr: "Orta" } }],
+      localizedNames: [
+        { nameID: 1, language: "ja", value: "\u30c6\u30b9\u30c8" },
+        { nameID: 2, language: "tr", value: "Normal" },
+        { nameID: 16, language: "ja", value: "\u5927" },
+        { nameID: 1, language: "gsw", value: "Tescht" },
+      ],
+      codePageRanges: [0, 4, 17, 29],
+      unicodeRanges: [0, 1, 49],
+    };
+    const text = serializeGlyphs(project);
+    // As Glyphs writes them: numbers of code pages, its own tags of languages, and no word for what it knows itself
+    assert.match(text, /name = codePageRanges;\s*value = \(\s*1252,\s*1254,\s*932\s*\)/);
+    assert.match(text, /language = JPN;/);
+    assert.match(text, /language = TRK;/);
+    assert.equal(text.match(/^category = Letter;/gm)?.length, 1); // the macron, which Glyphs would take for a mark
+    const { project: back, warnings } = parseGlyphs(text);
+    assert.deepEqual(warnings, []);
+    const ids = new Map(back.masters.map(({ id }, i) => [id, project.masters[i].id]));
+    const plain = (own: FontProject) => JSON.parse(JSON.stringify(own).replace(/"[^"]+"/g, (id) => (ids.has(id.slice(1, -1)) ? `"${ids.get(id.slice(1, -1))}"` : id))) as Record<string, unknown>;
+    const [before, after] = [plain(project), plain(back)];
+    // The ID is made from the names, characters are added to letters, and features that the file lacks are off
+    for (const field of Object.keys(before).filter((key) => !["id", "glyphs", "features", "metrics", "masters", "familyName", "localizedNames"].includes(key))) assert.deepEqual(after[field], before[field], field);
+    const inOrder = (names: FontProject["localizedNames"]) => names!.map((own) => JSON.stringify(own)).sort();
+    assert.deepEqual(inOrder(back.localizedNames), inOrder(project.localizedNames));
+    for (const [name, { status, ...own }] of Object.entries(project.glyphs)) {
+      const read = back.glyphs[name];
+      assert.equal(read.status, status);
+      for (const field of ["unicode", "advanceWidth", "anchors", "category", "nudges", "note", "label", "export"] as const) assert.deepEqual(read[field], own[field], `${name} ${field}`);
+    }
+  });
+
   it("preserves sparse masters, missing layers, and font settings across Glyphs round-trips", () => {
     const base = makeBaseProject({
       A: { ...makeGlyph("A", 0x41, 600, [rectCCW(0, 0, 100, 700)]), label: 3 },

@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { describe, it } from "node:test";
 import { promisify } from "node:util";
 import { generateFeatures, instantiateProject, setUnitsPerEm } from "../index.js";
+import { evaluateFeatureScalars } from "../interpolation/instance.js";
 import { makeBaseProject, makeGlyph, needsFontTools, rectCCW } from "./helpers.js";
 
 const execFileAsync = promisify(execFile);
@@ -381,6 +382,39 @@ print("FEA_OK")
     // Disabled ccmp must not be emitted.
     project.features = [{ tag: "ccmp", title: "ccmp", enabled: false, autoGenerate: true, code: "" }];
     assert.doesNotMatch(generateFeatures(project), /feature ccmp \{/);
+  });
+
+  it("keeps the order of hand-written code, the classes that it names, and its own languages", () => {
+    const box = [rectCCW(0, 0, 400, 600)];
+    const top = [{ name: "top", x: 125, y: 520 }];
+    const project = makeBaseProject({
+      i: makeGlyph("i", 0x69, 250, box, { anchors: top }),
+      dotlessi: makeGlyph("dotlessi", 0x131, 250, box, { anchors: top }),
+      acutecomb: makeGlyph("acutecomb", 0x301, 0, box, { category: "mark", anchors: [{ name: "_top", x: 0, y: 520 }] }),
+    });
+    project.kerning = [{ left: "@MMK_L_i", right: "i", value: -20 }];
+    project.kerningClasses = { left: { "@MMK_L_i": ["i", "dotlessi"], "@MMK_L_x": ["i"] }, right: {} };
+    const manual = (tag: string, code: string) => ({ tag, title: tag, enabled: true, autoGenerate: false, code });
+    project.features = [manual("smcp", "sub i by dotlessi;"), manual("calt", "sub i' i by dotlessi;"), manual("kern", "pos @MMK_L_i i -33;"), manual("ss01", "sub i by dotlessi;")];
+    const fea = generateFeatures(project, { omitGeneratedPositioning: true });
+    const order = ["ccmp", "smcp", "calt", "kern", "ss01"].map((tag) => fea.indexOf(`feature ${tag} {`));
+    assert.deepEqual(order, [...order].sort((a, b) => a - b));
+    assert.match(fea, /^@MMK_L_i = \[i dotlessi\];$/m);
+    assert.doesNotMatch(fea, /@MMK_L_x/);
+    // The dot stays in Turkish, which the font has to name for that, and has at least one rule
+    assert.match(fea, /languagesystem latn TRK;/);
+    assert.match(fea, /language TRK exclude_dflt;\n\s*sub dotlessi by dotlessi;/);
+    project.features.push(manual("locl", "script latn; language ROM; sub i by dotlessi;"));
+    assert.doesNotMatch(generateFeatures(project), /languagesystem latn TRK;|language TRK/);
+  });
+
+  it("reads the values of a variable position with spaces anywhere, and quickly when they have no end", () => {
+    const axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }];
+    assert.equal(evaluateFeatureScalars("pos a ( wght = 400 : 5\n wght=700 :20 );", axes, { wght: 550 }), "pos a 13;");
+    assert.equal(evaluateFeatureScalars("sub a by b; # (see: x)", axes, { wght: 550 }), "sub a by b; # (see: x)");
+    const start = performance.now();
+    evaluateFeatureScalars(`(${"wght=1:111a=1:1".repeat(20000)}!)`, axes, {});
+    assert.ok(performance.now() - start < 2000);
   });
 
   it("generates palt, vpal, halt, and vhal rules for kana and full-width punctuation", () => {

@@ -259,7 +259,7 @@ function codePageRange1(codepoints: ReadonlyMap<number, number>): number {
 /** The blocks of Unicode that a code page is about, by the bits of both. */
 const BLOCKS_OF_CODE_PAGE: readonly (readonly [codePage: number, blocks: readonly number[]])[] = [
   [CODE_PAGE.latin2, [2]], [CODE_PAGE.turkish, [2]], [CODE_PAGE.baltic, [2]], [CODE_PAGE.vietnamese, [29]], [CODE_PAGE.greek, [7]], [CODE_PAGE.cyrillic, [9]],
-  [CODE_PAGE.hebrew, [11]], [CODE_PAGE.arabic, [13]], [CODE_PAGE.thai, [24]], [CODE_PAGE.japanese, [49, 50]], [CODE_PAGE.simplifiedChinese, [59]], [CODE_PAGE.korean, [56]],
+  [CODE_PAGE.hebrew, [11]], [CODE_PAGE.arabic, [13]], [CODE_PAGE.thai, [24]], [CODE_PAGE.japanese, [49, 50]], [CODE_PAGE.korean, [56]],
 ];
 
 /**
@@ -270,8 +270,8 @@ function rangesOf(project: FontProject, codepoints: ReadonlyMap<number, number>)
   const found = codePageRange1(codepoints);
   const blocks = project.unicodeRanges ? bitWords(project.unicodeRanges, 4) : unicodeRanges(codepoints.keys());
   const codePages = project.codePageRanges ? bitWords(project.codePageRanges, 2) : [found, 0];
-  // A bit of Latin alone is what a font without any other gets, too
-  const added = found & ~CODE_PAGE.latin1;
+  // Latin is what a font without any other script gets, too, and a Japanese font has the characters of Chinese without being made for it
+  const added = found & ~(CODE_PAGE.latin1 | CODE_PAGE.simplifiedChinese | CODE_PAGE.traditionalChinese);
   if (project.codePageRanges) codePages[0] = (codePages[0] | added) >>> 0;
   if (project.unicodeRanges) {
     for (const [codePage, bits] of BLOCKS_OF_CODE_PAGE) {

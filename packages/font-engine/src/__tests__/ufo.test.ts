@@ -258,6 +258,47 @@ const take = ({ project, warnings }: { project: FontProject; warnings: string[] 
   return project;
 };
 
+describe("features of a UFO", () => {
+  const sources = (project: FontProject) => {
+    const ufos = new Map<string, Files>();
+    let designspace = "";
+    for (const [name, text] of serializeUfoSources(project)) {
+      const [directory, ...rest] = name.split("/");
+      if (rest.length === 0) designspace = text;
+      else ufos.set(directory, (ufos.get(directory) ?? new Map<string, string>()).set(rest.join("/"), text));
+    }
+    return { designspace, ufos };
+  };
+  const family = () => {
+    const project = twoMasters();
+    project.kerning = [{ left: "a", right: "b", value: -50, exception: true }];
+    project.masters = project.masters.map((master, i) => (i === 0 ? master : { ...master, kerning: [{ left: "a", right: "b", value: -90, exception: true }] }));
+    return project;
+  };
+  const handWritten = ({ features }: FontProject) => features.filter(({ enabled, autoGenerate }) => enabled && !autoGenerate).map(({ tag }) => tag);
+
+  it("stay generated where the file still has their rules, also after a change to others", () => {
+    const { designspace, ufos } = sources(family());
+    for (const files of ufos.values()) files.set("features.fea", `${files.get("features.fea")}\nfeature ss01 { sub a by b; } ss01;\n`);
+    const { project, warnings } = parseDesignspace(designspace, ufos);
+    assert.deepEqual([handWritten(project), warnings], [["ss01"], []]);
+  });
+
+  it("come from the kerning where each master of another program has its own, and from the code where all share it", () => {
+    const { designspace, ufos } = sources(family());
+    [...ufos.values()].forEach((files, i) => {
+      files.set("lib.plist", files.get("lib.plist")!.replace(/<key>com\.ductus\.features<\/key>\s*<string>[^<]*<\/string>/, ""));
+      files.set("features.fea", `feature kern { pos a b -${i}0; } kern;`);
+    });
+    const { project, warnings } = parseDesignspace(designspace, ufos);
+    assert.deepEqual([handWritten(project), warnings], [[], []]);
+    for (const files of ufos.values()) files.set("features.fea", "feature kern { pos a b -7; } kern;");
+    assert.deepEqual(handWritten(parseDesignspace(designspace, ufos).project), ["kern"]);
+    for (const files of ufos.values()) files.set("features.fea", "feature kern {\n# Automatic Code\n} kern;");
+    assert.deepEqual(handWritten(parseDesignspace(designspace, ufos).project), []);
+  });
+});
+
 describe("external compilers", () => {
   it("get the default master, wherever it stands in the project", needsUfoLib, async () => {
     const project = twoMasters();
