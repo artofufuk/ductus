@@ -4,6 +4,7 @@ import { parseGlyphs, parseGlyphsPackage } from "../glyphs-app/read.js";
 import { designspaceSources, isNearDesignspace, mayReadSource, parseDesignspace } from "../ufo/designspace.js";
 import { parseUfo } from "../ufo/font.js";
 import { openBinaryFontInSteps } from "./binary.js";
+import { includesOf } from "./includes.js";
 import { withReach } from "./reach.js";
 import { drained, withCompactOutlines, type OpenedFont } from "./opened.js";
 import { leftOutWarning } from "./source-files.js";
@@ -86,7 +87,7 @@ function* readFontFile(path: string, files: FontFiles, options?: OpenFontOptions
     }
     case "ufo": {
       const warnings: string[] = [];
-      return { project: parseUfo(directoryFiles(files, clean, warnings), { warnings }), warnings };
+      return { project: parseUfo(directoryFiles(files, clean, warnings), { warnings, resolveInclude: includesOf(clean, clean, files) }), warnings };
     }
     case "designspace": {
       const xml = files.readText(clean);
@@ -115,41 +116,8 @@ function* readFontFile(path: string, files: FontFiles, options?: OpenFontOptions
       );
       if (ufos.size === 0 && far.length > 0) throw new Error(`The designspace names UFO files that are too far away from it: ${far.join(", ")}. Put them beside it`);
       if (ufos.size === 0) throw new Error("The UFO files that the designspace names are not beside it");
-      const normalizePath = (value: string): string | null => {
-        const parts = value.replace(/\\/g, "/").split("/");
-        const out: string[] = [];
-        for (const part of parts) {
-          if (!part || part === ".") continue;
-          if (part === "..") {
-            if (out.length === 0) return null;
-            out.pop();
-          } else {
-            out.push(part);
-          }
-        }
-        return out.join("/");
-      };
-      const basePrefix = folder.replace(/\\/g, "/");
-      const resolveInclude = (ufoFilename: string, fromPath: string, target: string): { path: string; content: string } | null => {
-        const cleaned = target.trim().replace(/\\/g, "/");
-        if (!cleaned || cleaned.startsWith("/") || /^[A-Za-z]:/.test(cleaned) || !/\.fea$/i.test(cleaned)) return null;
-        const fromRel = fromPath.startsWith("@root:") ? fromPath.slice(6) : `${ufoFilename.replace(/\\/g, "/")}/${fromPath.replace(/\\/g, "/")}`;
-        const fromDir = fromRel.includes("/") ? fromRel.slice(0, fromRel.lastIndexOf("/")) : "";
-        const rel = normalizePath(fromDir ? `${fromDir}/${cleaned}` : cleaned);
-        if (!rel) return null;
-        const full = `${basePrefix}${rel}`;
-        try {
-          if (files.realPath) {
-            const rootReal = files.realPath(basePrefix || ".").replace(/\\/g, "/").replace(/\/+$/, "");
-            const targetReal = files.realPath(full).replace(/\\/g, "/");
-            if (targetReal !== rootReal && !targetReal.startsWith(`${rootReal}/`)) return null;
-          }
-          const content = files.readText(full);
-          return { path: `@root:${rel}`, content };
-        } catch {
-          return null;
-        }
-      };
+      const resolvers = new Map([...ufos.keys()].map((name) => [name, includesOf(`${folder}${name}`, folder || ".", files)]));
+      const resolveInclude = (ufo: string, from: string, target: string) => resolvers.get(ufo)?.(from, target) ?? null;
       const opened = parseDesignspace(xml, ufos, { resolveInclude });
       return { project: opened.project, warnings: [...far.map((name) => `Too far away from the designspace and not read: ${name}. Put it beside the designspace`), ...missing.map((name) => `Missing beside the designspace: ${name}`), ...warnings, ...opened.warnings.filter((warning) => ![...far, ...missing].some((name) => warning === `Designspace source '${name}' was not found`))] };
     }

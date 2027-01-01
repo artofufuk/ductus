@@ -3,6 +3,7 @@ import disk from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { FontProject } from "@ductus/shared";
+import { includesOf } from "../import/includes.js";
 import { filesOfSource, leftOutWarning } from "../import/source-files.js";
 import { designspaceSources, isNearDesignspace, mayReadSource } from "../ufo/designspace.js";
 import { parseDesignspace, parseUfo, serializeUfoSources } from "../ufo/index.js";
@@ -28,6 +29,8 @@ export async function writeUfoSources(project: FontProject, outputDir: string): 
   return { designspacePath, ufoDirs: [...ufoDirs] };
 }
 
+const onDisk = { readText: (file: string) => disk.readFileSync(file, "utf8"), realPath: (file: string) => disk.realpathSync(file) };
+
 const UFO_FILES = /\.(plist|glif|fea)$/;
 
 /** The source files under `directory`, by path relative to it. */
@@ -43,7 +46,8 @@ async function readSourceFiles(directory: string, warnings: string[]): Promise<M
 
 /** Reads a UFO v3 directory from disk into a single-master FontProject. What was not read goes into `warnings`. */
 export async function readUfoDirectory(ufoDir: string, warnings: string[] = []): Promise<FontProject> {
-  return parseUfo(await readSourceFiles(ufoDir, warnings), { warnings });
+  const whole = path.resolve(ufoDir);
+  return parseUfo(await readSourceFiles(ufoDir, warnings), { warnings, resolveInclude: includesOf(whole, whole, onDisk) });
 }
 
 /** Reads a Designspace 5.0 file and all referenced UFO directories from disk into a FontProject. What was not read goes into `warnings`. */
@@ -52,7 +56,6 @@ export async function readDesignspace(designspacePath: string, warnings: string[
   const baseDir = path.resolve(path.dirname(designspacePath));
   const realBase = await fs.realpath(baseDir);
   const ufos = new Map<string, Map<string, string>>();
-  const sourceDirs = new Map<string, string>();
   for (const filename of designspaceSources(xml)) {
     if (!mayReadSource(filename)) {
       throw new Error(`Designspace source '${filename}' escapes its folder`);
@@ -63,32 +66,9 @@ export async function readDesignspace(designspacePath: string, warnings: string[
       throw new Error(`Designspace source '${filename}' escapes its folder`);
     }
     ufos.set(filename, await readSourceFiles(resolved, warnings));
-    sourceDirs.set(filename, realResolved);
   }
-  const externalFea = new Map<string, string>();
-  const resolveInclude = (ufoFilename: string, fromPath: string, target: string): { path: string; content: string } | null => {
-    const cleaned = target.trim().replace(/\\/g, "/");
-    if (!cleaned || cleaned.startsWith("/") || /^[A-Za-z]:/.test(cleaned) || !/\.fea$/i.test(cleaned)) return null;
-    const ufoRoot = sourceDirs.get(ufoFilename);
-    if (!ufoRoot) return null;
-    const fromAbs = path.isAbsolute(fromPath) ? fromPath : path.resolve(ufoRoot, fromPath);
-    const candidate = path.resolve(path.dirname(fromAbs), cleaned);
-    const rel = path.relative(realBase, candidate);
-    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return null;
-    try {
-      const realTarget = disk.realpathSync(candidate);
-      const realRel = path.relative(realBase, realTarget);
-      if (!realRel || realRel.startsWith("..") || path.isAbsolute(realRel)) return null;
-      let content = externalFea.get(realTarget);
-      if (content === undefined) {
-        content = disk.readFileSync(realTarget, "utf8");
-        externalFea.set(realTarget, content);
-      }
-      return { path: realTarget, content };
-    } catch {
-      return null;
-    }
-  };
+  const resolvers = new Map([...ufos.keys()].map((name) => [name, includesOf(path.resolve(baseDir, name), baseDir, onDisk)]));
+  const resolveInclude = (ufo: string, from: string, target: string) => resolvers.get(ufo)?.(from, target) ?? null;
   const opened = parseDesignspace(xml, ufos, { resolveInclude });
   warnings.push(...opened.warnings);
   return opened.project;

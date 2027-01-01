@@ -7,7 +7,7 @@ import { describe, it } from "node:test";
 import { compileTTF, readFont } from "@ductus/compiler";
 import type { FontProject } from "@ductus/shared";
 import { contourArea, generateFeatures, getKerningValue, instantiateProject, openFont, parseDesignspace, parseGlyphs, parseUfo, serializeGlyphs, serializeUfoSources, serializeUfoSourcesWithNotes, setUnitsPerEm } from "../index.js";
-import { compileAllFormats, compileStaticFont, compileVariableFont, openFontFile, readDesignspace, writeUfoSources } from "../node/index.js";
+import { compileAllFormats, compileStaticFont, compileVariableFont, openFontFile, readDesignspace, readUfoDirectory, writeUfoSources } from "../node/index.js";
 import { mayReadSource } from "../ufo/designspace.js";
 import { fileSegment, ufoGlyphFileName } from "../ufo/names.js";
 import { makeBaseProject, makeGlyph, needsGlifPen, needsUfoLib, python, randomNumbers, rectCCW } from "./helpers.js";
@@ -252,6 +252,11 @@ describe("damaged UFO sources", () => {
     assert.ok(performance.now() - start < 30000);
   });
 });
+
+const take = ({ project, warnings }: { project: FontProject; warnings: string[] }, into: string[]) => {
+  into.push(...warnings);
+  return project;
+};
 
 describe("external compilers", () => {
   it("get the default master, wherever it stands in the project", needsUfoLib, async () => {
@@ -780,24 +785,32 @@ describe("vertical text in sources", () => {
     assert.deepEqual(back.localizedNames, project.localizedNames);
   });
 
-  it("resolves include(../shared.fea) inside a designspace root and rejects escaping paths", async () => {
+  it("reads feature files beside a UFO and a designspace, and none further away than their sources may be", async () => {
     await inTemporaryDirectory(async (directory) => {
-      const { designspacePath, ufoDirs } = await writeUfoSources(twoMasters(), directory);
-      const sharedPath = path.join(directory, "shared.fea");
-      await fs.writeFile(sharedPath, "feature salt { sub a by b; } salt;\n", "utf8");
-      const escaped = path.join(path.dirname(directory), "outside-secret.fea");
-      await fs.writeFile(escaped, "feature hist { sub a by b; } hist;\n", "utf8");
-      try {
-        for (const dir of ufoDirs) {
-          await fs.writeFile(path.join(dir, "features.fea"), "include(../shared.fea);\ninclude(../../outside-secret.fea);\n", "utf8");
-        }
+      const family = path.join(directory, "all", "family", "sources");
+      const { designspacePath, ufoDirs } = await writeUfoSources(twoMasters(), family);
+      const write = (place: string, text: string) => fs.writeFile(path.join(family, place), text, "utf8");
+      await write("shared.fea", "include(more/salt.fea);\nfeature smcp { sub a by b; } smcp;\n"); // counts from itself, or from the UFO
+      await fs.mkdir(path.join(family, "more"));
+      await write("more/salt.fea", "feature salt { sub a by b; } salt;\n");
+      await write("../above.fea", "feature titl { sub a by b; } titl;\n");
+      await write("../../../secret.fea", "feature hist { sub a by b; } hist;\n");
+      await write("../../../notes.txt", "feature swsh { sub a by b; } swsh;\n");
+      await fs.symlink("../../../secret.fea", path.join(family, "link.fea"));
+      await fs.symlink("more/../../../../notes.txt", path.join(family, "text.fea"));
+      const includes = ["../shared.fea", "../../above.fea", "../../../../secret.fea", "../link.fea", "../text.fea", path.join(directory, "secret.fea")];
+      for (const dir of ufoDirs) await fs.writeFile(path.join(dir, "features.fea"), includes.map((name) => `include(${name});`).join("\n"), "utf8");
+      for (const read of [
+        async (warnings: string[]) => readDesignspace(designspacePath, warnings),
+        async (warnings: string[]) => readUfoDirectory(ufoDirs[0], warnings),
+        async (warnings: string[]) => take(openFontFile(designspacePath), warnings),
+        async (warnings: string[]) => take(openFontFile(ufoDirs[0]), warnings),
+      ]) {
         const warnings: string[] = [];
-        const project = await readDesignspace(designspacePath, warnings);
-        assert.ok(project.features.some((f) => f.tag === "salt" && f.code.includes("sub a by b;")));
-        assert.ok(!project.features.some((f) => f.tag === "hist"));
-        assert.ok(warnings.some((w) => w.includes("outside-secret.fea")));
-      } finally {
-        await fs.rm(escaped, { force: true });
+        const { features } = await read(warnings);
+        assert.deepEqual(features.filter(({ enabled }) => enabled).map(({ tag }) => tag), ["salt", "smcp", "titl"]);
+        const said = warnings.find((warning) => warning.startsWith("Included feature files")) ?? "";
+        for (const name of includes.slice(2)) assert.ok(said.includes(name), `${name}: ${warnings.join("; ")}`);
       }
     });
   });
