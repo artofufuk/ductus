@@ -133,7 +133,6 @@ describe("feature code compiler", () => {
       "pos a' b 10;",
       "pos a' <1 2 3 4> lookup L b;",
       "lookupflag MarkAttachmentType @X;",
-      "script latn;",
       "table hhea { ... }",
     ]);
     assert.deepEqual(res.warnings, []);
@@ -486,13 +485,13 @@ describe("mark and cursive attachment from feature code", () => {
     assert.deepEqual(lines, [
       "markClass m3 <anchor NULL> @NONE;",
       "pos base b <anchor 1 2> mark @BOTTOM;",
-      "pos base c <anchor 1 2 <device 11 1> <device NULL>> mark @TOP;",
       "pos base d <anchor 1 2> mark @TOP <anchor 3 4> mark @TOP;",
       "pos base e <anchor 1 2> mark @NOPE;",
       "enum pos base f <anchor 1 2> mark @TOP;",
       "pos base g' <anchor 1 2> mark @TOP;",
     ]);
-    assert.equal(res.warnings.length, 2);
+    assert.equal(res.warnings.length, 3);
+    assert.ok(res.warnings.some((w) => w.includes("device table")));
     assert.match(res.warnings[0], /defines 'm2' in @TOP again with another anchor; kept the first/);
     assert.match(res.warnings[1], /two mark classes/);
   });
@@ -970,5 +969,65 @@ print("FEA_OK", checked, skipped, changed)
     assert.deepEqual(report.unsupportedFeatures, []);
     const back = readFont(bytes).project;
     assert.match(back.rawFeaHeader ?? "", /Attach A 0 2;/);
+  });
+
+  it("compiles inline classes, subtable splits, unmarked ignore, script in named lookup, NULL single pos, valueRecordDef, and device records", () => {
+    const ids = new Map([[".notdef", 0], ["A", 1], ["B", 2], ["C", 3], ["D", 4]]);
+    const fea = [
+      "languagesystem DFLT dflt;",
+      "languagesystem latn dflt;",
+      "valueRecordDef 40 FORTY;",
+      "feature ss01 {",
+      "  @x = [A B];",
+      "  sub @x by C;",
+      "} ss01;",
+      "lookup k {",
+      "  pos A B -10;",
+      "  subtable;",
+      "  pos [C] [D] -5;",
+      "} k;",
+      "feature calt {",
+      "  ignore sub A B;",
+      "  sub A' B by C;",
+      "} calt;",
+      "feature salt {",
+      "  lookup L {",
+      "    script latn;",
+      "    sub A by B;",
+      "  } L;",
+      "} salt;",
+      "feature kern {",
+      "  pos A <NULL>;",
+      "} kern;",
+      "feature cpsp {",
+      "  pos A FORTY;",
+      "  pos B <0 0 -10 0 <device NULL> <device NULL> <device 11 -1> <device NULL>>;",
+      "} cpsp;",
+    ].join("\n");
+    const out = compileFeaLayout(fea, ids, { positioningFromData: [] });
+    assert.deepEqual(out.unsupported, []);
+    assert.ok(out.gsubLookups >= 3);
+    assert.ok(out.gposLookups >= 3);
+    assert.ok(out.warnings.some((w) => w.includes("device table")));
+    assert.ok(out.diagnostics.some((d) => d.severity === "warning" && d.message.includes("device table")));
+  });
+
+  it("warns on subtable outside pair positioning and on rules following a skipped ignore", () => {
+    const ids = new Map([[".notdef", 0], ["A", 1], ["B", 2], ["C", 3]]);
+    const fea = [
+      "feature calt {",
+      "  sub A by B;",
+      "  subtable;",
+      "  sub B by C;",
+      "} calt;",
+      "feature liga {",
+      "  ignore sub A' lookup MISSING B;",
+      "  sub A' B by C;",
+      "} liga;",
+    ].join("\n");
+    const out = compileFeaLayout(fea, ids);
+    assert.ok(out.warnings.some((w) => w.includes("subtable") && w.includes("no effect")));
+    assert.ok(out.warnings.some((w) => w.includes("unsupported ignore rule")));
+    assert.ok(out.diagnostics.some((d) => d.severity === "error"));
   });
 });

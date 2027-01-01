@@ -56,7 +56,7 @@ import { overlayConditionalFeatures } from "../otl/overlay-variations.js";
 import { BlockCompiler } from "./blocks.js";
 import { LookupBuilder, tag4, type LangSysKey, type Registrations } from "./builder.js";
 import type { FeaContext } from "./context.js";
-import { Diagnostics, type Outcome } from "./diagnostics.js";
+import { Diagnostics, type FeaDiagnostic, type Outcome } from "./diagnostics.js";
 import { encodeLookup } from "./encode.js";
 import { attachDef, glyphClassDef, inferGlyphClasses, type AttachPoints, type GlyphClasses } from "./gdef.js";
 import { GlyphScope } from "./glyphs.js";
@@ -64,6 +64,7 @@ import { contextLength, GDEF_FLAG_BITS, substitutionsOf, type Substitution } fro
 import { parseFea, type Statement } from "./statements.js";
 
 export { glyphRange } from "./ranges.js";
+export type { FeaDiagnostic } from "./diagnostics.js";
 
 /** Features whose positioning compileTTF builds from the project's kerning and anchors. */
 const POSITIONING_FROM_DATA = ["kern", "mark", "mkmk", "dist"];
@@ -120,6 +121,8 @@ export interface FeaLayout {
   unsupported: string[];
   /** Non-fatal problems (unknown glyphs, conflicting rules). */
   warnings: string[];
+  /** Structured diagnostics with line numbers and severity for live editors. */
+  diagnostics: FeaDiagnostic[];
   gsubLookups: number;
   gposLookups: number;
   /** Longest context of any compiled rule (for OS/2 usMaxContext). */
@@ -174,7 +177,6 @@ export function compileFeaLayout(fea: string, glyphIds: ReadonlyMap<string, numb
     if (!statement.block) diagnostics.record(statement, definition(ctx, languageSystems, statement));
   }
   if (languageSystems.length === 0) languageSystems.push("DFLT/dflt");
-  for (const statement of statements) defineNestedMarkClasses(ctx, statement.block ?? []);
 
   const blocks = new BlockCompiler(ctx, languageSystems);
   const declaredClasses: GlyphClasses = new Map();
@@ -246,6 +248,7 @@ export function compileFeaLayout(fea: string, glyphIds: ReadonlyMap<string, numb
     languageSystems,
     unsupported: diagnostics.unsupported,
     warnings: diagnostics.warnings,
+    diagnostics: diagnostics.entries,
     gsubLookups: GSUB.length,
     gposLookups: GPOS.length,
     maxContext: Math.max(0, ...all.map(contextLength)),
@@ -293,14 +296,8 @@ function definition({ glyphs }: FeaContext, languageSystems: LangSysKey[], state
   if (head?.startsWith("@") && t[1]?.text === "=") return glyphs.defineClass(statement);
   if (head === "markClass") return glyphs.defineMarkClass(statement);
   if (head === "anchorDef") return glyphs.defineAnchor(statement);
+  if (head === "valueRecordDef") return glyphs.defineValueRecord(statement);
   return "unsupported";
-}
-
-function defineNestedMarkClasses(ctx: FeaContext, statements: Statement[]): void {
-  for (const statement of statements) {
-    if (statement.block) defineNestedMarkClasses(ctx, statement.block);
-    else if (statement.tokens[0]?.text === "markClass") ctx.diagnostics.record(statement, ctx.glyphs.defineMarkClass(statement));
-  }
 }
 
 export interface GsubBuildResult {

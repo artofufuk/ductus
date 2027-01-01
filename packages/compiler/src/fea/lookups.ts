@@ -92,6 +92,8 @@ export interface PairLookup {
   /** Keyed by "first,second". */
   glyphPairs: Map<string, GlyphPair>;
   classPairs: ClassPair[];
+  /** Indices in `classPairs` where an explicit `subtable;` split starts. */
+  subtableBreaks?: number[];
 }
 
 /** Marks of one attachment lookup: glyph -> mark class and anchor, as feaLib collects them. */

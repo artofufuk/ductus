@@ -30,6 +30,8 @@ export interface Scope {
   lookupName: string | null;
   /** Language systems marked `required` inside the current feature block. */
   requiredKeys: Set<LangSysKey>;
+  /** Lines of `ignore` statements in the current lookup/block that could not be compiled. */
+  failedIgnores: number[];
 }
 
 export function newScope(init: Partial<Scope> = {}): Scope {
@@ -43,6 +45,7 @@ export function newScope(init: Partial<Scope> = {}): Scope {
     current: null,
     lookupName: null,
     requiredKeys: new Set(),
+    failedIgnores: [],
     ...init,
   };
 }

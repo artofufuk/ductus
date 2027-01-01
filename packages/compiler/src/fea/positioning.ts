@@ -42,7 +42,7 @@ export function positioningRule(ctx: FeaContext, scope: Scope, rule: Statement):
 
   const first = ctx.glyphs.names(t, at);
   if (!first) return "unsupported";
-  const value = enumerated ? null : valueRecord(t, first.next, vertical);
+  const value = enumerated ? null : valueRecord(t, first.next, vertical, ctx, rule);
   if (value?.next === t.length) return singleRule(ctx, scope, rule, first.value, value.value);
   return pairRule(ctx, scope, rule, at, first, enumerated, vertical);
 }
@@ -67,10 +67,10 @@ function addValue(ctx: FeaContext, lookup: SinglePosLookup, ids: number[], value
   }
 }
 
-/** A pair rule's value: a number, <x-placement y-placement x-advance y-advance> or <NULL>. */
-function pairValueAt(tokens: Token[], at: number, vertical = false): Parsed<PairValue> | null {
+/** A pair rule's value: a number, named valueRecordDef, <x-placement y-placement x-advance y-advance [devices]> or <NULL>. */
+function pairValueAt(tokens: Token[], at: number, vertical = false, ctx?: FeaContext, rule?: Statement): Parsed<PairValue> | null {
   if (tokens[at]?.text === "<" && tokens[at + 1]?.text === "NULL" && tokens[at + 2]?.text === ">") return { value: null, next: at + 3 };
-  const value = valueRecord(tokens, at, vertical);
+  const value = valueRecord(tokens, at, vertical, ctx, rule);
   if (!value || value.value.some((x) => Math.abs(x) > 32767)) return null;
   return { value: pairValue(value.value, vertical), next: value.next };
 }
@@ -82,11 +82,11 @@ function pairValueAt(tokens: Token[], at: number, vertical = false): Parsed<Pair
  */
 function pairRule(ctx: FeaContext, scope: Scope, rule: Statement, at: number, left: Parsed<string[]>, enumerated: boolean, vertical: boolean): Outcome {
   const t = rule.tokens;
-  const afterLeft = pairValueAt(t, left.next, vertical);
+  const afterLeft = pairValueAt(t, left.next, vertical, ctx, rule);
   const rightAt = afterLeft?.next ?? left.next;
   const right = ctx.glyphs.names(t, rightAt);
-  if (!right) return "unsupported"; // value record names, device tables
-  const afterRight = pairValueAt(t, right.next, vertical);
+  if (!right) return "unsupported";
+  const afterRight = pairValueAt(t, right.next, vertical, ctx, rule);
   const values = afterLeft ? { v1: afterLeft.value, v2: afterRight?.value ?? null } : afterRight && { v1: afterRight.value, v2: null };
   if (!values || (afterRight ?? right).next !== t.length) return "unsupported";
 
@@ -127,7 +127,7 @@ function samePairValue(a: PairValue, b: PairValue): boolean {
  * only).
  */
 function contextualRule(ctx: FeaContext, scope: Scope, rule: Statement, vertical: boolean): Outcome {
-  const items = parseItems(ctx.glyphs, rule.tokens, 1, rule.tokens.length, true, vertical);
+  const items = parseItems(ctx.glyphs, rule.tokens, 1, rule.tokens.length, true, vertical, ctx, rule);
   const context = items && splitContext(items);
   // Contextual pair, cursive and mark positioning is not compiled.
   if (!context || context.input.some((x) => x.value && x.lookups.length > 0)) return "unsupported";

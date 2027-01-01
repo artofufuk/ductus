@@ -3,7 +3,7 @@ import type { ChainRule, Context } from "../otl/chain.js";
 import type { ValueRecord } from "../otl/values.js";
 import type { LookupBuilder } from "./builder.js";
 import type { Diagnostics, Outcome } from "./diagnostics.js";
-import type { GlyphScope, Parsed } from "./glyphs.js";
+import { skipDeviceTable, type GlyphScope, type Parsed } from "./glyphs.js";
 import { integer, type Token } from "./lexer.js";
 import type { LayoutTable } from "./lookups.js";
 import type { Statement } from "./statements.js";
@@ -33,18 +33,35 @@ export interface ItemContext {
   lookahead: Item[];
 }
 
-/** A value record: a number (the x or y advance) or <x-placement y-placement x-advance y-advance>. */
-export function valueRecord(tokens: Token[], at: number, vertical = false): Parsed<ValueRecord> | null {
-  const advance = integer(tokens[at]);
+/** A value record: a number (the x or y advance), named valueRecordDef, <NULL>, or <x-placement y-placement x-advance y-advance [4 device tables]>. */
+export function valueRecord(tokens: Token[], at: number, vertical = false, ctx?: FeaContext, rule?: Statement): Parsed<ValueRecord> | null {
+  const token = tokens[at];
+  if (!token) return null;
+  const advance = integer(token);
   if (advance !== null) return { value: vertical ? [0, 0, 0, advance] : [0, 0, advance, 0], next: at + 1 };
-  if (tokens[at]?.text !== "<" || tokens[at + 5]?.text !== ">") return null;
+  const named = ctx?.glyphs.valueRecordDefs.get(token.text);
+  if (named) return { value: [...named], next: at + 1 };
+  if (token.text !== "<") return null;
+  if (tokens[at + 1]?.text === "NULL" && tokens[at + 2]?.text === ">") return { value: [0, 0, 0, 0], next: at + 3 };
   const fields = tokens.slice(at + 1, at + 5).map(integer);
-  if (fields.includes(null)) return null;
-  return { value: fields as ValueRecord, next: at + 6 };
+  if (fields.length < 4 || fields.includes(null)) return null;
+  let next = at + 5;
+  if (tokens[next]?.text === "<" && tokens[next + 1]?.text === "device") {
+    for (let k = 0; k < 4; k++) {
+      const after = skipDeviceTable(tokens, next);
+      if (after === null) return null;
+      next = after;
+    }
+    if (ctx && rule) {
+      ctx.diagnostics.warn(rule, "omitted device table pixel adjustments and kept design-unit values", "GPOS");
+    }
+  }
+  if (tokens[next]?.text !== ">") return null;
+  return { value: fields as ValueRecord, next: next + 1 };
 }
 
 /** The glyph items between `at` and `stop`; null on anything else. `values` allows value records after marked glyphs. */
-export function parseItems(glyphs: GlyphScope, tokens: Token[], at: number, stop: number, values = false, vertical = false): Item[] | null {
+export function parseItems(glyphs: GlyphScope, tokens: Token[], at: number, stop: number, values = false, vertical = false, ctx?: FeaContext, rule?: Statement): Item[] | null {
   const items: Item[] = [];
   let i = at;
   while (i < stop) {
@@ -55,7 +72,7 @@ export function parseItems(glyphs: GlyphScope, tokens: Token[], at: number, stop
     if (i < stop && tokens[i].text === "'") {
       item.marked = true;
       i++;
-      const value = values && i < stop ? valueRecord(tokens, i, vertical) : null;
+      const value = values && i < stop ? valueRecord(tokens, i, vertical, ctx, rule) : null;
       if (value && value.next <= stop) {
         item.value = value.value;
         i = value.next;
@@ -121,6 +138,7 @@ export function ignoreContexts(ctx: FeaContext, rule: Statement, start: number):
   for (let i = start; i <= t.length; i++) {
     if (i < t.length && t[i].text !== ",") continue;
     const items = parseItems(ctx.glyphs, t, from, i);
+    if (items && items.length > 0 && !items.some((x) => x.marked)) items[0].marked = true;
     const context = items && splitContext(items);
     if (!context || items.some((x) => x.lookups.length > 0)) return "unsupported";
     const resolved = resolveContext(ctx, context, rule);

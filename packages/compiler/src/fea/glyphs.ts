@@ -3,6 +3,7 @@
  * them, resolved against the glyphs of the font.
  */
 import type { Anchor } from "../otl/anchors.js";
+import type { ValueRecord } from "../otl/values.js";
 import type { Diagnostics, Outcome } from "./diagnostics.js";
 import { integer, isSpecial, type Token } from "./lexer.js";
 import { CID, cidGlyph, cidRange, glyphRange } from "./ranges.js";
@@ -26,6 +27,7 @@ export class GlyphScope {
   private readonly classes = new Map<string, string[]>();
   readonly markClasses = new Map<string, MarkClass>();
   private readonly anchorDefs = new Map<string, Anchor>();
+  readonly valueRecordDefs = new Map<string, ValueRecord>();
   private readonly omitted: ReadonlySet<string>;
 
   constructor(
@@ -210,20 +212,84 @@ export class GlyphScope {
     return "done";
   }
 
+  /** `valueRecordDef <value> NAME;` */
+  defineValueRecord(statement: Statement): Outcome {
+    const t = statement.tokens;
+    if (t.length < 3) return "unsupported";
+    const name = t[t.length - 1].text;
+    if (!name || this.valueRecordDefs.has(name) || isSpecial(name)) return "unsupported";
+    const parsed = parseSimpleValueRecord(t, 1, this.valueRecordDefs);
+    if (!parsed || parsed.next !== t.length - 1) return "unsupported";
+    this.valueRecordDefs.set(name, parsed.value);
+    return "done";
+  }
+
   /**
-   * `<anchor x y>`, `<anchor x y contourpoint n>`, `<anchor NAME>`, or
-   * `<anchor NULL>` (a null value). Null for anything else, anchors with
-   * device tables (`<anchor 1 2 <device ...> ...>`) included.
+   * `<anchor x y>`, `<anchor x y contourpoint n>`, `<anchor x y <device ...> <device ...>>`,
+   * `<anchor NAME>`, or `<anchor NULL>`. Device pixel adjustments are validated and omitted
+   * while preserving the design-unit coordinates.
    */
-  anchor(tokens: Token[], at: number): Parsed<Anchor | null> | null {
+  anchor(tokens: Token[], at: number, statement?: Statement): Parsed<Anchor | null> | null {
     if (tokens[at]?.text !== "<" || tokens[at + 1]?.text !== "anchor") return null;
     const word = tokens[at + 2]?.text;
     const named = word === undefined ? undefined : this.anchorDefs.get(word);
-    const parsed: Parsed<Anchor | null> | null =
+    let parsed: Parsed<Anchor | null> | null =
       word === "NULL" ? { value: null, next: at + 3 } : (anchorPosition(tokens, at + 2) ?? (named ? { value: { ...named }, next: at + 3 } : null));
-    if (!parsed || tokens[parsed.next]?.text !== ">" || !fitsAnchorTable(parsed.value)) return null;
+    if (!parsed) return null;
+    if (parsed.value && tokens[parsed.next]?.text === "<" && tokens[parsed.next + 1]?.text === "device") {
+      const d1 = skipDeviceTable(tokens, parsed.next);
+      const d2 = d1 === null ? null : skipDeviceTable(tokens, d1);
+      if (d2 === null) return null;
+      if (statement) this.diagnostics.warn(statement, "omitted anchor device table pixel adjustments and kept design-unit coordinates", "GPOS");
+      parsed = { value: parsed.value, next: d2 };
+    }
+    if (tokens[parsed.next]?.text !== ">" || !fitsAnchorTable(parsed.value)) return null;
     return { value: parsed.value, next: parsed.next + 1 };
   }
+}
+
+/**
+ * Parses `<device NULL>` or `<device ppem delta, ...>` starting at `<` and returns
+ * the index after `>`, or null if malformed.
+ */
+export function skipDeviceTable(tokens: Token[], at: number): number | null {
+  if (tokens[at]?.text !== "<" || tokens[at + 1]?.text !== "device") return null;
+  let i = at + 2;
+  if (tokens[i]?.text === "NULL") return tokens[i + 1]?.text === ">" ? i + 2 : null;
+  let hasEntry = false;
+  while (i < tokens.length && tokens[i].text !== ">") {
+    const ppem = integer(tokens[i]);
+    const delta = integer(tokens[i + 1]);
+    if (ppem === null || delta === null) return null;
+    hasEntry = true;
+    i += 2;
+    if (tokens[i]?.text === ",") i++;
+    else break;
+  }
+  return hasEntry && tokens[i]?.text === ">" ? i + 1 : null;
+}
+
+function parseSimpleValueRecord(tokens: Token[], at: number, defs: ReadonlyMap<string, ValueRecord>): Parsed<ValueRecord> | null {
+  const token = tokens[at];
+  if (!token) return null;
+  const advance = integer(token);
+  if (advance !== null) return { value: [0, 0, advance, 0], next: at + 1 };
+  const named = defs.get(token.text);
+  if (named) return { value: [...named], next: at + 1 };
+  if (token.text !== "<") return null;
+  if (tokens[at + 1]?.text === "NULL" && tokens[at + 2]?.text === ">") return { value: [0, 0, 0, 0], next: at + 3 };
+  const fields = tokens.slice(at + 1, at + 5).map(integer);
+  if (fields.length < 4 || fields.includes(null)) return null;
+  let next = at + 5;
+  if (tokens[next]?.text === "<" && tokens[next + 1]?.text === "device") {
+    for (let k = 0; k < 4; k++) {
+      const after = skipDeviceTable(tokens, next);
+      if (after === null) return null;
+      next = after;
+    }
+  }
+  if (tokens[next]?.text !== ">") return null;
+  return { value: fields as ValueRecord, next: next + 1 };
 }
 
 /** `x y` with an optional `contourpoint n`. */

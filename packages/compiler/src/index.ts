@@ -10,7 +10,7 @@ export { sameNodes, smartAxes, smartLayer, withSmartParts } from "./glyphs/smart
 export { subsetProject } from "./subset.js";
 export type { SubsetOptions, SubsetReport, SubsetResult } from "./subset.js";
 export { buildGsubFromFea, compileFeaLayout, glyphRange } from "./fea/index.js";
-export type { FeaLayout, FeaLayoutOptions, GsubBuildResult } from "./fea/index.js";
+export type { FeaDiagnostic, FeaLayout, FeaLayoutOptions, GsubBuildResult } from "./fea/index.js";
 export { standardPlace, verticalFields, verticalPlace, type VerticalPlace } from "./tables/vertical.js";
 export { colorLayers } from "./color.js";
 export { moveGradient, paintKey, plainColor } from "./gradient.js";
