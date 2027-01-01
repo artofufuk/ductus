@@ -6,6 +6,25 @@
 
 - Exporting several styles keeps separate files and PostScript names even when removing characters would give two styles the same name. Export and Web Test avoid Windows device names such as `CON` and `NUL`.
 - Illustrator loads the right Ductus script when a folder in the installation path contains a literal `%20` or another percent escape.
+- The Kerning panel edits pairs of vertical text, for every master ([#74](https://github.com/artofufuk/ductus/issues/74)).
+- A file with several fonts, such as a `.ttc`, asks which one to open ([#112](https://github.com/artofufuk/ductus/issues/112)).
+- The code of the OpenType panel names the line of what it does not understand.
+
+### fonts
+
+- A font that is opened and exported again keeps more of itself:
+  - Marks go where the font puts them, also where languages or contexts differ. They are anchors wherever anchors say the same, and feature code for the rest ([#102](https://github.com/artofufuk/ductus/issues/102)).
+  - Names in other languages ([#104](https://github.com/artofufuk/ductus/issues/104)), glyph classes ([#111](https://github.com/artofufuk/ductus/issues/111)), underline, strikeout, small raised and lowered figures, and the scripts that the font is made for ([#110](https://github.com/artofufuk/ductus/issues/110)).
+- Kerning, marks and joining that somebody wrote as feature code take the place of what is made from the drawing, in every export ([#101](https://github.com/artofufuk/ductus/issues/101)).
+- Substitutions of a variable font that apply in a part of its range are in its static styles too ([#103](https://github.com/artofufuk/ductus/issues/103)).
+- Values of feature code can change with the axes, as in `(wght=400:5 wght=700:20)` ([#106](https://github.com/artofufuk/ductus/issues/106)).
+- A letter that only some masters draw stays like that in UFO, designspace and `.glyphs` files ([#105](https://github.com/artofufuk/ductus/issues/105)).
+- `i` and `j` lose their dot below an accent, except in the languages that keep it, and marks over capitals take their `.case` forms ([#107](https://github.com/artofufuk/ductus/issues/107)).
+- Kana can be set closer with `palt` and `vpal`, and full-width brackets and commas with `halt` and `vhal`, made from the drawing ([#74](https://github.com/artofufuk/ductus/issues/74)).
+- Feature code: blocks such as `table name`, `table OS/2` and `table BASE` count ([#108](https://github.com/artofufuk/ductus/issues/108)), and so do more forms of positioning rules ([#109](https://github.com/artofufuk/ductus/issues/109)). 166,339 test texts are shaped as with fontTools.
+- `include(../kern.fea);` reads a file beside a UFO or a designspace, no further away than its sources may be ([#73](https://github.com/artofufuk/ductus/issues/73)).
+- `.glyphs` files keep hint corrections, glyph classes and names in all languages, and use the numbers and language tags of Glyphs ([#70](https://github.com/artofufuk/ductus/issues/70)).
+- A UFO whose masters have kerning of their own keeps it, and generated features stay generated when another program changes the feature file.
 
 ## 0.4.0
 
