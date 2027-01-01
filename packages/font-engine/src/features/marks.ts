@@ -48,7 +48,10 @@ export function markRules({ glyphs }: FontProject, exported: ReadonlySet<string>
     const exit = anchors.find((a) => a.name === "exit");
     if (!isMark && (entry || exit)) {
       const fmt = (a: typeof entry) => (a ? `<anchor ${Math.round(a.x)} ${Math.round(a.y)}>` : "<anchor NULL>");
-      const isRtl = /-(?:ar|syr|syrc|he|heb|nko|adlm|rohg)(?:\.|$)/i.test(name) || /^uni(?:06|07[0-7]|05[9A-Fa-f])/i.test(name) || (typeof unicode === "number" && RTL_GLYPH_RE.test(String.fromCodePoint(unicode)));
+      const isRtl =
+        /-(?:ar|syr|syrc|he|heb|nko|adlm|rohg)(?:\.|$)/i.test(name) ||
+        /^(?:uni(?:06|07[0-9A-Ca-c]|08[A-Fa-f]|05[9A-Fa-f])|u1E9[0-5])/i.test(name) ||
+        (typeof unicode === "number" && RTL_GLYPH_RE.test(String.fromCodePoint(unicode)));
       cursive[isRtl ? "rtl" : "ltr"].push(`pos cursive ${name} ${fmt(entry)} ${fmt(exit)};`);
     }
     for (const anchor of anchors) {

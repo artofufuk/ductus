@@ -18,7 +18,7 @@ const PRESETS: { id: string; icon: React.ComponentProps<typeof Icon>["name"]; la
 ];
 
 /** What shaping needs, and what no program lets people switch off. */
-const ALWAYS_ON = new Set(["ccmp", "locl", "mark", "mkmk", "rlig", "rvrn", "init", "medi", "fina", "isol"]);
+const ALWAYS_ON = new Set(["ccmp", "locl", "mark", "mkmk", "rlig", "rvrn", "init", "medi", "med2", "fina", "fin2", "fin3", "isol", "curs"]);
 const ON_BY_DEFAULT = new Set(["kern", "liga", "clig", "calt", "curs"]);
 
 const SIZE_PRESETS: StepperPreset[] = [

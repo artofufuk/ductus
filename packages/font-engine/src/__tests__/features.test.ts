@@ -317,4 +317,37 @@ print("FEA_OK")
     assert.ok(scaled.rawFeaHeader?.includes("wght 600 900;"));
     assert.ok(scaled.rawFeaHeader?.includes("wdth 110 125;"));
   });
+
+  it("orders manual ccmp and calt around joining features, detects NKo/Adlam/Rohg/Mong, and marks extended RTL cursive glyphs", () => {
+    const box = [rectCCW(0, 0, 400, 600)];
+    const project = makeBaseProject({
+      a: makeGlyph("a", 0x61, 400, box),
+      "a.fina": makeGlyph("a.fina", null, 400, box),
+      "uni0628": makeGlyph("uni0628", 0x0628, 400, box),
+      "uni0628.init": makeGlyph("uni0628.init", null, 400, box),
+      "uni0628.medi": makeGlyph("uni0628.medi", null, 400, box),
+      "uni0628.fina": makeGlyph("uni0628.fina", null, 400, box),
+      "alef-nko": makeGlyph("alef-nko", null, 400, box),
+      "adlm-adlm": makeGlyph("adlm-adlm", null, 400, box),
+      "a-rohg": makeGlyph("a-rohg", null, 400, box),
+      "a-mong": makeGlyph("a-mong", null, 400, box),
+      "u1E900": makeGlyph("u1E900", null, 400, box, { anchors: [{ name: "entry", x: 400, y: 0 }, { name: "exit", x: 0, y: 50 }] }),
+      fi: makeGlyph("fi", null, 500, box),
+      f: makeGlyph("f", 0x66, 300, box),
+      i: makeGlyph("i", 0x69, 250, box),
+    });
+    project.features = [
+      { tag: "ccmp", title: "ccmp", enabled: true, autoGenerate: false, code: "sub a by a;" },
+      { tag: "calt", title: "calt", enabled: true, autoGenerate: false, code: "sub a by a;" },
+    ];
+    const fea = generateFeatures(project);
+    assert.match(fea, /languagesystem nko dflt;/);
+    assert.match(fea, /languagesystem adlm dflt;/);
+    assert.match(fea, /languagesystem rohg dflt;/);
+    assert.match(fea, /languagesystem mong dflt;/);
+    assert.match(fea, /lookupflag RightToLeft IgnoreMarks;[\s\S]*pos cursive u1E900/);
+    assert.doesNotMatch(fea, /sub a by a\.fina;/);
+    const idx = (tag: string) => fea.indexOf(`feature ${tag} {`);
+    assert.ok(idx("ccmp") < idx("fina") && idx("fina") < idx("medi") && idx("medi") < idx("init") && idx("init") < idx("calt") && idx("calt") < idx("liga"));
+  });
 });

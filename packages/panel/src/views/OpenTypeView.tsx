@@ -31,12 +31,22 @@ const FEATURE_NAMES: Record<string, string> = {
   c2sc: "Small Capitals from Capitals",
   case: "Case-Sensitive Forms",
   ccmp: "Glyph Composition",
+  curs: "Cursive Positioning",
   dnom: "Denominators",
+  fin2: "Terminal Forms #2",
+  fin3: "Terminal Forms #3",
+  fina: "Terminal Forms",
+  halt: "Alternate Half Widths",
   hist: "Historical Forms",
+  init: "Initial Forms",
+  isol: "Isolated Forms",
   lnum: "Lining Figures",
+  med2: "Medial Forms #2",
+  medi: "Medial Forms",
   numr: "Numerators",
   onum: "Oldstyle Figures",
   ordn: "Ordinals",
+  palt: "Proportional Alternate Widths",
   pnum: "Proportional Figures",
   rlig: "Required Ligatures",
   rvrn: "Required Variation Alternates",
@@ -46,6 +56,9 @@ const FEATURE_NAMES: Record<string, string> = {
   sups: "Superscript",
   swsh: "Swash",
   titl: "Titling Alternates",
+  vhal: "Alternate Vertical Half Metrics",
+  vkrn: "Vertical Kerning",
+  vpal: "Proportional Alternate Vertical Metrics",
   zero: "Slashed Zero"
 };
 
@@ -191,7 +204,8 @@ export function OpenTypeView() {
     const known = new Set(OPENTYPE_FEATURES.map(({ tag }) => tag));
     const own = new Set([...project.features.filter(({ code }) => code.trim()).map(({ tag }) => tag), ...[...generatedFea.matchAll(/^feature (\w{4}) /gm)].map(([, tag]) => tag)]);
     const others = [...own].filter((tag) => !known.has(tag) && tag !== "mkmk").sort();
-    return [...OPENTYPE_FEATURES, ...others.map((tag): OtFeatureDef => ({ tag, name: featureName(tag), group: "GSUB" }))];
+    const GPOS_TAGS = new Set(["kern", "vkrn", "mark", "mkmk", "curs", "dist", "palt", "halt", "vpal", "vhal"]);
+    return [...OPENTYPE_FEATURES, ...others.map((tag): OtFeatureDef => ({ tag, name: featureName(tag), group: GPOS_TAGS.has(tag) ? "GPOS" : "GSUB" }))];
   }, [project.features, generatedFea]);
 
   const visible = useMemo(() => {

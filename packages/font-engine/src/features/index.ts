@@ -117,20 +117,28 @@ export function generateFeatures(project: FontProject, options: GenerateFeatures
   const hasLocalForms = isGenerated("locl") && dottedITarget(exported) !== undefined;
   const kerning = omitPos ? { classes: [], kern: [], vkrn: [] } : kerningRules(project, exported);
   const written = [project.rawFeaHeader ?? "", ...project.features.filter(({ enabled, autoGenerate }) => enabled && !autoGenerate).map(({ code }) => `feature x {\n${code}`)].join("\n");
-  const substitutions = SUBSTITUTIONS.flatMap(([tag, rules]) => generated(tag, rules(exported, project)));
-  const marks = omitPos ? { classes: [], mark: [], mkmk: [], curs: [] } : markRules(project, exported, `${substitutions.join("\n")}\n${written}`);
+  const manual = project.features.filter(({ enabled, autoGenerate, code }) => enabled && !autoGenerate && code.trim() !== "");
+  const manualCcmp = manual.filter(({ tag }) => tag === "ccmp").flatMap(manualFeature);
+  const manualCalt = manual.filter(({ tag }) => tag === "calt").flatMap(manualFeature);
+  const manualOther = manual.filter(({ tag }) => tag !== "ccmp" && tag !== "calt").flatMap(manualFeature);
+  const beforeCalt = SUBSTITUTIONS.filter(([tag]) => tag !== "liga" && tag !== "dlig" && !/^ss\d\d$/.test(tag));
+  const afterCalt = SUBSTITUTIONS.filter(([tag]) => tag === "liga" || tag === "dlig" || /^ss\d\d$/.test(tag));
+  const earlySubsts = beforeCalt.flatMap(([tag, rules]) => generated(tag, rules(exported, project)));
+  const lateSubsts = afterCalt.flatMap(([tag, rules]) => generated(tag, rules(exported, project)));
+  const allSubsts = [...manualCcmp, ...earlySubsts, ...manualCalt, ...lateSubsts];
+  const marks = omitPos ? { classes: [], mark: [], mkmk: [], curs: [] } : markRules(project, exported, `${allSubsts.join("\n")}\n${written}`);
   const lines = [
     ...section(languageSystems(project, written, hasLocalForms ? ["latn TRK", "latn AZE"] : [])),
     ...section([project.rawFeaHeader?.trim() ?? ""].filter(Boolean)),
     ...section(kerning.classes),
     ...section(isGenerated("mark") || isGenerated("mkmk") ? marks.classes : []),
-    ...substitutions,
+    ...allSubsts,
     ...generated("curs", marks.curs),
     ...generated("mark", marks.mark),
     ...generated("mkmk", marks.mkmk),
     ...generated("kern", kerning.kern),
     ...generated("vkrn", kerning.vkrn),
-    ...project.features.filter(({ enabled, autoGenerate }) => enabled && !autoGenerate).flatMap(manualFeature),
+    ...manualOther,
     ...(hasConditionalForms(project) ? conditionalForms(exported, project.axes) : []),
   ];
   return `${lines.join("\n").trimEnd()}\n`;
