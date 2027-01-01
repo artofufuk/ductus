@@ -9,6 +9,7 @@ import { standardPlace } from "../tables/vertical.js";
 import type { FontMaster, FontProject, FontVerticalMetrics, GlyphComponent, GlyphContour, GlyphData, GlyphLayer, VariationSequence } from "@ductus/shared";
 import { OutOfBounds, View } from "../validate/context.js";
 import { decomposedContours, transformContour } from "../glyphs/components.js";
+import { readBaseTable } from "./base.js";
 import { cffOutlines } from "./cff.js";
 import { readColorLayers } from "./color.js";
 import { fontTables, type FontDecoders } from "./container.js";
@@ -212,7 +213,13 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
   } catch {
     warnings.push("The font's GDEF attachment points are damaged and were skipped");
   }
-  let featureHeader = [attachHeader, substitutions.header, positions.header].filter(Boolean).join("\n\n");
+  let baseHeader = "";
+  try {
+    baseHeader = readBaseTable(table("BASE"));
+  } catch {
+    warnings.push("The font's BASE table is damaged and was skipped");
+  }
+  let featureHeader = [attachHeader, baseHeader, substitutions.header, positions.header].filter(Boolean).join("\n\n");
   // Some tags are in both tables, and are one feature here
   const features = substitutions.features.map((feature) => {
     const more = positions.features.find(({ tag }) => tag === feature.tag);

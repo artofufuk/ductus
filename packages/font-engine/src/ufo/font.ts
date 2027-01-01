@@ -1,5 +1,5 @@
 /** UFO v3 directories, as maps from file path to text. */
-import { styleFlags, tagForWindowsLanguage, verticalFields, windowsLanguageForTag, type StyleFlags, isDrawnElsewhereOnly } from "@ductus/compiler";
+import { feaNameLanguage, parseFeaTables, styleFlags, tagForWindowsLanguage, verticalFields, windowsLanguageForTag, type StyleFlags, isDrawnElsewhereOnly } from "@ductus/compiler";
 import type { FontMaster, FontProject, FontVerticalMetrics, GlyphData, KerningPair, MasterHinting, VariationSequence } from "@ductus/shared";
 import { generateFeatures } from "../features/index.js";
 import { parseFeatureCode } from "../features/parse.js";
@@ -530,6 +530,89 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
     ...(variationSequences.length > 0 && { variationSequences }),
     features: [],
   };
+  if (feaCode && /\btable\s+(?:name|OS\/2|head|hhea|vhea|vmtx)\b/.test(feaCode)) {
+    const overrides = parseFeaTables(feaCode);
+    const conflict = (field: string, fromInfo: unknown, fromFea: unknown) => {
+      if (fromInfo !== undefined && fromInfo !== "" && fromInfo !== fromFea) {
+        skipped.add(`features.fea overrides fontinfo.plist ${field} (${String(fromInfo)} -> ${String(fromFea)})`);
+      }
+    };
+    const os2 = overrides.os2;
+    if (os2.vendor !== undefined) {
+      conflict("openTypeOS2VendorID", project.vendorID, os2.vendor);
+      project.vendorID = os2.vendor;
+    }
+    if (os2.weightClass !== undefined) {
+      conflict("openTypeOS2WeightClass", project.weightClass, os2.weightClass);
+      project.weightClass = os2.weightClass;
+    }
+    if (os2.widthClass !== undefined) {
+      conflict("openTypeOS2WidthClass", project.widthClass, os2.widthClass);
+      project.widthClass = os2.widthClass;
+    }
+    if (os2.familyClass !== undefined) {
+      conflict("openTypeOS2FamilyClass", project.familyClass, os2.familyClass);
+      project.familyClass = os2.familyClass;
+    }
+    if (os2.unicodeRanges !== undefined) project.unicodeRanges = os2.unicodeRanges;
+    if (os2.codePageRanges !== undefined) project.codePageRanges = os2.codePageRanges;
+    if (os2.panose !== undefined) project.panose = os2.panose;
+    if (os2.fsType !== undefined) project.embedding = os2.fsType;
+    if (overrides.head.fontRevision !== undefined) {
+      project.versionMajor = Math.floor(overrides.head.fontRevision);
+      project.versionMinor = Math.round((overrides.head.fontRevision - project.versionMajor) * 1000);
+    }
+    const nameFieldMap: Readonly<Record<number, keyof FontProject>> = {
+      0: "copyright", 1: "familyName", 2: "styleName", 6: "postscriptName",
+      8: "manufacturer", 9: "designer", 10: "description", 11: "manufacturerURL",
+      12: "designerURL", 13: "license", 14: "licenseURL",
+    };
+    const extraLocalized = [...(project.localizedNames ?? [])];
+    for (const entry of overrides.names) {
+      const isEn = (entry.platformID === 3 && entry.languageID === 0x0409) || (entry.platformID === 1 && entry.languageID === 0);
+      const field = isEn ? nameFieldMap[entry.nameID] : undefined;
+      if (field) {
+        conflict(field, (project as unknown as Record<string, unknown>)[field], entry.value);
+        (project as unknown as Record<string, unknown>)[field] = entry.value;
+      } else {
+        const language = entry.platformID === 3 ? (tagForWindowsLanguage(entry.languageID) ?? feaNameLanguage(entry)) : feaNameLanguage(entry);
+        const idx = extraLocalized.findIndex((n) => n.nameID === entry.nameID && n.language === language);
+        if (idx >= 0) extraLocalized[idx] = { nameID: entry.nameID, language, value: entry.value };
+        else extraLocalized.push({ nameID: entry.nameID, language, value: entry.value });
+      }
+    }
+    if (extraLocalized.length > 0) project.localizedNames = extraLocalized;
+    if (overrides.vhea.vertTypoAscender !== undefined || overrides.vhea.vertTypoDescender !== undefined || overrides.vhea.vertTypoLineGap !== undefined) {
+      project.verticalText = true;
+      project.metrics.lines = {
+        ...project.metrics.lines,
+        vhea: {
+          ascender: overrides.vhea.vertTypoAscender ?? project.metrics.lines?.vhea?.ascender ?? Math.round(project.metrics.unitsPerEm / 2),
+          descender: overrides.vhea.vertTypoDescender ?? project.metrics.lines?.vhea?.descender ?? -Math.round(project.metrics.unitsPerEm / 2),
+          lineGap: overrides.vhea.vertTypoLineGap ?? project.metrics.lines?.vhea?.lineGap ?? project.metrics.lineGap,
+        },
+      };
+    }
+    if (overrides.hhea.ascender !== undefined || overrides.hhea.descender !== undefined || overrides.hhea.lineGap !== undefined) {
+      project.metrics.lines = {
+        ...project.metrics.lines,
+        hhea: {
+          ascender: overrides.hhea.ascender ?? project.metrics.lines?.hhea?.ascender ?? project.metrics.ascender,
+          descender: overrides.hhea.descender ?? project.metrics.lines?.hhea?.descender ?? project.metrics.descender,
+          lineGap: overrides.hhea.lineGap ?? project.metrics.lines?.hhea?.lineGap ?? project.metrics.lineGap,
+        },
+      };
+    }
+    if (os2.winAscent !== undefined || os2.winDescent !== undefined) {
+      project.metrics.lines = {
+        ...project.metrics.lines,
+        win: {
+          ascent: os2.winAscent ?? project.metrics.lines?.win?.ascent ?? Math.max(0, project.metrics.ascender),
+          descent: os2.winDescent ?? project.metrics.lines?.win?.descent ?? Math.max(0, Math.abs(project.metrics.descender)),
+        },
+      };
+    }
+  }
   if (options.warnings) {
     for (const item of skipped) options.warnings.push(item);
   }

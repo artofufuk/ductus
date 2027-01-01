@@ -801,4 +801,24 @@ describe("vertical text in sources", () => {
       }
     });
   });
+
+  it("reads project fields from FEA table blocks in UFO and warns on conflicts with fontinfo.plist", () => {
+    const project = makeBaseProject({ A: makeGlyph("A", 0x41, 600, [rectCCW(0, 0, 500, 700)]) });
+    project.vendorID = "OLDV";
+    const files = new Map(
+      [...serializeUfoSources(project)]
+        .filter(([file]) => file.includes(".ufo/"))
+        .map(([file, text]) => [file.slice(file.indexOf(".ufo/") + 5), text])
+    );
+    files.set(
+      "features.fea",
+      'table OS/2 {\n  Vendor "ABCD";\n  WeightClass 450;\n} OS/2;\ntable name {\n  nameid 9 "Joe Doe";\n} name;\n'
+    );
+    const warnings: string[] = [];
+    const back = parseUfo(files, { warnings });
+    assert.equal(back.vendorID, "ABCD");
+    assert.equal(back.weightClass, 450);
+    assert.equal(back.designer, "Joe Doe");
+    assert.ok(warnings.some((w) => w.includes("openTypeOS2VendorID") && w.includes("ABCD")));
+  });
 });

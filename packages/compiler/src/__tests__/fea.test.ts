@@ -120,7 +120,7 @@ describe("feature code compiler", () => {
         "  lookupflag MarkAttachmentType @X;",
         "  lookup INNER { script latn; sub a by b; } INNER;",
         "} calt;",
-        "table hhea { } hhea;",
+        "table mort { } mort;",
       ].join("\n"),
       ids
     );
@@ -133,7 +133,7 @@ describe("feature code compiler", () => {
       "pos a' b 10;",
       "pos a' <1 2 3 4> lookup L b;",
       "lookupflag MarkAttachmentType @X;",
-      "table hhea { ... }",
+      "table mort { ... }",
     ]);
     assert.deepEqual(res.warnings, []);
   });
@@ -1080,5 +1080,34 @@ print("FEA_OK", checked, skipped, changed)
       new Map([[".notdef", 0], ["A", 1], ["B", 2]])
     );
     assert.ok(out.warnings.some((w) => w.includes("no axes")));
+  });
+
+  it("compiles name, OS/2, hhea, head, vhea, vmtx, BASE, STAT, and feature size blocks with empty unsupportedFeatures", () => {
+    const font = project([glyph("A", 0x41, [rect(0, 0, 500, 700)], { advanceWidth: 500 })]);
+    const fea = [
+      'table name { nameid 9 "Joe Doe"; nameid 1 3 1 0x411 "\\3042"; } name;',
+      'table OS/2 { Vendor "ABCD"; WeightClass 450; CodePageRange 1252 932; winAscent 900; } OS/2;',
+      "table hhea { CaretOffset -50; Ascender 900; } hhea;",
+      "table head { FontRevision 2.005; } head;",
+      "table vhea { VertTypoAscender 500; } vhea;",
+      "table vmtx { VertOriginY A 700; VertAdvanceY A 900; } vmtx;",
+      "table BASE { HorizAxis.BaseTagList ideo romn; HorizAxis.BaseScriptList latn romn -120 0; } BASE;",
+      'table STAT { ElidedFallbackName { name "Regular"; }; DesignAxis wght 0 { name "Weight"; }; } STAT;',
+      'feature size { parameters 100 1 80 120; sizemenuname "Text"; } size;',
+    ].join("\n");
+    const compiled = compileTTF(font, { features: fea });
+    assert.deepEqual(compiled.report.unsupportedFeatures, []);
+    const { project: back } = readFont(compiled.bytes);
+    assert.equal(back.designer, "Joe Doe");
+    assert.equal(back.weightClass, 450);
+    assert.equal(back.versionMajor, 2);
+    assert.equal(back.versionMinor, 5);
+    assert.equal(back.metrics.lines?.hhea?.ascender, 900);
+    assert.equal(back.metrics.lines?.win?.ascent, 900);
+    assert.equal(back.metrics.lines?.vhea?.ascender, 500);
+    assert.ok(back.localizedNames?.some((n) => n.language === "ja" && n.value === "\u3042"));
+    assert.match(back.rawFeaHeader ?? "", /table BASE/);
+    assert.match(back.rawFeaHeader ?? "", /HorizAxis\.BaseTagList ideo romn;/);
+    assert.match(back.rawFeaHeader ?? "", /HorizAxis\.BaseScriptList latn romn -120 0;/);
   });
 });
