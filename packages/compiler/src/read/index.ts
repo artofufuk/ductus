@@ -4,6 +4,7 @@
  * outlines have deltas for becomes a master.
  */
 import { styleFlags } from "../tables/style.js";
+import { os2MetricDefaults, underlineMetrics } from "../tables/metrics.js";
 import { standardPlace } from "../tables/vertical.js";
 import type { FontMaster, FontProject, FontVerticalMetrics, GlyphComponent, GlyphContour, GlyphData, GlyphLayer, VariationSequence } from "@ductus/shared";
 import { OutOfBounds, View } from "../validate/context.js";
@@ -352,6 +353,7 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
     ...nameFields(names),
     ...vendorOf(os2),
     ...licenseOf(os2),
+    ...readOs2Ranges(os2),
     ...(vertical && { verticalText: true }),
     ...classesOf(os2, familyName, styleName, metrics),
     ...(space && space.instances.length > 0 && { instances: space.instances }),
@@ -416,6 +418,57 @@ function masterPlaces(peaks: number[][], axisCount: number, warnings: string[]):
   return [origin, ...own];
 }
 
+const MVAR_EXTRA_METRICS: readonly [key: keyof FontVerticalMetrics, tag: string][] = [
+  ["underlinePosition", "undo"],
+  ["underlineThickness", "unds"],
+  ["strikeoutSize", "strs"],
+  ["strikeoutPosition", "stro"],
+  ["subscriptXSize", "sbxs"],
+  ["subscriptYSize", "sbys"],
+  ["subscriptXOffset", "sbxo"],
+  ["subscriptYOffset", "sbyo"],
+  ["superscriptXSize", "spxs"],
+  ["superscriptYSize", "spys"],
+  ["superscriptXOffset", "spxo"],
+  ["superscriptYOffset", "spyo"],
+];
+
+function bitsOf(words: readonly number[]): number[] {
+  const out: number[] = [];
+  for (let w = 0; w < words.length; w++) {
+    const word = words[w] >>> 0;
+    for (let bit = 0; bit < 32; bit++) if ((word >>> bit) & 1) out.push(w * 32 + bit);
+  }
+  return out;
+}
+
+function readOs2Ranges(os2: View | undefined): Pick<FontProject, "familyClass" | "unicodeRanges" | "codePageRanges"> {
+  if (!os2) return {};
+  const familyClass = os2.has(30, 2) ? os2.i16(30) : 0;
+  const unicodeRanges = os2.has(42, 16) ? bitsOf([os2.u32(42), os2.u32(46), os2.u32(50), os2.u32(54)]) : undefined;
+  const codePageRanges = os2.u16(0) >= 1 && os2.has(78, 8) ? bitsOf([os2.u32(78), os2.u32(82)]) : undefined;
+  return {
+    ...(familyClass !== 0 && { familyClass }),
+    ...(unicodeRanges && unicodeRanges.length > 0 && { unicodeRanges }),
+    ...(codePageRanges && codePageRanges.length > 0 && { codePageRanges }),
+  };
+}
+
+function applyExtraMetricDeltas(metrics: FontVerticalMetrics, place: Place, metricDelta: (tag: string, place: Place) => number): Partial<FontVerticalMetrics> {
+  const defaults = {
+    ...os2MetricDefaults(metrics),
+    underlinePosition: underlineMetrics(metrics).position,
+    underlineThickness: underlineMetrics(metrics).thickness,
+  };
+  const out: Record<string, number> = {};
+  for (const [field, tag] of MVAR_EXTRA_METRICS) {
+    const delta = metricDelta(tag, place);
+    const current = metrics[field] as number | undefined;
+    if (delta !== 0) out[field] = Math.round((current ?? defaults[field as keyof typeof defaults]) + delta);
+  }
+  return out as Partial<FontVerticalMetrics>;
+}
+
 function masterAt(
   place: Place,
   index: number,
@@ -437,6 +490,7 @@ function masterAt(
           lineGap: Math.round(metrics.lineGap + metricDelta("hlgp", place)),
           capHeight: Math.round(metrics.capHeight + metricDelta("cpht", place)),
           xHeight: Math.round(metrics.xHeight + metricDelta("xhgt", place)),
+          ...applyExtraMetricDeltas(metrics, place, metricDelta),
           ...(metrics.lines && {
             lines: {
               ...metrics.lines,
@@ -499,7 +553,7 @@ function readMetrics(table: (tag: string) => View | undefined, head: View): Font
       }),
     ...(useTypo === false && { useTypo: false }),
   };
-  return {
+  const baseMetrics: FontVerticalMetrics = {
     unitsPerEm: head.u16(18),
     ascender,
     descender,
@@ -510,6 +564,32 @@ function readMetrics(table: (tag: string) => View | undefined, head: View): Font
     italicAngle: post ? Math.round((post.i32(4) / 65536) * 100) / 100 : 0,
     ...(Object.keys(lines).length > 0 && { lines }),
   };
+  const defaultUnderline = underlineMetrics(baseMetrics);
+  const defaultOs2 = os2MetricDefaults(baseMetrics);
+  const extra: Partial<FontVerticalMetrics> = {};
+  if (post?.has(8, 4)) {
+    const [pos, thick] = [post.i16(8), post.i16(10)];
+    if (pos !== defaultUnderline.position) extra.underlinePosition = pos;
+    if (thick !== defaultUnderline.thickness) extra.underlineThickness = thick;
+  }
+  if (os2?.has(10, 20)) {
+    const fields = [
+      ["subscriptXSize", os2.i16(10)],
+      ["subscriptYSize", os2.i16(12)],
+      ["subscriptXOffset", os2.i16(14)],
+      ["subscriptYOffset", os2.i16(16)],
+      ["superscriptXSize", os2.i16(18)],
+      ["superscriptYSize", os2.i16(20)],
+      ["superscriptXOffset", os2.i16(22)],
+      ["superscriptYOffset", os2.i16(24)],
+      ["strikeoutSize", os2.i16(26)],
+      ["strikeoutPosition", os2.i16(28)],
+    ] as const;
+    for (const [key, value] of fields) {
+      if (value !== defaultOs2[key]) extra[key] = value;
+    }
+  }
+  return { ...baseMetrics, ...extra };
 }
 
 /** Weight and width where the style name does not say them. */

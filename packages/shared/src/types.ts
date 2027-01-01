@@ -213,6 +213,18 @@ export interface FontVerticalMetrics {
   lineGap: number;
   /** Separate table line metrics preserved from imported fonts or sources. */
   lines?: FontLineMetrics | undefined;
+  underlinePosition?: number | undefined;
+  underlineThickness?: number | undefined;
+  strikeoutSize?: number | undefined;
+  strikeoutPosition?: number | undefined;
+  subscriptXSize?: number | undefined;
+  subscriptYSize?: number | undefined;
+  subscriptXOffset?: number | undefined;
+  subscriptYOffset?: number | undefined;
+  superscriptXSize?: number | undefined;
+  superscriptYSize?: number | undefined;
+  superscriptXOffset?: number | undefined;
+  superscriptYOffset?: number | undefined;
 }
 
 export interface DesignAxis {
@@ -347,6 +359,12 @@ export interface FontProject {
   verticalText?: boolean | undefined;
   /** The ten PANOSE numbers. */
   panose?: number[] | undefined;
+  /** OS/2 sFamilyClass: `(classID << 8) | subclassID`. */
+  familyClass?: number | undefined;
+  /** OS/2 ulUnicodeRange bit indices (0..122). */
+  unicodeRanges?: number[] | undefined;
+  /** OS/2 ulCodePageRange bit indices (0..63). */
+  codePageRanges?: number[] | undefined;
   description?: string;
   sampleText?: string;
   note?: string;

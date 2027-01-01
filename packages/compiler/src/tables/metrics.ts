@@ -13,8 +13,26 @@ export function unitsPerEmOf(metrics: FontVerticalMetrics): number {
 /** Underline position and thickness, for post and CFF. */
 export function underlineMetrics(metrics: FontVerticalMetrics): { position: number; thickness: number } {
   return {
-    position: Math.round((metrics.descender || -200) * 0.5),
-    thickness: Math.max(1, Math.round(unitsPerEmOf(metrics) * 0.05)),
+    position: metrics.underlinePosition ?? Math.round((metrics.descender || -200) * 0.5),
+    thickness: metrics.underlineThickness ?? Math.max(1, Math.round(unitsPerEmOf(metrics) * 0.05)),
+  };
+}
+
+/** Default OS/2 subscript, superscript, and strikeout metrics derived from the em and x-height. */
+export function os2MetricDefaults(metrics: FontVerticalMetrics) {
+  const upm = unitsPerEmOf(metrics);
+  const em = (fraction: number) => Math.round(upm * fraction);
+  return {
+    subscriptXSize: em(0.65),
+    subscriptYSize: em(0.6),
+    subscriptXOffset: 0,
+    subscriptYOffset: em(0.075),
+    superscriptXSize: em(0.65),
+    superscriptYSize: em(0.6),
+    superscriptXOffset: 0,
+    superscriptYOffset: em(0.35),
+    strikeoutSize: em(0.05),
+    strikeoutPosition: Math.round((metrics.xHeight || upm * 0.5) * 0.5),
   };
 }
 

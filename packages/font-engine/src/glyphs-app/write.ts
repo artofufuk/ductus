@@ -237,6 +237,9 @@ export function serializeGlyphs(project: FontProject): string {
   const fontParams: Writable[] = [
     ...(axisMappings ? [{ name: "Axis Mappings", value: axisMappings }] : []),
     ...(project.panose && project.panose.length > 0 ? [{ name: "panose", value: project.panose }] : []),
+    ...(project.familyClass !== undefined ? [{ name: "openTypeOS2FamilyClass", value: [(project.familyClass >> 8) & 0xff, project.familyClass & 0xff] }] : []),
+    ...(project.unicodeRanges && project.unicodeRanges.length > 0 ? [{ name: "unicodeRanges", value: project.unicodeRanges }] : []),
+    ...(project.codePageRanges && project.codePageRanges.length > 0 ? [{ name: "codePageRanges", value: project.codePageRanges }] : []),
     ...(project.embedding !== undefined ? [{ name: "fsType", value: Array.from({ length: 16 }, (_, bit) => bit).filter((bit) => (project.embedding! >> bit) & 1) }] : []),
     ...(uvsLines.length > 0 ? [{ name: "Unicode Variation Sequences", value: uvsLines }] : []),
   ];
@@ -297,6 +300,10 @@ export function serializeGlyphs(project: FontProject): string {
           { name: "winDescent", value: round(lines.win.descent) },
         ] : []),
         ...(lines?.useTypo !== undefined ? [{ name: "Use Typo Metrics", value: lines.useTypo ? 1 : 0 }] : []),
+        ...(["underlinePosition", "underlineThickness", "strikeoutSize", "strikeoutPosition", "subscriptXSize", "subscriptYSize", "subscriptXOffset", "subscriptYOffset", "superscriptXSize", "superscriptYSize", "superscriptXOffset", "superscriptYOffset"] as const).flatMap((field) => {
+          const val = master.metrics[field];
+          return val !== undefined ? [{ name: field, value: round(val) }] : [];
+        }),
       ];
       return {
         ...(axes.length > 0 && { axesValues: placeOf(master.location) }),

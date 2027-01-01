@@ -148,6 +148,30 @@ function interpolateMetrics(project: FontProject, location: Location): FontVerti
         ...(defaultLines?.useTypo !== undefined && { useTypo: defaultLines.useTypo }),
       }
     : undefined;
+  const extra: Partial<FontVerticalMetrics> = {};
+  const extraDefaults = (m: FontVerticalMetrics) => {
+    const upm = m.unitsPerEm || 1000;
+    const em = (f: number) => Math.round(upm * f);
+    return {
+      underlinePosition: Math.round((m.descender || -200) * 0.5),
+      underlineThickness: Math.max(1, Math.round(upm * 0.05)),
+      subscriptXSize: em(0.65),
+      subscriptYSize: em(0.6),
+      subscriptXOffset: 0,
+      subscriptYOffset: em(0.075),
+      superscriptXSize: em(0.65),
+      superscriptYSize: em(0.6),
+      superscriptXOffset: 0,
+      superscriptYOffset: em(0.35),
+      strikeoutSize: em(0.05),
+      strikeoutPosition: Math.round((m.xHeight || upm * 0.5) * 0.5),
+    };
+  };
+  for (const field of ["underlinePosition", "underlineThickness", "strikeoutSize", "strikeoutPosition", "subscriptXSize", "subscriptYSize", "subscriptXOffset", "subscriptYOffset", "superscriptXSize", "superscriptYSize", "superscriptXOffset", "superscriptYOffset"] as const) {
+    if (masters.some((m) => m.metrics[field] !== undefined)) {
+      extra[field] = roundBy((m) => m[field] ?? extraDefaults(m)[field]);
+    }
+  }
   return {
     unitsPerEm: metrics.unitsPerEm,
     ascender: roundBy((m) => m.ascender),
@@ -158,6 +182,7 @@ function interpolateMetrics(project: FontProject, location: Location): FontVerti
     italicAngle: mixBy((m) => m.italicAngle),
     lineGap: roundBy((m) => m.lineGap),
     ...(lines && Object.keys(lines).length > 0 && { lines }),
+    ...extra,
   };
 }
 

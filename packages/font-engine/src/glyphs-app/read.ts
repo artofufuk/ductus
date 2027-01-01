@@ -235,6 +235,21 @@ function parseAxes(font: Dict, masters: Dict[], isVersion3: boolean): ParsedAxes
   };
 }
 
+const EXTRA_METRIC_PARAMS: readonly (keyof FontVerticalMetrics)[] = [
+  "underlinePosition",
+  "underlineThickness",
+  "strikeoutSize",
+  "strikeoutPosition",
+  "subscriptXSize",
+  "subscriptYSize",
+  "subscriptXOffset",
+  "subscriptYOffset",
+  "superscriptXSize",
+  "superscriptYSize",
+  "superscriptXOffset",
+  "superscriptYOffset",
+];
+
 function parseMetrics(font: Dict, master: Dict, isVersion3: boolean): FontVerticalMetrics {
   const custom = parameters(master);
   const fontCustom = parameters(font);
@@ -288,6 +303,14 @@ function parseMetrics(font: Dict, master: Dict, isVersion3: boolean): FontVertic
     ...(winLine && { win: winLine }),
     ...(useTypo !== undefined && { useTypo }),
   };
+  const extraMetrics: Record<string, number> = {};
+  for (const field of EXTRA_METRIC_PARAMS) {
+    const raw = param(field);
+    if (raw !== undefined) {
+      const val = numberOf(raw, NaN);
+      if (Number.isFinite(val)) extraMetrics[field] = val;
+    }
+  }
   return {
     unitsPerEm: numberOf(font.unitsPerEm, 1000),
     ascender,
@@ -299,6 +322,7 @@ function parseMetrics(font: Dict, master: Dict, isVersion3: boolean): FontVertic
     italicAngle: -(values.get("italic angle") ?? 0) + 0,
     lineGap,
     ...(Object.keys(lines).length > 0 && { lines }),
+    ...extraMetrics,
   };
 }
 
@@ -599,6 +623,20 @@ function readGlyphsFont(font: Dict): OpenedFont {
     return [parts[2] ? { base, selector, glyph: parts[2] } : { base, selector }];
   });
   const order = listOf(fontParameters.get("glyphOrder")).flatMap((name) => textOf(name) ?? []);
+  const familyClassRaw = fontParameters.get("openTypeOS2FamilyClass");
+  const familyClassList = Array.isArray(familyClassRaw) ? familyClassRaw.map((v) => numberOf(v, NaN)) : null;
+  const familyClass =
+    familyClassList && familyClassList.length === 2 && familyClassList.every(Number.isFinite)
+      ? ((familyClassList[0] & 0xff) << 8) | (familyClassList[1] & 0xff)
+      : undefined;
+  const parseBitList = (name: string): number[] | undefined => {
+    const raw = fontParameters.get(name);
+    if (!Array.isArray(raw)) return undefined;
+    const bits = raw.map((v) => numberOf(v, NaN)).filter((n) => Number.isInteger(n) && n >= 0);
+    return bits.length > 0 ? bits : undefined;
+  };
+  const unicodeRanges = parseBitList("unicodeRanges");
+  const codePageRanges = parseBitList("codePageRanges");
   const plain = (text: string) => text.replace(/[^A-Za-z0-9]/g, "");
   const project: FontProject = {
     schemaVersion: "1.0",
@@ -610,6 +648,9 @@ function readGlyphsFont(font: Dict): OpenedFont {
     versionMinor: numberOf(font.versionMinor, 0),
     ...info,
     ...(panose && panose.length === 10 && { panose }),
+    ...(familyClass !== undefined && familyClass !== 0 && { familyClass }),
+    ...(unicodeRanges && { unicodeRanges }),
+    ...(codePageRanges && { codePageRanges }),
     ...(embedding !== undefined && { embedding }),
     ...(weightClassRaw !== undefined && { weightClass: numberOf(weightClassRaw) }),
     ...(widthClassRaw !== undefined && { widthClass: numberOf(widthClassRaw) }),

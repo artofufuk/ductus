@@ -712,4 +712,31 @@ describe("vertical text in sources", () => {
     const ds = parseDesignspace(xml, new Map([["Regular.ufo", ufoFiles], ["Bold.ufo", boldFiles]]));
     assert.ok(ds.warnings.some((text) => text.includes("acutecomb") && /category/.test(text)));
   });
+
+  it("round-trips underline, strikeout, sub/superscript, familyClass, and OS/2 ranges in UFO", () => {
+    const project = makeBaseProject({ A: makeGlyph("A", 0x41, 600, [rectCCW(0, 0, 500, 700)]) });
+    project.metrics.underlinePosition = -67;
+    project.metrics.underlineThickness = 150;
+    project.metrics.strikeoutPosition = 320;
+    project.metrics.strikeoutSize = 70;
+    project.metrics.superscriptXSize = 700;
+    project.masters[0].metrics = { ...project.metrics };
+    project.familyClass = 2053;
+    project.unicodeRanges = [0, 7];
+    project.codePageRanges = [0, 62];
+    const files = new Map(
+      [...serializeUfoSources(project)]
+        .filter(([file]) => file.includes(".ufo/"))
+        .map(([file, text]) => [file.slice(file.indexOf(".ufo/") + 5), text])
+    );
+    const back = parseUfo(files);
+    assert.equal(back.metrics.underlinePosition, -67);
+    assert.equal(back.metrics.underlineThickness, 150);
+    assert.equal(back.metrics.strikeoutPosition, 320);
+    assert.equal(back.metrics.strikeoutSize, 70);
+    assert.equal(back.metrics.superscriptXSize, 700);
+    assert.equal(back.familyClass, 2053);
+    assert.deepEqual(back.unicodeRanges, [0, 7]);
+    assert.deepEqual(back.codePageRanges, [0, 62]);
+  });
 });

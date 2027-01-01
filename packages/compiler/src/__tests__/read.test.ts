@@ -671,4 +671,67 @@ describe("license fields", () => {
     const { project: overriddenBack } = readFont(overridden.bytes);
     assert.equal(overriddenBack.glyphs.macroncomb.category, "mark");
   });
+
+  it("round-trips underline, strikeout, sub/superscript, familyClass, OS/2 ranges, and MVAR deltas", () => {
+    const baseMetrics = {
+      unitsPerEm: 2048,
+      ascender: 1600,
+      descender: -400,
+      capHeight: 1400,
+      xHeight: 1000,
+      baseline: 0,
+      italicAngle: 0,
+      lineGap: 0,
+      underlinePosition: -67,
+      underlineThickness: 150,
+      strikeoutSize: 140,
+      strikeoutPosition: 671,
+      subscriptXSize: 1300,
+      subscriptYSize: 1200,
+      subscriptXOffset: 10,
+      subscriptYOffset: 140,
+      superscriptXSize: 1433,
+      superscriptYSize: 1200,
+      superscriptXOffset: 0,
+      superscriptYOffset: 700,
+    };
+    const boldMetrics = { ...baseMetrics, underlinePosition: -120, underlineThickness: 200 };
+    const font = project([
+      glyph("A", 0x41, [rect(50, 0, 950, 1400)], {
+        advanceWidth: 1000,
+        layers: { w700: { advanceWidth: 1100, contours: [rect(50, 0, 1050, 1400)], anchors: [] } },
+      }),
+      glyph("Omega", 0x03a9, [rect(50, 0, 950, 1400)], {
+        advanceWidth: 1000,
+        layers: { w700: { advanceWidth: 1100, contours: [rect(50, 0, 1050, 1400)], anchors: [] } },
+      }),
+    ]);
+    font.metrics = baseMetrics;
+    font.familyClass = 2053;
+    font.codePageRanges = [0, 62, 63];
+    font.unicodeRanges = [0, 7];
+    font.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }];
+    font.masters = [
+      { id: "w400", name: "Regular", location: { wght: 400 }, metrics: baseMetrics },
+      { id: "w700", name: "Bold", location: { wght: 700 }, metrics: boldMetrics },
+    ];
+    const compiled = compileVariableTTF(font);
+    const { project: back } = readFont(compiled.bytes);
+    assert.equal(back.metrics.underlinePosition, -67);
+    assert.equal(back.metrics.underlineThickness, 150);
+    assert.equal(back.metrics.strikeoutSize, 140);
+    assert.equal(back.metrics.strikeoutPosition, 671);
+    assert.equal(back.metrics.superscriptXSize, 1433);
+    assert.equal(back.familyClass, 2053);
+    assert.deepEqual(back.codePageRanges, [0, 62, 63]);
+    assert.deepEqual(back.unicodeRanges, [0, 7]);
+    const bold = back.masters.find((m) => m.location.wght === 700)!;
+    assert.equal(bold.metrics.underlinePosition, -120);
+    assert.equal(bold.metrics.underlineThickness, 200);
+
+    // Without explicit codePageRanges, one stray Greek letter (Omega) must not claim Greek code page (bit 3).
+    const auto = project([glyph("A", 0x41, [rect(50, 0, 550, 700)]), glyph("Omega", 0x03a9, [rect(50, 0, 550, 700)])]);
+    const autoBack = readFont(compileTTF(auto).bytes).project;
+    assert.ok(!autoBack.codePageRanges?.includes(3));
+  });
 });

@@ -90,6 +90,21 @@ function masterClasses(project: FontProject, { name, location }: FontMaster, isD
   return { weightClass: has("wght") ? Math.max(1, Math.min(1000, Math.round(location.wght))) : named.weightClass, widthClass: has("wdth") ? widthClassAt(location.wdth) : named.widthClass };
 }
 
+const EXTRA_METRIC_KEYS: readonly [field: keyof FontVerticalMetrics, ufoKey: string][] = [
+  ["underlinePosition", "postscriptUnderlinePosition"],
+  ["underlineThickness", "postscriptUnderlineThickness"],
+  ["strikeoutSize", "openTypeOS2StrikeoutSize"],
+  ["strikeoutPosition", "openTypeOS2StrikeoutPosition"],
+  ["subscriptXSize", "openTypeOS2SubscriptXSize"],
+  ["subscriptYSize", "openTypeOS2SubscriptYSize"],
+  ["subscriptXOffset", "openTypeOS2SubscriptXOffset"],
+  ["subscriptYOffset", "openTypeOS2SubscriptYOffset"],
+  ["superscriptXSize", "openTypeOS2SuperscriptXSize"],
+  ["superscriptYSize", "openTypeOS2SuperscriptYSize"],
+  ["superscriptXOffset", "openTypeOS2SuperscriptXOffset"],
+  ["superscriptYOffset", "openTypeOS2SuperscriptYOffset"],
+];
+
 function fontInfo(project: FontProject, master: FontMaster, isDefault: boolean): PlistDict {
   const { weightClass, widthClass } = masterClasses(project, master, isDefault);
   const ownName = `${lettersAndDigits(project.familyName)}-${lettersAndDigits(master.name) || "Regular"}`;
@@ -128,6 +143,13 @@ function fontInfo(project: FontProject, master: FontMaster, isDefault: boolean):
       openTypeVheaVertTypoLineGap: Math.round(master.metrics.lines?.vhea?.lineGap ?? (master.metrics.lineGap || 0)),
     }),
     ...(project.panose && { openTypeOS2Panose: project.panose }),
+    ...(project.familyClass !== undefined && { openTypeOS2FamilyClass: [(project.familyClass >> 8) & 0xff, project.familyClass & 0xff] }),
+    ...(project.unicodeRanges && project.unicodeRanges.length > 0 && { openTypeOS2UnicodeRanges: project.unicodeRanges }),
+    ...(project.codePageRanges && project.codePageRanges.length > 0 && { openTypeOS2CodePageRanges: project.codePageRanges }),
+    ...present(EXTRA_METRIC_KEYS.map(([field, key]) => {
+      const value = master.metrics[field];
+      return [key, typeof value === "number" ? Math.round(value) : undefined];
+    })),
     openTypeOS2WeightClass: weightClass,
     openTypeOS2WidthClass: widthClass,
   };
@@ -383,6 +405,11 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
     ...(useTypo === false && { useTypo: false }),
   };
   if (Object.keys(preservedLines).length > 0) metrics.lines = preservedLines;
+  for (const [field, key] of EXTRA_METRIC_KEYS) {
+    if (typeof info[key] === "number" && Number.isFinite(info[key])) {
+      (metrics as unknown as Record<string, number>)[field] = info[key] as number;
+    }
+  }
 
   const libDict = plist("lib.plist");
   const { "public.glyphOrder": order, "public.skipExportGlyphs": skipExport, [CATEGORIES_LIB_KEY]: rawCategories, [UVS_LIB_KEY]: rawUvs, [METRICS_KEYS]: metricsKeys, [FEATURES]: settings } = libDict;
@@ -433,6 +460,15 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
   const weightClass = classIn("openTypeOS2WeightClass", 1000, named.weightClass);
   const widthClass = classIn("openTypeOS2WidthClass", 9, named.widthClass);
   const variationSequences = readUvsLib(rawUvs, glyphs);
+  const rawFamilyClass = info.openTypeOS2FamilyClass;
+  const familyClass =
+    Array.isArray(rawFamilyClass) && rawFamilyClass.length === 2 && rawFamilyClass.every((n) => typeof n === "number" && Number.isFinite(n))
+      ? ((Number(rawFamilyClass[0]) & 0xff) << 8) | (Number(rawFamilyClass[1]) & 0xff)
+      : undefined;
+  const numList = (value: unknown): number[] | undefined =>
+    Array.isArray(value) ? value.filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0) : undefined;
+  const unicodeRanges = numList(info.openTypeOS2UnicodeRanges);
+  const codePageRanges = numList(info.openTypeOS2CodePageRanges);
   const project: FontProject = {
     schemaVersion: "1.0",
     id: fileSegment(`${familyName}-${styleName}`).toLowerCase(),
@@ -443,6 +479,9 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
     versionMinor: numberOr(info.versionMinor, 0),
     ...Object.fromEntries(INFO_STRINGS.flatMap(([field, key]) => (typeof info[key] === "string" ? [[field, info[key]]] : []))),
     ...readLicense(info),
+    ...(familyClass !== undefined && familyClass !== 0 && { familyClass }),
+    ...(unicodeRanges && unicodeRanges.length > 0 && { unicodeRanges }),
+    ...(codePageRanges && codePageRanges.length > 0 && { codePageRanges }),
     ...(weightClass !== undefined && { weightClass }),
     ...(widthClass !== undefined && { widthClass }),
     ...(info.openTypeVheaVertTypoAscender !== undefined && { verticalText: true }),

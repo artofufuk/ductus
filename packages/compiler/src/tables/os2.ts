@@ -2,7 +2,7 @@
 import type { FontProject } from "@ductus/shared";
 import { BinaryWriter } from "../binary.js";
 import type { CompiledOutlines } from "../glyphs/extents.js";
-import { unitsPerEmOf } from "./metrics.js";
+import { os2MetricDefaults, unitsPerEmOf } from "./metrics.js";
 import { styleFlags } from "./style.js";
 
 const FS_SELECTION = { italic: 0x01, bold: 0x20, regular: 0x40, useTypoMetrics: 0x80 } as const;
@@ -210,25 +210,49 @@ function unicodeRanges(codepoints: Iterable<number>): number[] {
   return words.map((word) => word >>> 0);
 }
 
+/** Sets bits from explicit 0-based bit indices into `wordCount` uint32 words. */
+function bitWords(bits: readonly number[], wordCount: number): number[] {
+  const words = new Array<number>(wordCount).fill(0);
+  for (const bit of bits) {
+    if (Number.isInteger(bit) && bit >= 0 && bit < wordCount * 32) {
+      words[bit >> 5] |= 1 << (bit & 31);
+    }
+  }
+  return words.map((word) => word >>> 0);
+}
+
+/** True when at least 90% of `required` code points are present. */
+function hasCoverage(codepoints: ReadonlyMap<number, number>, required: readonly number[]): boolean {
+  let present = 0;
+  for (const cp of required) if (codepoints.has(cp)) present++;
+  return required.length > 0 && present / required.length >= 0.9;
+}
+
+function countInRange(codepoints: ReadonlyMap<number, number>, from: number, to: number): number {
+  let count = 0;
+  for (const cp of codepoints.keys()) if (cp >= from && cp <= to) count++;
+  return count;
+}
+
+const LATIN1_LETTERS = Array.from({ length: 26 }, (_, i) => 0x41 + i).concat(Array.from({ length: 26 }, (_, i) => 0x61 + i));
+
 /** Windows code page bits for ulCodePageRange1. */
 function codePageRange1(codepoints: ReadonlyMap<number, number>): number {
   let bits = 0;
-  for (const cp of codepoints.keys()) {
-    if ((cp >= 0x0020 && cp <= 0x007e) || (cp >= 0x00a0 && cp <= 0x00ff)) bits |= CODE_PAGE.latin1;
-    if (cp >= 0x0370 && cp <= 0x03ff) bits |= CODE_PAGE.greek;
-    if (cp >= 0x0400 && cp <= 0x04ff) bits |= CODE_PAGE.cyrillic;
-    if (cp >= 0x0590 && cp <= 0x05ff) bits |= CODE_PAGE.hebrew;
-    if (cp >= 0x0600 && cp <= 0x06ff) bits |= CODE_PAGE.arabic;
-    if (cp >= 0x0e00 && cp <= 0x0e7f) bits |= CODE_PAGE.thai;
-    if (cp >= 0x1ea0 && cp <= 0x1ef9) bits |= CODE_PAGE.vietnamese;
-    if (cp >= 0x3040 && cp <= 0x30ff) bits |= CODE_PAGE.japanese;
-    if (cp >= 0x4e00 && cp <= 0x9fff) bits |= CODE_PAGE.simplifiedChinese | CODE_PAGE.traditionalChinese;
-    if (cp >= 0xac00 && cp <= 0xd7af) bits |= CODE_PAGE.korean;
-  }
-  if (LATIN2_CODEPOINTS.some((cp) => codepoints.has(cp))) bits |= CODE_PAGE.latin2;
-  if (TURKISH_CODEPOINTS.some((cp) => codepoints.has(cp))) bits |= CODE_PAGE.turkish;
-  if (BALTIC_CODEPOINTS.some((cp) => codepoints.has(cp))) bits |= CODE_PAGE.baltic;
-  if (VIETNAMESE_CODEPOINTS.some((cp) => codepoints.has(cp))) bits |= CODE_PAGE.vietnamese;
+  if (hasCoverage(codepoints, LATIN1_LETTERS)) bits |= CODE_PAGE.latin1;
+  if (countInRange(codepoints, 0x0391, 0x03c9) >= 40) bits |= CODE_PAGE.greek;
+  if (countInRange(codepoints, 0x0410, 0x044f) >= 58) bits |= CODE_PAGE.cyrillic;
+  if (countInRange(codepoints, 0x05d0, 0x05ea) >= 24) bits |= CODE_PAGE.hebrew;
+  if (countInRange(codepoints, 0x0621, 0x064a) >= 32) bits |= CODE_PAGE.arabic;
+  if (countInRange(codepoints, 0x0e01, 0x0e3a) >= 40) bits |= CODE_PAGE.thai;
+  if (countInRange(codepoints, 0x1ea0, 0x1ef9) >= 80) bits |= CODE_PAGE.vietnamese;
+  if (countInRange(codepoints, 0x3041, 0x30f6) >= 120) bits |= CODE_PAGE.japanese;
+  if (countInRange(codepoints, 0x4e00, 0x9fff) >= 2000) bits |= CODE_PAGE.simplifiedChinese | CODE_PAGE.traditionalChinese;
+  if (countInRange(codepoints, 0xac00, 0xd7af) >= 2000) bits |= CODE_PAGE.korean;
+  if (hasCoverage(codepoints, LATIN2_CODEPOINTS)) bits |= CODE_PAGE.latin2;
+  if (hasCoverage(codepoints, TURKISH_CODEPOINTS)) bits |= CODE_PAGE.turkish;
+  if (hasCoverage(codepoints, BALTIC_CODEPOINTS)) bits |= CODE_PAGE.baltic;
+  if (hasCoverage(codepoints, VIETNAMESE_CODEPOINTS)) bits |= CODE_PAGE.vietnamese;
   return (bits === 0 ? CODE_PAGE.latin1 : bits) >>> 0;
 }
 
@@ -258,6 +282,7 @@ export function buildOS2Table(
   const m = project.metrics;
   const upm = unitsPerEmOf(m);
   const em = (fraction: number) => Math.round(upm * fraction);
+  const defaults = os2MetricDefaults(m);
   const { isBold, isItalic, weightClass, widthClass } = styleFlags(project);
   const { yMin, yMax } = outlines.extents.bbox;
   const { first, last } = charRange(codepoints.keys());
@@ -273,13 +298,20 @@ export function buildOS2Table(
   w.uint16(weightClass);
   w.uint16(widthClass);
   w.uint16(project.embedding ?? 0); // fsType
-  w.int16(em(0.65)).int16(em(0.6)).int16(0).int16(em(0.075)); // subscript size and offset
-  w.int16(em(0.65)).int16(em(0.6)).int16(0).int16(em(0.35)); // superscript size and offset
-  w.int16(em(0.05)); // yStrikeoutSize
-  w.int16((m.xHeight || upm * 0.5) * 0.5); // yStrikeoutPosition
-  w.int16(0); // sFamilyClass
+  w.int16(m.subscriptXSize ?? defaults.subscriptXSize)
+    .int16(m.subscriptYSize ?? defaults.subscriptYSize)
+    .int16(m.subscriptXOffset ?? defaults.subscriptXOffset)
+    .int16(m.subscriptYOffset ?? defaults.subscriptYOffset);
+  w.int16(m.superscriptXSize ?? defaults.superscriptXSize)
+    .int16(m.superscriptYSize ?? defaults.superscriptYSize)
+    .int16(m.superscriptXOffset ?? defaults.superscriptXOffset)
+    .int16(m.superscriptYOffset ?? defaults.superscriptYOffset);
+  w.int16(m.strikeoutSize ?? defaults.strikeoutSize);
+  w.int16(m.strikeoutPosition ?? defaults.strikeoutPosition);
+  w.int16(project.familyClass ?? 0); // sFamilyClass
   for (let i = 0; i < 10; i++) w.uint8(Math.max(0, Math.min(255, Math.round(project.panose?.[i] ?? 0) || 0)));
-  for (const word of unicodeRanges(codepoints.keys())) w.uint32(word);
+  const uRanges = project.unicodeRanges !== undefined ? bitWords(project.unicodeRanges, 4) : unicodeRanges(codepoints.keys());
+  for (const word of uRanges) w.uint32(word);
   w.tag(vendorTag(project));
   w.uint16(selection);
   w.uint16(first).uint16(last);
@@ -289,7 +321,8 @@ export function buildOS2Table(
   // Windows cuts off what is higher. Where the font has let that happen it goes on, or its lines would move
   w.uint16(Math.max(0, win?.ascent ?? Math.round(m.ascender), yMax > (win?.top ?? 0) ? yMax : 0)); // usWinAscent
   w.uint16(Math.max(0, win?.descent ?? Math.abs(Math.round(m.descender)), -yMin > (win?.bottom ?? 0) ? -yMin : 0)); // usWinDescent
-  w.uint32(codePageRange1(codepoints)).uint32(0);
+  const [cp1, cp2] = project.codePageRanges !== undefined ? bitWords(project.codePageRanges, 2) : [codePageRange1(codepoints), 0];
+  w.uint32(cp1).uint32(cp2);
   w.int16(m.xHeight || 0).int16(m.capHeight || 0);
   w.uint16(0); // usDefaultChar
   w.uint16(0x0020); // usBreakChar
