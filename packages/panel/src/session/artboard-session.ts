@@ -17,7 +17,7 @@ import {
 } from "@ductus/font-engine";
 import type { FontProject, FontVerticalMetrics, GlyphData } from "@ductus/shared";
 import { askUser, messageOf, reasonOf, showAlert } from "../lib/alert";
-import { readBackup } from "../lib/backup";
+import { keepBackup, readBackup } from "../lib/backup";
 import { IllustratorBusy, isRunningInIllustrator, readAutoFitSetting, reloadHost, showSheetIfHidden } from "../lib/cep";
 import {
   arrangeArtboardsInIllustrator,
@@ -42,7 +42,7 @@ import {
   type OpenedArtboard
 } from "../lib/illustrator";
 import { chartOf } from "../lib/chart";
-import { decodeFontData, FontParts, isSameFont } from "../lib/font-data";
+import { decodeFontData, encodeProject, FontParts, isSameFont } from "../lib/font-data";
 import { roomOf } from "../lib/glyph-metrics";
 import { chooseKernMaster } from "../lib/kern-master";
 import { drawableLetters, lettersByNeed } from "../lib/letters";
@@ -57,6 +57,8 @@ import { ArtboardReading, namingNote } from "./artboard-reading";
 import { FontKeeper, rest } from "./font-keeper";
 import { LiveFont } from "./live-font";
 
+/** What Illustrator answers while no document is open. */
+const NO_DOCUMENT = "empty";
 /** Between two looks at the document, for changes. */
 const LOOK_INTERVAL_MS = 1200;
 /** How long Illustrator may stand still to tell whether something was drawn. */
@@ -103,6 +105,8 @@ export class ArtboardSession {
   private isSwitching = false;
   private lastSignature = "";
   private firstDocument = "";
+  /** The font that the panel began with while no document was open, until there is one. */
+  private fontOfHome: FontProject | null = null;
   /** What all open documents are known by, as of the last look. */
   openDocuments: string[] = [];
   /** What the artboard of a glyph looked like when the glyph was read from it; a changed glyph has none. */
@@ -167,6 +171,8 @@ export class ArtboardSession {
     await this.settle();
     // Somebody may have gone on to another document since the last look
     const look = await this.look();
+    // Without one the font in the panel is all there is
+    if (look?.sig === NO_DOCUMENT) return;
     if (look) await this.follow(look);
     await this.settle();
     await this.sync(true);
@@ -190,9 +196,19 @@ export class ArtboardSession {
     }
   }
 
+  /** What was edited while no document was open belongs to none, and would be gone once the panel shows another font. */
+  private keepFontOfHome(): void {
+    const { font, fontOfHome } = this;
+    this.fontOfHome = null;
+    if (!fontOfHome || font === fontOfHome || isSameFont(font, fontOfHome)) return;
+    keepBackup(`${font.familyName || "Font"} without a document ${new Date().toISOString().slice(0, 16)}`, encodeProject(font));
+    void showAlert("Your Last Font Is Kept", `"${font.familyName}" was edited while no document was open, and the panel shows another font now. Recover Project… in the menu of the panel opens it.`, false);
+  }
+
   private async takeOver(document: string, mayBeRenamed: boolean): Promise<void> {
     this.stopReading();
     if (!mayBeRenamed) await this.save().catch(() => {});
+    this.keepFontOfHome();
     const { document: inFront, data, artboards } = await readFontDataFromIllustrator();
     // Somebody has gone on to another document meanwhile, and this is what that one has
     if (inFront !== document) throw new Error("Another document is in front");
@@ -235,6 +251,7 @@ export class ArtboardSession {
       if (newDocument) {
         // What was not saved yet belongs to the document in front now
         await this.keeper.save();
+        this.keepFontOfHome();
         await newDocumentInIllustrator({ title: next.familyName });
       }
       const layerName = layerNameOf(next, next.activeMasterId);
@@ -329,6 +346,10 @@ export class ArtboardSession {
       this.keeper.document = opened.newDocument;
       this.keeper.hasNothing();
       this.firstDocument = opened.newDocument;
+      this.fontOfHome = null;
+      // The artboards of other letters were in a document that is closed. Without one here they would count as deleted
+      const placed = Object.values(this.font.glyphs).filter(({ sourceDrawing }) => sourceDrawing).map(({ name }) => name);
+      if (placed.length > 0) this.show(changed(this.font, placed, withoutDrawing));
     }
     while (opened.action === "full" && putAway.length < MOST_FOR_ONE) {
       await this.settle();
@@ -375,11 +396,6 @@ export class ArtboardSession {
     const candidates = names.filter((name) => before.glyphs[name]?.sourceDrawing);
     const { unitsPerEm, descender } = metricsOnArtboards(before);
     const layers = [...new Set(before.masters.flatMap((master) => [layerNameOf(before, master.id), ...(master.moreLayers ?? [])]))];
-    const withoutDrawing = (glyph: GlyphData): GlyphData => {
-      const own = Object.create(Object.getPrototypeOf(glyph) as object, Object.getOwnPropertyDescriptors(glyph)) as GlyphData;
-      delete own.sourceDrawing;
-      return own;
-    };
     this.show(changed(before, candidates, withoutDrawing));
     let gone: string[] = [];
     try {
@@ -740,7 +756,8 @@ export class ArtboardSession {
       await reloadHost();
       const prepared = await prepareDocumentInIllustrator({ familyName: this.font.familyName, layerName: layerNameOf(this.font, this.font.activeMasterId), isLooking: true });
       if (!prepared.documentName) {
-        this.lastSignature = "empty";
+        this.lastSignature = NO_DOCUMENT;
+        this.fontOfHome = this.font;
         return;
       }
       await this.takeOver(await documentNameFromIllustrator(), false);
@@ -769,6 +786,10 @@ export class ArtboardSession {
   private async follow({ sig, document, open = [] }: DocumentSignature): Promise<void> {
     if (!sig || sig === this.lastSignature || isWritingBack()) return;
     this.lastSignature = sig;
+    if (sig === NO_DOCUMENT) {
+      this.openDocuments = [];
+      return;
+    }
     // Wait for Illustrator to report the document in front. Earlier it can still be on Home.
     if (this.firstDocument) {
       if (document === this.firstDocument) showSheetIfHidden();
@@ -792,6 +813,13 @@ export class ArtboardSession {
     this.isCutOff = false;
     await this.sync(!isWanted);
   }
+}
+
+/** A letter that stays in the font and has no artboard. */
+function withoutDrawing(glyph: GlyphData): GlyphData {
+  const own = Object.create(Object.getPrototypeOf(glyph) as object, Object.getOwnPropertyDescriptors(glyph)) as GlyphData;
+  delete own.sourceDrawing;
+  return own;
 }
 
 /** `font` with some of its letters changed, if there are any. */

@@ -1,5 +1,9 @@
 /** The main panel and a document: opening a font, what is drawn meanwhile, other masters and what the document keeps. */
 import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { bundle } from "../../host-jsx/scripts/build.mjs";
 import { illustrator } from "../../host-jsx/test/stand-in.mjs";
@@ -135,6 +139,55 @@ describe("the main panel and its document", () => {
     await open().session.begin();
     assert.equal(ai.app.documents.length, 1);
     assert.equal(requests.length, 1);
+  });
+
+  it("keeps the other letters of a font whose document is closed when one of them gets a new one", async () => {
+    ai = illustrator(bundle(), { callMs: 1 });
+    const { session, idle } = open();
+    const look = async () => {
+      await session.follow(ai.call("getDocumentSignature", {}));
+      await idle();
+    };
+    await session.draw(font(), undefined, true);
+    await look();
+    while (ai.app.documents.length > 0) ai.document.close();
+    await look();
+    await session.openArtboard({ name: "H", char: "H", unicode: 72, drawn: true }, session.font);
+    for (let i = 0; i < 2; i++) await look();
+    assert.deepEqual(ai.document.artboards.map(({ name }) => name), ["H"]);
+    const { glyphs, kerning } = session.font;
+    assert.deepEqual(["H", "I", "O"].map((name) => [Boolean(glyphs[name]?.sourceDrawing), glyphs[name]?.contours.length]), [[true, 1], [false, 1], [false, 1]]);
+    assert.equal(kerning.length, 1);
+    assert.equal(ai.layer("Ductus_Metrics").locked, true);
+  });
+
+  it("lets a font be saved and exported while no document is open, and keeps it when another one comes", async (t) => {
+    const home = mkdtempSync(join(tmpdir(), "ductus-home-"));
+    const require = createRequire(import.meta.url);
+    const own = { fs: require("node:fs"), os: { ...require("node:os"), homedir: () => home, platform: () => "darwin" } };
+    globalThis.cep_node = { require: (id) => own[id] ?? require(`node:${id}`) };
+    t.after(() => {
+      delete globalThis.cep_node;
+      rmSync(home, { recursive: true });
+    });
+    ai = illustrator(bundle(), { callMs: 1 });
+    ai.document.close();
+    const { session } = open();
+    await session.begin();
+    await session.sync();
+    await session.upToDate();
+    const edited = { ...session.font, familyName: "Mine", kerning: [{ left: "A", right: "V", value: -50 }] };
+    session.font = edited;
+    ai.app.documents.addDocument("Print", { title: "Poster" });
+    await session.follow(ai.call("getDocumentSignature", {}));
+    assert.notEqual(session.font.familyName, "Mine");
+    assert.equal(ai.layer("Ductus_Metrics"), undefined);
+    const folder = join(home, "Library", "Application Support", "Ductus", "Recovery");
+    const [copy] = readdirSync(folder);
+    assert.match(copy, /^Mine_without_a_document/);
+    const { familyName, kerning } = decodeFontData(readFileSync(join(folder, copy), "utf8"));
+    assert.deepEqual([familyName, kerning], ["Mine", edited.kerning]);
+    await wait(() => ai.dialogs.shown.some((text) => text.startsWith("Your Last Font Is Kept")));
   });
 
   it("leaves a visible panel alone after the first artboard", async (t) => {

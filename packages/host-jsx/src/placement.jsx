@@ -422,6 +422,8 @@ expose({
       showBoard(doc, added.index);
       var result = { action: "created", glyphName: glyphName, index: added.index };
       if (createdDoc) {
+        // As in a document that prepareDocument() has made, nobody should move a guide by chance
+        getOrCreateLayer(doc, "Ductus_Metrics").locked = true;
         noteShown(doc);
         result.newDocument = documentKey(doc);
       }
