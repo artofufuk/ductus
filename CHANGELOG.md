@@ -6,6 +6,10 @@
 
 - Ligatures leaves out parts, letters that are not exported and names with a missing letter between underscores. With the tag cleared, a rule for `A` opens `A.ss01` and its switch is on. A rule for several letters still gets `liga`. Adding a rule and its new letter takes one step to undo ([#62](https://github.com/artofufuk/ductus/issues/62)).
 
+### documents and letters
+
+- Illustrator 29 on Windows could stop with `CDLC` on the second letter of a project. Ductus lets Illustrator draw the temporary artboard before it measures the canvas and takes the artboard away.
+
 ## 0.4.0
 
 This is the largest change to Ductus so far. A font can be saved as a project file, every letter of a large font can be reached, and documents with hundreds of artboards are read to their end. Fonts are smaller and more complete: Arabic letters join, overlapping parts are joined, and Chinese and Japanese variants stay.

@@ -52,6 +52,8 @@ function canvasOf(doc, rects) {
   var active = doc.artboards.getActiveArtboardIndex();
   try {
     probe = doc.artboards.add([box[0], box[1], box[0] + 10, box[1] - 10]);
+    // Illustrator 29 on Windows can refuse to move or remove a new artboard (CDLC) until it has drawn it.
+    app.redraw();
     var probeName = String(probe.name || "").replace(/^\s+|\s+$/g, "");
     var prefixMatch = /^(.+?)\s+\d+$/.exec(probeName);
     if (prefixMatch) measuresInUse.defaultBoardPrefix = prefixMatch[1] + " ";

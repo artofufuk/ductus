@@ -53,7 +53,7 @@ function pathItem(points, extra = {}) {
 
 /** The host object in a stand-in for Illustrator with one document. */
 function hostWith(document, extra = {}) {
-  const context = { app: { version: "30.0", documents: [document], activeDocument: document }, PointType: { SMOOTH: "smooth", CORNER: "corner" }, ...extra };
+  const context = { app: { version: "30.0", documents: [document], activeDocument: document, redraw() {} }, PointType: { SMOOTH: "smooth", CORNER: "corner" }, ...extra };
   // ExtendScript has no JSON object, so that the script has to bring its own.
   vm.runInNewContext(`JSON = undefined;${source}`, context);
   return context.DuctusHost;
@@ -522,6 +522,32 @@ describe("host script", () => {
       const rects = artboards.map(({ artboardRect }) => artboardRect);
       rects.forEach((a, i) => rects.slice(i + 1).forEach((b) => assert.ok(a[2] <= b[0] || b[2] <= a[0] || a[3] >= b[1] || b[3] >= a[1], `${a} and ${b} overlap`)));
     };
+
+    it("let Illustrator draw the measuring artboard before moving it and taking it away", () => {
+      const document = emptyFont();
+      const { artboards } = document;
+      const add = artboards.add;
+      let ready = false;
+      let measured = 0;
+      artboards.add = (rect) => {
+        const board = add(rect);
+        if (rect[2] - rect[0] === 10 && rect[1] - rect[3] === 10) {
+          measured++;
+          ready = false;
+          const remove = board.remove;
+          board.remove = () => {
+            if (!ready) throw new Error("an Illustrator error occurred: 1128549443 ('CDLC')");
+            remove();
+          };
+        }
+        return board;
+      };
+      const app = { version: "29.8.1", documents: [document], activeDocument: document, redraw() { ready = true; } };
+      const host = hostWith(document, { app, RGBColor: class {} });
+      draw(host, letters(3, 600), { isNew: true });
+      assert.equal(measured, 1);
+      assert.deepEqual(artboards.map(({ name }) => name), ["g0", "g1", "g2"]);
+    });
 
     it("go to the right edge of the canvas and on from the left below", () => {
       const document = emptyFont();
