@@ -305,12 +305,28 @@ class Input extends Element {
     this.#isChecked = Boolean(isChecked);
   }
 
+  get options() {
+    return this.querySelectorAll("option");
+  }
+
   get type() {
     return this.getAttribute("type") ?? "text";
   }
 
   set type(type) {
     this.setAttribute("type", type);
+  }
+}
+
+class SelectOption extends Element {
+  selected = false;
+
+  get value() {
+    return this.getAttribute("value") ?? this.textContent;
+  }
+
+  set value(next) {
+    this.setAttribute("value", next);
   }
 }
 
@@ -324,6 +340,7 @@ class PageDocument extends Node {
   }
 
   createElement(name) {
+    if (name === "option") return new SelectOption(name);
     return ["input", "textarea", "select"].includes(name) ? new Input(name) : new Element(name);
   }
 
