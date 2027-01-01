@@ -1,6 +1,6 @@
 import type { FontProject } from "@ductus/shared";
 import { compileTTF, readSfntTables } from "@ductus/compiler";
-import { artboardMasterId, generateFeatures, isColorFont, masterProject } from "@ductus/font-engine";
+import { artboardMasterId, isColorFont, masterProject, positioningCompileOptions } from "@ductus/font-engine";
 import { isRunningInIllustrator } from "./cep";
 import { LARGE_FONT } from "./font-data";
 import { nodeModule } from "./node";
@@ -213,14 +213,13 @@ export function hotInstallLiveFont(font: FontProject): {
   const hasFeatures = count < WITHOUT_FEATURES;
 
   try {
+    const positioning = hasFeatures ? positioningCompileOptions(liveProject, true) : { features: "", includeKerning: true, includeMarks: true };
     const { bytes } = compileTTF(liveProject, {
       ...(onArtboards && { subset: { glyphs: [...onArtboards, "space"], keepFeatures: hasFeatures } }),
-      features: hasFeatures ? generateFeatures(liveProject) : "",
+      ...positioning,
       includeColor: isColorFont(liveProject),
       format: "ttf",
       quadraticTolerance: 1,
-      includeKerning: true,
-      includeMarks: true
     });
 
     const isMac = os.platform() === "darwin";

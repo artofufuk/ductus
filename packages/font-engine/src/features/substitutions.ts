@@ -151,11 +151,107 @@ const stylisticSets = Array.from({ length: 20 }, (_, i): [string, Rules] => {
   return [tag, (glyphs) => bySuffix(glyphs, `.${tag}`)];
 });
 
+const PRESERVED_DOT_LANGS = ["TRK", "AZE", "CRT", "KAZ", "TAT", "LTH"] as const;
+
+const SOFT_DOTTED_PARTNERS: readonly (readonly [cp: number, names: readonly string[], targets: readonly string[]])[] = [
+  [0x0069, ["i"], ["dotlessi", "idotless"]],
+  [0x006a, ["j"], ["dotlessj", "jdotless"]],
+  [0x0456, ["uni0456", "i-cy", "ii-cy"], ["dotlessi", "idotless", "i-cy.dotless"]],
+  [0x0458, ["uni0458", "je-cy"], ["dotlessj", "jdotless", "je-cy.dotless"]],
+];
+
+const SOFT_DOTTED_DECOMPOSITIONS: readonly (readonly [cp: number, names: readonly string[], baseTargets: readonly string[], markCp: number, markNames: readonly string[]])[] = [
+  [0x1ecb, ["uni1ECB", "idotbelow"], ["dotlessi", "idotless"], 0x0323, ["dotbelowcomb", "uni0323"]],
+  [0x012f, ["iogonek"], ["dotlessi", "idotless"], 0x0328, ["ogonekcomb", "uni0328"]],
+];
+
+/** Derives mark glyphs that attach above bases from anchor positions (O(N) over glyphs). */
+function aboveMarkGlyphs(glyphs: Glyphs, project: FontProject): string[] {
+  const threshold = (project.metrics.xHeight || project.metrics.unitsPerEm * 0.5 || 500) * 0.6;
+  const aboveClasses = new Set<string>();
+  const marks: { name: string; classes: string[] }[] = [];
+  for (const name of glyphs) {
+    const g = project.glyphs[name];
+    if (!g?.anchors || g.anchors.length === 0) continue;
+    const isMark = g.category !== undefined ? g.category === "mark" : g.anchors.some((a) => a.name.startsWith("_"));
+    if (isMark) {
+      const own = g.anchors.filter((a) => a.name.startsWith("_")).map((a) => a.name.slice(1));
+      if (own.length > 0) marks.push({ name, classes: own });
+    } else {
+      for (const a of g.anchors) {
+        if (a.name !== "entry" && a.name !== "exit" && a.y > threshold) aboveClasses.add(a.name);
+      }
+    }
+  }
+  return marks.filter((m) => m.classes.some((c) => aboveClasses.has(c))).map((m) => m.name);
+}
+
+const ccmpRules: Rules = (glyphs, project) => {
+  if (!project) return [];
+  const byCp = new Map<number, string>();
+  for (const name of glyphs) {
+    const cp = project.glyphs[name]?.unicode;
+    if (typeof cp === "number" && !byCp.has(cp)) byCp.set(cp, name);
+  }
+  const rules: string[] = [];
+  // Substitute `.case` combining marks over uppercase letters across all scripts/languages.
+  const uppercase: string[] = [];
+  const baseMarks: string[] = [];
+  const caseMarks: string[] = [];
+  for (const name of glyphs) {
+    const g = project.glyphs[name];
+    const cp = g?.unicode;
+    if (typeof cp === "number" && cp < 0x1000 && /\p{Lu}/u.test(String.fromCodePoint(cp))) {
+      uppercase.push(name);
+    }
+    if (name.endsWith(".case")) {
+      const base = name.slice(0, -5);
+      const baseGlyph = project.glyphs[base];
+      if (baseGlyph && (baseGlyph.category === "mark" || baseGlyph.anchors.some((a) => a.name.startsWith("_")))) {
+        baseMarks.push(base);
+        caseMarks.push(name);
+      }
+    }
+  }
+  if (uppercase.length > 0 && baseMarks.length > 0) {
+    rules.push(`sub [${uppercase.join(" ")}] [${baseMarks.join(" ")}]' by [${caseMarks.join(" ")}];`);
+  }
+  const aboveMarks = aboveMarkGlyphs(glyphs, project);
+  if (aboveMarks.length > 0) {
+    const markList = `[${aboveMarks.join(" ")}]`;
+    const dotSubs: string[] = [];
+    for (const [cp, names, targets] of SOFT_DOTTED_PARTNERS) {
+      const src = byCp.get(cp) ?? names.find((n) => glyphs.has(n));
+      const dst = targets.find((n) => glyphs.has(n));
+      if (src && dst && glyphs.has(src)) dotSubs.push(`sub ${src}' ${markList} by ${dst};`);
+    }
+    for (const [cp, names, baseTargets, markCp, markNames] of SOFT_DOTTED_DECOMPOSITIONS) {
+      const src = byCp.get(cp) ?? names.find((n) => glyphs.has(n));
+      const base = baseTargets.find((n) => glyphs.has(n));
+      const mark = byCp.get(markCp) ?? markNames.find((n) => glyphs.has(n));
+      if (src && base && mark && glyphs.has(src)) dotSubs.push(`sub ${src}' ${markList} by ${base} ${mark};`);
+    }
+    if (dotSubs.length > 0) {
+      // Keep the dot in Turkish, Azeri, Crimean Tatar, Kazakh, Tatar, and Lithuanian.
+      rules.push(
+        "lookup ccmp_soft_dotted {",
+        `  lookupflag UseMarkFilteringSet ${markList};`,
+        ...dotSubs.map((line) => `  ${line}`),
+        "} ccmp_soft_dotted;",
+        "script latn;",
+        ...PRESERVED_DOT_LANGS.map((lang) => `language ${lang} exclude_dflt;`)
+      );
+    }
+  }
+  return rules;
+};
+
 /**
  * Rules by feature, in the order the features are written. Where two rules
  * replace the same glyph the first one counts.
  */
 export const SUBSTITUTIONS: readonly (readonly [tag: string, rules: Rules])[] = [
+  ["ccmp", ccmpRules],
   [
     "locl",
     (glyphs) => {

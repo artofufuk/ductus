@@ -1,5 +1,5 @@
 /** A project as a source of the Glyphs app, in version 3 of its file format. */
-import { pairDirection, rightToLeftGlyphs, smartAxes } from "@ductus/compiler";
+import { pairDirection, rightToLeftGlyphs } from "@ductus/compiler";
 import type { FontMaster, FontProject, GlyphComponent, GlyphContour, GlyphData, GlyphLayer } from "@ductus/shared";
 import { decomposeGlyph } from "../components.js";
 import { outlineOf } from "../packed-glyph.js";
@@ -25,7 +25,7 @@ const PROPERTIES = [
   ["vendorID", "vendorID", false],
 ] as const satisfies readonly (readonly [keyof FontProject, string, boolean])[];
 
-function writePath({ closed, nodes }: GlyphContour): Writable {
+function writePath({ closed, nodes, fill, gradient, blend }: GlyphContour): Writable {
   const written: Tuple[] = [];
   const at = (x: number, y: number, kind: string) => written.push(new Tuple([round(x), round(y), kind]));
   // The first node of a closed path stands last, after the points that lead into it
@@ -44,7 +44,11 @@ function writePath({ closed, nodes }: GlyphContour): Writable {
     }
     at(node.x, node.y, `${before.degree === 2 ? "q" : "c"}${suffix}`);
   });
-  return { closed: closed ? 1 : 0, nodes: written };
+  const colorMeta =
+    fill !== undefined || gradient || blend
+      ? { userData: { "com.artofufuk.ductus.color": { ...(fill !== undefined && { fill }), ...(gradient && { gradient: gradient as unknown as Writable }), ...(blend && { blend }) } } }
+      : {};
+  return { closed: closed ? 1 : 0, nodes: written, ...colorMeta };
 }
 
 /** The settings of a smart part go from 0 to this in Glyphs. */
@@ -102,8 +106,27 @@ const METRICS = [
   ["italic angle", "italicAngle"],
 ] as const;
 
-/** The text of a .glyphs file with every master, the kerning, the features and the instances. */
-export function serializeGlyphs(project: FontProject): string {
+/** Pre-indexes smart part axes in a single O(N) pass over all glyph names. */
+function indexSmartAxes(glyphs: Record<string, GlyphData>): Map<string, string[]> {
+  const index = new Map<string, string[]>();
+  for (const name of Object.keys(glyphs)) {
+    if (!name.startsWith("_")) continue;
+    const dot = name.lastIndexOf(".");
+    if (dot <= 1) continue;
+    const base = name.slice(0, dot);
+    const axis = name.slice(dot + 1);
+    if (!axis || !glyphs[base]) continue;
+    const list = index.get(base);
+    if (list) list.push(axis);
+    else index.set(base, [axis]);
+  }
+  for (const list of index.values()) list.sort();
+  return index;
+}
+
+/** The text of a .glyphs file with every master, kerning, features, instances, and notes on unmapped data. */
+export function serializeGlyphsWithNotes(project: FontProject): { text: string; notes: string[] } {
+  const notes: string[] = [];
   const { axes } = project;
   const defaultId = defaultMasterId(project);
   const only: FontMaster = { id: defaultId, name: project.styleName || "Regular", location: {}, metrics: project.metrics };
@@ -166,15 +189,28 @@ export function serializeGlyphs(project: FontProject): string {
     width: 0,
   });
   const order = [...new Set([...(project.glyphOrder ?? []), ...Object.keys(project.glyphs)])].filter((name) => project.glyphs[name]);
-  const axesOf = (name: string) => smartAxes(project.glyphs, name);
+  const smartIndex = indexSmartAxes(project.glyphs);
+  const axesOf = (name: string) => smartIndex.get(name) ?? [];
   const extremes = new Set(order.flatMap((name) => axesOf(name).map((axis) => `${name}.${axis}`)));
   const glyphs = order.filter((name) => !extremes.has(name)).map((name): Writable => {
     const glyph = project.glyphs[name];
     const cps = [glyph.unicode, ...(glyph.unicodes ?? [])].filter((cp) => cp !== null && cp !== undefined);
     const key = (value: string | undefined) => value || undefined;
+    const categoryFields =
+      glyph.category === "mark"
+        ? { category: "Mark", subCategory: "Nonspacing" }
+        : glyph.category === "ligature"
+          ? { subCategory: "Ligature" }
+          : glyph.category === "component"
+            ? { category: "Component" }
+            : glyph.category === "base"
+              ? { category: "Letter" }
+              : {};
+    const glyphUserData = glyph.status && glyph.status !== "draft" ? { "com.artofufuk.ductus.status": glyph.status } : undefined;
     return {
       ...(glyph.label !== undefined && { color: glyph.label }),
       ...(glyph.export === false && { export: 0 }),
+      ...categoryFields,
       glyphname: name,
       ...groupOf.get(name),
       layers: [
@@ -183,17 +219,19 @@ export function serializeGlyphs(project: FontProject): string {
           if (!layer) return missingLayer(id);
           return { ...writeLayer(glyph, layer, id), ...(axesOf(name).length > 0 && { partSelection: Object.fromEntries(axesOf(name).map((axis) => [axis, 1])) }) };
         }),
-        // The extremes of a smart part are further layers of it
+        // The extremes of a smart part are further layers of it (skip masters that do not draw the extreme)
         ...axesOf(name).flatMap((extreme) =>
-          masters.map(({ id }): Writable => {
+          masters.flatMap(({ id }): Writable[] => {
             const own = project.glyphs[`${name}.${extreme}`];
-            return {
-              ...writeLayer(own, masterLayer(project, own.name, id) ?? own, id),
+            const ownLayer = masterLayer(project, own.name, id);
+            if (!ownLayer) return [];
+            return [{
+              ...writeLayer(own, ownLayer, id),
               associatedMasterId: uuids.get(id)!,
               layerId: masterUuid(`${id} ${own.name}`, 0),
               name: extreme,
               partSelection: Object.fromEntries(axesOf(name).map((axis) => [axis, axis === extreme ? 2 : 1])),
-            };
+            }];
           })
         ),
         ...between.flatMap(({ id, location }) => (glyph.layers?.[id] ? [writeLayer(glyph, glyph.layers[id], id, placeOf(location))] : [])),
@@ -204,6 +242,7 @@ export function serializeGlyphs(project: FontProject): string {
       note: key(glyph.note),
       ...(axesOf(name).length > 0 && { partsSettings: axesOf(name).map((axis) => ({ bottomValue: 0, name: axis, topValue: SMART_TOP })) }),
       ...(cps.length === 1 ? { unicode: cps[0] } : cps.length > 1 ? { unicode: new Tuple(cps) } : {}),
+      ...(glyphUserData && { userData: glyphUserData }),
     };
   });
 
@@ -226,15 +265,23 @@ export function serializeGlyphs(project: FontProject): string {
   const fontParams: Writable[] = [
     ...(axisMappings ? [{ name: "Axis Mappings", value: axisMappings }] : []),
     ...(project.panose && project.panose.length > 0 ? [{ name: "panose", value: project.panose }] : []),
+    ...(project.familyClass !== undefined ? [{ name: "openTypeOS2FamilyClass", value: [(project.familyClass >> 8) & 0xff, project.familyClass & 0xff] }] : []),
+    ...(project.unicodeRanges && project.unicodeRanges.length > 0 ? [{ name: "unicodeRanges", value: project.unicodeRanges }] : []),
+    ...(project.codePageRanges && project.codePageRanges.length > 0 ? [{ name: "codePageRanges", value: project.codePageRanges }] : []),
     ...(project.embedding !== undefined ? [{ name: "fsType", value: Array.from({ length: 16 }, (_, bit) => bit).filter((bit) => (project.embedding! >> bit) & 1) }] : []),
     ...(uvsLines.length > 0 ? [{ name: "Unicode Variation Sequences", value: uvsLines }] : []),
   ];
+  const disabledAutoGen = project.features.filter((f) => f.autoGenerate && !f.enabled).map((f) => f.tag);
+  const hasColorGlyphs = order.some((name) => project.glyphs[name].contours.some((c) => c.fill !== undefined || c.gradient || c.blend));
+  if (hasColorGlyphs) notes.push("Color fills, gradients, and blend modes are stored in userData for Ductus round-trip");
   const fontUserData: Record<string, Writable> = {
     ...(axes.length > 0 && {
       "com.artofufuk.ductus.axisBounds": Object.fromEntries(axes.map((axis) => [axis.tag, [round(axis.min), round(axis.max)]])),
     }),
     ...(project.weightClass !== undefined && { "com.artofufuk.ductus.weightClass": project.weightClass }),
     ...(project.widthClass !== undefined && { "com.artofufuk.ductus.widthClass": project.widthClass }),
+    ...(project.verticalText && { "com.artofufuk.ductus.verticalText": 1 }),
+    ...(disabledAutoGen.length > 0 && { "com.artofufuk.ductus.disabledFeatures": disabledAutoGen }),
     // The groups of Glyphs for this belong to the glyphs, which cannot say which of two of the same name is meant
     ...(project.verticalKerningClasses && {
       "com.artofufuk.ductus.verticalKerningClasses": {
@@ -243,6 +290,12 @@ export function serializeGlyphs(project: FontProject): string {
       },
     }),
   };
+  const maxHStems = Math.max(0, ...masters.map((m) => m.hinting?.horizontalStems?.length ?? 0));
+  const maxVStems = Math.max(0, ...masters.map((m) => m.hinting?.verticalStems?.length ?? 0));
+  const fontStems: Writable[] = [
+    ...Array.from({ length: maxHStems }, (_, i) => ({ horizontal: 1, name: `H${i + 1}` })),
+    ...Array.from({ length: maxVStems }, (_, i) => ({ name: `V${i + 1}` })),
+  ];
 
   const verticalKerningOf = (master: FontMaster): Record<string, Record<string, number>> => {
     const pairs = verticalKerningOfMaster(project, master.id);
@@ -286,6 +339,10 @@ export function serializeGlyphs(project: FontProject): string {
           { name: "winDescent", value: round(lines.win.descent) },
         ] : []),
         ...(lines?.useTypo !== undefined ? [{ name: "Use Typo Metrics", value: lines.useTypo ? 1 : 0 }] : []),
+        ...(["underlinePosition", "underlineThickness", "strikeoutSize", "strikeoutPosition", "subscriptXSize", "subscriptYSize", "subscriptXOffset", "subscriptYOffset", "superscriptXSize", "superscriptYSize", "superscriptXOffset", "superscriptYOffset"] as const).flatMap((field) => {
+          const val = master.metrics[field];
+          return val !== undefined ? [{ name: field, value: round(val) }] : [];
+        }),
       ];
       return {
         ...(axes.length > 0 && { axesValues: placeOf(master.location) }),
@@ -294,10 +351,31 @@ export function serializeGlyphs(project: FontProject): string {
         id: uuids.get(master.id)!,
         metricValues: METRICS.map(([, field]) => {
           const value = round(field === "italicAngle" ? -master.metrics.italicAngle : (master.metrics[field] ?? 0));
-          return value === 0 ? {} : { pos: value };
+          const zone = field !== "italicAngle" ? master.hinting?.zones?.find((z) => Math.round(z.position) === Math.round(value)) : undefined;
+          return {
+            ...(value !== 0 && { pos: value }),
+            ...(zone && zone.overshoot !== 0 && { over: round(zone.overshoot) }),
+          };
+        }),
+        ...(fontStems.length > 0 && {
+          stemValues: [
+            ...Array.from({ length: maxHStems }, (_, i) => round(master.hinting?.horizontalStems?.[i] ?? 0)),
+            ...Array.from({ length: maxVStems }, (_, i) => round(master.hinting?.verticalStems?.[i] ?? 0)),
+          ],
         }),
         name: master.name,
-        ...(master.hinting && { userData: { "com.artofufuk.ductus.hinting": master.hinting as unknown as Writable } }),
+        ...((master.hinting || lines?.vhea || lines?.win?.top !== undefined || lines?.win?.bottom !== undefined) && {
+          userData: {
+            ...(master.hinting && { "com.artofufuk.ductus.hinting": master.hinting as unknown as Writable }),
+            ...(lines?.vhea && { "com.artofufuk.ductus.vhea": lines.vhea as unknown as Writable }),
+            ...((lines?.win?.top !== undefined || lines?.win?.bottom !== undefined) && {
+              "com.artofufuk.ductus.winBounds": {
+                ...(lines.win.top !== undefined && { top: round(lines.win.top) }),
+                ...(lines.win.bottom !== undefined && { bottom: round(lines.win.bottom) }),
+              },
+            }),
+          },
+        }),
       };
     }),
     glyphs,
@@ -322,18 +400,62 @@ export function serializeGlyphs(project: FontProject): string {
       kerningVertical: Object.fromEntries(masters.map((master) => [uuids.get(master.id)!, verticalKerningOf(master)])),
     }),
     metrics: METRICS.map(([type]) => ({ type })),
-    properties: PROPERTIES.flatMap(([field, key, isLocal]): Writable[] => {
-      const value = project[field];
-      if (!value) return [];
-      return [isLocal ? { key, values: [{ language: "dflt", value }] } : { key, value }];
-    }),
+    ...(fontStems.length > 0 && { stems: fontStems }),
+    properties: (() => {
+      const localById = new Map<number, { language: string; value: string }[]>();
+      for (const { nameID, language, value } of project.localizedNames ?? []) {
+        if (!value) continue;
+        const list = localById.get(nameID) ?? [];
+        list.push({ language, value });
+        localById.set(nameID, list);
+      }
+      const NAME_ID_FOR_KEY: Record<string, number> = {
+        copyrights: 0,
+        familyNames: 1,
+        styleNames: 2,
+        trademarks: 7,
+        manufacturers: 8,
+        designers: 9,
+        descriptions: 10,
+        manufacturerURLs: 11,
+        designerURLs: 12,
+        licenses: 13,
+        licenseURLs: 14,
+        sampleTexts: 19,
+      };
+      const out: Writable[] = [];
+      const emitted = new Set<string>();
+      for (const [field, key, isLocal] of PROPERTIES) {
+        const value = project[field];
+        const extras = isLocal ? localById.get(NAME_ID_FOR_KEY[key] ?? -1) ?? [] : [];
+        if (!value && extras.length === 0) continue;
+        emitted.add(key);
+        if (isLocal) {
+          const values = [...(value ? [{ language: "dflt", value }] : []), ...extras];
+          out.push({ key, values });
+        } else if (value) {
+          out.push({ key, value });
+        }
+      }
+      for (const [key, nameID] of Object.entries(NAME_ID_FOR_KEY)) {
+        if (emitted.has(key)) continue;
+        const extras = localById.get(nameID);
+        if (extras && extras.length > 0) out.push({ key, values: extras });
+      }
+      return out;
+    })(),
     ...(project.postscriptName && { postscriptFontName: project.postscriptName }),
     unitsPerEm: project.metrics.unitsPerEm,
     ...(Object.keys(fontUserData).length > 0 && { userData: fontUserData }),
     versionMajor: project.versionMajor,
     versionMinor: project.versionMinor,
   };
-  return `${writeOpenStep(font)}\n`;
+  return { text: `${writeOpenStep(font)}\n`, notes };
+}
+
+/** The text of a .glyphs file with every master, the kerning, the features and the instances. */
+export function serializeGlyphs(project: FontProject): string {
+  return serializeGlyphsWithNotes(project).text;
 }
 
 const plainGroup = (name: string) => name.replace(/^@MMK_[LR]_|^public\.kern[12]\./, "");

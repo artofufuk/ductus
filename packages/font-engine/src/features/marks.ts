@@ -40,15 +40,18 @@ export function markRules({ glyphs }: FontProject, exported: ReadonlySet<string>
   const ligatures: { name: string; count: number; components: Map<number, { anchorClass: string; position: string }[]> }[] = [];
   const cursive = { rtl: [] as string[], ltr: [] as string[] };
   for (const name of exported) {
-    const { anchors, unicode } = glyphs[name];
-    const isMark = anchors.some((anchor) => anchor.name.startsWith("_"));
+    const { anchors, unicode, category } = glyphs[name];
+    const isMark = category !== undefined ? category === "mark" : anchors.some((anchor) => anchor.name.startsWith("_"));
     const ligComponents = new Map<number, { anchorClass: string; position: string }[]>();
     let maxLigIdx = 0;
     const entry = anchors.find((a) => a.name === "entry");
     const exit = anchors.find((a) => a.name === "exit");
     if (!isMark && (entry || exit)) {
       const fmt = (a: typeof entry) => (a ? `<anchor ${Math.round(a.x)} ${Math.round(a.y)}>` : "<anchor NULL>");
-      const isRtl = /-(?:ar|syr|syrc|he|heb|nko|adlm|rohg)(?:\.|$)/i.test(name) || /^uni(?:06|07[0-7]|05[9A-Fa-f])/i.test(name) || (typeof unicode === "number" && RTL_GLYPH_RE.test(String.fromCodePoint(unicode)));
+      const isRtl =
+        /-(?:ar|syr|syrc|he|heb|nko|adlm|rohg)(?:\.|$)/i.test(name) ||
+        /^(?:uni(?:06|07[0-9A-Ca-c]|08[A-Fa-f]|05[9A-Fa-f])|u1E9[0-5])/i.test(name) ||
+        (typeof unicode === "number" && RTL_GLYPH_RE.test(String.fromCodePoint(unicode)));
       cursive[isRtl ? "rtl" : "ltr"].push(`pos cursive ${name} ${fmt(entry)} ${fmt(exit)};`);
     }
     for (const anchor of anchors) {

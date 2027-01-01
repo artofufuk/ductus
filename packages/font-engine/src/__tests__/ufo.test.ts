@@ -6,7 +6,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { compileTTF, readFont } from "@ductus/compiler";
 import type { FontProject } from "@ductus/shared";
-import { contourArea, generateFeatures, getKerningValue, instantiateProject, openFont, parseDesignspace, parseGlyphs, parseUfo, serializeGlyphs, serializeUfoSources, setUnitsPerEm } from "../index.js";
+import { contourArea, generateFeatures, getKerningValue, instantiateProject, openFont, parseDesignspace, parseGlyphs, parseUfo, serializeGlyphs, serializeUfoSources, serializeUfoSourcesWithNotes, setUnitsPerEm } from "../index.js";
 import { compileAllFormats, compileStaticFont, compileVariableFont, openFontFile, readDesignspace, writeUfoSources } from "../node/index.js";
 import { mayReadSource } from "../ufo/designspace.js";
 import { fileSegment, ufoGlyphFileName } from "../ufo/names.js";
@@ -375,7 +375,8 @@ describe("vertical text in sources", () => {
     assert.equal(project.glyphs.dollar.layers?.mid, undefined);
     assert.ok(project.glyphs["dollar.wght700"], "expected simple rule to create dollar.wght700");
     assert.ok(warnings.some((w) => w.includes("{missing}")));
-    assert.ok(warnings.some((w) => w.includes("dollarBounded")));
+    assert.ok(project.rawFeaHeader?.includes("wght 500 700;"), project.rawFeaHeader);
+    assert.ok(project.rawFeaHeader?.includes("sub dollar by dollar.alt;"), project.rawFeaHeader);
   });
 
   it("warns on unsupported UFO data and round-trips description, weightClass, markColor, and skipExportGlyphs", () => {
@@ -457,14 +458,16 @@ describe("vertical text in sources", () => {
     assert.equal(parseUfo(source("Bold", weight(720), { I: 400 })).weightClass, 720);
   });
 
-  it("names the rules of a designspace that no glyph name can stand for", () => {
+  it("translates complex designspace rules to FEA conditionsets and warns when glyph name collides", () => {
     const rule = (name: string, minimum: number, by = "I.alt") => `<rule name="${name}"><conditionset><condition name="Own" minimum="${minimum}"/></conditionset><sub name="I" with="${by}"/></rule>`;
     const read = (axis: string, rules: string) => parseDesignspace(designspaceOf(axis, rules), both());
     const fine = read(WEIGHT, rule("fine", 700) + rule("half", 700.5) + rule("always", 400) + rule("taken", 700));
-    assert.deepEqual(fine.warnings.filter((warning) => warning.includes("rule")), ["half", "always", "taken"].map((name) => `Designspace rule '${name}' was not read`));
+    assert.deepEqual(fine.warnings.filter((warning) => warning.includes("rule")), ["Designspace rule 'taken' was not read"]);
     assert.deepEqual(Object.keys(fine.project.glyphs).filter((name) => name.includes("wght")), ["I.wght700"]);
+    assert.ok(fine.project.rawFeaHeader?.includes("wght 700.5 900;"));
+    assert.ok(fine.project.rawFeaHeader?.includes("wght 400 900;"));
     const slanted = read('<axis tag="slnt" name="Own" minimum="-900" default="400" maximum="900"/>', rule("slanted", -10));
-    assert.ok(slanted.warnings.includes("Designspace rule 'slanted' was not read"));
+    assert.ok(slanted.project.rawFeaHeader?.includes("slnt -10 900;"));
   });
 
   it("says that a color was left out which no label comes close to", () => {
@@ -679,5 +682,203 @@ describe("vertical text in sources", () => {
     assert.deepEqual([drawn(400), drawn(550), drawn(700)], [undefined, undefined, 1]);
     const again = serializeUfoSources(project);
     assert.deepEqual([...again.keys()].filter((file) => /B_\.glif/.test(file)).map((file) => /Bold/.test(file)), [true]);
+  });
+
+  it("round-trips public.openTypeCategories and warns when designspace masters disagree", () => {
+    const project = makeBaseProject({
+      acutecomb: makeGlyph("acutecomb", 0x0301, 500, [rectCCW(100, 600, 300, 750)], { category: "base" }),
+      f_i: makeGlyph("f_i", null, 550, [rectCCW(0, 0, 450, 700)], { category: "ligature" }),
+    });
+    const ufoFiles = new Map(
+      [...serializeUfoSources(project)]
+        .filter(([file]) => file.includes(".ufo/"))
+        .map(([file, text]) => [file.slice(file.indexOf(".ufo/") + 5), text])
+    );
+    const warnings: string[] = [];
+    const back = parseUfo(ufoFiles, { warnings });
+    assert.deepEqual(warnings, []);
+    assert.equal(back.glyphs.acutecomb.category, "base");
+    assert.equal(back.glyphs.f_i.category, "ligature");
+
+    const boldProject = makeBaseProject({
+      acutecomb: makeGlyph("acutecomb", 0x0301, 500, [rectCCW(100, 600, 300, 750)], { category: "mark" }),
+      f_i: makeGlyph("f_i", null, 550, [rectCCW(0, 0, 450, 700)], { category: "ligature" }),
+    });
+    boldProject.styleName = "Bold";
+    const boldFiles = new Map(
+      [...serializeUfoSources(boldProject)]
+        .filter(([file]) => file.includes(".ufo/"))
+        .map(([file, text]) => [file.slice(file.indexOf(".ufo/") + 5), text])
+    );
+    const source = (file: string, wght: number, more = "") => `<source filename="${file}.ufo" name="${file}" stylename="${file}">${more}<location><dimension name="Weight" xvalue="${wght}"/></location></source>`;
+    const xml = `${HEADER}<designspace format="5.0"><axes><axis tag="wght" name="Weight" minimum="400" maximum="700" default="400"/></axes><sources>${source("Regular", 400)}${source("Bold", 700, '<info copy="1"/>')}</sources></designspace>`;
+    const ds = parseDesignspace(xml, new Map([["Regular.ufo", ufoFiles], ["Bold.ufo", boldFiles]]));
+    assert.ok(ds.warnings.some((text) => text.includes("acutecomb") && /category/.test(text)));
+  });
+
+  it("round-trips underline, strikeout, sub/superscript, familyClass, and OS/2 ranges in UFO", () => {
+    const project = makeBaseProject({ A: makeGlyph("A", 0x41, 600, [rectCCW(0, 0, 500, 700)]) });
+    project.metrics.underlinePosition = -67;
+    project.metrics.underlineThickness = 150;
+    project.metrics.strikeoutPosition = 320;
+    project.metrics.strikeoutSize = 70;
+    project.metrics.superscriptXSize = 700;
+    project.masters[0].metrics = { ...project.metrics };
+    project.familyClass = 2053;
+    project.unicodeRanges = [0, 7];
+    project.codePageRanges = [0, 62];
+    const files = new Map(
+      [...serializeUfoSources(project)]
+        .filter(([file]) => file.includes(".ufo/"))
+        .map(([file, text]) => [file.slice(file.indexOf(".ufo/") + 5), text])
+    );
+    const back = parseUfo(files);
+    assert.equal(back.metrics.underlinePosition, -67);
+    assert.equal(back.metrics.underlineThickness, 150);
+    assert.equal(back.metrics.strikeoutPosition, 320);
+    assert.equal(back.metrics.strikeoutSize, 70);
+    assert.equal(back.metrics.superscriptXSize, 700);
+    assert.equal(back.familyClass, 2053);
+    assert.deepEqual(back.unicodeRanges, [0, 7]);
+    assert.deepEqual(back.codePageRanges, [0, 62]);
+  });
+
+  it("round-trips localized names in UFO openTypeNameRecords", () => {
+    const project = makeBaseProject({ A: makeGlyph("A", 0x41, 600, [rectCCW(0, 0, 500, 700)]) });
+    project.localizedNames = [
+      { nameID: 1, language: "ja", value: "IPAゴシック" },
+      { nameID: 1, language: "zh-Hant", value: "文泉驛正黑" },
+      { nameID: 1, language: "tr", value: "Kesit Şık" },
+    ];
+    const files = new Map(
+      [...serializeUfoSources(project)]
+        .filter(([file]) => file.includes(".ufo/"))
+        .map(([file, text]) => [file.slice(file.indexOf(".ufo/") + 5), text])
+    );
+    const back = parseUfo(files);
+    assert.deepEqual(back.localizedNames, project.localizedNames);
+  });
+
+  it("round-trips localized axis, family, and style names in designspace", () => {
+    const project = twoMasters();
+    project.localizedNames = [
+      { nameID: 1, language: "ja", value: "IPAゴシック" },
+      { nameID: 2, language: "ja", value: "レギュラー" },
+    ];
+    project.axes = [{ ...project.axes[0], localizedNames: { ja: "ウェイト", tr: "Ağırlık" } }];
+    project.instances = [
+      { name: "Medium", localizedNames: { ja: "ミディアム" }, location: { wght: 300 } },
+    ];
+    const files = serializeUfoSources(project);
+    const dsXml = [...files.entries()].find(([name]) => name.endsWith(".designspace"))![1];
+    assert.ok(dsXml.includes('<labelname xml:lang="ja">ウェイト</labelname>'));
+    assert.ok(dsXml.includes('<localisedfamilyname xml:lang="ja">IPAゴシック</localisedfamilyname>'));
+    assert.ok(dsXml.includes('<localisedstylename xml:lang="ja">ミディアム</localisedstylename>'));
+    const back = roundTrip(project);
+    assert.deepEqual(back.axes[0].localizedNames, { ja: "ウェイト", tr: "Ağırlık" });
+    assert.deepEqual(back.instances?.[0].localizedNames, { ja: "ミディアム" });
+    assert.deepEqual(back.localizedNames, project.localizedNames);
+  });
+
+  it("resolves include(../shared.fea) inside a designspace root and rejects escaping paths", async () => {
+    await inTemporaryDirectory(async (directory) => {
+      const { designspacePath, ufoDirs } = await writeUfoSources(twoMasters(), directory);
+      const sharedPath = path.join(directory, "shared.fea");
+      await fs.writeFile(sharedPath, "feature salt { sub a by b; } salt;\n", "utf8");
+      const escaped = path.join(path.dirname(directory), "outside-secret.fea");
+      await fs.writeFile(escaped, "feature hist { sub a by b; } hist;\n", "utf8");
+      try {
+        for (const dir of ufoDirs) {
+          await fs.writeFile(path.join(dir, "features.fea"), "include(../shared.fea);\ninclude(../../outside-secret.fea);\n", "utf8");
+        }
+        const warnings: string[] = [];
+        const project = await readDesignspace(designspacePath, warnings);
+        assert.ok(project.features.some((f) => f.tag === "salt" && f.code.includes("sub a by b;")));
+        assert.ok(!project.features.some((f) => f.tag === "hist"));
+        assert.ok(warnings.some((w) => w.includes("outside-secret.fea")));
+      } finally {
+        await fs.rm(escaped, { force: true });
+      }
+    });
+  });
+
+  it("reads project fields from FEA table blocks in UFO and warns on conflicts with fontinfo.plist", () => {
+    const project = makeBaseProject({ A: makeGlyph("A", 0x41, 600, [rectCCW(0, 0, 500, 700)]) });
+    project.vendorID = "OLDV";
+    const files = new Map(
+      [...serializeUfoSources(project)]
+        .filter(([file]) => file.includes(".ufo/"))
+        .map(([file, text]) => [file.slice(file.indexOf(".ufo/") + 5), text])
+    );
+    files.set(
+      "features.fea",
+      'table OS/2 {\n  Vendor "ABCD";\n  WeightClass 450;\n} OS/2;\ntable name {\n  nameid 9 "Joe Doe";\n} name;\n'
+    );
+    const warnings: string[] = [];
+    const back = parseUfo(files, { warnings });
+    assert.equal(back.vendorID, "ABCD");
+    assert.equal(back.weightClass, 450);
+    assert.equal(back.designer, "Joe Doe");
+    assert.ok(warnings.some((w) => w.includes("openTypeOS2VendorID") && w.includes("ABCD")));
+  });
+
+  it("round-trips verticalKerning and verticalKerningClasses through UFO lib.plist", () => {
+    const project = makeBaseProject({
+      one: makeGlyph("one", 0x4e00, 1000, [rectCCW(100, 0, 900, 800)]),
+      two: makeGlyph("two", 0x4e8c, 1000, [rectCCW(100, 0, 900, 800)]),
+    });
+    project.verticalText = true;
+    project.verticalKerning = [{ left: "one", right: "two", value: -50, exception: true }];
+    project.verticalKerningClasses = { left: { "@MMK_L_flat": ["one"] }, right: {} };
+    const files = new Map(
+      [...serializeUfoSources(project)]
+        .filter(([file]) => file.includes(".ufo/"))
+        .map(([file, text]) => [file.slice(file.indexOf(".ufo/") + 5), text])
+    );
+    const back = parseUfo(files);
+    assert.deepEqual(back.verticalKerning, project.verticalKerning);
+    assert.deepEqual(back.verticalKerningClasses, project.verticalKerningClasses);
+  });
+
+  it("preserves sparse intermediate masters in UFO/designspace without inventing default drawings and warns on missing extreme glyphs", () => {
+    const project = makeBaseProject({
+      A: makeGlyph("A", 0x41, 500, [rectCCW(0, 0, 400, 700)], {
+        layers: {
+          m700: { advanceWidth: 700, contours: [rectCCW(0, 0, 600, 700)], anchors: [], components: [] },
+        },
+      }),
+      B: makeGlyph("B", 0x42, 500, [rectCCW(0, 0, 400, 700)], {
+        layers: {
+          m550: { advanceWidth: 600, contours: [rectCCW(0, 0, 500, 700)], anchors: [], components: [] },
+          m700: { advanceWidth: 700, contours: [rectCCW(0, 0, 600, 700)], anchors: [], components: [] },
+        },
+      }),
+      C: makeGlyph("C", 0x43, 500, [rectCCW(0, 0, 400, 700)]),
+    });
+    project.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }];
+    project.masters = [
+      { id: "m400", name: "Regular", location: { wght: 400 }, metrics: project.metrics },
+      { id: "m550", name: "Medium", location: { wght: 550 }, metrics: project.metrics },
+      { id: "m700", name: "Bold", location: { wght: 700 }, metrics: project.metrics },
+    ];
+    project.kerningClasses = { left: { "@MMK_L_AB": ["A", "B"] }, right: {} };
+    project.kerning = [{ left: "A", right: "C", value: -40, exception: true }];
+
+    const { files, notes } = serializeUfoSourcesWithNotes(project);
+    // Extreme master Bold lacks C -> export note must name it.
+    assert.ok(notes.some((n) => n.includes("Bold") && n.includes("C")), notes.join("; "));
+    // Medium UFO must omit A and C from glyphOrder, groups.plist, and kerning.plist.
+    const medLib = [...files.entries()].find(([k]) => k.includes("Medium") && k.endsWith("/lib.plist"))![1];
+    assert.ok(medLib.includes("<string>B</string>") && !medLib.includes("<string>A</string>"));
+    const medGroups = [...files.entries()].find(([k]) => k.includes("Medium") && k.endsWith("/groups.plist"))![1];
+    assert.ok(medGroups.includes("<string>B</string>") && !medGroups.includes("<string>A</string>"));
+    const medKern = [...files.entries()].find(([k]) => k.includes("Medium") && k.endsWith("/kerning.plist"))![1];
+    assert.ok(!medKern.includes("<key>A</key>"));
+
+    // Round-trip keeps A sparse at 550 so widths interpolate smoothly 500 -> 550 -> 600 -> 650 -> 700.
+    const back = roundTrip(project);
+    assert.equal(back.glyphs.A.layers?.m550, undefined);
+    const widths = [400, 475, 550, 625, 700].map((wght) => instantiateProject(back, { wght }).glyphs.A.advanceWidth);
+    assert.deepEqual(widths, [500, 550, 600, 650, 700]);
   });
 });

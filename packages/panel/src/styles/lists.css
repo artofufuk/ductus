@@ -30,6 +30,62 @@
   line-height: 16px;
 }
 
+.ai-fea-ln.is-error {
+  color: #ff8f8f;
+  background: rgba(255, 92, 92, 0.22);
+  font-weight: 600;
+}
+
+.ai-fea-ln.is-warning {
+  color: #f5cf7a;
+  background: rgba(245, 207, 122, 0.16);
+}
+
+.ai-fea-diagnostics {
+  max-height: 76px;
+  overflow: auto;
+  background: var(--face-35);
+  border-top: 1px solid var(--line-4a);
+  font-size: 10px;
+  line-height: 15px;
+}
+
+.ai-fea-diag-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  padding: 2px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-bd);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ai-fea-diag-row:hover {
+  background: rgba(var(--shine), 0.1);
+}
+
+.ai-fea-diag-row.is-error .ai-fea-diag-ln {
+  color: #ff8f8f;
+}
+
+.ai-fea-diag-row.is-warning .ai-fea-diag-ln {
+  color: #f5cf7a;
+}
+
+.ai-fea-diag-ln {
+  flex-shrink: 0;
+  font-weight: 600;
+}
+
+.ai-fea-diag-msg {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .ai-fea-editor-wrap {
   position: relative;
   flex: 1;

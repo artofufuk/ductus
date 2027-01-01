@@ -53,6 +53,7 @@ class NameIds {
   private readonly ids = new Map<string, number>();
   private readonly standard = new Map<string, number>();
   private readonly fixed = new Map<number, string>();
+  private readonly localized: NameRecord[] = [];
   private nextId = FIRST_OWN_NAME_ID;
 
   constructor(existing: readonly NameRecord[] = []) {
@@ -81,10 +82,18 @@ class NameIds {
     if (!this.fixed.has(nameID)) this.fixed.set(nameID, value);
   }
 
+  addLocalized(nameID: number, entries: Record<string, string> | undefined): void {
+    if (!entries) return;
+    for (const [language, value] of Object.entries(entries)) {
+      if (value) this.localized.push({ nameID, language, value });
+    }
+  }
+
   get records(): NameRecord[] {
     return [
       ...[...this.fixed].map(([nameID, value]) => ({ nameID, value })),
       ...[...this.ids].map(([value, nameID]) => ({ nameID, value })),
+      ...this.localized,
     ];
   }
 }
@@ -239,7 +248,11 @@ export function buildAxisTables(
   const psPrefix = (meta.familyName || "Font").replace(/[^A-Za-z0-9]/g, "").slice(0, 63) || "Font";
   names.setFixed(VARIATION_PS_PREFIX_ID, psPrefix);
 
-  const axes = designAxes.map((axis): NamedAxis => ({ ...axis, nameID: names.ownId(axis.name || axis.tag) }));
+  const axes = designAxes.map((axis): NamedAxis => {
+    const nameID = names.ownId(axis.name || axis.tag);
+    names.addLocalized(nameID, axis.localizedNames);
+    return { ...axis, nameID };
+  });
   const statAxes: StatAxis[] = axes.map(({ tag, nameID }) => ({ tag, nameID, ordering: 0 }));
   const hasItalAxis = axes.some(({ tag }) => tag === "ital");
   const extraItalAxis = !hasItalAxis && Boolean(meta.isItalic);
@@ -258,7 +271,7 @@ export function buildAxisTables(
   const usedPsNames = new Set<string>();
   const keptInstances: { name: string; nameID: number; coords: number[]; moved: number[] }[] = [];
 
-  for (const { name, postscriptName, location } of designInstances) {
+  for (const { name, postscriptName, location, localizedNames } of designInstances) {
     const coords = axes.map(({ tag, default: def }) => location[tag] ?? def);
     if (coords.some((v, i) => v < axes[i].min || v > axes[i].max)) {
       warnings.push(`instance '${name}' lies outside the axes and was left out of fvar`);
@@ -268,6 +281,7 @@ export function buildAxisTables(
     const psName = uniquePsName(rawPs, usedPsNames);
     const psNameID = names.ownId(psName);
     const nameID = names.id(name);
+    names.addLocalized(nameID, localizedNames);
     instances.push({ nameID, psNameID, coords });
     const moved = [...axes.keys()].filter((i) => coords[i] !== axes[i].default);
     keptInstances.push({ name, nameID, coords, moved });

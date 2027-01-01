@@ -4,20 +4,22 @@
  * outlines have deltas for becomes a master.
  */
 import { styleFlags } from "../tables/style.js";
+import { os2MetricDefaults, underlineMetrics } from "../tables/metrics.js";
 import { standardPlace } from "../tables/vertical.js";
 import type { FontMaster, FontProject, FontVerticalMetrics, GlyphComponent, GlyphContour, GlyphData, GlyphLayer, VariationSequence } from "@ductus/shared";
 import { OutOfBounds, View } from "../validate/context.js";
 import { decomposedContours, transformContour } from "../glyphs/components.js";
+import { readBaseTable } from "./base.js";
 import { cffOutlines } from "./cff.js";
 import { readColorLayers } from "./color.js";
-import { fontTables, type FontDecoders } from "./container.js";
+import { allFontMetadata, fontDirectory, type FontDecoders, type FontTables } from "./container.js";
 import { trueTypeOutlines, type OutlineReader } from "./glyf.js";
 import { list16, membersOf, readClasses, readCoverage, readLayout } from "./layout.js";
-import { nameFields, readCmap, readNames, readPostNames, readVariationSequences } from "./names.js";
+import { nameFields, readAllNames, readCmap, readNames, readPostNames, readVariationSequences } from "./names.js";
 import { at as itemAt } from "./present.js";
-import { anchorAt, kerningVaries, readAnchors, readKerning, readVerticalKerning, verticalKerningVaries, type ReadAnchor } from "./positioning.js";
+import { anchorAt, flatMarkLookups, kerningVaries, readAnchors, readKerning, readVerticalKerning, verticalKerningVaries, type ReadAnchor } from "./positioning.js";
 import { GLYPH_CLASS } from "../otl/gdef.js";
-import { isMarkCharacter } from "../positioning/kerning-parts.js";
+import { CLASS_GLYPH_CATEGORY, isMarkCharacter } from "../positioning/kerning-parts.js";
 import { readPositionRules } from "./position-rules.js";
 import { ClassNames, type GlyphNames } from "./rules.js";
 import { readSubstitutions } from "./substitution.js";
@@ -25,11 +27,44 @@ import { advanceDeltas, metricDeltas, readAxes, VariationStore, type FontAxes, t
 
 export type { FontDecoders } from "./container.js";
 
+export interface FontFaceSummary {
+  index: number;
+  family: string;
+  style: string;
+  weight: number;
+  glyphCount: number;
+  isVariable: boolean;
+}
+
 export interface ReadFontOptions extends FontDecoders {
+  /** Which font in a TTC/OTC/WOFF2 collection to open (0-based, default 0). */
+  fontIndex?: number;
   /** A name for a glyph that the font gives none, by its character. */
   glyphNameFor?: (codepoint: number) => string;
   /** Takes each glyph as it was read, and gives back the one for the project. */
   keep?: (glyph: GlyphData, count: number) => GlyphData;
+}
+
+const SUMMARY_TAGS = new Set(["name", "OS/2", "maxp", "fvar"]);
+
+function summaryFromTables(tables: FontTables, index: number): FontFaceSummary {
+  const table = (tag: string) => viewOf(tables.get(tag));
+  const names = readNames(table("name"));
+  const os2 = table("OS/2");
+  const maxp = table("maxp");
+  return {
+    index,
+    family: names.get(16) ?? names.get(1) ?? "Untitled",
+    style: names.get(17) ?? names.get(2) ?? "Regular",
+    weight: os2 && os2.has(4, 2) ? os2.u16(4) : 400,
+    glyphCount: maxp && maxp.has(4, 2) ? maxp.u16(4) : 0,
+    isVariable: tables.has("fvar"),
+  };
+}
+
+/** Lists every font inside a single font or collection (TTC, OTC, WOFF, WOFF2) reading only name, OS/2, maxp, and fvar. */
+export function listFonts(bytes: Uint8Array, decoders: FontDecoders = {}): FontFaceSummary[] {
+  return allFontMetadata(bytes, decoders, SUMMARY_TAGS).map((tables, index) => summaryFromTables(tables, index));
 }
 
 export interface ReadFontResult {
@@ -69,16 +104,23 @@ export function readFont(bytes: Uint8Array, options: ReadFontOptions = {}): Read
 
 /** Like readFont(), with a pause now and then for whoever has something else to do; each gives how much is done, from 0 to 1. */
 export function* readFontInSteps(bytes: Uint8Array, options: ReadFontOptions = {}): Generator<number, ReadFontResult> {
+  const collectionLabel = { value: "" };
   try {
-    return yield* read(bytes, options);
+    return yield* read(bytes, options, collectionLabel);
   } catch (error) {
-    if (error instanceof OutOfBounds || error instanceof RangeError) throw new Error("The font file is damaged");
+    if (error instanceof OutOfBounds || error instanceof RangeError) {
+      throw new Error(`The font file is damaged${collectionLabel.value}`);
+    }
+    if (collectionLabel.value && error instanceof Error && !error.message.includes("[font #")) {
+      throw new Error(`${error.message}${collectionLabel.value}`);
+    }
     throw error;
   }
 }
 
-function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, ReadFontResult> {
-  const tables = fontTables(bytes, options);
+function* read(bytes: Uint8Array, options: ReadFontOptions, collectionLabel: { value: string }): Generator<number, ReadFontResult> {
+  const { tables, fontCount, fontIndex } = fontDirectory(bytes, options);
+  if (fontCount > 1) collectionLabel.value = ` [font #${fontIndex}]`;
   const table = (tag: string) => viewOf(tables.get(tag));
   const needed = (tag: string): View => {
     const t = table(tag);
@@ -86,6 +128,17 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
     return t;
   };
   const warnings: string[] = [];
+  if (fontCount > 1 && options.fontIndex === undefined) {
+    try {
+      const faces = listFonts(bytes, options);
+      const list = faces.map((f) => `${f.family} ${f.style}`.trim()).join(", ");
+      const firstFace = faces[0];
+      const first = firstFace ? `${firstFace.family} ${firstFace.style}`.trim() : "font #0";
+      warnings.push(`The file is a collection of ${fontCount} fonts (${list}); opened font #0 (${first})`);
+    } catch {
+      warnings.push(`The file is a collection of ${fontCount} fonts; opened font #0`);
+    }
+  }
   const head = needed("head");
   const [cff, cff2, glyf] = [table("CFF "), table("CFF2"), table("glyf")];
   if (!cff && !cff2 && !glyf) throw new Error("The font has no outlines, only bitmaps");
@@ -112,9 +165,9 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
   const nameOf = (gid: number) => glyphNames[gid] ?? ".notdef";
 
   // The design space
-  const names = readNames(table("name"));
+  const { names, localizedNames, byIdAndLang } = readAllNames(table("name"), warnings);
   const fvar = table("fvar");
-  const space = fvar ? readAxes(fvar, table("avar"), (id) => names.get(id)) : null;
+  const space = fvar ? readAxes(fvar, table("avar"), (id) => names.get(id), (id) => byIdAndLang.get(id)) : null;
   const gvar = table("gvar");
   const trueType = outlines ? null : trueTypeOutlines(glyf!, needed("loca"), head.i16(50) === 1, gvar, nameOf);
   const outlineOf: OutlineReader = outlines?.read ?? trueType!.read;
@@ -160,10 +213,13 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
   } catch {
     warnings.push("The font's positioning table (GPOS) is damaged and was skipped");
   }
+  let flatMarks = new Set<number>();
   let anchors = new Map<number, ReadAnchor[]>();
   try {
-    anchors = readAnchors(gpos, (gid) => codepoints.get(gid)?.[0]);
+    flatMarks = flatMarkLookups(gpos);
+    anchors = readAnchors(gpos, (gid) => codepoints.get(gid)?.[0], flatMarks);
   } catch {
+    flatMarks = new Set();
     warnings.push("The font's anchors are damaged and were skipped");
   }
   const markClasses = gdef ? membersOf(readClasses(gdef, gdef.u16(10))) : new Map<number, number[]>();
@@ -183,18 +239,49 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
   }
   let positions: ReturnType<typeof readPositionRules> = { header: "", features: [], warnings: [] };
   try {
-    positions = readPositionRules(gpos, ruleNames, classNames);
+    const positionVariation =
+      store && space && places.length > 1
+        ? {
+            store,
+            places,
+            formatPlace: (place: Place) => {
+              const nonZero = place
+                .map((norm, axisIdx) => (norm !== 0 ? `${itemAt(space.axes, axisIdx).tag}=${plainValue(space.userValue(axisIdx, norm))}` : null))
+                .filter((s): s is string => s !== null);
+              if (nonZero.length > 0) return nonZero.join(",");
+              return space.axes.map((axis) => `${axis.tag}=${plainValue(axis.default)}`).join(",");
+            },
+          }
+        : undefined;
+    positions = readPositionRules(gpos, ruleNames, classNames, positionVariation, flatMarks);
   } catch {
     warnings.push("The font's positioning rules are damaged and were skipped");
   }
   warnings.push(...substitutions.warnings, ...positions.warnings);
-  let featureHeader = [substitutions.header, positions.header].filter(Boolean).join("\n\n");
+  let attachHeader = "";
+  try {
+    attachHeader = readAttachList(gdef, nameOf);
+  } catch {
+    warnings.push("The font's GDEF attachment points are damaged and were skipped");
+  }
+  let baseHeader = "";
+  try {
+    baseHeader = readBaseTable(table("BASE"));
+  } catch {
+    warnings.push("The font's BASE table is damaged and was skipped");
+  }
+  let featureHeader = [attachHeader, baseHeader, substitutions.header, positions.header].filter(Boolean).join("\n\n");
   // Some tags are in both tables, and are one feature here
   const features = substitutions.features.map((feature) => {
     const more = positions.features.find(({ tag }) => tag === feature.tag);
     return more ? { ...feature, code: `${feature.code}\n${more.code}` } : feature;
   });
   features.push(...positions.features.filter(({ tag }) => !features.some((feature) => feature.tag === tag)));
+  // If the font has no flat mkmk lookup, disable auto-generated mkmk so opening+exporting never invents cross-script stacking.
+  const hasFlatMkmk = [...flatMarks].some((idx) => gpos.lookups[idx]?.type === 6);
+  if (!hasFlatMkmk && !features.some((f) => f.tag === "mkmk")) {
+    features.push({ tag: "mkmk", title: "mkmk", enabled: false, autoGenerate: false, code: "" });
+  }
 
   const familyName = names.get(16) ?? names.get(1) ?? "Untitled";
   const styleName = names.get(17) ?? names.get(2) ?? "Regular";
@@ -281,16 +368,13 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
   for (const name of layerNames) {
     if (glyphs[name]?.unicode === null && !mentioned.has(name) && !inUse.has(name)) delete glyphs[name];
   }
-  // Glyphs that the rules skip or stop at, where the anchors do not tell: a dot without an anchor, a filler
+  // Store all four GDEF glyph classes directly on each glyph so base combining characters, marks, ligatures, and components survive round-trip.
   const classOf = gdef && gdef.u16(4) !== 0 ? readClasses(gdef, gdef.u16(4)) : new Map<number, number>();
   const isMark = (gid: number) => (classOf.size > 0 ? classOf.get(gid) === GLYPH_CLASS.mark : (codepoints.get(gid) ?? []).some(isMarkCharacter));
-  const marks = [...classOf].filter(([, value]) => value === GLYPH_CLASS.mark).map(([gid]) => gid);
-  if (marks.some((gid) => !anchors.get(gid)?.some(({ name }) => name.startsWith("_")))) {
-    const members = Object.values(GLYPH_CLASS).map((value) => {
-      const own = [...classOf].filter(([gid, cls]) => cls === value && glyphs[nameOf(gid)]).map(([gid]) => nameOf(gid));
-      return own.length > 0 ? ` [${own.join(" ")}]` : "";
-    });
-    featureHeader = [featureHeader, `table GDEF {\n  GlyphClassDef${members.join(",")};\n} GDEF;`].filter(Boolean).join("\n\n");
+  for (const [gid, cls] of classOf) {
+    const category = CLASS_GLYPH_CATEGORY[cls];
+    const glyph = glyphs[nameOf(gid)];
+    if (category && glyph) glyph.category = category;
   }
   if (damaged.length > 0) warnings.push(`Outlines that could not be read: ${[...new Set(damaged)].slice(0, 8).join(", ")}`);
 
@@ -330,6 +414,7 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
       });
     }
   } catch {
+    warnings.push("The font's vertical kerning is damaged and was skipped");
     verticalKerning = [];
     verticalKerningClasses = { left: {}, right: {} };
   }
@@ -353,8 +438,10 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
     versionMajor: revision >>> 16,
     versionMinor: Math.round(((revision & 0xffff) / 65536) * 1000),
     ...nameFields(names),
+    ...(localizedNames.length > 0 && { localizedNames }),
     ...vendorOf(os2),
     ...licenseOf(os2),
+    ...readOs2Ranges(os2),
     ...(vertical && { verticalText: true }),
     ...classesOf(os2, familyName, styleName, metrics),
     ...(space && space.instances.length > 0 && { instances: space.instances }),
@@ -377,13 +464,35 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
   return { project, warnings };
 }
 
-function topOf(glyph: Pick<GlyphData, "contours"> | undefined): number | undefined {
+const topOf = (glyph: Pick<GlyphData, "contours"> | undefined): number | undefined => {
   if (!glyph) return undefined;
   let max = -Infinity;
   for (const contour of glyph.contours) {
     for (const node of contour.nodes) if (node.y > max) max = node.y;
   }
   return max > -Infinity ? Math.round(max) : undefined;
+};
+
+/** Reads GDEF AttachList (offset 6) into a `table GDEF` block containing `Attach` statements. */
+function readAttachList(gdef: View | undefined, nameOf: (gid: number) => string): string {
+  if (!gdef || gdef.length < 8) return "";
+  const attachAt = gdef.u16(6);
+  if (attachAt === 0 || attachAt + 4 > gdef.length) return "";
+  const table = gdef.part(attachAt, gdef.length - attachAt);
+  const coverageAt = table.u16(0);
+  const count = table.u16(2);
+  if (coverageAt === 0 || count === 0) return "";
+  const glyphs = readCoverage(table, coverageAt);
+  const offsets = list16(table, 4, count);
+  const lines: string[] = [];
+  for (let i = 0; i < Math.min(glyphs.length, offsets.length); i++) {
+    const pointAt = offsets[i];
+    const gid = glyphs[i];
+    if (pointAt === undefined || gid === undefined || pointAt + 2 > table.length) continue;
+    const points = list16(table, pointAt + 2, table.u16(pointAt));
+    if (points.length > 0) lines.push(`  Attach ${nameOf(gid)} ${points.join(" ")};`);
+  }
+  return lines.length > 0 ? `table GDEF {\n${lines.join("\n")}\n} GDEF;` : "";
 }
 
 /** One name per glyph: that of the font, one by the character, or a number. */
@@ -419,6 +528,57 @@ function masterPlaces(peaks: number[][], axisCount: number, warnings: string[]):
   return [origin, ...own];
 }
 
+const MVAR_EXTRA_METRICS: readonly [key: keyof FontVerticalMetrics, tag: string][] = [
+  ["underlinePosition", "undo"],
+  ["underlineThickness", "unds"],
+  ["strikeoutSize", "strs"],
+  ["strikeoutPosition", "stro"],
+  ["subscriptXSize", "sbxs"],
+  ["subscriptYSize", "sbys"],
+  ["subscriptXOffset", "sbxo"],
+  ["subscriptYOffset", "sbyo"],
+  ["superscriptXSize", "spxs"],
+  ["superscriptYSize", "spys"],
+  ["superscriptXOffset", "spxo"],
+  ["superscriptYOffset", "spyo"],
+];
+
+function bitsOf(words: readonly number[]): number[] {
+  const out: number[] = [];
+  for (let w = 0; w < words.length; w++) {
+    const word = (words[w] ?? 0) >>> 0;
+    for (let bit = 0; bit < 32; bit++) if ((word >>> bit) & 1) out.push(w * 32 + bit);
+  }
+  return out;
+}
+
+function readOs2Ranges(os2: View | undefined): Pick<FontProject, "familyClass" | "unicodeRanges" | "codePageRanges"> {
+  if (!os2) return {};
+  const familyClass = os2.has(30, 2) ? os2.i16(30) : 0;
+  const unicodeRanges = os2.has(42, 16) ? bitsOf([os2.u32(42), os2.u32(46), os2.u32(50), os2.u32(54)]) : undefined;
+  const codePageRanges = os2.u16(0) >= 1 && os2.has(78, 8) ? bitsOf([os2.u32(78), os2.u32(82)]) : undefined;
+  return {
+    ...(familyClass !== 0 && { familyClass }),
+    ...(unicodeRanges && unicodeRanges.length > 0 && { unicodeRanges }),
+    ...(codePageRanges && codePageRanges.length > 0 && { codePageRanges }),
+  };
+}
+
+function applyExtraMetricDeltas(metrics: FontVerticalMetrics, place: Place, metricDelta: (tag: string, place: Place) => number): Partial<FontVerticalMetrics> {
+  const defaults = {
+    ...os2MetricDefaults(metrics),
+    underlinePosition: underlineMetrics(metrics).position,
+    underlineThickness: underlineMetrics(metrics).thickness,
+  };
+  const out: Record<string, number> = {};
+  for (const [field, tag] of MVAR_EXTRA_METRICS) {
+    const delta = metricDelta(tag, place);
+    const current = metrics[field] as number | undefined;
+    if (delta !== 0) out[field] = Math.round((current ?? defaults[field as keyof typeof defaults]) + delta);
+  }
+  return out as Partial<FontVerticalMetrics>;
+}
+
 function masterAt(
   place: Place,
   index: number,
@@ -440,6 +600,7 @@ function masterAt(
           lineGap: Math.round(metrics.lineGap + metricDelta("hlgp", place)),
           capHeight: Math.round(metrics.capHeight + metricDelta("cpht", place)),
           xHeight: Math.round(metrics.xHeight + metricDelta("xhgt", place)),
+          ...applyExtraMetricDeltas(metrics, place, metricDelta),
           ...(metrics.lines && {
             lines: {
               ...metrics.lines,
@@ -502,7 +663,7 @@ function readMetrics(table: (tag: string) => View | undefined, head: View): Font
       }),
     ...(useTypo === false && { useTypo: false }),
   };
-  return {
+  const baseMetrics: FontVerticalMetrics = {
     unitsPerEm: head.u16(18),
     ascender,
     descender,
@@ -513,6 +674,32 @@ function readMetrics(table: (tag: string) => View | undefined, head: View): Font
     italicAngle: post ? Math.round((post.i32(4) / 65536) * 100) / 100 : 0,
     ...(Object.keys(lines).length > 0 && { lines }),
   };
+  const defaultUnderline = underlineMetrics(baseMetrics);
+  const defaultOs2 = os2MetricDefaults(baseMetrics);
+  const extra: Partial<FontVerticalMetrics> = {};
+  if (post?.has(8, 4)) {
+    const [pos, thick] = [post.i16(8), post.i16(10)];
+    if (pos !== defaultUnderline.position) extra.underlinePosition = pos;
+    if (thick !== defaultUnderline.thickness) extra.underlineThickness = thick;
+  }
+  if (os2?.has(10, 20)) {
+    const fields = [
+      ["subscriptXSize", os2.i16(10)],
+      ["subscriptYSize", os2.i16(12)],
+      ["subscriptXOffset", os2.i16(14)],
+      ["subscriptYOffset", os2.i16(16)],
+      ["superscriptXSize", os2.i16(18)],
+      ["superscriptYSize", os2.i16(20)],
+      ["superscriptXOffset", os2.i16(22)],
+      ["superscriptYOffset", os2.i16(24)],
+      ["strikeoutSize", os2.i16(26)],
+      ["strikeoutPosition", os2.i16(28)],
+    ] as const;
+    for (const [key, value] of fields) {
+      if (value !== defaultOs2[key]) extra[key] = value;
+    }
+  }
+  return { ...baseMetrics, ...extra };
 }
 
 /** Weight and width where the style name does not say them. */

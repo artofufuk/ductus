@@ -23,6 +23,8 @@ import { useStageSequence } from "../lib/use-stage-sequence";
 import { countOpenNotes } from "../lib/reviews";
 import { warningsOf } from "../lib/warnings";
 import { isPanelView, loadPanels, panelOf, type PanelActions } from "../panels";
+import type { FontFaceSummary } from "@ductus/font-engine";
+import { CollectionPickerDialog } from "./CollectionPickerDialog";
 import { openFontFile } from "../session/open-font";
 import { useArtboardSession } from "../session/use-artboard-session";
 import { isDrawn, useStudio } from "../state/project-store";
@@ -60,6 +62,11 @@ export function StudioShell() {
   useEffect(() => (isRunningInIllustrator() ? watchReleases(setNews) : undefined), []);
   useEffect(() => answerAboutWindow(), []);
   const [isExporting, setExporting] = useState(false);
+  const [collectionChoice, setCollectionChoice] = useState<{ fileName: string; faces: readonly FontFaceSummary[]; resolve: (index: number | null) => void } | null>(null);
+  const chooseCollectionFont = useStableCallback(
+    (fileName: string, faces: readonly FontFaceSummary[]) =>
+      new Promise<number | null>((resolve) => setCollectionChoice({ fileName, faces, resolve }))
+  );
   const [isAdding, setAdding] = useState(false);
   const [addedText, setAddedText] = useState("");
   const [isFitting, setFitting] = useState(readAutoFitSetting);
@@ -166,7 +173,7 @@ export function StudioShell() {
   useShellMenu(
     { hasLetters, hasMoreLetters: hasOthers, checked: checks.flatMap(([command, isOn]) => (isOn ? [command] : [])) },
     {
-      open: () => void openFontFile(session),
+      open: () => void openFontFile(session, chooseCollectionFont),
       openProject: () => void files.open(),
       saveProject: () => void files.save(),
       saveProjectAs: () => void files.save(true),
@@ -318,7 +325,7 @@ export function StudioShell() {
             onToggleTyping={toggleTyping}
             onTypeOnArtboard={() => void session.liveFont.typeOnArtboard(project)}
             onSync={() => void session.sync()}
-            onOpenFont={() => void openFontFile(session)}
+            onOpenFont={() => void openFontFile(session, chooseCollectionFont)}
             onExport={exportFont}
           />
         </div>
@@ -371,6 +378,17 @@ export function StudioShell() {
             }}
           />
         </Suspense>
+      )}
+      {collectionChoice && (
+        <CollectionPickerDialog
+          fileName={collectionChoice.fileName}
+          faces={collectionChoice.faces}
+          onChoose={(index) => {
+            const { resolve } = collectionChoice;
+            setCollectionChoice(null);
+            resolve(index);
+          }}
+        />
       )}
     </div>
   );

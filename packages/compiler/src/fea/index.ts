@@ -5,13 +5,14 @@
  *
  * GSUB: languagesystem, glyph classes (ranges such as `[a-z]` and CIDs
  * included, as feaLib spells them out), feature blocks with script / language
- * (include_dflt, exclude_dflt), named lookup blocks and `lookup NAME;`
+ * (include_dflt, exclude_dflt, required), named lookup blocks and `lookup NAME;`
  * references, lookupflag (RightToLeft, IgnoreBaseGlyphs, IgnoreLigatures,
  * IgnoreMarks, MarkAttachmentType, UseMarkFilteringSet), `table GDEF` with
- * GlyphClassDef, single substitution (`sub a by b;`, `sub [a b] by [c d];`),
+ * GlyphClassDef and Attach, single substitution (`sub a by b;`, `sub [a b] by [c d];`),
  * ligature substitution (`sub f i by fi;`, classes allowed in components),
- * multiple substitution and deletion (`sub a by b c;`, `sub a by NULL;`),
- * alternate substitution (`sub a from [b c];`), aalt from the features it
+ * multiple substitution and deletion (`sub a by b c;`, `sub [a b] by [c d] x;`,
+ * `sub [a b] by NULL;`), alternate substitution (`sub a from [b c];`,
+ * `sub [a b] from [c d];`, contextual alternates), aalt from the features it
  * names (`feature aalt { feature salt; sub a by b; } aalt;`), reverse
  * chaining single substitution (`rsub a b' c by d;`), chaining contextual
  * substitution with marked input (`sub a b' c by d;`, `sub x a' y by b c;`,
@@ -33,11 +34,11 @@
  * source implies. Positioning in the features that data covers (kern, mark,
  * mkmk and dist by default) is skipped.
  *
- * Everything else (contextual alternate substitution, GDEF statements other
- * than GlyphClassDef, anchors and value records with device tables, named
- * value records, contextual pair positioning, table blocks, include) is
- * reported in `unsupported` and not compiled, so callers can fall back to a
- * full FEA compiler when they need exact parity.
+ * Everything else (GDEF statements other than GlyphClassDef and Attach,
+ * anchors and value records with device tables, named value records,
+ * contextual pair positioning, table blocks, include) is reported in
+ * `unsupported` and not compiled, so callers can fall back to a full FEA
+ * compiler when they need exact parity.
  *
  * Lookup and language-system semantics follow fontTools feaLib: rules before
  * the first `script` statement apply to every declared language system;
@@ -47,15 +48,17 @@
  * flag stay the same, and a new lookup starts after `script`, `language` or a
  * `lookup` reference. A named lookup holds rules of one type and flag only.
  */
+import type { RegionDelta } from "../variable/model.js";
 import type { AxisRange } from "../otl/feature-variations.js";
 import type { LookupIndex } from "../otl/chain.js";
 import { encodeLayoutTable } from "../otl/features.js";
+import { emptyTableOverrides, parseSizeFeature, parseTableBlock, SUPPORTED_TABLE_BLOCKS, type FeaTableOverrides } from "./tables.js";
 import type { LayoutLookup } from "../otl/layout.js";
 import { overlayConditionalFeatures } from "../otl/overlay-variations.js";
 import { BlockCompiler } from "./blocks.js";
 import { LookupBuilder, tag4, type LangSysKey, type Registrations } from "./builder.js";
 import type { FeaContext } from "./context.js";
-import { Diagnostics, type Outcome } from "./diagnostics.js";
+import { Diagnostics, type FeaDiagnostic, type Outcome } from "./diagnostics.js";
 import { encodeLookup } from "./encode.js";
 import { attachDef, glyphClassDef, inferGlyphClasses, type AttachPoints, type GlyphClasses } from "./gdef.js";
 import { GlyphScope } from "./glyphs.js";
@@ -63,6 +66,8 @@ import { contextLength, GDEF_FLAG_BITS, substitutionsOf, type Substitution } fro
 import { parseFea, type Statement } from "./statements.js";
 
 export { glyphRange } from "./ranges.js";
+export { feaNameLanguage, parseFeaTables, type FeaTableOverrides } from "./tables.js";
+export type { FeaDiagnostic } from "./diagnostics.js";
 
 /** Features whose positioning compileTTF builds from the project's kerning and anchors. */
 const POSITIONING_FROM_DATA = ["kern", "mark", "mkmk", "dist"];
@@ -88,6 +93,8 @@ export interface FeaLayoutOptions {
   axes?: readonly LayoutAxis[] | undefined;
   /** Leave `line N:` prefixes out of diagnostics. */
   omitLineNumbers?: boolean | undefined;
+  /** Optional callback to register FEA variable scalar deltas into a shared ItemVariationStore. */
+  addScalarDeltas?: ((deltas: RegionDelta[]) => number) | undefined;
 }
 
 export interface LayoutAxis {
@@ -119,6 +126,8 @@ export interface FeaLayout {
   unsupported: string[];
   /** Non-fatal problems (unknown glyphs, conflicting rules). */
   warnings: string[];
+  /** Structured diagnostics with line numbers and severity for live editors. */
+  diagnostics: FeaDiagnostic[];
   gsubLookups: number;
   gposLookups: number;
   /** Longest context of any compiled rule (for OS/2 usMaxContext). */
@@ -151,6 +160,8 @@ export interface FeaLayout {
   markAttachClasses: Map<number, number>;
   /** GDEF MarkGlyphSets from `lookupflag UseMarkFilteringSet`, in index order. */
   markFilterSets: number[][];
+  /** Overrides parsed from `table` blocks and `feature size`. */
+  tableOverrides: FeaTableOverrides;
 }
 
 /**
@@ -161,10 +172,10 @@ export interface FeaLayout {
 export function compileFeaLayout(fea: string, glyphIds: ReadonlyMap<string, number>, options: FeaLayoutOptions = {}): FeaLayout {
   const statements = parseFea(fea);
   const diagnostics = new Diagnostics(options.omitLineNumbers);
-  const glyphs = new GlyphScope(glyphIds, options.omitGlyphs ?? [], diagnostics);
+  const glyphs = new GlyphScope(glyphIds, options.omitGlyphs ?? [], diagnostics, options.axes, options.addScalarDeltas);
   const builder = new LookupBuilder();
   const positioningFromData = new Set([...(options.positioningFromData ?? POSITIONING_FROM_DATA)].map(tag4));
-  const ctx: FeaContext = { glyphs, builder, diagnostics, positioningFromData };
+  const ctx: FeaContext = { glyphs, builder, diagnostics, positioningFromData, axes: options.axes, addScalarDeltas: options.addScalarDeltas };
 
   // Language systems, classes and anchors first, as FEA requires them, with
   // the mark classes that blocks define.
@@ -173,20 +184,25 @@ export function compileFeaLayout(fea: string, glyphIds: ReadonlyMap<string, numb
     if (!statement.block) diagnostics.record(statement, definition(ctx, languageSystems, statement));
   }
   if (languageSystems.length === 0) languageSystems.push("DFLT/dflt");
-  for (const statement of statements) defineNestedMarkClasses(ctx, statement.block ?? []);
 
   const blocks = new BlockCompiler(ctx, languageSystems);
   const declaredClasses: GlyphClasses = new Map();
   const attachList: AttachPoints = new Map();
   let glyphClassesExplicit = false;
   const conditionSets = new Map<string, AxisRange[]>();
+  const tableOverrides = emptyTableOverrides();
+  const axisTags = (options.axes ?? []).map((a) => a.tag);
   for (const statement of statements) {
     if (!statement.block) continue;
     const t = statement.tokens;
     if (t[0]?.text === "lookup") {
       diagnostics.record(statement, blocks.lookupBlock(null, statement));
     } else if (t[0]?.text === "feature") {
-      diagnostics.record(statement, blocks.featureBlock(statement));
+      if (t.length === 2 && t[1].text === "size" && statement.trailer?.[0]?.text === "size") {
+        diagnostics.record(statement, parseSizeFeature(statement, tableOverrides, diagnostics));
+      } else {
+        diagnostics.record(statement, blocks.featureBlock(statement));
+      }
     } else if (t[0]?.text === "table" && t.length === 2 && t[1].text === "GDEF" && statement.trailer?.[0]?.text === "GDEF") {
       for (const inner of statement.block) {
         if (inner.tokens[0]?.text === "Attach") {
@@ -197,12 +213,18 @@ export function compileFeaLayout(fea: string, glyphIds: ReadonlyMap<string, numb
           if (outcome === "done") glyphClassesExplicit = true;
         }
       }
+    } else if (t[0]?.text === "table" && t.length === 2 && SUPPORTED_TABLE_BLOCKS.has(t[1].text) && statement.trailer?.[0]?.text === t[1].text) {
+      diagnostics.record(statement, parseTableBlock(statement, tableOverrides, diagnostics, axisTags));
     } else if (t[0]?.text === "conditionset") {
       const ranges = conditionSet(statement, options.axes ?? []);
       if (ranges) conditionSets.set(t[1].text, ranges);
       diagnostics.record(statement, ranges ? "done" : "unsupported");
     } else if (t[0]?.text === "variation") {
-      diagnostics.record(statement, options.axes ? blocks.variationBlock(statement, new Set(conditionSets.keys())) : "done");
+      if (!options.axes || options.axes.length === 0) {
+        diagnostics.warn(statement, "ignored because the font has no axes", "GSUB");
+      } else {
+        diagnostics.record(statement, blocks.variationBlock(statement, new Set(conditionSets.keys())));
+      }
     } else {
       diagnostics.record(statement, "unsupported");
     }
@@ -245,6 +267,7 @@ export function compileFeaLayout(fea: string, glyphIds: ReadonlyMap<string, numb
     languageSystems,
     unsupported: diagnostics.unsupported,
     warnings: diagnostics.warnings,
+    diagnostics: diagnostics.entries,
     gsubLookups: GSUB.length,
     gposLookups: GPOS.length,
     maxContext: Math.max(0, ...all.map(contextLength)),
@@ -257,6 +280,7 @@ export function compileFeaLayout(fea: string, glyphIds: ReadonlyMap<string, numb
     requiredGpos: builder.required.GPOS,
     markAttachClasses,
     markFilterSets,
+    tableOverrides,
   };
 }
 
@@ -292,14 +316,8 @@ function definition({ glyphs }: FeaContext, languageSystems: LangSysKey[], state
   if (head?.startsWith("@") && t[1]?.text === "=") return glyphs.defineClass(statement);
   if (head === "markClass") return glyphs.defineMarkClass(statement);
   if (head === "anchorDef") return glyphs.defineAnchor(statement);
+  if (head === "valueRecordDef") return glyphs.defineValueRecord(statement);
   return "unsupported";
-}
-
-function defineNestedMarkClasses(ctx: FeaContext, statements: Statement[]): void {
-  for (const statement of statements) {
-    if (statement.block) defineNestedMarkClasses(ctx, statement.block);
-    else if (statement.tokens[0]?.text === "markClass") ctx.diagnostics.record(statement, ctx.glyphs.defineMarkClass(statement));
-  }
 }
 
 export interface GsubBuildResult {

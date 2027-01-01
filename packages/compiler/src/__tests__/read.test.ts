@@ -168,10 +168,16 @@ table GDEF { GlyphClassDef [A o], [f_i], [acutecomb V],; } GDEF;`;
     const first = readFont(compileTTF(font, { features: code, includeKerning: false, includeMarks: false }).bytes);
     assert.deepEqual(first.warnings, []);
     const { rawFeaHeader = "", features } = first.project;
-    for (const rule of [/pos cursive o <anchor 0 10> <anchor 500 20>;/, /pos base A <anchor 300 700> mark @\w+;/, /pos A' lookup pos_\d+ o' V;|pos A' o' lookup|pos A' lookup/, /lookupflag RightToLeft IgnoreMarks;/, /GlyphClassDef [^;]*\[(V acutecomb|acutecomb V)\]/])
+    for (const rule of [/pos cursive o <anchor 0 10> <anchor 500 20>;/, /pos base A <anchor 300 700> mark @\w+;/, /pos A' lookup pos_\d+ o' V;|pos A' o' lookup|pos A' lookup/, /lookupflag RightToLeft IgnoreMarks;/])
       assert.match(rawFeaHeader, rule);
+    assert.equal(first.project.glyphs.A.category, "base");
+    assert.equal(first.project.glyphs.o.category, "base");
+    assert.equal(first.project.glyphs.f_i.category, "ligature");
+    assert.equal(first.project.glyphs.V.category, "mark");
+    assert.equal(first.project.glyphs.acutecomb.category, "mark");
     assert.deepEqual(first.project.glyphs.f_i.anchors.map((a) => [a.name, a.x, a.y]), [["top_1", 90, 700]]);
-    assert.deepEqual(features.map(({ tag }) => tag).sort(), ["abvm", "curs", "dist"]);
+    assert.deepEqual(features.filter((f) => f.enabled).map(({ tag }) => tag).sort(), ["abvm", "curs", "dist"]);
+    assert.equal(features.find((f) => f.tag === "mkmk")?.enabled, false);
     const again = (source: FontProject) => {
       const own = source.features.map(({ tag, code: rules }) => `feature ${tag} { ${rules} } ${tag};`).join("\n");
       const all = `languagesystem DFLT dflt;\nlanguagesystem deva dflt;\n${source.rawFeaHeader}\n${own}`;
@@ -642,5 +648,151 @@ describe("license fields", () => {
     assert.deepEqual(bold.verticalKerning, [{ left: "uni4E00", right: "uni4E8C", value: -120, exception: true }]);
     assert.deepEqual(back.metrics.lines?.vhea, { ascender: 500, descender: -500, lineGap: 0 });
     assert.deepEqual(bold.metrics.lines?.vhea, { ascender: 600, descender: -400, lineGap: 40 });
+  });
+
+  it("emits and round-trips explicit GDEF glyph categories including base combining characters and components", () => {
+    const font = project([
+      glyph("macroncomb", 0x0304, [rect(100, 650, 900, 720)], { advanceWidth: 1024, category: "base" }),
+      glyph("dotbelow.low", null, [rect(200, -180, 320, -60)], { advanceWidth: 0, category: "mark" }),
+      glyph("f_i", null, [rect(50, 0, 500, 700)], { advanceWidth: 550, category: "ligature" }),
+      glyph("part.stem", null, [rect(0, 0, 80, 700)], { advanceWidth: 0, category: "component" }),
+    ]);
+    const compiled = compileTTF(font);
+    const tables = readSfntTables(compiled.bytes);
+    assert.ok(tables.tables.some((t) => t.tag === "GDEF"), "expected GDEF table when explicit categories exist");
+    const { project: back } = readFont(compiled.bytes);
+    assert.equal(back.glyphs.macroncomb.category, "base");
+    assert.equal(back.glyphs["dotbelow.low"].category, "mark");
+    assert.equal(back.glyphs.f_i.category, "ligature");
+    assert.equal(back.glyphs["part.stem"].category, "component");
+    assert.equal(back.glyphs.macroncomb.advanceWidth, 1024);
+
+    // Explicit table GDEF in feature code wins over glyph.category
+    const overridden = compileTTF(font, { features: "table GDEF {\n  GlyphClassDef , , [macroncomb], ;\n} GDEF;" });
+    const { project: overriddenBack } = readFont(overridden.bytes);
+    assert.equal(overriddenBack.glyphs.macroncomb.category, "mark");
+  });
+
+  it("round-trips underline, strikeout, sub/superscript, familyClass, OS/2 ranges, and MVAR deltas", () => {
+    const baseMetrics = {
+      unitsPerEm: 2048,
+      ascender: 1600,
+      descender: -400,
+      capHeight: 1400,
+      xHeight: 1000,
+      baseline: 0,
+      italicAngle: 0,
+      lineGap: 0,
+      underlinePosition: -67,
+      underlineThickness: 150,
+      strikeoutSize: 140,
+      strikeoutPosition: 671,
+      subscriptXSize: 1300,
+      subscriptYSize: 1200,
+      subscriptXOffset: 10,
+      subscriptYOffset: 140,
+      superscriptXSize: 1433,
+      superscriptYSize: 1200,
+      superscriptXOffset: 0,
+      superscriptYOffset: 700,
+    };
+    const boldMetrics = { ...baseMetrics, underlinePosition: -120, underlineThickness: 200 };
+    const font = project([
+      glyph("A", 0x41, [rect(50, 0, 950, 1400)], {
+        advanceWidth: 1000,
+        layers: { w700: { advanceWidth: 1100, contours: [rect(50, 0, 1050, 1400)], anchors: [] } },
+      }),
+      glyph("Omega", 0x03a9, [rect(50, 0, 950, 1400)], {
+        advanceWidth: 1000,
+        layers: { w700: { advanceWidth: 1100, contours: [rect(50, 0, 1050, 1400)], anchors: [] } },
+      }),
+    ]);
+    font.metrics = baseMetrics;
+    font.familyClass = 2053;
+    font.codePageRanges = [0, 62, 63];
+    font.unicodeRanges = [0, 7];
+    font.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }];
+    font.masters = [
+      { id: "w400", name: "Regular", location: { wght: 400 }, metrics: baseMetrics },
+      { id: "w700", name: "Bold", location: { wght: 700 }, metrics: boldMetrics },
+    ];
+    const compiled = compileVariableTTF(font);
+    const { project: back } = readFont(compiled.bytes);
+    assert.equal(back.metrics.underlinePosition, -67);
+    assert.equal(back.metrics.underlineThickness, 150);
+    assert.equal(back.metrics.strikeoutSize, 140);
+    assert.equal(back.metrics.strikeoutPosition, 671);
+    assert.equal(back.metrics.superscriptXSize, 1433);
+    assert.equal(back.familyClass, 2053);
+    assert.deepEqual(back.codePageRanges, [0, 62, 63]);
+    assert.deepEqual(back.unicodeRanges, [0, 7]);
+    const bold = back.masters.find((m) => m.location.wght === 700)!;
+    assert.equal(bold.metrics.underlinePosition, -120);
+    assert.equal(bold.metrics.underlineThickness, 200);
+
+    // Without explicit codePageRanges, one stray Greek letter (Omega) must not claim Greek code page (bit 3).
+    const auto = project([glyph("A", 0x41, [rect(50, 0, 550, 700)]), glyph("Omega", 0x03a9, [rect(50, 0, 550, 700)])]);
+    const autoBack = readFont(compileTTF(auto).bytes).project;
+    assert.ok(!autoBack.codePageRanges?.includes(3));
+  });
+
+  it("round-trips localized names in format 0, format 1 langTag, and variable axis/instance labels", () => {
+    const font = project([
+      glyph("A", 0x41, [rect(50, 0, 550, 700)], {
+        layers: { w700: { advanceWidth: 650, contours: [rect(50, 0, 600, 700)], anchors: [] } },
+      }),
+    ]);
+    font.localizedNames = [
+      { nameID: 1, language: "ja", value: "IPAゴシック" },
+      { nameID: 1, language: "zh-Hans", value: "文泉驿正黑" },
+      { nameID: 1, language: "tr", value: "Kesit Şık" },
+      { nameID: 1, language: "tok", value: "sitelen pona" },
+    ];
+    font.axes = [{ tag: "wght", name: "Weight", localizedNames: { ja: "太さ" }, min: 400, default: 400, max: 700 }];
+    font.instances = [{ name: "Bold", localizedNames: { ja: "ボールド" }, location: { wght: 700 } }];
+    font.masters = [
+      { id: "w400", name: "Regular", location: { wght: 400 }, metrics: font.metrics },
+      { id: "w700", name: "Bold", location: { wght: 700 }, metrics: font.metrics },
+    ];
+    const compiled = compileVariableTTF(font);
+    const nameData = readSfntTables(compiled.bytes).tables.find((t) => t.tag === "name")!.data;
+    const nameView = new DataView(nameData.buffer, nameData.byteOffset, nameData.byteLength);
+    assert.equal(nameView.getUint16(0), 1, "custom BCP-47 tag requires format 1 name table");
+    const { project: back } = readFont(compiled.bytes);
+    const hasName = (lang: string, value: string) => back.localizedNames?.some((n) => n.nameID === 1 && n.language === lang && n.value === value);
+    assert.ok(hasName("ja", "IPAゴシック"));
+    assert.ok(hasName("zh-Hans", "文泉驿正黑"));
+    assert.ok(hasName("tr", "Kesit Şık"));
+    assert.ok(hasName("tok", "sitelen pona"));
+    assert.equal(back.axes[0].localizedNames?.ja, "太さ");
+    assert.equal(back.instances?.[0].localizedNames?.ja, "ボールド");
+  });
+
+  it("keeps script-scoped and conflicting mkmk lookups as FEA instead of flattening into anchors", () => {
+    const font = project([
+      glyph("A", 0x41, [rect(50, 0, 550, 700)]),
+      glyph("circumflexcomb", 0x0302, [rect(100, 720, 300, 820)], { advanceWidth: 0, category: "mark" }),
+      glyph("gravecomb", 0x0300, [rect(100, 840, 300, 940)], { advanceWidth: 0, category: "mark" }),
+    ]);
+    const fea = [
+      "languagesystem DFLT dflt;",
+      "languagesystem latn dflt;",
+      "markClass gravecomb <anchor 0 840> @TOP;",
+      "feature mkmk {",
+      "  script DFLT;",
+      "  pos mark circumflexcomb <anchor -403 306> mark @TOP;",
+      "  script latn;",
+      "  language dflt exclude_dflt;",
+      "  pos mark circumflexcomb <anchor -162 424> mark @TOP;",
+      "} mkmk;",
+    ].join("\n");
+    const compiled = compileTTF(font, { features: fea, includeKerning: false, includeMarks: false });
+    assert.deepEqual(compiled.report.unsupportedFeatures, []);
+    const { project: back } = readFont(compiled.bytes);
+    const header = back.rawFeaHeader ?? "";
+    assert.match(header, /feature mkmk/);
+    assert.match(header, /-403 306/);
+    assert.match(header, /-162 424/);
+    assert.equal(back.features.find((f) => f.tag === "mkmk")?.enabled, false);
   });
 });

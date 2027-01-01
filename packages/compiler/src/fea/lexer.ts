@@ -8,7 +8,7 @@ export interface Token {
 }
 
 /** Characters that are tokens of their own and end the token before them. */
-const SPECIALS = new Set([";", "{", "}", "[", "]", "<", ">", "=", ",", "'", "(", ")"]);
+const SPECIALS = new Set([";", "{", "}", "[", "]", "<", ">", "=", ",", "'", "(", ")", ":"]);
 
 export function isSpecial(text: string): boolean {
   return SPECIALS.has(text);

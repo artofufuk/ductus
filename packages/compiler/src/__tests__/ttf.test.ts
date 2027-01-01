@@ -549,8 +549,21 @@ print(json.dumps({"ok": True, "tables": sorted(font.keys())}))
       assert.ok(hasUnicodeBit(bit), `missing ulUnicodeRange bit ${bit}`);
     }
     const cp1 = view.getUint32(78);
-    for (const bit of [0, 2, 3, 4, 5, 6, 18, 20]) {
-      assert.ok((cp1 & (1 << bit)) !== 0, `missing ulCodePageRange1 bit ${bit}`);
+    assert.equal(cp1, 1, "single stray glyphs must not claim non-Latin code pages");
+    // Sufficient coverage sets the matching code page bit, and explicit ranges set both words.
+    const turkishGlyphs: Record<string, GlyphData> = {};
+    for (const cp of [0x011e, 0x011f, 0x0130, 0x0131, 0x015e, 0x015f]) {
+      turkishGlyphs[`u${cp.toString(16)}`] = glyphWith(`u${cp.toString(16)}`, cp);
     }
+    const trBytes = compileTTF(makeBaseProject(turkishGlyphs)).bytes;
+    const trOs2 = readSfntTables(trBytes).tables.find((t) => t.tag === "OS/2")!.data;
+    const trView = new DataView(trOs2.buffer, trOs2.byteOffset, trOs2.byteLength);
+    assert.ok((trView.getUint32(78) & (1 << 4)) !== 0, "expected Turkish code page bit 4 with full coverage");
+    const explicit = makeBaseProject({ A: glyphWith("A", 0x0041) });
+    explicit.codePageRanges = [0, 4, 62];
+    const exOs2 = readSfntTables(compileTTF(explicit).bytes).tables.find((t) => t.tag === "OS/2")!.data;
+    const exView = new DataView(exOs2.buffer, exOs2.byteOffset, exOs2.byteLength);
+    assert.equal(exView.getUint32(78), (1 << 0) | (1 << 4));
+    assert.equal(exView.getUint32(82), 1 << (62 - 32));
   });
 });

@@ -66,6 +66,8 @@ export function resolveDesignSpace(project: FontProject): DesignSpace {
 export interface MasterProjects {
   /** A project per master, with the same quadratic segments in every master. */
   projects: FontProject[];
+  /** Unconverted cubic/source master projects, populated when `keepRaw` is true and `tolerance` is non-null. */
+  rawProjects?: FontProject[];
   /** For each glyph, whether each master draws it. */
   present: Map<string, boolean[]>;
 }
@@ -199,9 +201,10 @@ function cannotStayTtfComposite(glyph: GlyphData, allGlyphs: Record<string, Glyp
  * One project per master, with outlines converted to compatible quadratics where there is a `tolerance`.
  * Reports what does not interpolate in `problems`.
  */
-export function masterProjects(project: FontProject, space: DesignSpace, tolerance: number | null, problems: string[], model?: VariationModel): MasterProjects {
+export function masterProjects(project: FontProject, space: DesignSpace, tolerance: number | null, problems: string[], model?: VariationModel, keepRaw = false): MasterProjects {
   const { masters, defaultIndex } = space;
   const glyphs: Record<string, GlyphData>[] = masters.map(() => ({}));
+  const rawGlyphs = keepRaw && tolerance !== null ? masters.map(() => ({} as Record<string, GlyphData>)) : null;
   const present = new Map<string, boolean[]>();
   const decomposed = new Set<string>();
   const componentRefs = new Map<string, string[]>();
@@ -218,6 +221,7 @@ export function masterProjects(project: FontProject, space: DesignSpace, toleran
     const contours = compatibleContours(layers, tolerance);
     const presentLayers = layers.filter((layer): layer is GlyphLayer => layer !== null);
     const presentContours = contours.filter((c): c is GlyphContour[] => c !== null);
+    const presentRawContours = rawGlyphs ? presentLayers.map((layer) => layer.contours) : null;
     const subModel = model && presentLayers.length < layers.length ? model.subModel(layers).model : null;
     layers.forEach((layer, i) => {
       if (layer !== null) {
@@ -231,6 +235,17 @@ export function masterProjects(project: FontProject, space: DesignSpace, toleran
           components: components ?? glyph.components,
           layers: undefined,
         };
+        if (rawGlyphs) {
+          rawGlyphs[i][name] = {
+            ...glyph,
+            ...verticalFields(layer),
+            advanceWidth,
+            contours: layer.contours,
+            anchors,
+            components: components ?? glyph.components,
+            layers: undefined,
+          };
+        }
       } else if (subModel) {
         const weights = subModel.masterScalars(masters[i].location);
         const interpolated = interpolateLayerData({ ...base, contours: contours[defaultIndex]! }, presentLayers, presentContours, weights);
@@ -243,6 +258,17 @@ export function masterProjects(project: FontProject, space: DesignSpace, toleran
           components: interpolated.components ?? glyph.components,
           layers: undefined,
         };
+        if (rawGlyphs && presentRawContours) {
+          rawGlyphs[i][name] = {
+            ...glyph,
+            ...verticalFields(interpolated),
+            advanceWidth: interpolated.advanceWidth,
+            contours: interpolateContours(base.contours, presentRawContours, weights),
+            anchors: interpolated.anchors,
+            components: interpolated.components ?? glyph.components,
+            layers: undefined,
+          };
+        }
       } else {
         const { advanceWidth, anchors, components } = base;
         glyphs[i][name] = {
@@ -254,6 +280,17 @@ export function masterProjects(project: FontProject, space: DesignSpace, toleran
           components: components ?? glyph.components,
           layers: undefined,
         };
+        if (rawGlyphs) {
+          rawGlyphs[i][name] = {
+            ...glyph,
+            ...verticalFields(base),
+            advanceWidth,
+            contours: base.contours,
+            anchors,
+            components: components ?? glyph.components,
+            layers: undefined,
+          };
+        }
       }
     });
     const varies = layers.some((layer) => layer?.components && !sameTransforms(layer.components, base.components ?? []));
@@ -281,5 +318,6 @@ export function masterProjects(project: FontProject, space: DesignSpace, toleran
     }
   }
   const projects = masters.map(({ master }, i) => ({ ...project, metrics: master.metrics ?? project.metrics, glyphs: glyphs[i] }));
-  return { projects, present };
+  const rawProjects = rawGlyphs ? masters.map(({ master }, i) => ({ ...project, metrics: master.metrics ?? project.metrics, glyphs: rawGlyphs[i] })) : undefined;
+  return { projects, ...(rawProjects && { rawProjects }), present };
 }

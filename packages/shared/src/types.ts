@@ -1,5 +1,8 @@
 export type Point2D = [number, number];
 
+/** OpenType GDEF glyph class. Omitted means infer from anchors and Unicode. */
+export type GlyphCategory = "base" | "ligature" | "mark" | "component";
+
 /**
  * Exact Illustrator pathPoint representation, directly compatible with
  * artofufuk/glyphometry's `build_font` / `open_design` drawing schema.
@@ -175,6 +178,8 @@ export interface GlyphData extends VerticalMetrics {
   widthMetricsKey?: string;
   /** Exclude from export (working or helper glyph) */
   export?: boolean;
+  /** Explicit OpenType GDEF glyph class. Omitted means infer from anchors and Unicode. */
+  category?: GlyphCategory | undefined;
   /** Corrections of the hints at single sizes. */
   nudges?: HintNudge[] | undefined;
   /** A color label to keep track of the work, 1 to 6. */
@@ -208,11 +213,31 @@ export interface FontVerticalMetrics {
   lineGap: number;
   /** Separate table line metrics preserved from imported fonts or sources. */
   lines?: FontLineMetrics | undefined;
+  underlinePosition?: number | undefined;
+  underlineThickness?: number | undefined;
+  strikeoutSize?: number | undefined;
+  strikeoutPosition?: number | undefined;
+  subscriptXSize?: number | undefined;
+  subscriptYSize?: number | undefined;
+  subscriptXOffset?: number | undefined;
+  subscriptYOffset?: number | undefined;
+  superscriptXSize?: number | undefined;
+  superscriptYSize?: number | undefined;
+  superscriptXOffset?: number | undefined;
+  superscriptYOffset?: number | undefined;
+}
+
+/** A localized entry for the OpenType name table (language is BCP-47, e.g. "ja", "zh-Hans", "tr"). */
+export interface LocalizedName {
+  nameID: number;
+  language: string;
+  value: string;
 }
 
 export interface DesignAxis {
   tag: string;       // e.g. "wght", "wdth", "opsz", "slnt"
   name: string;      // e.g. "Weight"
+  localizedNames?: Record<string, string> | undefined;
   min: number;
   default: number;
   max: number;
@@ -305,6 +330,7 @@ export interface VariationSequence {
 
 export interface FontInstance {
   name: string;          // style name, e.g. "SemiBold"
+  localizedNames?: Record<string, string> | undefined;
   postscriptName?: string;
   location: Record<string, number>; // axis tag -> user value
 }
@@ -340,8 +366,16 @@ export interface FontProject {
   embedding?: number | undefined;
   /** The font is for text from top to bottom, too, as in Chinese, Japanese and Korean: it gets `vhea` and `vmtx`. */
   verticalText?: boolean | undefined;
+  /** Localized name table entries outside default US English. */
+  localizedNames?: LocalizedName[] | undefined;
   /** The ten PANOSE numbers. */
   panose?: number[] | undefined;
+  /** OS/2 sFamilyClass: `(classID << 8) | subclassID`. */
+  familyClass?: number | undefined;
+  /** OS/2 ulUnicodeRange bit indices (0..122). */
+  unicodeRanges?: number[] | undefined;
+  /** OS/2 ulCodePageRange bit indices (0..63). */
+  codePageRanges?: number[] | undefined;
   description?: string;
   sampleText?: string;
   note?: string;

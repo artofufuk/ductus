@@ -51,7 +51,8 @@ export function compileCffOutlines(
     copyright: project.copyright,
     unitsPerEm,
     italicAngle: project.metrics.italicAngle || 0,
-    underlinePosition: underline.position,
+    // CFF UnderlinePosition is the stroke center; post.underlinePosition is the top edge.
+    underlinePosition: underline.position - Math.round(underline.thickness / 2),
     underlineThickness: underline.thickness,
     fontBBox: extents.bbox,
     glyphNames: order.fontNames,

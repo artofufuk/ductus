@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { FieldIcon, Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
 import { compileTTF } from "@ductus/compiler";
-import { generateFeatures, hasOutline, isColorFont, isLeftToGenerator } from "@ductus/font-engine";
+import { generateFeatures, hasOutline, isColorFont, positioningCompileOptions } from "@ductus/font-engine";
 import { useStudio } from "../state/project-store";
 import { drawnCharacters } from "@ductus/font-engine/languages";
 import { reasonOf, showAlert } from "../lib/alert";
@@ -18,7 +18,7 @@ const PRESETS: { id: string; icon: React.ComponentProps<typeof Icon>["name"]; la
 ];
 
 /** What shaping needs, and what no program lets people switch off. */
-const ALWAYS_ON = new Set(["ccmp", "locl", "mark", "mkmk", "rlig", "rvrn", "init", "medi", "fina", "isol"]);
+const ALWAYS_ON = new Set(["ccmp", "locl", "mark", "mkmk", "rlig", "rvrn", "init", "medi", "med2", "fina", "fin2", "fin3", "isol", "curs"]);
 const ON_BY_DEFAULT = new Set(["kern", "liga", "clig", "calt", "curs"]);
 
 const SIZE_PRESETS: StepperPreset[] = [
@@ -77,12 +77,10 @@ export function ProofView() {
     const t = window.setTimeout(() => {
       try {
         const { bytes } = compileTTF(project, {
-          features: generateFeatures(project), includeColor: isColorFont(project),
+          ...positioningCompileOptions(project, true),
+          includeColor: isColorFont(project),
           format: "ttf",
           quadraticTolerance: 1,
-          includeKerning: true,
-          includeMarks: true,
-          includeCursive: isLeftToGenerator(project, "curs")
         });
         const copy = new Uint8Array(bytes.byteLength);
         copy.set(bytes);

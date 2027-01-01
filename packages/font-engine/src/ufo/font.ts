@@ -1,12 +1,12 @@
 /** UFO v3 directories, as maps from file path to text. */
-import { styleFlags, verticalFields, type StyleFlags, isDrawnElsewhereOnly } from "@ductus/compiler";
+import { feaNameLanguage, parseFeaTables, styleFlags, tagForWindowsLanguage, verticalFields, windowsLanguageForTag, type StyleFlags, isDrawnElsewhereOnly } from "@ductus/compiler";
 import type { FontMaster, FontProject, FontVerticalMetrics, GlyphData, KerningPair, MasterHinting, VariationSequence } from "@ductus/shared";
 import { generateFeatures } from "../features/index.js";
 import { parseFeatureCode } from "../features/parse.js";
 import { asOpened } from "../import/opened.js";
 import { decomposeGlyph } from "../components.js";
 import { outlineOf } from "../packed-glyph.js";
-import { kerningOfMaster, masterLayer, widthClassAt } from "../interpolation/index.js";
+import { kerningOfMaster, widthClassAt } from "../interpolation/index.js";
 import { blueValuesOf, zonesOfBlues } from "../hinting.js";
 import { isLeftClass, isRightClass } from "../kerning.js";
 import { parseGlifXml, renderGlifXml } from "./glif.js";
@@ -90,6 +90,21 @@ function masterClasses(project: FontProject, { name, location }: FontMaster, isD
   return { weightClass: has("wght") ? Math.max(1, Math.min(1000, Math.round(location.wght))) : named.weightClass, widthClass: has("wdth") ? widthClassAt(location.wdth) : named.widthClass };
 }
 
+const EXTRA_METRIC_KEYS: readonly [field: keyof FontVerticalMetrics, ufoKey: string][] = [
+  ["underlinePosition", "postscriptUnderlinePosition"],
+  ["underlineThickness", "postscriptUnderlineThickness"],
+  ["strikeoutSize", "openTypeOS2StrikeoutSize"],
+  ["strikeoutPosition", "openTypeOS2StrikeoutPosition"],
+  ["subscriptXSize", "openTypeOS2SubscriptXSize"],
+  ["subscriptYSize", "openTypeOS2SubscriptYSize"],
+  ["subscriptXOffset", "openTypeOS2SubscriptXOffset"],
+  ["subscriptYOffset", "openTypeOS2SubscriptYOffset"],
+  ["superscriptXSize", "openTypeOS2SuperscriptXSize"],
+  ["superscriptYSize", "openTypeOS2SuperscriptYSize"],
+  ["superscriptXOffset", "openTypeOS2SuperscriptXOffset"],
+  ["superscriptYOffset", "openTypeOS2SuperscriptYOffset"],
+];
+
 function fontInfo(project: FontProject, master: FontMaster, isDefault: boolean): PlistDict {
   const { weightClass, widthClass } = masterClasses(project, master, isDefault);
   const ownName = `${lettersAndDigits(project.familyName)}-${lettersAndDigits(master.name) || "Regular"}`;
@@ -128,6 +143,23 @@ function fontInfo(project: FontProject, master: FontMaster, isDefault: boolean):
       openTypeVheaVertTypoLineGap: Math.round(master.metrics.lines?.vhea?.lineGap ?? (master.metrics.lineGap || 0)),
     }),
     ...(project.panose && { openTypeOS2Panose: project.panose }),
+    ...(project.familyClass !== undefined && { openTypeOS2FamilyClass: [(project.familyClass >> 8) & 0xff, project.familyClass & 0xff] }),
+    ...(project.unicodeRanges && project.unicodeRanges.length > 0 && { openTypeOS2UnicodeRanges: project.unicodeRanges }),
+    ...(project.codePageRanges && project.codePageRanges.length > 0 && { openTypeOS2CodePageRanges: project.codePageRanges }),
+    ...present(EXTRA_METRIC_KEYS.map(([field, key]) => {
+      const value = master.metrics[field];
+      return [key, typeof value === "number" ? Math.round(value) : undefined];
+    })),
+    ...(project.localizedNames && project.localizedNames.length > 0 && {
+      openTypeNameRecords: project.localizedNames.map(({ nameID, language, value }) => ({
+        nameID,
+        platformID: 3,
+        encodingID: 1,
+        languageID: windowsLanguageForTag(language) ?? 0x0409,
+        string: value,
+        ...(windowsLanguageForTag(language) === null && { language }),
+      })),
+    }),
     openTypeOS2WeightClass: weightClass,
     openTypeOS2WidthClass: widthClass,
   };
@@ -184,17 +216,30 @@ function readUvsLib(raw: PlistValue | undefined, glyphs: Record<string, GlyphDat
   return out.sort((a, b) => a.selector - b.selector || a.base - b.base);
 }
 
-function lib(project: FontProject, glyphOrder: string[]): PlistDict {
+const CATEGORIES_LIB_KEY = "public.openTypeCategories";
+const VERTICAL_KERNING_LIB_KEY = "com.ductus.verticalKerning";
+const VALID_CATEGORIES = new Set(["base", "ligature", "mark", "component"]);
+
+function lib(project: FontProject, glyphOrder: string[], master?: FontMaster, isDefault = true): PlistDict {
   const metricsKeys = glyphOrder.flatMap((name) => {
     const keys = present(METRICS_KEY_FIELDS.map(([side, field]) => [side, project.glyphs[name][field]]));
     return Object.keys(keys).length > 0 ? [[name, keys] as const] : [];
   });
+  const categories = glyphOrder.flatMap((name) => {
+    const category = project.glyphs[name]?.category;
+    return category ? [[name, category] as const] : [];
+  });
   const skipExport = glyphOrder.filter((name) => project.glyphs[name]?.export === false);
   const uvs = writeUvsLib(project);
+  const vPairs = isDefault ? project.verticalKerning : (master?.verticalKerning ?? project.verticalKerning);
+  const vClasses = project.verticalKerningClasses;
+  const hasVert = Boolean((vPairs && vPairs.length > 0) || (vClasses && (Object.keys(vClasses.left).length > 0 || Object.keys(vClasses.right).length > 0)));
   return {
     "public.glyphOrder": glyphOrder,
     ...(skipExport.length > 0 && { "public.skipExportGlyphs": skipExport }),
+    ...(categories.length > 0 && { [CATEGORIES_LIB_KEY]: Object.fromEntries(categories) }),
     ...(uvs && { [UVS_LIB_KEY]: uvs }),
+    ...(hasVert && { [VERTICAL_KERNING_LIB_KEY]: JSON.stringify({ pairs: vPairs ?? [], classes: vClasses ?? { left: {}, right: {} } }) }),
     [FEATURES]: featureSettings(project),
     ...(metricsKeys.length > 0 && { [METRICS_KEYS]: Object.fromEntries(metricsKeys) }),
   };
@@ -225,26 +270,48 @@ function glyphFileNames(names: string[]): Map<string, string> {
 
 /** The UFO of one master, with paths relative to its directory. */
 export function serializeMasterUfo(project: FontProject, master: FontMaster, isDefault: boolean): Map<string, string> {
-  const glyphOrder = allGlyphNames(project);
-  // A letter that the default master does not have stays out of its UFO, or it would be a blank one there
-  const fileNames = glyphFileNames(glyphOrder.filter((name) => !isDefault || !isDrawnElsewhereOnly(project.glyphs[name])));
+  const fullOrder = allGlyphNames(project);
+  // Default master skips glyphs drawn elsewhere only; non-default masters omit un-drawn sparse glyphs.
+  const glyphOrder = fullOrder.filter((name) =>
+    isDefault ? !isDrawnElsewhereOnly(project.glyphs[name]) : project.glyphs[name].layers?.[master.id] !== undefined
+  );
+  const presentGlyphs = new Set(glyphOrder);
+  const fileNames = glyphFileNames(glyphOrder);
+  const filterSide = (side: Record<string, string[]>) => {
+    const out: Record<string, string[]> = {};
+    for (const [name, members] of Object.entries(side)) {
+      const kept = members.filter((g) => presentGlyphs.has(g));
+      if (kept.length > 0) out[name] = kept;
+    }
+    return out;
+  };
+  const masterClasses = {
+    left: filterSide(project.kerningClasses.left),
+    right: filterSide(project.kerningClasses.right),
+  };
+  const hasSide = (side: "left" | "right", name: string) =>
+    (side === "left" ? isLeftClass(name) : isRightClass(name)) ? Boolean(masterClasses[side][name]) : presentGlyphs.has(name);
+  const masterPairs = (isDefault ? project.kerning : kerningOfMaster(project, master.id)).filter(
+    (pair) => hasSide("left", pair.left) && hasSide("right", pair.right)
+  );
+  const masterProjectView: FontProject = { ...project, kerningClasses: masterClasses };
   const files = new Map([
     ["metainfo.plist", serializePlist({ creator: "com.artofufuk.ductus", formatVersion: 3 })],
     ["fontinfo.plist", serializePlist(fontInfo(project, master, isDefault))],
     ["layercontents.plist", serializePlist([["public.default", "glyphs"]])],
-    ["lib.plist", serializePlist(lib(project, glyphOrder))],
-    ["groups.plist", serializePlist(groups(project))],
-    ["kerning.plist", serializePlist(kerning(isDefault ? project.kerning : kerningOfMaster(project, master.id)))],
+    ["lib.plist", serializePlist(lib(project, glyphOrder, master, isDefault))],
+    ["groups.plist", serializePlist(groups(masterProjectView))],
+    ["kerning.plist", serializePlist(kerning(masterPairs))],
     ["features.fea", generateFeatures(project)],
   ]);
   for (const [name, file] of fileNames) {
     const glyph = project.glyphs[name];
-    const layer = masterLayer(project, name, master.id) ?? glyph;
+    const layer = isDefault ? glyph : glyph.layers![master.id];
     const { advanceWidth, anchors } = layer;
     // A UFO has no parts with settings, nor those that are no glyphs of the font: such a letter is drawn out in every master
     const isDrawnOut = [glyph, ...Object.values(glyph.layers ?? {})].some((own) => own.components?.some(({ baseGlyph, smart }) => smart || project.glyphs[baseGlyph]?.export === false));
     const [contours, components] = isDrawnOut ? [decomposeGlyph(project, name, glyph.layers?.[master.id] ? master.id : undefined), []] : [outlineOf(layer), layer.components ?? []];
-    files.set(`glyphs/${file}`, renderGlifXml({ ...glyph, ...verticalFields(masterLayer(project, name, master.id) ?? glyph), advanceWidth, contours, anchors, components }));
+    files.set(`glyphs/${file}`, renderGlifXml({ ...glyph, ...verticalFields(layer), advanceWidth, contours, anchors, components }));
   }
   files.set("glyphs/contents.plist", serializePlist(Object.fromEntries(fileNames)));
   return files;
@@ -305,6 +372,12 @@ function readLicense({ openTypeOS2Type: bits, openTypeOS2Panose: panose }: Plist
 export interface ParseUfoOptions {
   warnings?: string[];
   ignoreLayers?: ReadonlySet<string>;
+  /**
+   * Optional resolver for `include(...)` paths that leave the UFO directory
+   * (for example `include(../shared.fea)` inside a `.designspace` project).
+   * Callers must enforce project-root boundaries before returning file content.
+   */
+  resolveInclude?: (fromPath: string, target: string) => { path: string; content: string } | null;
 }
 
 /**
@@ -375,15 +448,27 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
     ...(useTypo === false && { useTypo: false }),
   };
   if (Object.keys(preservedLines).length > 0) metrics.lines = preservedLines;
+  for (const [field, key] of EXTRA_METRIC_KEYS) {
+    if (typeof info[key] === "number" && Number.isFinite(info[key])) {
+      (metrics as unknown as Record<string, number>)[field] = info[key] as number;
+    }
+  }
 
   const libDict = plist("lib.plist");
-  const { "public.glyphOrder": order, "public.skipExportGlyphs": skipExport, [UVS_LIB_KEY]: rawUvs, [METRICS_KEYS]: metricsKeys, [FEATURES]: settings } = libDict;
-  const knownLibKeys = new Set(["public.glyphOrder", "public.skipExportGlyphs", UVS_LIB_KEY, METRICS_KEYS, FEATURES]);
+  const { "public.glyphOrder": order, "public.skipExportGlyphs": skipExport, [CATEGORIES_LIB_KEY]: rawCategories, [UVS_LIB_KEY]: rawUvs, [VERTICAL_KERNING_LIB_KEY]: rawVertKern, [METRICS_KEYS]: metricsKeys, [FEATURES]: settings } = libDict;
+  const knownLibKeys = new Set(["public.glyphOrder", "public.skipExportGlyphs", CATEGORIES_LIB_KEY, UVS_LIB_KEY, VERTICAL_KERNING_LIB_KEY, METRICS_KEYS, FEATURES]);
   if (Object.keys(libDict).some((key) => !knownLibKeys.has(key))) skipped.add("Data of other tools");
   const glyphs = parseGlyphs(files, "glyphs", skipped);
   if (Array.isArray(skipExport)) {
     for (const name of strings(skipExport)) {
       if (glyphs[name]) glyphs[name].export = false;
+    }
+  }
+  if (isDict(rawCategories)) {
+    for (const [name, value] of Object.entries(rawCategories)) {
+      if (glyphs[name] && typeof value === "string" && VALID_CATEGORIES.has(value)) {
+        glyphs[name].category = value as FontProject["glyphs"][string]["category"];
+      }
     }
   }
   for (const [name, keys] of Object.entries(isDict(metricsKeys) ? metricsKeys : {})) {
@@ -403,7 +488,7 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
   const rawFeaCode = files.get("features.fea");
   let feaCode = rawFeaCode;
   if (rawFeaCode && /\binclude\s*\([^)]+\)/i.test(rawFeaCode)) {
-    const { text, missing } = expandIncludes(rawFeaCode, files);
+    const { text, missing } = expandIncludes(rawFeaCode, files, options.resolveInclude);
     feaCode = text;
     if (missing.length > 0) skipped.add(`Included feature files: ${missing.slice(0, 5).join(", ")}${missing.length > 5 ? ` and ${missing.length - 5} more` : ""}`);
   }
@@ -418,6 +503,29 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
   const weightClass = classIn("openTypeOS2WeightClass", 1000, named.weightClass);
   const widthClass = classIn("openTypeOS2WidthClass", 9, named.widthClass);
   const variationSequences = readUvsLib(rawUvs, glyphs);
+  const rawFamilyClass = info.openTypeOS2FamilyClass;
+  const familyClass =
+    Array.isArray(rawFamilyClass) && rawFamilyClass.length === 2 && rawFamilyClass.every((n) => typeof n === "number" && Number.isFinite(n))
+      ? ((Number(rawFamilyClass[0]) & 0xff) << 8) | (Number(rawFamilyClass[1]) & 0xff)
+      : undefined;
+  const numList = (value: unknown): number[] | undefined =>
+    Array.isArray(value) ? value.filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0) : undefined;
+  const unicodeRanges = numList(info.openTypeOS2UnicodeRanges);
+  const codePageRanges = numList(info.openTypeOS2CodePageRanges);
+  const rawNameRecords = info.openTypeNameRecords;
+  const localizedNames = Array.isArray(rawNameRecords)
+    ? rawNameRecords.flatMap((entry) => {
+        if (!isDict(entry) || typeof entry.nameID !== "number" || typeof entry.string !== "string" || !entry.string) return [];
+        const language =
+          typeof entry.language === "string" && entry.language
+            ? entry.language
+            : typeof entry.languageID === "number"
+              ? tagForWindowsLanguage(entry.languageID)
+              : null;
+        if (!language || language === "en" || language === "en-US") return [];
+        return [{ nameID: entry.nameID, language, value: entry.string }];
+      })
+    : [];
   const project: FontProject = {
     schemaVersion: "1.0",
     id: fileSegment(`${familyName}-${styleName}`).toLowerCase(),
@@ -427,7 +535,11 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
     versionMajor: numberOr(info.versionMajor, 1),
     versionMinor: numberOr(info.versionMinor, 0),
     ...Object.fromEntries(INFO_STRINGS.flatMap(([field, key]) => (typeof info[key] === "string" ? [[field, info[key]]] : []))),
+    ...(localizedNames.length > 0 && { localizedNames }),
     ...readLicense(info),
+    ...(familyClass !== undefined && familyClass !== 0 && { familyClass }),
+    ...(unicodeRanges && unicodeRanges.length > 0 && { unicodeRanges }),
+    ...(codePageRanges && codePageRanges.length > 0 && { codePageRanges }),
     ...(weightClass !== undefined && { weightClass }),
     ...(widthClass !== undefined && { widthClass }),
     ...(info.openTypeVheaVertTypoAscender !== undefined && { verticalText: true }),
@@ -442,9 +554,107 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
       left: Object.fromEntries(groupEntries.filter(([name]) => isLeftClass(name))),
       right: Object.fromEntries(groupEntries.filter(([name]) => isRightClass(name))),
     },
+    ...(() => {
+      if (typeof rawVertKern !== "string") return {};
+      try {
+        const parsed = JSON.parse(rawVertKern) as { pairs?: KerningPair[]; classes?: FontProject["verticalKerningClasses"] };
+        const pairs = Array.isArray(parsed.pairs) ? parsed.pairs : [];
+        const classes = parsed.classes;
+        const hasClasses = classes && (Object.keys(classes.left ?? {}).length > 0 || Object.keys(classes.right ?? {}).length > 0);
+        return {
+          ...(pairs.length > 0 && { verticalKerning: pairs }),
+          ...(hasClasses && { verticalKerningClasses: classes }),
+        };
+      } catch {
+        return {};
+      }
+    })(),
     ...(variationSequences.length > 0 && { variationSequences }),
     features: [],
   };
+  if (feaCode && /\btable\s+(?:name|OS\/2|head|hhea|vhea|vmtx)\b/.test(feaCode)) {
+    const overrides = parseFeaTables(feaCode);
+    const conflict = (field: string, fromInfo: unknown, fromFea: unknown) => {
+      if (fromInfo !== undefined && fromInfo !== "" && fromInfo !== fromFea) {
+        skipped.add(`features.fea overrides fontinfo.plist ${field} (${String(fromInfo)} -> ${String(fromFea)})`);
+      }
+    };
+    const os2 = overrides.os2;
+    if (os2.vendor !== undefined) {
+      conflict("openTypeOS2VendorID", project.vendorID, os2.vendor);
+      project.vendorID = os2.vendor;
+    }
+    if (os2.weightClass !== undefined) {
+      conflict("openTypeOS2WeightClass", project.weightClass, os2.weightClass);
+      project.weightClass = os2.weightClass;
+    }
+    if (os2.widthClass !== undefined) {
+      conflict("openTypeOS2WidthClass", project.widthClass, os2.widthClass);
+      project.widthClass = os2.widthClass;
+    }
+    if (os2.familyClass !== undefined) {
+      conflict("openTypeOS2FamilyClass", project.familyClass, os2.familyClass);
+      project.familyClass = os2.familyClass;
+    }
+    if (os2.unicodeRanges !== undefined) project.unicodeRanges = os2.unicodeRanges;
+    if (os2.codePageRanges !== undefined) project.codePageRanges = os2.codePageRanges;
+    if (os2.panose !== undefined) project.panose = os2.panose;
+    if (os2.fsType !== undefined) project.embedding = os2.fsType;
+    if (overrides.head.fontRevision !== undefined) {
+      project.versionMajor = Math.floor(overrides.head.fontRevision);
+      project.versionMinor = Math.round((overrides.head.fontRevision - project.versionMajor) * 1000);
+    }
+    const nameFieldMap: Readonly<Record<number, keyof FontProject>> = {
+      0: "copyright", 1: "familyName", 2: "styleName", 6: "postscriptName",
+      8: "manufacturer", 9: "designer", 10: "description", 11: "manufacturerURL",
+      12: "designerURL", 13: "license", 14: "licenseURL",
+    };
+    const extraLocalized = [...(project.localizedNames ?? [])];
+    for (const entry of overrides.names) {
+      const isEn = (entry.platformID === 3 && entry.languageID === 0x0409) || (entry.platformID === 1 && entry.languageID === 0);
+      const field = isEn ? nameFieldMap[entry.nameID] : undefined;
+      if (field) {
+        conflict(field, (project as unknown as Record<string, unknown>)[field], entry.value);
+        (project as unknown as Record<string, unknown>)[field] = entry.value;
+      } else {
+        const language = entry.platformID === 3 ? (tagForWindowsLanguage(entry.languageID) ?? feaNameLanguage(entry)) : feaNameLanguage(entry);
+        const idx = extraLocalized.findIndex((n) => n.nameID === entry.nameID && n.language === language);
+        if (idx >= 0) extraLocalized[idx] = { nameID: entry.nameID, language, value: entry.value };
+        else extraLocalized.push({ nameID: entry.nameID, language, value: entry.value });
+      }
+    }
+    if (extraLocalized.length > 0) project.localizedNames = extraLocalized;
+    if (overrides.vhea.vertTypoAscender !== undefined || overrides.vhea.vertTypoDescender !== undefined || overrides.vhea.vertTypoLineGap !== undefined) {
+      project.verticalText = true;
+      project.metrics.lines = {
+        ...project.metrics.lines,
+        vhea: {
+          ascender: overrides.vhea.vertTypoAscender ?? project.metrics.lines?.vhea?.ascender ?? Math.round(project.metrics.unitsPerEm / 2),
+          descender: overrides.vhea.vertTypoDescender ?? project.metrics.lines?.vhea?.descender ?? -Math.round(project.metrics.unitsPerEm / 2),
+          lineGap: overrides.vhea.vertTypoLineGap ?? project.metrics.lines?.vhea?.lineGap ?? project.metrics.lineGap,
+        },
+      };
+    }
+    if (overrides.hhea.ascender !== undefined || overrides.hhea.descender !== undefined || overrides.hhea.lineGap !== undefined) {
+      project.metrics.lines = {
+        ...project.metrics.lines,
+        hhea: {
+          ascender: overrides.hhea.ascender ?? project.metrics.lines?.hhea?.ascender ?? project.metrics.ascender,
+          descender: overrides.hhea.descender ?? project.metrics.lines?.hhea?.descender ?? project.metrics.descender,
+          lineGap: overrides.hhea.lineGap ?? project.metrics.lines?.hhea?.lineGap ?? project.metrics.lineGap,
+        },
+      };
+    }
+    if (os2.winAscent !== undefined || os2.winDescent !== undefined) {
+      project.metrics.lines = {
+        ...project.metrics.lines,
+        win: {
+          ascent: os2.winAscent ?? project.metrics.lines?.win?.ascent ?? Math.max(0, project.metrics.ascender),
+          descent: os2.winDescent ?? project.metrics.lines?.win?.descent ?? Math.max(0, Math.abs(project.metrics.descender)),
+        },
+      };
+    }
+  }
   if (options.warnings) {
     for (const item of skipped) options.warnings.push(item);
   }
@@ -475,23 +685,43 @@ function resolveIncludePath(fromPath: string, target: string): string | null {
 const MOST_INCLUDES = 2000;
 const MOST_INCLUDED_CHARACTERS = 20_000_000;
 
-/** The code with the files that it includes, and the names of those that are not there, or not in the UFO. */
-function expandIncludes(code: string, files: ReadonlyMap<string, string>): { text: string; missing: string[] } {
+/** The code with the files that it includes, and the names of those that are not there, or outside the allowed root. */
+function expandIncludes(
+  code: string,
+  files: ReadonlyMap<string, string>,
+  external?: (fromPath: string, target: string) => { path: string; content: string } | null
+): { text: string; missing: string[] } {
   const missing = new Set<string>();
   let includes = 0;
   let characters = 0;
-  const expand = (text: string, from: string, stack: readonly string[]): string =>
+  const expand = (text: string, from: string, stack: readonly string[], isExternal: boolean): string =>
     text.replace(/#[^\r\n]*|"[^"]*"|\binclude\s*\(\s*([^)]*?)\s*\)\s*;?/g, (match, name: string | undefined) => {
       if (name === undefined) return match;
-      const target = resolveIncludePath(from, name);
-      const content = target === null || stack.includes(target) || stack.length > MAX_INCLUDE_DEPTH ? undefined : files.get(target);
-      if (target === null || content === undefined || ++includes > MOST_INCLUDES || (characters += content.length) > MOST_INCLUDED_CHARACTERS) {
+      let resolvedPath: string | null = isExternal ? null : resolveIncludePath(from, name);
+      let content: string | undefined = resolvedPath !== null ? files.get(resolvedPath) : undefined;
+      let nextExternal = isExternal;
+      if (content === undefined && external) {
+        const found = external(from, name);
+        if (found) {
+          resolvedPath = found.path;
+          content = found.content;
+          nextExternal = true;
+        }
+      }
+      if (
+        resolvedPath === null ||
+        content === undefined ||
+        stack.includes(resolvedPath) ||
+        stack.length > MAX_INCLUDE_DEPTH ||
+        ++includes > MOST_INCLUDES ||
+        (characters += content.length) > MOST_INCLUDED_CHARACTERS
+      ) {
         missing.add(name);
         return match;
       }
-      return expand(content, target, [...stack, target]);
+      return expand(content, resolvedPath, [...stack, resolvedPath], nextExternal);
     });
-  return { text: expand(code, "features.fea", ["features.fea"]), missing: [...missing] };
+  return { text: expand(code, "features.fea", ["features.fea"], false), missing: [...missing] };
 }
 
 /**

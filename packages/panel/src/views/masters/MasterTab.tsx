@@ -106,7 +106,7 @@ export function HeightFields({ project, master, commit }: MasterTabProps) {
           key={field}
           icon={<FieldIcon name={icon} width={21} height={19} />}
           title={title}
-          value={master.metrics[field]}
+          value={master.metrics[field] ?? 0}
           min={min}
           max={max}
           step={step}

@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GlyphAnchor } from "@ductus/shared";
-import { compileFeaLayout, compileOTF, compileTTF, glyphRange } from "../index.js";
+import { compileFeaLayout, compileOTF, compileTTF, compileVariableTTF, glyphRange, readFont } from "../index.js";
 import { encodeChainRules } from "../otl/chain.js";
 import { readLayout } from "../read/layout.js";
 import { featureCode } from "../read/rules.js";
@@ -120,7 +120,7 @@ describe("feature code compiler", () => {
         "  lookupflag MarkAttachmentType @X;",
         "  lookup INNER { script latn; sub a by b; } INNER;",
         "} calt;",
-        "table hhea { } hhea;",
+        "table mort { } mort;",
       ].join("\n"),
       ids
     );
@@ -133,8 +133,7 @@ describe("feature code compiler", () => {
       "pos a' b 10;",
       "pos a' <1 2 3 4> lookup L b;",
       "lookupflag MarkAttachmentType @X;",
-      "script latn;",
-      "table hhea { ... }",
+      "table mort { ... }",
     ]);
     assert.deepEqual(res.warnings, []);
   });
@@ -486,13 +485,13 @@ describe("mark and cursive attachment from feature code", () => {
     assert.deepEqual(lines, [
       "markClass m3 <anchor NULL> @NONE;",
       "pos base b <anchor 1 2> mark @BOTTOM;",
-      "pos base c <anchor 1 2 <device 11 1> <device NULL>> mark @TOP;",
       "pos base d <anchor 1 2> mark @TOP <anchor 3 4> mark @TOP;",
       "pos base e <anchor 1 2> mark @NOPE;",
       "enum pos base f <anchor 1 2> mark @TOP;",
       "pos base g' <anchor 1 2> mark @TOP;",
     ]);
-    assert.equal(res.warnings.length, 2);
+    assert.equal(res.warnings.length, 3);
+    assert.ok(res.warnings.some((w) => w.includes("device table")));
     assert.match(res.warnings[0], /defines 'm2' in @TOP again with another anchor; kept the first/);
     assert.match(res.warnings[1], /two mark classes/);
   });
@@ -935,5 +934,180 @@ print("FEA_OK", checked, skipped, changed)
     assert.equal(trkUse?.required, true);
     const emitted = featureCode([trkUse!], () => ["L_0"]);
     assert.match(emitted, /language TRK exclude_dflt required;/);
+  });
+
+  it("tracks GSUB and GPOS required features independently, handles omitted sequence outputs, and expands alternate input classes", () => {
+    const ids = new Map([[".notdef", 0], ["a", 1], ["b", 2], ["c", 3], ["d", 4], ["x", 5], ["y", 6]]);
+    const fea = [
+      "languagesystem DFLT dflt;",
+      "languagesystem latn TRK;",
+      "feature locl {",
+      "  script latn;",
+      "  language TRK exclude_dflt required;",
+      "  sub a by b;",
+      "} locl;",
+      "feature salt {",
+      "  sub [a b] from [c d];",
+      "  sub x [a b]' y from [c d];",
+      "} salt;",
+      "feature ccmp {",
+      "  sub [a b] by [c d] x;",
+      "} ccmp;",
+    ].join("\n");
+    const out = compileFeaLayout(fea, ids, { omitGlyphs: ["c"] });
+    assert.deepEqual(out.unsupported, []);
+    assert.equal(out.requiredGsub.get("latn/TRK "), "locl");
+    assert.equal(out.requiredGpos.get("latn/TRK "), undefined);
+    // Omitted `c` drops the whole `a -> c x` pair rather than keeping `a -> x`.
+    const ccmpSubsts = out.substitutions.filter((s) => s.input.length === 1 && s.input[0] === 1 && s.output.length === 1 && s.output[0] === 5);
+    assert.equal(ccmpSubsts.length, 0);
+  });
+
+  it("round-trips GDEF Attach points through compileTTF and readFont", () => {
+    const font = project([glyph("A", 0x41, [rect(0, 0, 500, 700)], { advanceWidth: 500 })]);
+    const { bytes, report } = compileTTF(font, { features: "table GDEF {\n  Attach A 0 2;\n} GDEF;" });
+    assert.deepEqual(report.unsupportedFeatures, []);
+    const back = readFont(bytes).project;
+    assert.match(back.rawFeaHeader ?? "", /Attach A 0 2;/);
+  });
+
+  it("compiles inline classes, subtable splits, unmarked ignore, script in named lookup, NULL single pos, valueRecordDef, and device records", () => {
+    const ids = new Map([[".notdef", 0], ["A", 1], ["B", 2], ["C", 3], ["D", 4]]);
+    const fea = [
+      "languagesystem DFLT dflt;",
+      "languagesystem latn dflt;",
+      "valueRecordDef 40 FORTY;",
+      "feature ss01 {",
+      "  @x = [A B];",
+      "  sub @x by C;",
+      "} ss01;",
+      "lookup k {",
+      "  pos A B -10;",
+      "  subtable;",
+      "  pos [C] [D] -5;",
+      "} k;",
+      "feature calt {",
+      "  ignore sub A B;",
+      "  sub A' B by C;",
+      "} calt;",
+      "feature salt {",
+      "  lookup L {",
+      "    script latn;",
+      "    sub A by B;",
+      "  } L;",
+      "} salt;",
+      "feature kern {",
+      "  pos A <NULL>;",
+      "} kern;",
+      "feature cpsp {",
+      "  pos A FORTY;",
+      "  pos B <0 0 -10 0 <device NULL> <device NULL> <device 11 -1> <device NULL>>;",
+      "} cpsp;",
+    ].join("\n");
+    const out = compileFeaLayout(fea, ids, { positioningFromData: [] });
+    assert.deepEqual(out.unsupported, []);
+    assert.ok(out.gsubLookups >= 3);
+    assert.ok(out.gposLookups >= 3);
+    assert.ok(out.warnings.some((w) => w.includes("device table")));
+    assert.ok(out.diagnostics.some((d) => d.severity === "warning" && d.message.includes("device table")));
+  });
+
+  it("warns on subtable outside pair positioning and on rules following a skipped ignore", () => {
+    const ids = new Map([[".notdef", 0], ["A", 1], ["B", 2], ["C", 3]]);
+    const fea = [
+      "feature calt {",
+      "  sub A by B;",
+      "  subtable;",
+      "  sub B by C;",
+      "} calt;",
+      "feature liga {",
+      "  ignore sub A' lookup MISSING B;",
+      "  sub A' B by C;",
+      "} liga;",
+    ].join("\n");
+    const out = compileFeaLayout(fea, ids);
+    assert.ok(out.warnings.some((w) => w.includes("subtable") && w.includes("no effect")));
+    assert.ok(out.warnings.some((w) => w.includes("unsupported ignore rule")));
+    assert.ok(out.diagnostics.some((d) => d.severity === "error"));
+  });
+
+  it("compiles and round-trips variable positioning scalars in cpsp and curs through a shared ItemVariationStore", () => {
+    const metrics = { unitsPerEm: 1000, ascender: 800, descender: -200, capHeight: 700, xHeight: 500, baseline: 0, italicAngle: 0, lineGap: 0 };
+    const font = project([
+      glyph("A", 0x41, [rect(0, 0, 500, 700)], { advanceWidth: 500, layers: { bold: { advanceWidth: 500, contours: [rect(0, 0, 540, 700)], anchors: [], components: [] } } }),
+      glyph("B", 0x42, [rect(0, 0, 500, 700)], { advanceWidth: 500, layers: { bold: { advanceWidth: 500, contours: [rect(0, 0, 540, 700)], anchors: [], components: [] } } }),
+    ]);
+    font.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }];
+    font.masters = [
+      { id: "regular", name: "Regular", location: { wght: 400 }, metrics },
+      { id: "bold", name: "Bold", location: { wght: 700 }, metrics },
+    ];
+    font.activeMasterId = "regular";
+    font.kerning = [];
+    const fea = [
+      "languagesystem DFLT dflt;",
+      "feature cpsp {",
+      "  pos A <(wght=400:5 wght=700:20) 0 (wght=400:10 wght=700:40) 0>;",
+      "} cpsp;",
+      "feature curs {",
+      "  pos cursive A <anchor 0 (wght=400:10 wght=700:50)> <anchor 500 0>;",
+      "} curs;",
+    ].join("\n");
+    const compiled = compileVariableTTF(font, { features: fea });
+    assert.deepEqual(compiled.report.unsupportedFeatures, []);
+    const back = readFont(compiled.bytes).project;
+    const allBack = `${back.rawFeaHeader ?? ""}\n${back.features.map((f) => `feature ${f.tag} {\n${f.code}\n} ${f.tag};`).join("\n")}`;
+    assert.ok(allBack.includes("wght=700:20") && allBack.includes("wght=700:40"), allBack);
+    assert.ok(allBack.includes("wght=700:50"), allBack);
+    // Re-compile and verify identical variable scalar code survives a second round-trip.
+    const second = compileVariableTTF(back, { features: allBack });
+    assert.deepEqual(second.report.unsupportedFeatures, []);
+    const backAgain = readFont(second.bytes).project;
+    const allAgain = `${backAgain.rawFeaHeader ?? ""}\n${backAgain.features.map((f) => `feature ${f.tag} {\n${f.code}\n} ${f.tag};`).join("\n")}`;
+    assert.ok(allAgain.includes("wght=700:20") && allAgain.includes("wght=700:40") && allAgain.includes("wght=700:50"), allAgain);
+    // Static font without axes picks default and warns; out-of-range coordinate is rejected.
+    const stat = compileFeaLayout(fea, new Map([[".notdef", 0], ["A", 1], ["B", 2]]));
+    assert.ok(stat.warnings.some((w) => w.includes("without axes")));
+    const bad = compileFeaLayout("feature cpsp { pos A (wght=900:20); } cpsp;", new Map([[".notdef", 0], ["A", 1]]), {
+      axes: [{ tag: "wght", min: 400, max: 700, normalize: (v) => (v - 400) / 300 }],
+    });
+    assert.equal(bad.unsupported.length, 1);
+  });
+
+  it("warns when encountering a variation block in a font without axes", () => {
+    const out = compileFeaLayout(
+      "conditionset h { wght 600 700; } h;\nvariation rclt h { sub A by B; } rclt;",
+      new Map([[".notdef", 0], ["A", 1], ["B", 2]])
+    );
+    assert.ok(out.warnings.some((w) => w.includes("no axes")));
+  });
+
+  it("compiles name, OS/2, hhea, head, vhea, vmtx, BASE, STAT, and feature size blocks with empty unsupportedFeatures", () => {
+    const font = project([glyph("A", 0x41, [rect(0, 0, 500, 700)], { advanceWidth: 500 })]);
+    const fea = [
+      'table name { nameid 9 "Joe Doe"; nameid 1 3 1 0x411 "\\3042"; } name;',
+      'table OS/2 { Vendor "ABCD"; WeightClass 450; CodePageRange 1252 932; winAscent 900; } OS/2;',
+      "table hhea { CaretOffset -50; Ascender 900; } hhea;",
+      "table head { FontRevision 2.005; } head;",
+      "table vhea { VertTypoAscender 500; } vhea;",
+      "table vmtx { VertOriginY A 700; VertAdvanceY A 900; } vmtx;",
+      "table BASE { HorizAxis.BaseTagList ideo romn; HorizAxis.BaseScriptList latn romn -120 0; } BASE;",
+      'table STAT { ElidedFallbackName { name "Regular"; }; DesignAxis wght 0 { name "Weight"; }; } STAT;',
+      'feature size { parameters 100 1 80 120; sizemenuname "Text"; } size;',
+    ].join("\n");
+    const compiled = compileTTF(font, { features: fea });
+    assert.deepEqual(compiled.report.unsupportedFeatures, []);
+    const { project: back } = readFont(compiled.bytes);
+    assert.equal(back.designer, "Joe Doe");
+    assert.equal(back.weightClass, 450);
+    assert.equal(back.versionMajor, 2);
+    assert.equal(back.versionMinor, 5);
+    assert.equal(back.metrics.lines?.hhea?.ascender, 900);
+    assert.equal(back.metrics.lines?.win?.ascent, 900);
+    assert.equal(back.metrics.lines?.vhea?.ascender, 500);
+    assert.ok(back.localizedNames?.some((n) => n.language === "ja" && n.value === "\u3042"));
+    assert.match(back.rawFeaHeader ?? "", /table BASE/);
+    assert.match(back.rawFeaHeader ?? "", /HorizAxis\.BaseTagList ideo romn;/);
+    assert.match(back.rawFeaHeader ?? "", /HorizAxis\.BaseScriptList latn romn -120 0;/);
   });
 });

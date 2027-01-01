@@ -28,6 +28,10 @@ export interface Scope {
   current: Lookup | null;
   /** Set inside `lookup NAME { }`. */
   lookupName: string | null;
+  /** Language systems marked `required` inside the current feature block. */
+  requiredKeys: Set<LangSysKey>;
+  /** Lines of `ignore` statements in the current lookup/block that could not be compiled. */
+  failedIgnores: number[];
 }
 
 export function newScope(init: Partial<Scope> = {}): Scope {
@@ -40,6 +44,8 @@ export function newScope(init: Partial<Scope> = {}): Scope {
     flags: NO_FLAGS,
     current: null,
     lookupName: null,
+    requiredKeys: new Set(),
+    failedIgnores: [],
     ...init,
   };
 }
@@ -117,6 +123,11 @@ export class LookupBuilder {
       const merged: Registrations = this.features[table].get(tag) ?? new Map();
       for (const [key, indices] of scope.registrations[table]) append(merged, key, indices);
       if (merged.size > 0) this.features[table].set(tag, merged);
+      for (const key of scope.requiredKeys) {
+        if ((scope.registrations[table].get(key)?.length ?? 0) > 0 && !this.required[table].has(key)) {
+          this.required[table].set(key, tag);
+        }
+      }
     }
   }
 

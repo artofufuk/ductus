@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { describe, it } from "node:test";
 import type { FontProject } from "@ductus/shared";
-import { IncompatibleMastersError, compileOTF, compileTTF, compileVariableTTF, readSfntTables, validateFont, type CompileResult } from "../index.js";
+import { IncompatibleMastersError, compileOTF, compileTTF, compileVariableTTF, listFonts, readFont, readSfntTables, validateFont, type CompileResult } from "../index.js";
 import { ellipse, glyph, needsFontTools, project, rect, rng, variableProject } from "./helpers.js";
 
 const FORMATS: [string, (p: FontProject) => CompileResult][] = [
@@ -246,5 +246,30 @@ print(worst)`;
     setComponent(B + 1, B);
     const messages = validateFont(bytes).errors.map(({ message }) => message);
     assert.ok(messages.includes(`glyph ${B + 1}: its component ${B} contains it`), messages.join("; "));
+  });
+
+  it("rejects damaged font collections without hanging or allocating excessively", () => {
+    const oversized = new Uint8Array(16);
+    oversized.set([0x74, 0x74, 0x63, 0x66], 0);
+    new DataView(oversized.buffer).setUint32(8, 0xffffffff);
+    assert.throws(() => listFonts(oversized), /too many fonts/i);
+
+    const nested = new Uint8Array(32);
+    nested.set([0x74, 0x74, 0x63, 0x66], 0);
+    const nv = new DataView(nested.buffer);
+    nv.setUint32(8, 1);
+    nv.setUint32(12, 16);
+    nested.set([0x74, 0x74, 0x63, 0x66], 16);
+    assert.throws(() => readFont(nested), /nested collection \[font #0\]/i);
+
+    const badWoff2 = new Uint8Array(64);
+    badWoff2.set([0x77, 0x4f, 0x46, 0x32], 0);
+    const wv = new DataView(badWoff2.buffer);
+    wv.setUint32(4, 0x74746366);
+    wv.setUint16(12, 0);
+    wv.setUint32(48, 0x00010000);
+    badWoff2[52] = 255;
+    badWoff2[53] = 200; // 453 fonts > MAX_COLLECTION_FONTS
+    assert.throws(() => listFonts(badWoff2, { brotliDecompress: (d) => d }), /too many fonts/i);
   });
 });

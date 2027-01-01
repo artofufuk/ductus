@@ -1,6 +1,6 @@
 /** Glyphs and whole projects at a location between the masters. */
-import { isDrawnElsewhereOnly, masterKerning, resolvedKerning, verticalFields } from "@ductus/compiler";
-import type { FontMaster, FontProject, FontVerticalMetrics, Gradient, GlyphData, GlyphLayer, KerningClasses, KerningPair } from "@ductus/shared";
+import { isDrawnElsewhereOnly, mapValue, masterKerning, normalizeValue, resolvedKerning, VariationModel, verticalFields } from "@ductus/compiler";
+import type { DesignAxis, FontMaster, FontProject, FontVerticalMetrics, Gradient, GlyphData, GlyphLayer, KerningClasses, KerningPair } from "@ductus/shared";
 import { defaultLayer, defaultMasterId, masterLayer, normalizeLocation } from "./masters.js";
 import { conditionalEntries } from "../features/variations.js";
 import { postscriptNameOf } from "../postscript-name.js";
@@ -148,6 +148,30 @@ function interpolateMetrics(project: FontProject, location: Location): FontVerti
         ...(defaultLines?.useTypo !== undefined && { useTypo: defaultLines.useTypo }),
       }
     : undefined;
+  const extra: Partial<FontVerticalMetrics> = {};
+  const extraDefaults = (m: FontVerticalMetrics) => {
+    const upm = m.unitsPerEm || 1000;
+    const em = (f: number) => Math.round(upm * f);
+    return {
+      underlinePosition: Math.round((m.descender || -200) * 0.5),
+      underlineThickness: Math.max(1, Math.round(upm * 0.05)),
+      subscriptXSize: em(0.65),
+      subscriptYSize: em(0.6),
+      subscriptXOffset: 0,
+      subscriptYOffset: em(0.075),
+      superscriptXSize: em(0.65),
+      superscriptYSize: em(0.6),
+      superscriptXOffset: 0,
+      superscriptYOffset: em(0.35),
+      strikeoutSize: em(0.05),
+      strikeoutPosition: Math.round((m.xHeight || upm * 0.5) * 0.5),
+    };
+  };
+  for (const field of ["underlinePosition", "underlineThickness", "strikeoutSize", "strikeoutPosition", "subscriptXSize", "subscriptYSize", "subscriptXOffset", "subscriptYOffset", "superscriptXSize", "superscriptYSize", "superscriptXOffset", "superscriptYOffset"] as const) {
+    if (masters.some((m) => m.metrics[field] !== undefined)) {
+      extra[field] = roundBy((m) => m[field] ?? extraDefaults(m)[field]);
+    }
+  }
   return {
     unitsPerEm: metrics.unitsPerEm,
     ascender: roundBy((m) => m.ascender),
@@ -158,6 +182,7 @@ function interpolateMetrics(project: FontProject, location: Location): FontVerti
     italicAngle: mixBy((m) => m.italicAngle),
     lineGap: roundBy((m) => m.lineGap),
     ...(lines && Object.keys(lines).length > 0 && { lines }),
+    ...extra,
   };
 }
 
@@ -286,6 +311,166 @@ function withConditionalForms(project: FontProject, location: Location, instance
   };
 }
 
+const VARIABLE_SCALAR = /\(\s*([A-Za-z0-9_]+=-?\d+(?:\.\d+)?(?:,[A-Za-z0-9_]+=-?\d+(?:\.\d+)?)*:-?\d+(?:\.\d+)?(?:\s+[A-Za-z0-9_]+=-?\d+(?:\.\d+)?(?:,[A-Za-z0-9_]+=-?\d+(?:\.\d+)?)*:-?\d+(?:\.\d+)?)*)\s*\)/g;
+
+/** Evaluates FEA variable scalars `(wght=400:5 wght=700:20)` at a static `location`. */
+export function evaluateFeatureScalars(code: string, axes: readonly DesignAxis[], location: Location): string {
+  if (!code.includes(":")) return code;
+  const byTag = new Map(axes.map((a) => [a.tag, a]));
+  const normAt: Location = {};
+  for (const axis of axes) {
+    const n = mapValue(axis.map, normalizeValue(location[axis.tag] ?? axis.default, axis.min, axis.default, axis.max));
+    if (n !== 0) normAt[axis.tag] = n;
+  }
+  const axisOrder = axes.map((a) => a.tag);
+  return code.replace(VARIABLE_SCALAR, (match, body: string) => {
+    const entries = body.trim().split(/\s+/);
+    const locs: Location[] = [];
+    const vals: number[] = [];
+    for (const entry of entries) {
+      const colon = entry.indexOf(":");
+      if (colon < 0) return match;
+      const val = Number(entry.slice(colon + 1));
+      if (!Number.isFinite(val)) return match;
+      const loc: Location = {};
+      for (const pair of entry.slice(0, colon).split(",")) {
+        const eq = pair.indexOf("=");
+        const tag = pair.slice(0, eq);
+        const coord = Number(pair.slice(eq + 1));
+        const axis = byTag.get(tag);
+        if (!axis || !Number.isFinite(coord)) return match;
+        const n = mapValue(axis.map, normalizeValue(coord, axis.min, axis.default, axis.max));
+        if (n !== 0) loc[tag] = n;
+      }
+      locs.push(loc);
+      vals.push(val);
+    }
+    if (locs.length === 0) return match;
+    if (!locs.some((loc) => Object.keys(loc).length === 0)) {
+      const axisKeys = new Set(locs.flatMap((loc) => Object.keys(loc)));
+      if (axisKeys.size !== 1) return match;
+      const [onlyAxis] = axisKeys;
+      const sorted = locs.map((loc, idx) => ({ n: loc[onlyAxis] ?? 0, v: vals[idx] })).sort((a, b) => a.n - b.n);
+      const below = [...sorted].reverse().find((p) => p.n < 0);
+      const above = sorted.find((p) => p.n > 0);
+      if (!below || !above) return match;
+      const t = -below.n / (above.n - below.n);
+      locs.push({});
+      vals.push(below.v + (above.v - below.v) * t);
+    }
+    const model = new VariationModel(locs, axisOrder);
+    const scalars = model.masterScalars(normAt);
+    return String(Math.round(scalars.reduce((sum, w, idx) => sum + w * vals[idx], 0)));
+  });
+}
+
+/** Evaluates FEA `conditionset` and `variation` blocks at a static `location`. */
+function evaluateFeatureVariations(
+  axes: readonly DesignAxis[],
+  location: Location,
+  features: FontProject["features"],
+  rawFeaHeader: string | undefined
+): { features: FontProject["features"]; rawFeaHeader: string | undefined } {
+  if (!rawFeaHeader || (!/\bvariation\s+\w+/.test(rawFeaHeader) && !/\bconditionset\s+\w+/.test(rawFeaHeader))) {
+    return { features, rawFeaHeader };
+  }
+  const byTag = new Map(axes.map((a) => [a.tag, a]));
+  const conditionSets = new Map<string, boolean>();
+  const winningVariations = new Map<string, string>();
+  const keptChunks: string[] = [];
+
+  let i = 0;
+  const len = rawFeaHeader.length;
+  while (i < len) {
+    // Try matching top-level conditionset or variation block.
+    const rest = rawFeaHeader.slice(i);
+    const match = /^(\s*)(conditionset\s+(\S+)|variation\s+(\S+)\s+(\S+))\s*\{/.exec(rest);
+    if (match) {
+      const prefix = match[1];
+      const condName = match[3];
+      const varTag = match[4];
+      const varCond = match[5];
+      let depth = 1;
+      let j = i + match[0].length;
+      const bodyStart = j;
+      while (j < len && depth > 0) {
+        const ch = rawFeaHeader[j];
+        if (ch === "#") {
+          while (j < len && rawFeaHeader[j] !== "\n") j++;
+          continue;
+        }
+        if (ch === '"') {
+          j++;
+          while (j < len && rawFeaHeader[j] !== '"') j++;
+        } else if (ch === "{") depth++;
+        else if (ch === "}") depth--;
+        j++;
+      }
+      const body = rawFeaHeader.slice(bodyStart, j - 1);
+      const afterBrace = rawFeaHeader.slice(j);
+      const trailerMatch = /^\s*([^;\s]+)\s*;/.exec(afterBrace);
+      const end = trailerMatch ? j + trailerMatch[0].length : j;
+      if (condName) {
+        let holds = true;
+        const statements = body.replace(/#[^\n]*/g, "").split(";").map((s) => s.trim()).filter(Boolean);
+        for (const stmt of statements) {
+          const parts = stmt.split(/\s+/);
+          if (parts.length !== 3) {
+            holds = false;
+            break;
+          }
+          const axis = byTag.get(parts[0]);
+          const min = Number(parts[1]);
+          const max = Number(parts[2]);
+          if (!axis || !Number.isFinite(min) || !Number.isFinite(max)) {
+            holds = false;
+            break;
+          }
+          const at = location[axis.tag] ?? axis.default;
+          if (at < min || at > max) {
+            holds = false;
+            break;
+          }
+        }
+        conditionSets.set(condName, holds);
+      } else if (varTag && varCond) {
+        if (conditionSets.get(varCond) && !winningVariations.has(varTag)) {
+          winningVariations.set(varTag, body.trim());
+        }
+      }
+      if (prefix.includes("\n")) keptChunks.push("\n");
+      i = end;
+      continue;
+    }
+    const nl = rawFeaHeader.indexOf("\n", i);
+    if (nl < 0) {
+      keptChunks.push(rawFeaHeader.slice(i));
+      break;
+    }
+    keptChunks.push(rawFeaHeader.slice(i, nl + 1));
+    i = nl + 1;
+  }
+
+  let nextFeatures = features;
+  if (winningVariations.size > 0) {
+    nextFeatures = [...features];
+    for (const [varTag, body] of winningVariations) {
+      if (!body) continue;
+      const targetTag = varTag === "rvrn" ? "ccmp" : varTag;
+      const idx = nextFeatures.findIndex((f) => f.tag === targetTag);
+      if (idx >= 0) {
+        const existing = nextFeatures[idx];
+        const combined = existing.code.trim() ? `${existing.code.trim()}\n${body}` : body;
+        nextFeatures[idx] = { ...existing, enabled: true, autoGenerate: false, code: combined };
+      } else {
+        nextFeatures.push({ tag: targetTag, title: targetTag, enabled: true, autoGenerate: false, code: body });
+      }
+    }
+  }
+  const cleanedHeader = keptChunks.join("").replace(/\n{3,}/g, "\n\n").trim();
+  return { features: nextFeatures, rawFeaHeader: cleanedHeader || undefined };
+}
+
 /**
  * Instantiates a static single-master FontProject at the specified design-space location.
  */
@@ -302,6 +487,10 @@ export function instantiateProject(project: FontProject, location: Location, sty
     return [[name, { ...glyph, ...verticalFields(layer), advanceWidth: Math.round(advanceWidth), contours, anchors, components, layers: undefined }]];
   });
   const verticalKerning = interpolateVerticalKerning(project, location);
+  const evalCode = (code: string) => (project.axes.length > 0 ? evaluateFeatureScalars(code, project.axes, location) : code);
+  const scaledFeatures = project.features.map((f) => (f.code.includes(":") ? { ...f, code: evalCode(f.code) } : f));
+  const scaledHeader = project.rawFeaHeader ? evalCode(project.rawFeaHeader) : project.rawFeaHeader;
+  const { features, rawFeaHeader } = evaluateFeatureVariations(project.axes, location, scaledFeatures, scaledHeader);
   return withConditionalForms(project, location, {
     ...project,
     styleName,
@@ -313,6 +502,8 @@ export function instantiateProject(project: FontProject, location: Location, sty
     instances: undefined,
     kerning: interpolateKerning(project, location),
     ...(verticalKerning && { verticalKerning }),
+    features,
+    ...(rawFeaHeader !== undefined ? { rawFeaHeader } : { rawFeaHeader: undefined }),
     glyphs: Object.fromEntries(glyphs),
   });
 }

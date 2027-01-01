@@ -2,7 +2,7 @@
 import { BinaryWriter, concatBytes } from "../binary.js";
 import { encodeClassDef, encodeCoverage, type CoverageEncoder } from "./coverage.js";
 import { offsetsFrom, splitBySize, u16 } from "./layout.js";
-import { valueBytes, valueFormat, writeValue, X_ADVANCE, X_ADVANCE_DEVICE, X_PLACEMENT_DEVICE, Y_ADVANCE, Y_ADVANCE_DEVICE, Y_PLACEMENT_DEVICE, type ValueRecord } from "./values.js";
+import { valueBytes, valueFormat, writeValue, X_ADVANCE, X_ADVANCE_DEVICE, X_PLACEMENT_DEVICE, Y_ADVANCE, Y_ADVANCE_DEVICE, Y_PLACEMENT_DEVICE, type ValueRecord, type ValueVariation } from "./values.js";
 
 /**
  * A value of a pair as feaLib makes it: null when none is given or it is
@@ -13,10 +13,10 @@ import { valueBytes, valueFormat, writeValue, X_ADVANCE, X_ADVANCE_DEVICE, X_PLA
  * masters; its format has X_ADVANCE_DEVICE, and X_PLACEMENT_DEVICE as well
  * where the placement goes along with it, from right to left.
  */
-export type PairValue = { format: number; v: ValueRecord; vary?: number | undefined } | null;
+export type PairValue = { format: number; v: ValueRecord; vary?: number | ValueVariation | undefined } | null;
 
-export function pairValue(v: ValueRecord, vertical = false): PairValue {
-  return { format: valueFormat(v) || (vertical ? Y_ADVANCE : X_ADVANCE), v };
+export function pairValue(v: ValueRecord, vertical = false, vary?: ValueVariation): PairValue {
+  return { format: valueFormat(v, vary) || (vertical ? Y_ADVANCE : X_ADVANCE), v, ...(vary && { vary }) };
 }
 
 /** The values of a pair's first and second glyph. */
@@ -71,16 +71,23 @@ const DEVICE_BYTES = 6;
 const DEVICE_FIELDS = [X_PLACEMENT_DEVICE, Y_PLACEMENT_DEVICE, X_ADVANCE_DEVICE, Y_ADVANCE_DEVICE] as const;
 
 function writePairValues(w: BinaryWriter, { f1, f2 }: Formats, values: PairValues | undefined, devices: DeviceTables): void {
+  const writeDevices = (f: number, pv: PairValue | undefined) => {
+    DEVICE_FIELDS.forEach((field, idx) => {
+      if (!(f & field)) return;
+      const vary = pv?.vary;
+      const index =
+        vary === undefined
+          ? undefined
+          : typeof vary === "number"
+            ? (pv!.format & field) ? vary : undefined
+            : vary[idx as 0 | 1 | 2 | 3];
+      w.uint16(index === undefined ? 0 : devices.offset(index));
+    });
+  };
   writeValue(w, f1, values?.v1?.v);
-  const v1 = values?.v1;
-  for (const field of DEVICE_FIELDS) {
-    if (f1 & field) w.uint16(v1?.vary === undefined || !(v1.format & field) ? 0 : devices.offset(v1.vary));
-  }
+  writeDevices(f1, values?.v1);
   writeValue(w, f2, values?.v2?.v);
-  const v2 = values?.v2;
-  for (const field of DEVICE_FIELDS) {
-    if (f2 & field) w.uint16(v2?.vary === undefined || !(v2.format & field) ? 0 : devices.offset(v2.vary));
-  }
+  writeDevices(f2, values?.v2);
 }
 
 function formatsOf(pairs: Iterable<PairValues>): Formats {
@@ -278,12 +285,14 @@ class Batch {
   }
 }
 
-/** Consecutive rules, a new batch starting where a rule overlaps a different class of the last one. */
-function batchRules(rules: ClassPair[]): Batch[] {
+/** Consecutive rules, a new batch starting where a rule overlaps a different class or at an explicit `subtable;` break. */
+function batchRules(rules: ClassPair[], subtableBreaks?: readonly number[]): Batch[] {
+  const breaks = subtableBreaks && subtableBreaks.length > 0 ? new Set(subtableBreaks) : null;
   const batches: Batch[] = [];
-  for (const rule of rules) {
+  for (let i = 0; i < rules.length; i++) {
+    const rule = rules[i];
     let batch = batches[batches.length - 1];
-    if (!batch?.accepts(rule)) {
+    if (!batch || breaks?.has(i) || !batch.accepts(rule)) {
       batch = new Batch();
       batches.push(batch);
     }
@@ -361,8 +370,8 @@ function encodeOverlapping(batches: Batch[]): Uint8Array[] {
  * The subtables of a pair positioning lookup: glyph pairs first, then class
  * pairs as fontTools feaLib 4.69 builds them.
  */
-export function encodePairs(glyphPairs: Iterable<GlyphPair>, classPairs: ClassPair[]): Uint8Array[] {
-  const groups = connectedBatches(batchRules(classPairs));
+export function encodePairs(glyphPairs: Iterable<GlyphPair>, classPairs: ClassPair[], subtableBreaks?: readonly number[]): Uint8Array[] {
+  const groups = connectedBatches(batchRules(classPairs, subtableBreaks));
   return [
     ...encodeGlyphPairs(glyphPairs),
     ...groups.flatMap((group) => (group.length === 1 ? encodeClassRules(group[0].rules) : encodeOverlapping(group))),

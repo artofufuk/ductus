@@ -509,4 +509,38 @@ print(json.dumps([min(ids), names]))`;
     const tag = String.fromCharCode(stat[lastAxis], stat[lastAxis + 1], stat[lastAxis + 2], stat[lastAxis + 3]);
     assert.equal(tag, "ital");
   });
+
+  it("enumerates project glyphs a constant number of times when autohinting variable TTFs", () => {
+    const countEnumerations = (glyphCount: number): number => {
+      const base = variableProject(12);
+      const glyphs: Record<string, (typeof base.glyphs)[string]> = {};
+      const m1 = base.masters[1].id;
+      const m2 = base.masters[2].id;
+      for (let i = 0; i < glyphCount; i++) {
+        const name = `g${i}`;
+        glyphs[name] = {
+          ...glyph(name, 0x41 + i, [rect(20, 0, 420, 700)]),
+          layers: {
+            [m1]: { advanceWidth: 460, contours: [rect(30, 0, 410, 700)], anchors: [], components: [] },
+            [m2]: { advanceWidth: 560, contours: [rect(10, 0, 500, 700)], anchors: [], components: [] },
+          },
+        };
+      }
+      let enumerations = 0;
+      const tracked = new Proxy(glyphs, {
+        ownKeys(target) {
+          enumerations++;
+          return Reflect.ownKeys(target);
+        },
+      });
+      const result = compileVariableTTF({ ...base, glyphs: tracked }, { autohint: true });
+      assert.equal(result.report.validation?.ok, true);
+      return enumerations;
+    };
+
+    const small = countEnumerations(50);
+    const large = countEnumerations(200);
+    assert.equal(large, small, `expected constant glyph enumerations regardless of N, got ${small} (50) vs ${large} (200)`);
+    assert.ok(large <= 20, `unexpectedly high glyph enumeration count: ${large}`);
+  });
 });

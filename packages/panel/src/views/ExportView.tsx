@@ -132,7 +132,8 @@ export function ExportView({ standalone = false, onShowGlyph }: { standalone?: b
       signal: controller.signal,
       onProgress: (fraction: number, label: string) => setStatus(`${Math.round(fraction * 100)}% · ${label}`),
     };
-    const notes = isFolder ? await saveFolderInSlices(system, target, wantedExport(snapshot, name), control) : await saveFileInSlices(system, target, wantedExport(snapshot, name), control);
+    const lazyWanted = () => wantedExport(snapshot, name);
+    const notes = isFolder ? await saveFolderInSlices(system, target, lazyWanted, control) : await saveFileInSlices(system, target, lazyWanted, control);
     if (isInColor && isForEditors) notes.push("The colors of the letters: this format has the outlines only");
     return { target, notes: [...new Set(notes)] };
   };
@@ -142,7 +143,7 @@ export function ExportView({ standalone = false, onShowGlyph }: { standalone?: b
     if (errorCount > 0 && !(await askUser(`The Font Has ${counted(errorCount, "Critical Problem")}`, "Letters may look wrong or be missing in other programs. Checks shows which ones, and leads to them. Do you want to export anyway?"))) return;
     const system = nodeSystem();
     if (!system) {
-      await download(wantedExport(snapshot, baseName(snapshot)), {
+      await download(() => wantedExport(snapshot, baseName(snapshot)), {
         signal: controller.signal,
         onProgress: (fraction, label) => setStatus(`${Math.round(fraction * 100)}% · ${label}`),
       });

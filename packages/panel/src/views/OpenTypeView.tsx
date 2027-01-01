@@ -2,6 +2,7 @@ import { highlightText } from "../lib/highlight";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icons";
 import { ToolbarFooter } from "../components/ToolbarFooter";
+import { compileFeaLayout, type FeaDiagnostic } from "@ductus/compiler";
 import { applyFeatureCode, generateFeatures, hasFeature, setFeatureEnabled } from "@ductus/font-engine";
 import { copyText } from "../lib/clipboard";
 import { useStudio } from "../state/project-store";
@@ -30,12 +31,22 @@ const FEATURE_NAMES: Record<string, string> = {
   c2sc: "Small Capitals from Capitals",
   case: "Case-Sensitive Forms",
   ccmp: "Glyph Composition",
+  curs: "Cursive Positioning",
   dnom: "Denominators",
+  fin2: "Terminal Forms #2",
+  fin3: "Terminal Forms #3",
+  fina: "Terminal Forms",
+  halt: "Alternate Half Widths",
   hist: "Historical Forms",
+  init: "Initial Forms",
+  isol: "Isolated Forms",
   lnum: "Lining Figures",
+  med2: "Medial Forms #2",
+  medi: "Medial Forms",
   numr: "Numerators",
   onum: "Oldstyle Figures",
   ordn: "Ordinals",
+  palt: "Proportional Alternate Widths",
   pnum: "Proportional Figures",
   rlig: "Required Ligatures",
   rvrn: "Required Variation Alternates",
@@ -45,6 +56,9 @@ const FEATURE_NAMES: Record<string, string> = {
   sups: "Superscript",
   swsh: "Swash",
   titl: "Titling Alternates",
+  vhal: "Alternate Vertical Half Metrics",
+  vkrn: "Vertical Kerning",
+  vpal: "Proportional Alternate Vertical Metrics",
   zero: "Slashed Zero"
 };
 
@@ -93,6 +107,60 @@ export function OpenTypeView() {
 
   const lineCount = useMemo(() => Math.max(1, unifiedFea.split("\n").length), [unifiedFea]);
 
+  const glyphIds = useMemo(() => {
+    const names = [
+      ".notdef",
+      "space",
+      ...(project.glyphOrder ?? []),
+      ...Object.keys(project.glyphs),
+    ];
+    const ids = new Map<string, number>();
+    for (const name of names) {
+      if (!ids.has(name) && (name === ".notdef" || name === "space" || project.glyphs[name])) {
+        ids.set(name, ids.size);
+      }
+    }
+    return ids;
+  }, [project.glyphOrder, project.glyphs]);
+
+  const [diagnostics, setDiagnostics] = useState<FeaDiagnostic[]>([]);
+  useEffect(() => {
+    if (!showCode) return;
+    const timer = window.setTimeout(() => {
+      try {
+        const result = compileFeaLayout(unifiedFea, glyphIds, { positioningFromData: [] });
+        setDiagnostics(result.diagnostics);
+      } catch (err) {
+        setDiagnostics([{ line: 1, severity: "error", message: err instanceof Error ? err.message : String(err) }]);
+      }
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [showCode, unifiedFea, glyphIds]);
+
+  const diagnosticsByLine = useMemo(() => {
+    const map = new Map<number, FeaDiagnostic[]>();
+    for (const entry of diagnostics) {
+      const list = map.get(entry.line);
+      if (list) list.push(entry);
+      else map.set(entry.line, [entry]);
+    }
+    return map;
+  }, [diagnostics]);
+
+  const jumpToLine = (line: number) => {
+    const el = textareaRef.current;
+    if (!el) return;
+    const lines = unifiedFea.split("\n");
+    const target = Math.max(1, Math.min(lines.length, line));
+    let offset = 0;
+    for (let i = 0; i < target - 1; i++) offset += lines[i].length + 1;
+    el.focus();
+    el.setSelectionRange(offset, offset + (lines[target - 1]?.length ?? 0));
+    el.scrollTop = Math.max(0, (target - 3) * 16);
+    if (gutterRef.current) gutterRef.current.scrollTop = el.scrollTop;
+    if (backdropRef.current) backdropRef.current.scrollTop = el.scrollTop;
+  };
+
   const { highlightedNodes, matchCount } = useMemo(() => {
     const q = showFilter ? filter.trim() : "";
     if (!q) {
@@ -136,7 +204,8 @@ export function OpenTypeView() {
     const known = new Set(OPENTYPE_FEATURES.map(({ tag }) => tag));
     const own = new Set([...project.features.filter(({ code }) => code.trim()).map(({ tag }) => tag), ...[...generatedFea.matchAll(/^feature (\w{4}) /gm)].map(([, tag]) => tag)]);
     const others = [...own].filter((tag) => !known.has(tag) && tag !== "mkmk").sort();
-    return [...OPENTYPE_FEATURES, ...others.map((tag): OtFeatureDef => ({ tag, name: featureName(tag), group: "GSUB" }))];
+    const GPOS_TAGS = new Set(["kern", "vkrn", "mark", "mkmk", "curs", "dist", "palt", "halt", "vpal", "vhal"]);
+    return [...OPENTYPE_FEATURES, ...others.map((tag): OtFeatureDef => ({ tag, name: featureName(tag), group: GPOS_TAGS.has(tag) ? "GPOS" : "GSUB" }))];
   }, [project.features, generatedFea]);
 
   const visible = useMemo(() => {
@@ -205,14 +274,27 @@ export function OpenTypeView() {
       )}
 
       {showCode ? (
-        <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
+        <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
           <div className="ai-fea-ide">
             <div ref={gutterRef} className="ai-fea-gutter ai-mono" aria-hidden="true">
-              {Array.from({ length: lineCount }, (_, i) => (
-                <div key={i + 1} className="ai-fea-ln">
-                  {i + 1}
-                </div>
-              ))}
+              {Array.from({ length: lineCount }, (_, i) => {
+                const ln = i + 1;
+                const entries = diagnosticsByLine.get(ln);
+                const severity = entries?.some((d) => d.severity === "error")
+                  ? "is-error"
+                  : entries?.length
+                    ? "is-warning"
+                    : "";
+                return (
+                  <div
+                    key={ln}
+                    className={`ai-fea-ln ${severity}`}
+                    title={entries?.map((d) => d.message).join("\n")}
+                  >
+                    {ln}
+                  </div>
+                );
+              })}
             </div>
             <div className="ai-fea-editor-wrap">
               <pre ref={backdropRef} className="ai-fea-backdrop ai-mono" aria-hidden="true">
@@ -233,6 +315,22 @@ export function OpenTypeView() {
               />
             </div>
           </div>
+          {diagnostics.length > 0 && (
+            <div className="ai-fea-diagnostics ai-mono" role="log" aria-label="OpenType diagnostics">
+              {diagnostics.slice(0, 20).map((entry, idx) => (
+                <button
+                  key={`${entry.line}-${idx}`}
+                  type="button"
+                  className={`ai-fea-diag-row ${entry.severity === "error" ? "is-error" : "is-warning"}`}
+                  onClick={() => jumpToLine(entry.line)}
+                  title={entry.message}
+                >
+                  <span className="ai-fea-diag-ln">L{entry.line}</span>
+                  <span className="ai-fea-diag-msg">{entry.message}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       ) : (
         <div style={{ flex: 1, minHeight: 0, display: "flex" }}>

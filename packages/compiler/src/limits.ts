@@ -15,6 +15,18 @@ const METRIC_RANGES: Record<Exclude<keyof FontVerticalMetrics, "lines">, Range> 
   baseline: INT16,
   italicAngle: [-90, 90],
   lineGap: INT16,
+  underlinePosition: INT16,
+  underlineThickness: INT16,
+  strikeoutSize: INT16,
+  strikeoutPosition: INT16,
+  subscriptXSize: INT16,
+  subscriptYSize: INT16,
+  subscriptXOffset: INT16,
+  subscriptYOffset: INT16,
+  superscriptXSize: INT16,
+  superscriptYSize: INT16,
+  superscriptXOffset: INT16,
+  superscriptYOffset: INT16,
 };
 
 const TRANSFORM_FIELDS = ["xScale", "yScale", "xyScale", "yxScale", "xOffset", "yOffset"] as const;
@@ -44,8 +56,9 @@ class LimitCheck {
     return this.unlessFine(metrics, () => {
       const fitted: FontVerticalMetrics = { ...metrics };
       for (const [name, range] of Object.entries(METRIC_RANGES) as [Exclude<keyof FontVerticalMetrics, "lines">, Range][]) {
-        const missing = name === "unitsPerEm" && !metrics[name];
-        if (!missing) fitted[name] = this.fit(metrics[name], range, `${where}${name}`);
+        const value = metrics[name];
+        const missing = (name === "unitsPerEm" && !value) || value === undefined;
+        if (!missing) fitted[name] = this.fit(value, range, `${where}${name}`);
       }
       if (metrics.lines) {
         const lines = { ...metrics.lines };

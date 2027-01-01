@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import type { FontProject } from "@ductus/shared";
-import { checkCompatibility, contoursBounds, decomposeGlyph, generateFeatures, instantiateProject, parseDesignspace, parseGlyphs, parseGlyphsPackage, serializeGlyphs, serializeUfoSources, verticalKerningOfMaster } from "../index.js";
+import { checkCompatibility, contoursBounds, decomposeGlyph, generateFeatures, instantiateProject, parseDesignspace, parseGlyphs, parseGlyphsPackage, serializeGlyphs, serializeGlyphsWithNotes, serializeUfoSources, verticalKerningOfMaster } from "../index.js";
 import { serializeMasterUfo } from "../ufo/font.js";
 import { packed } from "../packed-glyph.js";
 import { compileAllFormats, openFontFile } from "../node/index.js";
@@ -333,5 +333,73 @@ describe("fonts opened by their path", () => {
     assert.deepEqual(back.verticalKerningClasses, project.verticalKerningClasses);
     // Bold has no kerning of its own, which does not mean that it has none
     for (const { id } of back.masters) assert.deepEqual(verticalKerningOfMaster(back, id).map(({ left, right, value }) => ({ left, right, value })), project.verticalKerning);
+  });
+
+  it("preserves sparse masters, native Glyphs 3 stems and overshoots, disabled auto-gen features, status, vhea, and color contours", () => {
+    const baseMetrics = {
+      unitsPerEm: 1000, ascender: 800, descender: -200, capHeight: 700, xHeight: 500, baseline: 0, italicAngle: 0, lineGap: 0,
+      lines: { vhea: { ascender: 500, descender: -500, lineGap: 0 }, win: { ascent: 850, descent: 250, top: 920, bottom: -260 }, useTypo: false },
+    };
+    const project = makeBaseProject({
+      A: makeGlyph("A", 0x41, 500, [{ ...rectCCW(0, 0, 400, 700), fill: "#ff0000" }], {
+        status: "approved",
+        label: 2,
+        note: "check stroke",
+        layers: {
+          m550: { advanceWidth: 550, contours: [rectCCW(0, 0, 450, 700)], anchors: [], components: [] },
+          m700: { advanceWidth: 650, contours: [rectCCW(0, 0, 500, 700)], anchors: [], components: [] },
+        },
+      }),
+      B: makeGlyph("B", 0x42, 500, [rectCCW(0, 0, 400, 700)], {
+        layers: { m700: { advanceWidth: 650, contours: [rectCCW(0, 0, 500, 700)], anchors: [], components: [] } },
+      }),
+      C: makeGlyph("C", 0x43, 500, [rectCCW(0, 0, 400, 700)]),
+      D: makeGlyph("D", 0x44, 500, [rectCCW(0, 0, 400, 700)], {
+        layers: { m700: { advanceWidth: 700, contours: [rectCCW(0, 0, 600, 700)], anchors: [], components: [] } },
+      }),
+      E: makeGlyph("E", 0x45, 500, [rectCCW(0, 0, 400, 700)]),
+    });
+    project.axes = [{ tag: "wght", name: "Weight", min: 300, default: 400, max: 700, map: [[-1, -1], [0, 0], [0.5, 0.75], [1, 1]] }];
+    project.metrics = baseMetrics;
+    project.masters = [
+      { id: "m400", name: "Regular", location: { wght: 400 }, metrics: baseMetrics, hinting: { zones: [{ position: 700, overshoot: 15 }], horizontalStems: [70], verticalStems: [85] } },
+      { id: "m550", name: "Medium", location: { wght: 550 }, metrics: baseMetrics },
+      { id: "m700", name: "Bold", location: { wght: 700 }, metrics: baseMetrics },
+    ];
+    project.verticalText = true;
+    project.panose = [2, 0, 5, 3, 0, 0, 0, 0, 0, 0];
+    project.embedding = 4;
+    project.weightClass = 450;
+    project.note = "family note";
+    project.features = [{ tag: "liga", title: "liga", enabled: false, autoGenerate: true, code: "" }];
+
+    const { text, notes } = serializeGlyphsWithNotes(project);
+    assert.ok(notes.some((n) => n.includes("Color")));
+    assert.match(text, /over = 15;/);
+    assert.match(text, /stemValues = \(\s*70,\s*85\s*\);/);
+
+    const { project: back } = parseGlyphs(text);
+    // All 3 masters preserved (even though Bold has only 2 of 5 glyphs).
+    assert.equal(back.masters.length, 3);
+    assert.equal(back.axes[0].min, 300);
+    assert.deepEqual(back.axes[0].map, project.axes[0].map);
+    // Missing D at 550 must not be invented -> width interpolates cleanly across 5 places.
+    assert.equal(back.glyphs.D.layers?.m550, undefined);
+    for (const wght of [400, 475, 550, 625, 700]) {
+      assert.equal(instantiateProject(back, { wght }).glyphs.D.advanceWidth, instantiateProject(project, { wght }).glyphs.D.advanceWidth);
+    }
+    assert.deepEqual(back.panose, project.panose);
+    assert.equal(back.embedding, 4);
+    assert.equal(back.weightClass, 450);
+    assert.equal(back.note, "family note");
+    assert.equal(back.verticalText, true);
+    assert.deepEqual(back.metrics.lines?.vhea, baseMetrics.lines.vhea);
+    assert.equal(back.metrics.lines?.win?.top, 920);
+    assert.equal(back.metrics.lines?.win?.bottom, -260);
+    assert.equal(back.glyphs.A.status, "approved");
+    assert.equal(back.glyphs.A.label, 2);
+    assert.equal(back.glyphs.A.note, "check stroke");
+    assert.equal(back.glyphs.A.contours[0].fill, "#ff0000");
+    assert.equal(back.features.find((f) => f.tag === "liga")?.enabled, false);
   });
 });

@@ -14,7 +14,7 @@ export interface WebTestOptions {
 }
 
 /** Features that programs apply by themselves, and that nobody switches. */
-const ALWAYS_ON = /^(ccmp|locl|mark|mkmk|init|medi|fina|isol|rlig|rclt|rvrn|abv[fms]|blw[fms]|akhn|half|haln|nukt|pref|pres|psts|pstf|rkrf|rphf|vatu|cjct|dist|curs|size|aalt|ljmo|vjmo|tjmo)$/;
+const ALWAYS_ON = /^(ccmp|locl|mark|mkmk|init|medi|med2|fina|fin2|fin3|isol|rlig|rclt|rvrn|abv[fms]|blw[fms]|akhn|half|haln|nukt|pref|pres|psts|pstf|rkrf|rphf|vatu|cjct|dist|curs|size|aalt|ljmo|vjmo|tjmo)$/;
 /** Of the others, those that are on until somebody switches them off. */
 const DEFAULT_ON = new Set(["kern", "liga", "clig", "calt"]);
 

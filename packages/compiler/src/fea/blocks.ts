@@ -1,6 +1,6 @@
 /** Feature and lookup blocks: which rules go under which language systems. */
 import { AaltFeature } from "./aalt.js";
-import { LAYOUT_TABLES, newScope, tag4, type LangSysKey, type Scope } from "./builder.js";
+import { newScope, tag4, type LangSysKey, type Scope } from "./builder.js";
 import type { FeaContext } from "./context.js";
 import type { Outcome } from "./diagnostics.js";
 import { MarkSets } from "./flags.js";
@@ -20,7 +20,6 @@ const RULES: ReadonlyMap<string, RuleCompiler> = new Map([
   ["pos", positioningRule],
   ["position", positioningRule],
   ["enum", positioningRule],
-  ["markClass", (): Outcome => "done"], // read before any block, see compileFeaLayout()
 ]);
 
 const LANGUAGE_FLAGS = new Set(["include_dflt", "exclude_dflt", "required"]);
@@ -81,11 +80,14 @@ export class BlockCompiler {
     const name = statement.tokens[1]?.text;
     if (!isNamedBlock(statement) || named.has(name) || statement.trailer?.[0]?.text !== name) return "unsupported";
     named.set(name, null); // empty until its first rule
-    const scope: Scope = { ...(outer ?? newScope()), current: null, lookupName: name };
+    const scope: Scope = { ...(outer ?? newScope()), current: null, lookupName: name, failedIgnores: [] };
     this.rules(scope, statement.block ?? []);
     if (outer) {
       outer.current = null;
       outer.flags = scope.flags; // a lookupflag inside a feature's lookup block stays in force
+      outer.script = scope.script;
+      outer.language = scope.language;
+      outer.langsys = scope.langsys;
     }
     return "done";
   }
@@ -101,15 +103,39 @@ export class BlockCompiler {
 
   private rule(scope: Scope, statement: Statement): Outcome {
     if (scope.feature === "aalt" && scope.lookupName === null) return this.aalt!.rule(statement);
-    const head = statement.tokens[0]?.text;
+    const t = statement.tokens;
+    const head = t[0]?.text;
     if (statement.block) return head === "lookup" && scope.lookupName === null ? this.lookupBlock(scope, statement) : "unsupported";
+    if (head?.startsWith("@") && t[1]?.text === "=") return this.ctx.glyphs.defineClass(statement);
+    if (head === "markClass") return this.ctx.glyphs.defineMarkClass(statement);
+    if (head === "anchorDef") return this.ctx.glyphs.defineAnchor(statement);
+    if (head === "valueRecordDef") return this.ctx.glyphs.defineValueRecord(statement);
+    if (head === "subtable" && t.length === 1) {
+      if (scope.current?.kind === "pair") {
+        const breaks = scope.current.subtableBreaks ?? (scope.current.subtableBreaks = []);
+        breaks.push(scope.current.classPairs.length);
+      } else {
+        this.ctx.diagnostics.warn(statement, "has no effect outside a pair positioning lookup; kept surrounding rules");
+      }
+      return "done";
+    }
     if (head === "lookupflag") return this.markSets.flagRule(scope, statement);
-    if (scope.feature !== null && scope.lookupName === null) {
+    if (scope.feature !== null) {
       if (head === "script") return this.scriptRule(scope, statement);
       if (head === "language") return this.languageRule(scope, statement);
-      if (head === "lookup") return this.lookupReference(scope, statement);
+      if (head === "lookup" && scope.lookupName === null) return this.lookupReference(scope, statement);
     }
-    return RULES.get(head)?.(this.ctx, scope, statement) ?? "unsupported";
+    const outcome = RULES.get(head)?.(this.ctx, scope, statement) ?? "unsupported";
+    if (head === "ignore" && outcome === "unsupported") {
+      scope.failedIgnores.push(statement.line);
+    } else if (
+      scope.failedIgnores.length > 0 &&
+      (head === "sub" || head === "substitute" || head === "rsub" || head === "reversesub" || head === "pos" || head === "position" || head === "enum")
+    ) {
+      const lines = scope.failedIgnores.map((l) => `line ${l}`).join(", ");
+      this.ctx.diagnostics.warn(statement, `depends on an unsupported ignore rule (${lines}) that was skipped`);
+    }
+    return outcome;
   }
 
   /** `script TAG;` selects the script's default language and resets the lookup flag. */
@@ -130,11 +156,7 @@ export class BlockCompiler {
     const lang = tag4(tokens[1].text);
     this.ctx.builder.setLanguage(scope, lang, !flags.includes("exclude_dflt"));
     if (flags.includes("required") && scope.feature !== null) {
-      const key = `${scope.script}/${lang}`;
-      for (const table of LAYOUT_TABLES) {
-        const existing = this.ctx.builder.required[table].get(key);
-        if (existing === undefined) this.ctx.builder.required[table].set(key, scope.feature);
-      }
+      scope.requiredKeys.add(`${scope.script}/${lang}`);
     }
     return "done";
   }

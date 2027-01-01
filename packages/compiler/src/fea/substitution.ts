@@ -159,13 +159,18 @@ function multipleRule(ctx: FeaContext, scope: Scope, rule: Statement, items: Ite
       const input = ctx.glyphs.id(name, rule);
       if (input === null) return "done";
       const seq: number[] = [];
+      let omitted = false;
       for (const slot of ruleOutputs) {
         const outName = slot.length === 1 ? slot[0] : slot[k];
-        if (ctx.glyphs.isOmitted(outName)) continue;
+        if (ctx.glyphs.isOmitted(outName)) {
+          omitted = true;
+          break;
+        }
         const outId = ctx.glyphs.id(outName, rule);
         if (outId === null) return "done";
         seq.push(outId);
       }
+      if (omitted) continue;
       pairs.push({ input: [input], output: seq });
     }
     return pairs;
@@ -268,7 +273,7 @@ function chainedLookup(
   return { index: builder.add(lookup).index, lookup };
 }
 
-/** `sub a from [b c];` and contextual `sub x a' y from [b c];`. */
+/** `sub a from [b c];`, `sub [a b] from [c d];`, and their contextual forms. */
 function alternateRule(ctx: FeaContext, scope: Scope, rule: Statement, from: number): Outcome {
   const t = rule.tokens;
   const items = parseItems(ctx.glyphs, t, 1, from);
@@ -277,29 +282,37 @@ function alternateRule(ctx: FeaContext, scope: Scope, rule: Statement, from: num
   const alternates = ctx.glyphs.ids(choice.value, rule);
   if (!alternates) return "done";
   if (!items.some((x) => x.marked)) {
-    if (items.length !== 1 || items[0].glyphs.length !== 1) return "unsupported";
-    const [name] = items[0].glyphs;
-    const glyph = ctx.glyphs.id(name, rule);
-    if (glyph === null) return "done";
+    if (items.length !== 1) return "unsupported";
+    const kept = items[0].glyphs.filter((name) => !ctx.glyphs.isOmitted(name));
+    if (kept.length === 0) return "done";
     const lookup = ctx.builder.lookupFor(scope, "alternate");
     if (!lookup) return "unsupported";
-    if (lookup.alternates.has(glyph)) {
-      ctx.diagnostics.warn(rule, `gives '${name}' alternates twice in one lookup; kept the first rule`, "GSUB");
-    } else {
-      lookup.alternates.set(glyph, alternates);
+    for (const name of kept) {
+      const glyph = ctx.glyphs.id(name, rule);
+      if (glyph === null) return "done";
+      if (lookup.alternates.has(glyph)) {
+        ctx.diagnostics.warn(rule, `gives '${name}' alternates twice in one lookup; kept the first rule`, "GSUB");
+      } else {
+        lookup.alternates.set(glyph, alternates);
+      }
     }
     return "done";
   }
   const context = splitContext(items);
-  if (!context || context.input.length !== 1 || context.input[0].glyphs.length !== 1) return "unsupported";
+  if (!context || context.input.length !== 1) return "unsupported";
+  const kept = context.input[0].glyphs.filter((name) => !ctx.glyphs.isOmitted(name));
+  if (kept.length === 0) return "done";
   const resolved = resolveContext(ctx, context, rule);
   if (!resolved) return "done";
   const chain = ctx.builder.lookupFor(scope, "chainsubst");
   if (!chain) return "unsupported";
-  const [name] = context.input[0].glyphs;
-  const glyph = ctx.glyphs.id(name, rule);
-  if (glyph === null) return "done";
-  const target = ctx.builder.add({ kind: "alternate", flags: chain.flags, alternates: new Map([[glyph, alternates]]), chained: true });
+  const mapping = new Map<number, number[]>();
+  for (const name of kept) {
+    const glyph = ctx.glyphs.id(name, rule);
+    if (glyph === null) return "done";
+    mapping.set(glyph, alternates);
+  }
+  const target = ctx.builder.add({ kind: "alternate", flags: chain.flags, alternates: mapping, chained: true });
   chain.rules.push({ ...resolved, lookups: [{ at: 0, lookup: target.index }] });
   return "done";
 }

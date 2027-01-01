@@ -32,9 +32,9 @@ export function attachmentRule(ctx: FeaContext, scope: Scope, rule: Statement, k
 
 /** `pos cursive a <anchor 0 0> <anchor 500 0>;` */
 function cursiveRule(ctx: FeaContext, scope: Scope, rule: Statement, names: string[], at: number): Outcome {
-  const entry = ctx.glyphs.anchor(rule.tokens, at);
+  const entry = ctx.glyphs.anchor(rule.tokens, at, rule);
   if (!entry) return "unsupported";
-  const exit = ctx.glyphs.anchor(rule.tokens, entry.next);
+  const exit = ctx.glyphs.anchor(rule.tokens, entry.next, rule);
   if (exit?.next !== rule.tokens.length) return "unsupported";
   const ids = ctx.glyphs.nonEmptyIds(names, rule);
   if (!ids) return "done";
@@ -48,7 +48,7 @@ function cursiveRule(ctx: FeaContext, scope: Scope, rule: Statement, names: stri
  * `[<anchor> mark @CLASS]*` from `at` on, and for a ligature more of them
  * after each `ligComponent`. As in feaLib, one list names a mark class once.
  */
-function parseComponents(glyphs: GlyphScope, t: Token[], at: number, ligature: boolean): AnchorsByClass[] | null {
+function parseComponents(glyphs: GlyphScope, t: Token[], at: number, ligature: boolean, rule?: Statement): AnchorsByClass[] | null {
   const components: AnchorsByClass[] = [new Map()];
   let i = at;
   while (i < t.length) {
@@ -57,7 +57,7 @@ function parseComponents(glyphs: GlyphScope, t: Token[], at: number, ligature: b
       i++;
       continue;
     }
-    const anchor = glyphs.anchor(t, i);
+    const anchor = glyphs.anchor(t, i, rule);
     if (!anchor) return null;
     i = anchor.next;
     if (t[i]?.text !== "mark") {
@@ -75,7 +75,7 @@ function parseComponents(glyphs: GlyphScope, t: Token[], at: number, ligature: b
 
 /** `pos base a <anchor 250 500> mark @TOP;`, `pos mark ...` and `pos ligature ...` */
 function markRule(ctx: FeaContext, scope: Scope, rule: Statement, keyword: MarkTarget, names: string[], at: number): Outcome {
-  const components = parseComponents(ctx.glyphs, rule.tokens, at, keyword === "ligature");
+  const components = parseComponents(ctx.glyphs, rule.tokens, at, keyword === "ligature", rule);
   if (!components) return "unsupported";
   const ids = ctx.glyphs.nonEmptyIds(names, rule);
   if (!ids) return "done";

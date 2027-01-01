@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { describe, it } from "node:test";
 import { promisify } from "node:util";
-import { generateFeatures, instantiateProject } from "../index.js";
+import { generateFeatures, instantiateProject, setUnitsPerEm } from "../index.js";
 import { makeBaseProject, makeGlyph, needsFontTools, rectCCW } from "./helpers.js";
 
 const execFileAsync = promisify(execFile);
@@ -263,5 +263,134 @@ print("FEA_OK")
     project.verticalKerning = [{ left: "@MMK_L_flat", right: "two", value: -50 }, { left: "one", right: "two", value: -10, exception: true }];
     project.verticalKerningClasses = { left: { "@MMK_L_flat": ["one", "three"] }, right: {} };
     assert.match(generateFeatures(project), /@V_MMK_L_flat = \[one three\];[\s\S]*feature vkrn \{\n {2}pos one two <0 0 0 -10>;\n {2}enum pos @V_MMK_L_flat two <0 0 0 -50>;\n\} vkrn;/);
+  });
+
+  it("evaluates variable positioning scalars in static instances and scales only values on UPM change", () => {
+    const project = makeBaseProject({ A: makeGlyph("A", 0x41, 500, [rectCCW(0, 0, 400, 700)]) });
+    project.axes = [{ tag: "wght", name: "Weight", min: 400, default: 400, max: 700 }];
+    project.masters = [
+      { id: "m400", name: "Regular", location: { wght: 400 }, metrics: project.metrics },
+      { id: "m700", name: "Bold", location: { wght: 700 }, metrics: project.metrics },
+    ];
+    project.features = [
+      { tag: "cpsp", title: "cpsp", enabled: true, autoGenerate: false, code: "pos A <(wght=400:5 wght=700:20) 0 (wght=400:10 wght=700:40) 0>;" },
+    ];
+    const mid = instantiateProject(project, { wght: 550 });
+    assert.equal(mid.features.find((f) => f.tag === "cpsp")?.code, "pos A <13 0 25 0>;");
+    const scaled = setUnitsPerEm(project, 2000);
+    assert.equal(scaled.features.find((f) => f.tag === "cpsp")?.code, "pos A <(wght=400:10 wght=700:40) 0 (wght=400:20 wght=700:80) 0>;");
+  });
+
+  it("evaluates conditionset and variation blocks in static instances and keeps conditionset bounds unscaled on UPM change", () => {
+    const project = makeBaseProject({
+      A: makeGlyph("A", 0x41, 500, [rectCCW(0, 0, 400, 700)]),
+      "A.alt": makeGlyph("A.alt", null, 500, [rectCCW(0, 0, 420, 700)]),
+      "A.heavy": makeGlyph("A.heavy", null, 500, [rectCCW(0, 0, 450, 700)]),
+      B: makeGlyph("B", 0x42, 500, [rectCCW(0, 0, 400, 700)]),
+      "B.alt": makeGlyph("B.alt", null, 500, [rectCCW(0, 0, 430, 700)]),
+    });
+    project.axes = [
+      { tag: "wght", name: "Weight", min: 400, default: 400, max: 900 },
+      { tag: "wdth", name: "Width", min: 75, default: 100, max: 125 },
+    ];
+    project.masters = [
+      { id: "m0", name: "Regular", location: { wght: 400, wdth: 100 }, metrics: project.metrics },
+      { id: "m1", name: "Black", location: { wght: 900, wdth: 100 }, metrics: project.metrics },
+    ];
+    project.rawFeaHeader = [
+      "conditionset heavy { wght 600 900; } heavy;",
+      "conditionset wide_heavy { wght 700 900; wdth 110 125; } wide_heavy;",
+      "variation rclt heavy { sub A by A.heavy; } rclt;",
+      "variation rclt wide_heavy { sub A by A.alt; } rclt;",
+      "variation rvrn heavy { sub A' B by B.alt; } rvrn;",
+    ].join("\n");
+    const light = instantiateProject(project, { wght: 450, wdth: 100 });
+    assert.equal(light.features.find((f) => f.tag === "rclt"), undefined);
+    assert.equal(light.rawFeaHeader, undefined);
+    const heavy = instantiateProject(project, { wght: 750, wdth: 115 });
+    // First matching variation block wins for overlapping rclt conditions.
+    assert.equal(heavy.features.find((f) => f.tag === "rclt")?.code, "sub A by A.heavy;");
+    // rvrn maps to ccmp for static fonts, preserving contextual rules.
+    assert.equal(heavy.features.find((f) => f.tag === "ccmp")?.code, "sub A' B by B.alt;");
+    // setUnitsPerEm must not scale conditionset bounds.
+    const scaled = setUnitsPerEm(project, 2000);
+    assert.ok(scaled.rawFeaHeader?.includes("wght 600 900;"));
+    assert.ok(scaled.rawFeaHeader?.includes("wdth 110 125;"));
+  });
+
+  it("orders manual ccmp and calt around joining features, detects NKo/Adlam/Rohg/Mong, and marks extended RTL cursive glyphs", () => {
+    const box = [rectCCW(0, 0, 400, 600)];
+    const project = makeBaseProject({
+      a: makeGlyph("a", 0x61, 400, box),
+      "a.fina": makeGlyph("a.fina", null, 400, box),
+      "uni0628": makeGlyph("uni0628", 0x0628, 400, box),
+      "uni0628.init": makeGlyph("uni0628.init", null, 400, box),
+      "uni0628.medi": makeGlyph("uni0628.medi", null, 400, box),
+      "uni0628.fina": makeGlyph("uni0628.fina", null, 400, box),
+      "alef-nko": makeGlyph("alef-nko", null, 400, box),
+      "adlm-adlm": makeGlyph("adlm-adlm", null, 400, box),
+      "a-rohg": makeGlyph("a-rohg", null, 400, box),
+      "a-mong": makeGlyph("a-mong", null, 400, box),
+      "u1E900": makeGlyph("u1E900", null, 400, box, { anchors: [{ name: "entry", x: 400, y: 0 }, { name: "exit", x: 0, y: 50 }] }),
+      fi: makeGlyph("fi", null, 500, box),
+      f: makeGlyph("f", 0x66, 300, box),
+      i: makeGlyph("i", 0x69, 250, box),
+    });
+    project.features = [
+      { tag: "ccmp", title: "ccmp", enabled: true, autoGenerate: false, code: "sub a by a;" },
+      { tag: "calt", title: "calt", enabled: true, autoGenerate: false, code: "sub a by a;" },
+    ];
+    const fea = generateFeatures(project);
+    assert.match(fea, /languagesystem nko dflt;/);
+    assert.match(fea, /languagesystem adlm dflt;/);
+    assert.match(fea, /languagesystem rohg dflt;/);
+    assert.match(fea, /languagesystem mong dflt;/);
+    assert.match(fea, /lookupflag RightToLeft IgnoreMarks;[\s\S]*pos cursive u1E900/);
+    assert.doesNotMatch(fea, /sub a by a\.fina;/);
+    const idx = (tag: string) => fea.indexOf(`feature ${tag} {`);
+    assert.ok(idx("ccmp") < idx("fina") && idx("fina") < idx("medi") && idx("medi") < idx("init") && idx("init") < idx("calt") && idx("calt") < idx("liga"));
+  });
+
+  it("generates ccmp for soft-dotted letters, precomposed decompositions, preserved-dot languages, and .case marks", () => {
+    const box = [rectCCW(0, 0, 400, 600)];
+    const project = makeBaseProject({
+      A: makeGlyph("A", 0x41, 500, box, { anchors: [{ name: "top", x: 250, y: 700 }] }),
+      i: makeGlyph("i", 0x69, 250, box, { anchors: [{ name: "top", x: 125, y: 520 }, { name: "bottom", x: 125, y: 0 }] }),
+      j: makeGlyph("j", 0x6a, 250, box, { anchors: [{ name: "top", x: 125, y: 520 }] }),
+      dotlessi: makeGlyph("dotlessi", 0x0131, 250, box, { anchors: [{ name: "top", x: 125, y: 520 }] }),
+      dotlessj: makeGlyph("dotlessj", 0x0237, 250, box, { anchors: [{ name: "top", x: 125, y: 520 }] }),
+      idotbelow: makeGlyph("idotbelow", 0x1ecb, 250, box, { anchors: [{ name: "top", x: 125, y: 520 }] }),
+      acutecomb: makeGlyph("acutecomb", 0x0301, 0, box, { category: "mark", anchors: [{ name: "_top", x: 0, y: 520 }] }),
+      "acutecomb.case": makeGlyph("acutecomb.case", null, 0, box, { category: "mark", anchors: [{ name: "_top", x: 0, y: 700 }] }),
+      dotbelowcomb: makeGlyph("dotbelowcomb", 0x0323, 0, box, { category: "mark", anchors: [{ name: "_bottom", x: 0, y: 0 }] }),
+    });
+    const fea = generateFeatures(project);
+    assert.match(fea, /feature ccmp \{/);
+    assert.match(fea, /UseMarkFilteringSet \[acutecomb acutecomb\.case\]/);
+    assert.match(fea, /sub i' \[acutecomb acutecomb\.case\] by dotlessi;/);
+    assert.match(fea, /sub j' \[acutecomb acutecomb\.case\] by dotlessj;/);
+    assert.match(fea, /sub idotbelow' \[acutecomb acutecomb\.case\] by dotlessi dotbelowcomb;/);
+    for (const lang of ["TRK", "AZE", "CRT", "KAZ", "TAT", "LTH"]) {
+      assert.match(fea, new RegExp(`language ${lang} exclude_dflt;`));
+    }
+    assert.match(fea, /sub \[A\] \[acutecomb\]' by \[acutecomb\.case\];/);
+    // Disabled ccmp must not be emitted.
+    project.features = [{ tag: "ccmp", title: "ccmp", enabled: false, autoGenerate: true, code: "" }];
+    assert.doesNotMatch(generateFeatures(project), /feature ccmp \{/);
+  });
+
+  it("generates palt, vpal, halt, and vhal rules for kana and full-width punctuation", () => {
+    const project = makeBaseProject({
+      uni3042: makeGlyph("uni3042", 0x3042, 1000, [rectCCW(150, 100, 850, 750)], { advanceHeight: 1000, verticalOrigin: 850 }),
+      uni300C: makeGlyph("uni300C", 0x300c, 1000, [rectCCW(500, 0, 900, 800)], { advanceHeight: 1000, verticalOrigin: 850 }),
+    });
+    project.verticalText = true;
+    const fea = generateFeatures(project);
+    assert.match(fea, /feature palt \{/);
+    assert.match(fea, /feature vpal \{/);
+    assert.match(fea, /feature halt \{/);
+    assert.match(fea, /feature vhal \{/);
+    assert.match(fea, /pos uni300C <-500 0 -500 0>;/);
+    assert.match(fea, /pos uni300C <0 500 0 -500>;/);
   });
 });

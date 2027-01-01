@@ -1,9 +1,6 @@
 /** Feature code that was written elsewhere, taken apart into the features of a project. */
 import type { FontProject, OpenTypeFeatureSpec } from "@ductus/shared";
 
-/** Built from the kerning and the anchors of the project. */
-const FROM_DATA = new Set(["kern", "mark", "mkmk"]);
-
 /** `code` with comments and strings blanked out, so that braces in them do not count. */
 const withoutComments = (code: string) => code.replace(/#[^\n]*|"[^"]*"/g, (text) => " ".repeat(text.length));
 
@@ -26,16 +23,14 @@ export function parseFeatureCode(code: string): Pick<FontProject, "features"> & 
     blocks.set(tag, [...(blocks.get(tag) ?? []), dedent(code.slice(inside, end.index))]);
   }
   header += code.slice(from);
-  const features = [...blocks]
-    .filter(([tag]) => !FROM_DATA.has(tag))
-    .map(([tag, codes]): OpenTypeFeatureSpec => ({
-      tag,
-      title: tag,
-      enabled: true,
-      autoGenerate: false,
-      // Every block starts anew with its scripts and lookup flags
-      code: codes.length === 1 ? codes[0] : codes.map((own) => `feature ${tag} {\n${own}\n} ${tag};`).join("\n"),
-    }));
+  const features = [...blocks].map(([tag, codes]): OpenTypeFeatureSpec => ({
+    tag,
+    title: tag,
+    enabled: true,
+    autoGenerate: false,
+    // Every block starts anew with its scripts and lookup flags
+    code: codes.length === 1 ? codes[0] : codes.map((own) => `feature ${tag} {\n${own}\n} ${tag};`).join("\n"),
+  }));
   // These two are written for every font
   const own = header.replace(/languagesystem\s+(DFLT|latn)\s+dflt\s*;/g, "").replace(/\n{3,}/g, "\n\n");
   return { header: own.trim(), features };

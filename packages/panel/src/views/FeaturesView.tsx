@@ -257,6 +257,157 @@ export function FeaturesView({ onExport }: { onExport?: () => void }) {
           />
         </div>
         {BOTTOM_FIELDS.map(renderField)}
+        <div className="ai-form-row">
+          <span className="ai-form-label">Underline Pos</span>
+          <ValueField
+            className="ai-form-input ai-mono"
+            aria-label="Underline Position"
+            value={project.metrics.underlinePosition !== undefined ? String(project.metrics.underlinePosition) : ""}
+            placeholder={String(Math.round((project.metrics.descender || -200) * 0.5))}
+            onCommit={(text) => {
+              const trimmed = text.trim();
+              const value = trimmed === "" ? undefined : Number(trimmed);
+              if (value === undefined || Number.isFinite(value)) {
+                const next = { ...project.metrics };
+                if (value === undefined) delete next.underlinePosition;
+                else next.underlinePosition = Math.round(value);
+                updateFontInfo({
+                  metrics: next,
+                  masters: project.masters.map((m) => (m.id === project.activeMasterId ? { ...m, metrics: next } : m)),
+                });
+              }
+            }}
+          />
+        </div>
+        <div className="ai-form-row">
+          <span className="ai-form-label">Underline Thick</span>
+          <ValueField
+            className="ai-form-input ai-mono"
+            aria-label="Underline Thickness"
+            value={project.metrics.underlineThickness !== undefined ? String(project.metrics.underlineThickness) : ""}
+            placeholder={String(Math.max(1, Math.round((project.metrics.unitsPerEm || 1000) * 0.05)))}
+            onCommit={(text) => {
+              const trimmed = text.trim();
+              const value = trimmed === "" ? undefined : Number(trimmed);
+              if (value === undefined || (Number.isFinite(value) && value >= 0)) {
+                const next = { ...project.metrics };
+                if (value === undefined) delete next.underlineThickness;
+                else next.underlineThickness = Math.round(value);
+                updateFontInfo({
+                  metrics: next,
+                  masters: project.masters.map((m) => (m.id === project.activeMasterId ? { ...m, metrics: next } : m)),
+                });
+              }
+            }}
+          />
+        </div>
+        <details style={{ marginTop: 6 }}>
+          <summary style={{ cursor: "pointer", fontSize: 11, opacity: 0.85, padding: "4px 0" }}>Strikeout &amp; Script Metrics</summary>
+          {(
+            [
+              ["strikeoutPosition", "Strikeout Pos"],
+              ["strikeoutSize", "Strikeout Size"],
+              ["superscriptXSize", "Super X Size"],
+              ["superscriptYSize", "Super Y Size"],
+              ["superscriptXOffset", "Super X Offset"],
+              ["superscriptYOffset", "Super Y Offset"],
+              ["subscriptXSize", "Sub X Size"],
+              ["subscriptYSize", "Sub Y Size"],
+              ["subscriptXOffset", "Sub X Offset"],
+              ["subscriptYOffset", "Sub Y Offset"],
+            ] as const
+          ).map(([field, label]) => (
+            <div key={field} className="ai-form-row">
+              <span className="ai-form-label">{label}</span>
+              <ValueField
+                className="ai-form-input ai-mono"
+                aria-label={label}
+                value={project.metrics[field] !== undefined ? String(project.metrics[field]) : ""}
+                placeholder="Auto"
+                onCommit={(text) => {
+                  const trimmed = text.trim();
+                  const value = trimmed === "" ? undefined : Number(trimmed);
+                  if (value === undefined || Number.isFinite(value)) {
+                    const next = { ...project.metrics };
+                    if (value === undefined) delete next[field];
+                    else next[field] = Math.round(value);
+                    updateFontInfo({
+                      metrics: next,
+                      masters: project.masters.map((m) => (m.id === project.activeMasterId ? { ...m, metrics: next } : m)),
+                    });
+                  }
+                }}
+              />
+            </div>
+          ))}
+        </details>
+        <details style={{ marginTop: 6 }}>
+          <summary style={{ cursor: "pointer", fontSize: 11, opacity: 0.85, padding: "4px 0" }}>
+            Localized Names{(project.localizedNames?.length ?? 0) > 0 ? ` (${project.localizedNames!.length})` : ""}
+          </summary>
+          {(project.localizedNames ?? []).map((entry, idx) => (
+            <div key={idx} className="ai-form-row" style={{ gap: 4 }}>
+              <input
+                className="ai-form-input ai-mono"
+                aria-label={`Localized name ${idx + 1} language`}
+                style={{ width: 52, flex: "none" }}
+                value={entry.language}
+                placeholder="ja"
+                onChange={(e) => {
+                  const next = (project.localizedNames ?? []).map((item, i) => (i === idx ? { ...item, language: e.target.value } : item));
+                  updateFontInfo({ localizedNames: next });
+                }}
+              />
+              <select
+                className="ai-form-input"
+                aria-label={`Localized name ${idx + 1} field`}
+                style={{ width: 72, flex: "none" }}
+                value={entry.nameID}
+                onChange={(e) => {
+                  const next = (project.localizedNames ?? []).map((item, i) => (i === idx ? { ...item, nameID: Number(e.target.value) } : item));
+                  updateFontInfo({ localizedNames: next });
+                }}
+              >
+                <option value={1}>Family</option>
+                <option value={2}>Style</option>
+                <option value={4}>Full</option>
+                <option value={0}>Copyright</option>
+                <option value={9}>Designer</option>
+                <option value={13}>License</option>
+              </select>
+              <input
+                className="ai-form-input"
+                aria-label={`Localized name ${idx + 1} text`}
+                style={{ flex: 1, minWidth: 0 }}
+                value={entry.value}
+                onChange={(e) => {
+                  const next = (project.localizedNames ?? []).map((item, i) => (i === idx ? { ...item, value: e.target.value } : item));
+                  updateFontInfo({ localizedNames: next });
+                }}
+              />
+              <button
+                type="button"
+                className="ai-flat-icon-btn"
+                title="Remove localized name"
+                aria-label={`Remove localized name ${idx + 1}`}
+                onClick={() => {
+                  const next = (project.localizedNames ?? []).filter((_, i) => i !== idx);
+                  updateFontInfo({ localizedNames: next.length > 0 ? next : undefined });
+                }}
+              >
+                <Icon name="trash" />
+              </button>
+            </div>
+          ))}
+          <button
+            type="button"
+            className="ai-kern-chip"
+            style={{ marginTop: 4, cursor: "pointer" }}
+            onClick={() => updateFontInfo({ localizedNames: [...(project.localizedNames ?? []), { nameID: 1, language: "ja", value: "" }] })}
+          >
+            Add Localized Name
+          </button>
+        </details>
       </div>
 
       {/* Uniform 26px Native Footer with pure-vector 14px icons */}

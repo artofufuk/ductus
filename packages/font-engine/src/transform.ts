@@ -117,7 +117,7 @@ export function setUnitsPerEm(project: FontProject, unitsPerEm: number): FontPro
   if (factor === 1 || !(factor > 0)) return project;
   const scale = (value: number) => rounded(value * factor);
   const metricsOf = ({ italicAngle, unitsPerEm: _em, lines, ...heights }: FontVerticalMetrics): FontVerticalMetrics => ({
-    ...(Object.fromEntries(Object.entries(heights).map(([name, value]) => [name, scale(value)])) as Omit<FontVerticalMetrics, "italicAngle" | "unitsPerEm" | "lines">),
+    ...(Object.fromEntries(Object.entries(heights).flatMap(([name, value]) => (typeof value === "number" ? [[name, scale(value)]] : []))) as Omit<FontVerticalMetrics, "italicAngle" | "unitsPerEm" | "lines">),
     italicAngle,
     unitsPerEm,
     ...(lines && {

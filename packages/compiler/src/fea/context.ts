@@ -1,12 +1,15 @@
 /** The parts of a rule: glyph items, marked glyphs and the context around them. */
 import type { ChainRule, Context } from "../otl/chain.js";
-import type { ValueRecord } from "../otl/values.js";
+import type { ValueRecord, ValueVariation } from "../otl/values.js";
+import type { RegionDelta } from "../variable/model.js";
 import type { LookupBuilder } from "./builder.js";
 import type { Diagnostics, Outcome } from "./diagnostics.js";
-import type { GlyphScope, Parsed } from "./glyphs.js";
-import { integer, type Token } from "./lexer.js";
+import { skipDeviceTable, type GlyphScope, type Parsed } from "./glyphs.js";
+import type { LayoutAxis } from "./index.js";
+import { type Token } from "./lexer.js";
 import type { LayoutTable } from "./lookups.js";
 import type { Statement } from "./statements.js";
+import { parseNumberOrScalar } from "./variable-scalar.js";
 
 /** What rule compilers share. */
 export interface FeaContext {
@@ -15,6 +18,8 @@ export interface FeaContext {
   readonly diagnostics: Diagnostics;
   /** Features whose positioning the caller builds from project data. */
   readonly positioningFromData: ReadonlySet<string>;
+  readonly axes?: readonly LayoutAxis[] | undefined;
+  readonly addScalarDeltas?: ((deltas: RegionDelta[]) => number) | undefined;
 }
 
 /** One position of a rule: a glyph or class, marked with `'` or not. */
@@ -25,6 +30,7 @@ export interface Item {
   lookups: string[];
   /** Value record after a marked glyph in contextual positioning. */
   value?: ValueRecord;
+  vary?: ValueVariation;
 }
 
 export interface ItemContext {
@@ -33,18 +39,59 @@ export interface ItemContext {
   lookahead: Item[];
 }
 
-/** A value record: a number (the x or y advance) or <x-placement y-placement x-advance y-advance>. */
-export function valueRecord(tokens: Token[], at: number, vertical = false): Parsed<ValueRecord> | null {
-  const advance = integer(tokens[at]);
-  if (advance !== null) return { value: vertical ? [0, 0, 0, advance] : [0, 0, advance, 0], next: at + 1 };
-  if (tokens[at]?.text !== "<" || tokens[at + 5]?.text !== ">") return null;
-  const fields = tokens.slice(at + 1, at + 5).map(integer);
-  if (fields.includes(null)) return null;
-  return { value: fields as ValueRecord, next: at + 6 };
+/** A value record: a number (the x or y advance), variable scalar, named valueRecordDef, <NULL>, or <x y xAdv yAdv [4 device tables]>. */
+export function valueRecord(
+  tokens: Token[],
+  at: number,
+  vertical = false,
+  ctx?: FeaContext,
+  rule?: Statement
+): (Parsed<ValueRecord> & { vary?: ValueVariation }) | null {
+  const token = tokens[at];
+  if (!token) return null;
+  const scalarAdv = parseNumberOrScalar(tokens, at, ctx?.axes, ctx?.diagnostics, rule);
+  if (scalarAdv) {
+    const fieldIdx = vertical ? 3 : 2;
+    const vary: ValueVariation | undefined =
+      scalarAdv.scalar?.deltas.length && ctx?.addScalarDeltas ? { [fieldIdx]: ctx.addScalarDeltas(scalarAdv.scalar.deltas) } : undefined;
+    return {
+      value: vertical ? [0, 0, 0, scalarAdv.num] : [0, 0, scalarAdv.num, 0],
+      ...(vary && { vary }),
+      next: scalarAdv.next,
+    };
+  }
+  const named = ctx?.glyphs.valueRecordDefs.get(token.text);
+  if (named) return { value: [...named.value], ...(named.vary && { vary: { ...named.vary } }), next: at + 1 };
+  if (token.text !== "<") return null;
+  if (tokens[at + 1]?.text === "NULL" && tokens[at + 2]?.text === ">") return { value: [0, 0, 0, 0], next: at + 3 };
+  const fields: ValueRecord = [0, 0, 0, 0];
+  let vary: ValueVariation | undefined;
+  let next = at + 1;
+  for (const fieldIdx of [0, 1, 2, 3] as const) {
+    const parsed = parseNumberOrScalar(tokens, next, ctx?.axes, ctx?.diagnostics, rule);
+    if (!parsed) return null;
+    fields[fieldIdx] = parsed.num;
+    if (parsed.scalar?.deltas.length && ctx?.addScalarDeltas) {
+      vary = { ...vary, [fieldIdx]: ctx.addScalarDeltas(parsed.scalar.deltas) };
+    }
+    next = parsed.next;
+  }
+  if (tokens[next]?.text === "<" && tokens[next + 1]?.text === "device") {
+    for (let k = 0; k < 4; k++) {
+      const after = skipDeviceTable(tokens, next);
+      if (after === null) return null;
+      next = after;
+    }
+    if (ctx && rule) {
+      ctx.diagnostics.warn(rule, "omitted device table pixel adjustments and kept design-unit values", "GPOS");
+    }
+  }
+  if (tokens[next]?.text !== ">") return null;
+  return { value: fields, ...(vary && { vary }), next: next + 1 };
 }
 
 /** The glyph items between `at` and `stop`; null on anything else. `values` allows value records after marked glyphs. */
-export function parseItems(glyphs: GlyphScope, tokens: Token[], at: number, stop: number, values = false, vertical = false): Item[] | null {
+export function parseItems(glyphs: GlyphScope, tokens: Token[], at: number, stop: number, values = false, vertical = false, ctx?: FeaContext, rule?: Statement): Item[] | null {
   const items: Item[] = [];
   let i = at;
   while (i < stop) {
@@ -55,9 +102,10 @@ export function parseItems(glyphs: GlyphScope, tokens: Token[], at: number, stop
     if (i < stop && tokens[i].text === "'") {
       item.marked = true;
       i++;
-      const value = values && i < stop ? valueRecord(tokens, i, vertical) : null;
+      const value = values && i < stop ? valueRecord(tokens, i, vertical, ctx, rule) : null;
       if (value && value.next <= stop) {
         item.value = value.value;
+        if (value.vary) item.vary = value.vary;
         i = value.next;
       }
     }
@@ -121,6 +169,7 @@ export function ignoreContexts(ctx: FeaContext, rule: Statement, start: number):
   for (let i = start; i <= t.length; i++) {
     if (i < t.length && t[i].text !== ",") continue;
     const items = parseItems(ctx.glyphs, t, from, i);
+    if (items && items.length > 0 && !items.some((x) => x.marked)) items[0].marked = true;
     const context = items && splitContext(items);
     if (!context || items.some((x) => x.lookups.length > 0)) return "unsupported";
     const resolved = resolveContext(ctx, context, rule);

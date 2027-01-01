@@ -2,7 +2,7 @@
 import type { FontProject } from "@ductus/shared";
 import { reasonOf, showAlert } from "../lib/alert";
 import { drawableLetters, lettersToBeginWith, MOST_ARTBOARDS } from "../lib/letters";
-import { pickFont } from "../lib/open-font";
+import { pickFont, type ChooseCollectionFont } from "../lib/open-font";
 import type { ArtboardSession } from "./artboard-session";
 
 /** Draws a font that was read into a new document, and tells what is not on artboards or missing. */
@@ -24,7 +24,7 @@ export async function showOpened(session: ArtboardSession, font: FontProject, { 
   }
 }
 
-export async function openFontFile(session: ArtboardSession): Promise<void> {
+export async function openFontFile(session: ArtboardSession, chooseFont?: ChooseCollectionFont): Promise<void> {
   if (session.isOpening) return;
   session.isOpening = true;
   session.beginStoppable();
@@ -33,7 +33,7 @@ export async function openFontFile(session: ArtboardSession): Promise<void> {
     const picked = await pickFont((name, done) => {
       session.report(done > 0 ? `Opening '${name}': ${Math.round(done * 100)}%` : `Opening '${name}'`, true);
       return !session.hasStopped;
-    });
+    }, chooseFont);
     if (!picked) return session.hasStopped ? session.report("The font was not opened") : undefined;
     ({ fileName } = picked);
     await showOpened(session, picked.project, picked);

@@ -53,6 +53,10 @@ export function languageSystems(project: FontProject, code: string, more: readon
     const base = name.split(".")[0] ?? name;
     if (/-ar$/i.test(base) || /^uni(?:06[0-9A-Fa-f]{2}|07[5-7][0-9A-Fa-f]|08[A-Fa-f][0-9A-Fa-f])$/i.test(base)) systems.add("arab dflt");
     if (/-(?:syr|syrc)$/i.test(base) || /^uni07[0-4][0-9A-Fa-f]$/i.test(base)) systems.add("syrc dflt");
+    if (/-nko$/i.test(base) || /^uni07[C-F][0-9A-Fa-f]$/i.test(base)) systems.add("nko dflt");
+    if (/-adlm$/i.test(base) || /^u1E9[0-5][0-9A-Fa-f]$/i.test(base)) systems.add("adlm dflt");
+    if (/-rohg$/i.test(base)) systems.add("rohg dflt");
+    if (/-mong$/i.test(base) || /^uni18[0-9A-Fa-f]{2}$/i.test(base)) systems.add("mong dflt");
   }
   for (const [script, test] of scriptTests()) {
     if (!test.test(text)) continue;

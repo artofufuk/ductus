@@ -1,29 +1,120 @@
 /** What a font says about itself: its name table and the characters and names of its glyphs. */
-import type { FontProject } from "@ductus/shared";
+import type { FontProject, LocalizedName } from "@ductus/shared";
 import { MAC_STANDARD_NAMES } from "../tables/mac-names.js";
+import { decodeMacName, MAC_LANG_TO_TAG, tagForWindowsLanguage } from "../tables/name-languages.js";
 import type { View } from "../validate/context.js";
+
+function decodeUtf16(t: View, start: number, length: number): string {
+  let text = "";
+  for (let c = 0; c + 1 < length; c += 2) {
+    const code = t.u16(start + c);
+    if (code !== 0) text += String.fromCharCode(code);
+  }
+  return text.trim();
+}
+
+function readLangTags(t: View, recordCount: number, strings: number): string[] {
+  if (t.u16(0) !== 1) return [];
+  const countAt = 6 + recordCount * 12;
+  if (!t.has(countAt, 2)) return [];
+  const tagCount = t.u16(countAt);
+  if (!t.has(countAt + 2, tagCount * 4)) return [];
+  const tags: string[] = [];
+  for (let i = 0; i < tagCount; i++) {
+    const at = countAt + 2 + i * 4;
+    const [len, off] = [t.u16(at), t.u16(at + 2)];
+    tags.push(t.has(strings + off, len) ? decodeUtf16(t, strings + off, len) : "");
+  }
+  return tags;
+}
+
+export interface ReadNamesResult {
+  /** Best single string per nameID (prefers US English Windows). */
+  names: Map<number, string>;
+  /** Non-English localized records (nameIDs 0..255). */
+  localizedNames: LocalizedName[];
+  /** All localized strings keyed by nameID -> BCP-47 language -> text. */
+  byIdAndLang: Map<number, Record<string, string>>;
+}
+
+/** Reads format 0 and format 1 name tables across all platforms and languages. */
+export function readAllNames(t: View | undefined, warnings?: string[]): ReadNamesResult {
+  const best = new Map<number, { rank: number; text: string }>();
+  const localized = new Map<string, { rank: number; entry: LocalizedName }>();
+  const byIdAndLang = new Map<number, Record<string, string>>();
+  const warnedMacEncodings = new Set<number>();
+  if (!t) return { names: new Map(), localizedNames: [], byIdAndLang };
+
+  const count = t.u16(2);
+  const strings = t.u16(4);
+  const langTags = readLangTags(t, count, strings);
+
+  for (let i = 0; i < count; i++) {
+    const at = 6 + i * 12;
+    if (!t.has(at, 12)) break;
+    const [platform, encoding, language, id] = [t.u16(at), t.u16(at + 2), t.u16(at + 4), t.u16(at + 6)];
+    const [length, offset] = [t.u16(at + 8), t.u16(at + 10)];
+    if (!t.has(strings + offset, length)) continue;
+
+    let text: string | null = null;
+    let langTag: string | null = null;
+    let rank = 0;
+
+    if (platform === 3 || platform === 0) {
+      text = decodeUtf16(t, strings + offset, length);
+      if (language >= 0x8000 && language - 0x8000 < langTags.length) {
+        langTag = langTags[language - 0x8000] || null;
+      } else if (platform === 3) {
+        langTag = tagForWindowsLanguage(language);
+      }
+      rank = platform === 3 ? (language === 0x0409 ? 3 : 2) : 2;
+    } else if (platform === 1) {
+      const bytes = Uint8Array.from({ length }, (_, idx) => t.u8(strings + offset + idx));
+      text = decodeMacName(bytes, encoding);
+      if (text === null) {
+        if (warnings && !warnedMacEncodings.has(encoding)) {
+          warnedMacEncodings.add(encoding);
+          warnings.push(`name: skipped Mac name record(s) with unsupported encoding ${encoding}`);
+        }
+        continue;
+      }
+      langTag = MAC_LANG_TO_TAG[language] ?? null;
+      rank = language === 0 ? 1 : 0;
+    } else {
+      continue;
+    }
+
+    if (!text) continue;
+    if ((best.get(id)?.rank ?? -1) < rank) best.set(id, { rank, text });
+
+    const isDefaultEnglish = (platform === 3 && language === 0x0409) || langTag?.toLowerCase() === "en" || langTag?.toLowerCase() === "en-us";
+    if (langTag && !isDefaultEnglish) {
+      const langMap = byIdAndLang.get(id) ?? {};
+      if (!langMap[langTag] || platform === 3) langMap[langTag] = text;
+      byIdAndLang.set(id, langMap);
+
+      if (id < 256) {
+        const key = `${id}\0${langTag}`;
+        if ((localized.get(key)?.rank ?? -1) < rank) {
+          localized.set(key, { rank, entry: { nameID: id, language: langTag, value: text } });
+        }
+      }
+    }
+  }
+
+  const localizedNames = [...localized.values()]
+    .map(({ entry }) => entry)
+    .sort((a, b) => a.language.localeCompare(b.language) || a.nameID - b.nameID);
+  return {
+    names: new Map([...best].map(([id, { text }]) => [id, text])),
+    localizedNames,
+    byIdAndLang,
+  };
+}
 
 /** The names of a font by ID: English ones for Windows first, then others for Windows, then those for the Mac. */
 export function readNames(t: View | undefined): Map<number, string> {
-  const names = new Map<number, { rank: number; text: string }>();
-  if (!t) return new Map();
-  const strings = t.u16(4);
-  for (let i = 0; i < t.u16(2); i++) {
-    const at = 6 + i * 12;
-    const [platform, encoding, language, id] = [t.u16(at), t.u16(at + 2), t.u16(at + 4), t.u16(at + 6)];
-    const [length, offset] = [t.u16(at + 8), t.u16(at + 10)];
-    const isUnicode = platform === 3 || platform === 0;
-    if (!isUnicode && !(platform === 1 && encoding === 0)) continue;
-    const rank = platform === 3 ? (language === 0x409 ? 3 : 2) : platform === 0 ? 2 : language === 0 ? 1 : 0;
-    if (!t.has(strings + offset, length) || (names.get(id)?.rank ?? -1) >= rank) continue;
-    let text = "";
-    for (let c = 0; c + (isUnicode ? 1 : 0) < length; c += isUnicode ? 2 : 1) {
-      const code = isUnicode ? t.u16(strings + offset + c) : t.u8(strings + offset + c);
-      if (code !== 0) text += String.fromCharCode(code);
-    }
-    if (text.trim()) names.set(id, { rank, text: text.trim() });
-  }
-  return new Map([...names].map(([id, { text }]) => [id, text]));
+  return readAllNames(t).names;
 }
 
 /** Project fields by the name ID that holds them. */

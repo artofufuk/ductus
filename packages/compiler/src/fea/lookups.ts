@@ -6,7 +6,7 @@ import type { Anchor } from "../otl/anchors.js";
 import type { ChainRule } from "../otl/chain.js";
 import type { ClassPair, GlyphPair } from "../otl/pairs.js";
 import type { ReverseChainRule } from "../otl/substitution.js";
-import type { ValueRecord } from "../otl/values.js";
+import type { ValueRecord, ValueVariation } from "../otl/values.js";
 
 export type LayoutTable = "GSUB" | "GPOS";
 
@@ -81,6 +81,7 @@ export interface SinglePosLookup {
   kind: "singlepos";
   flags: LookupFlags;
   values: Map<number, ValueRecord>;
+  variations?: Map<number, ValueVariation>;
   /** Created by a contextual rule with inline values. */
   chained?: true;
 }
@@ -92,6 +93,8 @@ export interface PairLookup {
   /** Keyed by "first,second". */
   glyphPairs: Map<string, GlyphPair>;
   classPairs: ClassPair[];
+  /** Indices in `classPairs` where an explicit `subtable;` split starts. */
+  subtableBreaks?: number[];
 }
 
 /** Marks of one attachment lookup: glyph -> mark class and anchor, as feaLib collects them. */
