@@ -132,7 +132,8 @@ function* read(bytes: Uint8Array, options: ReadFontOptions, collectionLabel: { v
     try {
       const faces = listFonts(bytes, options);
       const list = faces.map((f) => `${f.family} ${f.style}`.trim()).join(", ");
-      const first = `${faces[0].family} ${faces[0].style}`.trim();
+      const firstFace = faces[0];
+      const first = firstFace ? `${firstFace.family} ${firstFace.style}`.trim() : "font #0";
       warnings.push(`The file is a collection of ${fontCount} fonts (${list}); opened font #0 (${first})`);
     } catch {
       warnings.push(`The file is a collection of ${fontCount} fonts; opened font #0`);
@@ -486,9 +487,10 @@ function readAttachList(gdef: View | undefined, nameOf: (gid: number) => string)
   const lines: string[] = [];
   for (let i = 0; i < Math.min(glyphs.length, offsets.length); i++) {
     const pointAt = offsets[i];
-    if (pointAt + 2 > table.length) continue;
+    const gid = glyphs[i];
+    if (pointAt === undefined || gid === undefined || pointAt + 2 > table.length) continue;
     const points = list16(table, pointAt + 2, table.u16(pointAt));
-    if (points.length > 0) lines.push(`  Attach ${nameOf(glyphs[i])} ${points.join(" ")};`);
+    if (points.length > 0) lines.push(`  Attach ${nameOf(gid)} ${points.join(" ")};`);
   }
   return lines.length > 0 ? `table GDEF {\n${lines.join("\n")}\n} GDEF;` : "";
 }
@@ -544,7 +546,7 @@ const MVAR_EXTRA_METRICS: readonly [key: keyof FontVerticalMetrics, tag: string]
 function bitsOf(words: readonly number[]): number[] {
   const out: number[] = [];
   for (let w = 0; w < words.length; w++) {
-    const word = words[w] >>> 0;
+    const word = (words[w] ?? 0) >>> 0;
     for (let bit = 0; bit < 32; bit++) if ((word >>> bit) & 1) out.push(w * 32 + bit);
   }
   return out;

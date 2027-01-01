@@ -614,8 +614,8 @@ describe("MCP server", () => {
       }
       return map;
     };
-    const t0 = sfntTables(compileStaticFont(baseProject("CollFam", "Regular", 500), { format: "ttf" }).bytes);
-    const t1 = sfntTables(compileStaticFont(baseProject("CollFam", "Bold", 620), { format: "ttf" }).bytes);
+    const t0 = sfntTables(compileStaticFont(baseProject("CollFam", "Regular", 500), "ttf").bytes);
+    const t1 = sfntTables(compileStaticFont(baseProject("CollFam", "Bold", 620), "ttf").bytes);
     const fonts = [t0, t1];
     let cursor = 12 + fonts.length * 4;
     const dirOffsets: number[] = [];

@@ -87,7 +87,7 @@ function valueReader(t: View, format: number, variation?: PositionVariation) {
     deviceBits.forEach((bit, i) => {
       devOffsets[bit - 4] = t.u16(devStart + i * 2);
     });
-    const parts = nums.map((n, i) => varyingNumber(t, deviceBase, devOffsets[i], n, variation));
+    const parts = nums.map((n, i) => varyingNumber(t, deviceBase, devOffsets[i] ?? 0, n, variation));
     const isZero = nums.every((n) => n === 0) && parts.every((p) => p === "0");
     return { text: `<${parts.join(" ")}>`, isZero };
   };

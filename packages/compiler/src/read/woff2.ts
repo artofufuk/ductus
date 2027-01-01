@@ -300,7 +300,7 @@ export function woff2Directory(
     throw new Error(`Font index ${resolved} is out of range for collection of ${fontCount} fonts`);
   }
   decompressEntries(parsed, decompress);
-  const entries = parsed.fonts ? parsed.fonts[resolved].map((idx) => parsed.directory[idx]) : parsed.directory;
+  const entries = parsed.fonts ? at(parsed.fonts, resolved).map((idx) => at(parsed.directory, idx)) : parsed.directory;
   const tables = buildFontTables(entries, onlyTags, parsed.fonts ? resolved : null);
   return { tables, fontCount, fontIndex: resolved };
 }
@@ -316,7 +316,7 @@ export function woff2AllMetadata(
   if (!parsed.fonts) return [buildFontTables(parsed.directory, onlyTags, null)];
   return parsed.fonts.map((indices, idx) =>
     buildFontTables(
-      indices.map((entryIdx) => parsed.directory[entryIdx]),
+      indices.map((entryIdx) => at(parsed.directory, entryIdx)),
       onlyTags,
       idx
     )

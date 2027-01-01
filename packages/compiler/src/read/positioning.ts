@@ -395,12 +395,13 @@ export function flatMarkLookups(gpos: LayoutTable): Set<number> {
     if (tag === "mkmk") {
       for (const idx of indices) {
         const lookup = gpos.lookups[idx];
-        if (lookup.flag & 0x10) filterSets.add(lookup.markSet);
+        if (lookup && (lookup.flag & 0x10)) filterSets.add(lookup.markSet);
       }
     }
 
     for (const idx of indices) {
       const lookup = gpos.lookups[idx];
+      if (!lookup) continue;
       const systems = systemsByLookup.get(idx)!;
       // Must apply uniformly to every language system declared in the table.
       const uniform = allSystems.size <= 1 || [...allSystems].every((sys) => systems.has(sys));
@@ -524,8 +525,10 @@ export function readAnchors(
   const keepFlat = (tag: string, type: number) =>
     [...new Set(gpos.uses.filter((u) => u.tag === tag).flatMap((u) => u.lookups))]
       .sort((a, b) => a - b)
-      .filter((idx) => flatLookups.has(idx) && gpos.lookups[idx]?.type === type)
-      .map((idx) => gpos.lookups[idx]);
+      .flatMap((idx) => {
+        const lookup = gpos.lookups[idx];
+        return flatLookups.has(idx) && lookup && lookup.type === type ? [lookup] : [];
+      });
   const attachments = ([["mark", LOOKUP.markToBase], ["mkmk", LOOKUP.markToMark]] as const).flatMap(([tag, type]) =>
     keepFlat(tag, type).reverse().flatMap(({ subtables }) => subtables.flatMap(attachmentsOf))
   );
@@ -545,7 +548,7 @@ export function readAnchors(
     const cps = marks.flatMap(([gid]) => codepointOf(gid) ?? []);
     const count = (test: (cp: number) => boolean) => cps.filter(test).length;
     const base = cps.length === 0 ? "mark" : count(isAttached) * 2 > cps.length ? "ogonek" : count(isBelow) * 2 > cps.length ? "bottom" : "top";
-    const here = new Set(marks.map(([gid]) => gid));
+    const here = new Set<number>(marks.map(([gid]) => gid));
     const existing = [...classes.entries()].find(([own, known]) => own.startsWith(base) && [...here].every((gid) => known.has(gid)));
     let name = existing?.[0] ?? base;
     if (!existing) {
