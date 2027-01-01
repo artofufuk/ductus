@@ -1,4 +1,4 @@
-import { autoKernProject, hasManualPositioning, kernedPair, kerningCode, kernPair, setKerningException, setKerningPair } from "@ductus/font-engine";
+import { autoKernProject, hasManualPositioning, kernedPair, kerningCode, kernPair, setKerningException, setKerningPair, setVerticalKerningPair } from "@ductus/font-engine";
 import type { FontProject } from "@ductus/shared";
 import { useEffect, useMemo, useState } from "react";
 import { KerningClasses } from "../components/KerningClasses";
@@ -24,9 +24,22 @@ export function KerningView(props: KerningViewProps) {
   const { project } = state;
   const { masterId } = useKernMaster(project);
   const [showsClasses, setShowsClasses] = useState(false);
+  const [vertical, setVertical] = useState(false);
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", minWidth: 0 }}>
-      <KernMasterSelect className="ai-kern-master" />
+      <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+        <KernMasterSelect className="ai-kern-master" />
+        <button
+          type="button"
+          className={`ai-flat-icon-btn ${vertical ? "is-active" : ""}`}
+          title={vertical ? "Vertical Kerning (vkrn) — click for Horizontal" : "Horizontal Kerning (kern) — click for Vertical"}
+          aria-label="Toggle Vertical Kerning"
+          style={{ width: 22, fontSize: 10, fontWeight: 600 }}
+          onClick={() => setVertical((v) => !v)}
+        >
+          {vertical ? "V" : "H"}
+        </button>
+      </div>
       {showsClasses ? (
         <>
           <button type="button" className="ai-disclosure-title ai-back-row" aria-label="Pairs" title="Back to the Pairs" onClick={() => setShowsClasses(false)}>
@@ -38,7 +51,7 @@ export function KerningView(props: KerningViewProps) {
           <KerningClasses key={state.openedFonts} masterId={masterId} />
         </>
       ) : (
-        <Pairs key={state.openedFonts} {...props} onShowClasses={() => setShowsClasses(true)} />
+        <Pairs key={`${state.openedFonts}-${vertical ? "v" : "h"}`} {...props} vertical={vertical} onShowClasses={() => setShowsClasses(true)} />
       )}
     </div>
   );
@@ -46,10 +59,14 @@ export function KerningView(props: KerningViewProps) {
 
 const NOBODY: string[] = [];
 
-function Pairs({ selectedSequence = NOBODY, onSelectPair, onShowClasses }: KerningViewProps & { onShowClasses: () => void }) {
+function Pairs({ selectedSequence = NOBODY, onSelectPair, onShowClasses, vertical }: KerningViewProps & { onShowClasses: () => void; vertical: boolean }) {
   const { state, dispatch } = useStudio();
   const { project, selectedGlyphName } = state;
   const { masterId, view } = useKernMaster(project);
+  const modeView = useMemo(
+    () => (vertical ? { ...view, kerning: view.verticalKerning ?? [], kerningClasses: view.verticalKerningClasses ?? { left: {}, right: {} } } : view),
+    [view, vertical]
+  );
   const [search, setSearch] = useState<string | null>(null);
   const [isAdding, setAdding] = useState(false);
   const [chosenKey, setChosenKey] = useState("");
@@ -58,7 +75,7 @@ function Pairs({ selectedSequence = NOBODY, onSelectPair, onShowClasses }: Kerni
 
   const query = search?.trim() ?? "";
   const letters = useMemo(() => kernedGlyphs(project.glyphs), [project.glyphs]);
-  const all = useMemo(() => displayPairs(view, letters, selectedSequence), [view, letters, selectedSequence]);
+  const all = useMemo(() => displayPairs(modeView, letters, selectedSequence), [modeView, letters, selectedSequence]);
   const pairs = useMemo(() => matchingPairs(all, query).filter(({ key, isExplicit }) => isExplicit || !hidden.has(key)), [all, query, hidden]);
   const active = useMemo(() => pairs.find(({ key }) => key === chosenKey) ?? pairs.find(({ left }) => left === selectedGlyphName) ?? pairs[0] ?? null, [pairs, chosenKey, selectedGlyphName]);
   const kerned = useMemo(() => (active ? kernedPair(project, active.left, active.right, masterId) : null), [project, active, masterId]);
@@ -77,7 +94,10 @@ function Pairs({ selectedSequence = NOBODY, onSelectPair, onShowClasses }: Kerni
   const commit = (next: FontProject, message?: string) => dispatch({ type: "COMMIT_PROJECT", project: next, ...(message !== undefined && { message }) });
   const report = (message: string) => dispatch({ type: "SET_STATUS", message });
   const kern = (first: string, second: string, value: number) =>
-    commit(kernPair(project, first, second, value, masterId), `${shortLabel(project.glyphs, first)}/${shortLabel(project.glyphs, second)}: ${value}`);
+    commit(
+      vertical ? setVerticalKerningPair(project, first, second, value, masterId) : kernPair(project, first, second, value, masterId),
+      `${shortLabel(project.glyphs, first)}/${shortLabel(project.glyphs, second)}: ${value}`
+    );
 
   const addPair = (typedLeft: string, typedRight: string, value: number): boolean => {
     const [first, second] = [sideOf(project, "left", typedLeft), sideOf(project, "right", typedRight)];
@@ -91,8 +111,12 @@ function Pairs({ selectedSequence = NOBODY, onSelectPair, onShowClasses }: Kerni
   };
   const removePair = () => {
     if (!active) return;
-    if (view.kerning.some((own) => own.left === active.left && own.right === active.right)) commit(setKerningPair(project, active.left, active.right, 0, masterId), `Reset ${active.leftChar}/${active.rightChar}`);
-    else setHidden((keys) => new Set([...keys, active.key]));
+    if (modeView.kerning.some((own) => own.left === active.left && own.right === active.right)) {
+      commit(
+        vertical ? setVerticalKerningPair(project, active.left, active.right, 0, masterId) : setKerningPair(project, active.left, active.right, 0, masterId),
+        `Reset ${active.leftChar}/${active.rightChar}`
+      );
+    } else setHidden((keys) => new Set([...keys, active.key]));
   };
   const autoKern = () => {
     const { project: next, pairsAdded } = autoKernProject(project, { masterId });
@@ -109,12 +133,12 @@ function Pairs({ selectedSequence = NOBODY, onSelectPair, onShowClasses }: Kerni
 
   return (
     <>
-      {hasManualPositioning(project, "kern") && (
+      {hasManualPositioning(project, vertical ? "vkrn" : "kern") && (
         <div className="ai-empty-note" role="status" style={{ padding: "4px 8px", borderBottom: "1px solid var(--ai-border)", fontSize: 11 }}>
-          Manual kern feature code replaces these pairs on export.
+          Manual {vertical ? "vkrn" : "kern"} feature code replaces these pairs on export.
         </div>
       )}
-      {active && <PairHead view={view} pair={active} kerned={kerned} onKern={(value) => kern(active.left, active.right, value)} />}
+      {active && <PairHead view={modeView} pair={active} kerned={vertical ? null : kerned} onKern={(value) => kern(active.left, active.right, value)} />}
       {search !== null && <PairSearch query={search} onChange={setSearch} onClose={() => setSearch(null)} />}
       {isAdding && <NewPair onAdd={addPair} onClose={() => setAdding(false)} />}
       <PairList pairs={pairs} activeKey={activeKey} query={query} onActivate={setChosenKey} onKern={(pair, value) => kern(pair.left, pair.right, value)} />

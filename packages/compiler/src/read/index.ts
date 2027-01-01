@@ -363,6 +363,7 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
       });
     }
   } catch {
+    warnings.push("The font's vertical kerning is damaged and was skipped");
     verticalKerning = [];
     verticalKerningClasses = { left: {}, right: {} };
   }

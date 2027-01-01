@@ -821,4 +821,22 @@ describe("vertical text in sources", () => {
     assert.equal(back.designer, "Joe Doe");
     assert.ok(warnings.some((w) => w.includes("openTypeOS2VendorID") && w.includes("ABCD")));
   });
+
+  it("round-trips verticalKerning and verticalKerningClasses through UFO lib.plist", () => {
+    const project = makeBaseProject({
+      one: makeGlyph("one", 0x4e00, 1000, [rectCCW(100, 0, 900, 800)]),
+      two: makeGlyph("two", 0x4e8c, 1000, [rectCCW(100, 0, 900, 800)]),
+    });
+    project.verticalText = true;
+    project.verticalKerning = [{ left: "one", right: "two", value: -50, exception: true }];
+    project.verticalKerningClasses = { left: { "@MMK_L_flat": ["one"] }, right: {} };
+    const files = new Map(
+      [...serializeUfoSources(project)]
+        .filter(([file]) => file.includes(".ufo/"))
+        .map(([file, text]) => [file.slice(file.indexOf(".ufo/") + 5), text])
+    );
+    const back = parseUfo(files);
+    assert.deepEqual(back.verticalKerning, project.verticalKerning);
+    assert.deepEqual(back.verticalKerningClasses, project.verticalKerningClasses);
+  });
 });

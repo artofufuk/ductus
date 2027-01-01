@@ -148,6 +148,60 @@ export function withoutKerningOf(project: FontProject, glyphNames: Iterable<stri
   };
 }
 
+/** Reads the resolved vertical kerning value for a glyph/class pair in a master. */
+export function getVerticalKerningValue(project: FontProject, left: string, right: string, masterId?: string): { value: number; source: KerningSource } {
+  const master = masterId === undefined ? undefined : project.masters.find((m) => m.id === masterId);
+  const pairs = master?.verticalKerning ?? project.verticalKerning ?? [];
+  const classes = project.verticalKerningClasses ?? { left: {}, right: {} };
+  const index = pairIndexOf(pairs);
+  const leftGlyph = isLeftClass(left) ? null : left;
+  const rightGlyph = isRightClass(right) ? null : right;
+  const leftClass = leftGlyph === null ? left : (classIndexOf(classes.left).get(left) ?? null);
+  const rightClass = rightGlyph === null ? right : (classIndexOf(classes.right).get(right) ?? null);
+  const lookups: [KerningSource, string | null, string | null][] = [
+    ["glyph-glyph", leftGlyph, rightGlyph],
+    ["glyph-class", leftGlyph, rightClass],
+    ["class-glyph", leftClass, rightGlyph],
+    ["class-class", leftClass, rightClass],
+  ];
+  for (const [source, first, second] of lookups) {
+    if (first === null || second === null) continue;
+    const value = index.get(`${first}\0${second}`);
+    if (value !== undefined) return { value, source };
+  }
+  return { value: 0, source: "none" };
+}
+
+/** Sets or removes a vertical kerning pair in the default or specified master. */
+export function setVerticalKerningPair(project: FontProject, left: string, right: string, value: number, masterId?: string, keepsZero = false): FontProject {
+  return setVerticalKerningPairs(project, [{ left, right, value }], masterId, keepsZero);
+}
+
+/** Applies multiple vertical kerning pair edits in one immutable update. */
+export function setVerticalKerningPairs(project: FontProject, edits: readonly KerningPair[], masterId?: string, keepsZero = false): FontProject {
+  if (edits.length === 0) return project;
+  const last = new Map(edits.map((edit) => [`${edit.left}\0${edit.right}`, edit]));
+  const withPairs = (pairs: readonly KerningPair[]) => {
+    const next = pairs.filter(({ left, right }) => !last.has(`${left}\0${right}`));
+    for (const edit of edits) {
+      const key = `${edit.left}\0${edit.right}`;
+      if (last.get(key) !== edit) continue;
+      if (edit.value === 0 && !keepsZero) continue;
+      next.push({ left: edit.left, right: edit.right, value: edit.value, exception: !isLeftClass(edit.left) || !isRightClass(edit.right) });
+    }
+    return next;
+  };
+  if (masterId === undefined || masterId === defaultMasterId(project)) {
+    return { ...project, verticalKerning: withPairs(project.verticalKerning ?? []) };
+  }
+  const masters = project.masters.map((master) =>
+    master.id === masterId
+      ? { ...master, verticalKerning: withPairs(master.verticalKerning ?? project.verticalKerning ?? []) }
+      : master
+  );
+  return { ...project, masters };
+}
+
 /**
  * Expands class-based and glyph-based kerning into flat glyph-level pairs.
  * Resolution priority: glyph-glyph > glyph-class > class-glyph > class-class.

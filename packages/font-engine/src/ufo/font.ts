@@ -217,9 +217,10 @@ function readUvsLib(raw: PlistValue | undefined, glyphs: Record<string, GlyphDat
 }
 
 const CATEGORIES_LIB_KEY = "public.openTypeCategories";
+const VERTICAL_KERNING_LIB_KEY = "com.ductus.verticalKerning";
 const VALID_CATEGORIES = new Set(["base", "ligature", "mark", "component"]);
 
-function lib(project: FontProject, glyphOrder: string[]): PlistDict {
+function lib(project: FontProject, glyphOrder: string[], master?: FontMaster, isDefault = true): PlistDict {
   const metricsKeys = glyphOrder.flatMap((name) => {
     const keys = present(METRICS_KEY_FIELDS.map(([side, field]) => [side, project.glyphs[name][field]]));
     return Object.keys(keys).length > 0 ? [[name, keys] as const] : [];
@@ -230,11 +231,15 @@ function lib(project: FontProject, glyphOrder: string[]): PlistDict {
   });
   const skipExport = glyphOrder.filter((name) => project.glyphs[name]?.export === false);
   const uvs = writeUvsLib(project);
+  const vPairs = isDefault ? project.verticalKerning : (master?.verticalKerning ?? project.verticalKerning);
+  const vClasses = project.verticalKerningClasses;
+  const hasVert = Boolean((vPairs && vPairs.length > 0) || (vClasses && (Object.keys(vClasses.left).length > 0 || Object.keys(vClasses.right).length > 0)));
   return {
     "public.glyphOrder": glyphOrder,
     ...(skipExport.length > 0 && { "public.skipExportGlyphs": skipExport }),
     ...(categories.length > 0 && { [CATEGORIES_LIB_KEY]: Object.fromEntries(categories) }),
     ...(uvs && { [UVS_LIB_KEY]: uvs }),
+    ...(hasVert && { [VERTICAL_KERNING_LIB_KEY]: JSON.stringify({ pairs: vPairs ?? [], classes: vClasses ?? { left: {}, right: {} } }) }),
     [FEATURES]: featureSettings(project),
     ...(metricsKeys.length > 0 && { [METRICS_KEYS]: Object.fromEntries(metricsKeys) }),
   };
@@ -272,7 +277,7 @@ export function serializeMasterUfo(project: FontProject, master: FontMaster, isD
     ["metainfo.plist", serializePlist({ creator: "com.artofufuk.ductus", formatVersion: 3 })],
     ["fontinfo.plist", serializePlist(fontInfo(project, master, isDefault))],
     ["layercontents.plist", serializePlist([["public.default", "glyphs"]])],
-    ["lib.plist", serializePlist(lib(project, glyphOrder))],
+    ["lib.plist", serializePlist(lib(project, glyphOrder, master, isDefault))],
     ["groups.plist", serializePlist(groups(project))],
     ["kerning.plist", serializePlist(kerning(isDefault ? project.kerning : kerningOfMaster(project, master.id)))],
     ["features.fea", generateFeatures(project)],
@@ -428,8 +433,8 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
   }
 
   const libDict = plist("lib.plist");
-  const { "public.glyphOrder": order, "public.skipExportGlyphs": skipExport, [CATEGORIES_LIB_KEY]: rawCategories, [UVS_LIB_KEY]: rawUvs, [METRICS_KEYS]: metricsKeys, [FEATURES]: settings } = libDict;
-  const knownLibKeys = new Set(["public.glyphOrder", "public.skipExportGlyphs", CATEGORIES_LIB_KEY, UVS_LIB_KEY, METRICS_KEYS, FEATURES]);
+  const { "public.glyphOrder": order, "public.skipExportGlyphs": skipExport, [CATEGORIES_LIB_KEY]: rawCategories, [UVS_LIB_KEY]: rawUvs, [VERTICAL_KERNING_LIB_KEY]: rawVertKern, [METRICS_KEYS]: metricsKeys, [FEATURES]: settings } = libDict;
+  const knownLibKeys = new Set(["public.glyphOrder", "public.skipExportGlyphs", CATEGORIES_LIB_KEY, UVS_LIB_KEY, VERTICAL_KERNING_LIB_KEY, METRICS_KEYS, FEATURES]);
   if (Object.keys(libDict).some((key) => !knownLibKeys.has(key))) skipped.add("Data of other tools");
   const glyphs = parseGlyphs(files, "glyphs", skipped);
   if (Array.isArray(skipExport)) {
@@ -527,6 +532,21 @@ export function parseUfo(files: ReadonlyMap<string, string>, options: ParseUfoOp
       left: Object.fromEntries(groupEntries.filter(([name]) => isLeftClass(name))),
       right: Object.fromEntries(groupEntries.filter(([name]) => isRightClass(name))),
     },
+    ...(() => {
+      if (typeof rawVertKern !== "string") return {};
+      try {
+        const parsed = JSON.parse(rawVertKern) as { pairs?: KerningPair[]; classes?: FontProject["verticalKerningClasses"] };
+        const pairs = Array.isArray(parsed.pairs) ? parsed.pairs : [];
+        const classes = parsed.classes;
+        const hasClasses = classes && (Object.keys(classes.left ?? {}).length > 0 || Object.keys(classes.right ?? {}).length > 0);
+        return {
+          ...(pairs.length > 0 && { verticalKerning: pairs }),
+          ...(hasClasses && { verticalKerningClasses: classes }),
+        };
+      } catch {
+        return {};
+      }
+    })(),
     ...(variationSequences.length > 0 && { variationSequences }),
     features: [],
   };

@@ -102,6 +102,49 @@ export function hasManualPositioning(project: FontProject, tag: "kern" | "vkrn" 
   return project.features.some((f) => f.tag === tag && f.enabled && !f.autoGenerate && f.code.trim() !== "");
 }
 
+function proportionalRules(project: FontProject, exported: ReadonlySet<string>): { palt: string[]; vpal: string[]; halt: string[]; vhal: string[] } {
+  const upm = Math.round(project.metrics.unitsPerEm || 1000);
+  const half = Math.round(upm / 2);
+  const palt: string[] = [];
+  const vpal: string[] = [];
+  const halt: string[] = [];
+  const vhal: string[] = [];
+  const isKana = (cp: number) => (cp >= 0x3040 && cp <= 0x30ff) || (cp >= 0x31f0 && cp <= 0x31ff);
+  const isFullPunct = (cp: number) => (cp >= 0x3001 && cp <= 0x301f) || (cp >= 0xff01 && cp <= 0xff60);
+  const isOpen = (cp: number) => [0x3008, 0x300a, 0x300c, 0x300e, 0x3010, 0x3014, 0xff08, 0xff3b, 0xff5b].includes(cp);
+  for (const name of exported) {
+    const g = project.glyphs[name];
+    const cp = g?.unicode;
+    if (typeof cp !== "number") continue;
+    if (isFullPunct(cp) && Math.abs(g.advanceWidth - upm) <= upm * 0.05) {
+      halt.push(isOpen(cp) ? `pos ${name} <-${half} 0 -${half} 0>;` : `pos ${name} <0 0 -${half} 0>;`);
+      if (project.verticalText && Math.abs((g.advanceHeight ?? upm) - upm) <= upm * 0.05) {
+        vhal.push(isOpen(cp) ? `pos ${name} <0 ${half} 0 -${half}>;` : `pos ${name} <0 0 0 -${half}>;`);
+      }
+    } else if (isKana(cp) && g.contours.length > 0 && Math.abs(g.advanceWidth - upm) <= upm * 0.05) {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const c of g.contours) for (const n of c.nodes) {
+        if (n.x < minX) minX = n.x;
+        if (n.x > maxX) maxX = n.x;
+        if (n.y < minY) minY = n.y;
+        if (n.y > maxY) maxY = n.y;
+      }
+      const pad = Math.round(upm * 0.04);
+      const lTrim = Math.max(0, Math.round(minX) - pad);
+      const rTrim = Math.max(0, Math.round(g.advanceWidth - maxX) - pad);
+      if (lTrim + rTrim > 0) palt.push(`pos ${name} <-${lTrim} 0 -${lTrim + rTrim} 0>;`);
+      if (project.verticalText) {
+        const height = g.advanceHeight ?? upm;
+        const origin = g.verticalOrigin ?? Math.round((project.metrics.ascender + project.metrics.descender + height) / 2);
+        const tTrim = Math.max(0, Math.round(origin - maxY) - pad);
+        const bTrim = Math.max(0, Math.round(height - (origin - minY)) - pad);
+        if (tTrim + bTrim > 0) vpal.push(`pos ${name} <0 ${tTrim} 0 -${tTrim + bTrim}>;`);
+      }
+    }
+  }
+  return { palt, vpal, halt, vhal };
+}
+
 /**
  * Generates complete, valid Adobe OpenType Feature File (FEA) source for a FontProject:
  * languagesystems, kerning classes, kern, mark/mkmk, locl (TRK/AZE), liga, dlig,
@@ -116,6 +159,7 @@ export function generateFeatures(project: FontProject, options: GenerateFeatures
 
   const hasLocalForms = isGenerated("locl") && dottedITarget(exported) !== undefined;
   const kerning = omitPos ? { classes: [], kern: [], vkrn: [] } : kerningRules(project, exported);
+  const prop = omitPos ? { palt: [], vpal: [], halt: [], vhal: [] } : proportionalRules(project, exported);
   const written = [project.rawFeaHeader ?? "", ...project.features.filter(({ enabled, autoGenerate }) => enabled && !autoGenerate).map(({ code }) => `feature x {\n${code}`)].join("\n");
   const manual = project.features.filter(({ enabled, autoGenerate, code }) => enabled && !autoGenerate && code.trim() !== "");
   const manualCcmp = manual.filter(({ tag }) => tag === "ccmp").flatMap(manualFeature);
@@ -138,6 +182,10 @@ export function generateFeatures(project: FontProject, options: GenerateFeatures
     ...generated("mkmk", marks.mkmk),
     ...generated("kern", kerning.kern),
     ...generated("vkrn", kerning.vkrn),
+    ...generated("palt", prop.palt),
+    ...generated("vpal", prop.vpal),
+    ...generated("halt", prop.halt),
+    ...generated("vhal", prop.vhal),
     ...manualOther,
     ...(hasConditionalForms(project) ? conditionalForms(exported, project.axes) : []),
   ];

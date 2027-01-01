@@ -378,4 +378,19 @@ print("FEA_OK")
     project.features = [{ tag: "ccmp", title: "ccmp", enabled: false, autoGenerate: true, code: "" }];
     assert.doesNotMatch(generateFeatures(project), /feature ccmp \{/);
   });
+
+  it("generates palt, vpal, halt, and vhal rules for kana and full-width punctuation", () => {
+    const project = makeBaseProject({
+      uni3042: makeGlyph("uni3042", 0x3042, 1000, [rectCCW(150, 100, 850, 750)], { advanceHeight: 1000, verticalOrigin: 850 }),
+      uni300C: makeGlyph("uni300C", 0x300c, 1000, [rectCCW(500, 0, 900, 800)], { advanceHeight: 1000, verticalOrigin: 850 }),
+    });
+    project.verticalText = true;
+    const fea = generateFeatures(project);
+    assert.match(fea, /feature palt \{/);
+    assert.match(fea, /feature vpal \{/);
+    assert.match(fea, /feature halt \{/);
+    assert.match(fea, /feature vhal \{/);
+    assert.match(fea, /pos uni300C <-500 0 -500 0>;/);
+    assert.match(fea, /pos uni300C <0 500 0 -500>;/);
+  });
 });
