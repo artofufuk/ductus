@@ -6,7 +6,7 @@ import { defaultMasterId, instantiateProject } from "../interpolation/index.js";
 import { denormalize, designValue, mappedAxis, type MappedAxis } from "./axis-map.js";
 import { layerDirectory, parseGlyphs, parseUfo, serializeMasterUfo } from "./font.js";
 import { fileSegment, uniqueNames } from "./names.js";
-import { formatNumber, listOf, parseNumber, parseXml, xmlAttributes, type XmlNode } from "./xml.js";
+import { formatNumber, listOf, parseNumber, parseXml, xmlAttributes, xmlEscape, type XmlNode } from "./xml.js";
 
 type Location = Record<string, number>;
 
@@ -29,23 +29,55 @@ interface Source {
   isDefault: boolean;
 }
 
+function localizedMap(node: XmlNode, tag: string): Record<string, string> | undefined {
+  const entries = node.children.filter((child) => child.tag === tag && child.attrs["xml:lang"] && child.text.trim());
+  if (entries.length === 0) return undefined;
+  return Object.fromEntries(entries.map((child) => [child.attrs["xml:lang"], child.text.trim()]));
+}
+
+function localizedLines(tag: string, names: Record<string, string> | undefined, indent: string): string[] {
+  if (!names) return [];
+  return Object.entries(names)
+    .filter(([lang, value]) => lang && value)
+    .map(([lang, value]) => `${indent}<${tag}${xmlAttributes({ "xml:lang": lang })}>${xmlEscape(value)}</${tag}>`);
+}
+
+function localizedNamesByKind(project: FontProject, ids: readonly number[]): Record<string, string> | undefined {
+  const entries = (project.localizedNames ?? []).filter((entry) => ids.includes(entry.nameID) && entry.value);
+  if (entries.length === 0) return undefined;
+  const map: Record<string, string> = {};
+  for (const preferred of ids) {
+    for (const entry of entries) {
+      if (entry.nameID === preferred && !(entry.language in map)) map[entry.language] = entry.value;
+    }
+  }
+  return Object.keys(map).length > 0 ? map : undefined;
+}
+
 function renderDesignspace(project: FontProject, sources: Source[]): string {
   const { axes, instances = [], familyName: familyname } = project;
+  const famLocal = localizedNamesByKind(project, [16, 1]);
+  const styLocal = localizedNamesByKind(project, [17, 2]);
   const axisLines = axes.flatMap((axis) => {
-    const { tag, name, min, default: def, max, map } = axis;
+    const { tag, name, min, default: def, max, map, localizedNames } = axis;
     const attrs = xmlAttributes({ tag, name, minimum: formatNumber(min), default: formatNumber(def), maximum: formatNumber(max) });
-    if (!map) return [`    <axis${attrs}/>`];
-    const pairs = map.map(([from, to]) => xmlAttributes({ input: formatNumber(denormalize(axis, from)), output: formatNumber(denormalize(axis, to)) }));
-    return [`    <axis${attrs}>`, ...pairs.map((pair) => `      <map${pair}/>`), `    </axis>`];
+    const labels = localizedLines("labelname", localizedNames, "      ");
+    if (!map && labels.length === 0) return [`    <axis${attrs}/>`];
+    const pairs = (map ?? []).map(([from, to]) => xmlAttributes({ input: formatNumber(denormalize(axis, from)), output: formatNumber(denormalize(axis, to)) }));
+    return [`    <axis${attrs}>`, ...labels, ...pairs.map((pair) => `      <map${pair}/>`), `    </axis>`];
   });
   const sourceLines = sources.flatMap(({ master, directory, isDefault }) => [
     `    <source${xmlAttributes({ filename: directory, name: master.id, familyname, stylename: master.name })}>`,
     ...(isDefault ? COPIED_FROM_DEFAULT.map((part) => `      <${part} copy="1"/>`) : []),
+    ...(isDefault ? localizedLines("localisedfamilyname", famLocal, "      ") : []),
+    ...(isDefault ? localizedLines("localisedstylename", styLocal, "      ") : []),
     ...locationLines(axes, master.location),
     `    </source>`,
   ]);
-  const instanceLines = instances.flatMap(({ name, postscriptName, location }) => [
+  const instanceLines = instances.flatMap(({ name, postscriptName, location, localizedNames }) => [
     `    <instance${xmlAttributes({ name, familyname, stylename: name, postscriptfontname: postscriptName || undefined })}>`,
+    ...localizedLines("localisedfamilyname", famLocal, "      "),
+    ...localizedLines("localisedstylename", localizedNames, "      "),
     ...locationLines(axes, location),
     `    </instance>`,
   ]);
@@ -90,7 +122,9 @@ export function serializeUfoSources(project: FontProject): Map<string, string> {
 
 function parseAxis(node: XmlNode): MappedAxis {
   const maps = node.children.filter(({ tag }) => tag === "map");
-  return mappedAxis(parseAxisRange(node), maps.map(({ attrs }) => [parseNumber(attrs.input), parseNumber(attrs.output)] as const));
+  const localizedNames = localizedMap(node, "labelname");
+  const axis = parseAxisRange(node);
+  return mappedAxis(localizedNames ? { ...axis, localizedNames } : axis, maps.map(({ attrs }) => [parseNumber(attrs.input), parseNumber(attrs.output)] as const));
 }
 
 function parseAxisRange({ attrs }: XmlNode): DesignAxis {
@@ -435,8 +469,32 @@ export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<strin
 
   const instances = listOf(root, "instances", "instance").map((node): FontInstance => {
     const { stylename, name, postscriptfontname: postscriptName } = node.attrs;
-    return { name: stylename || name || "Instance", ...(postscriptName && { postscriptName }), location: locationOf(node) };
+    const localizedNames = localizedMap(node, "localisedstylename");
+    return {
+      name: stylename || name || "Instance",
+      ...(localizedNames && { localizedNames }),
+      ...(postscriptName && { postscriptName }),
+      location: locationOf(node),
+    };
   });
+  const baseSourceNode = sourceNodes.find((node) => (node.attrs.name || fileSegment(node.attrs.stylename || "")) === base.id) ?? sourceNodes[0];
+  const mergedLocalizedNames = [...(base.project.localizedNames ?? [])];
+  const addLocalized = (nameID: number, entries: Record<string, string> | undefined) => {
+    if (!entries) return;
+    for (const [language, value] of Object.entries(entries)) {
+      if (!language || !value || language === "en" || language === "en-US") continue;
+      if (!mergedLocalizedNames.some((existing) => existing.nameID === nameID && existing.language === language)) {
+        mergedLocalizedNames.push({ nameID, language, value });
+      }
+    }
+  };
+  if (baseSourceNode) {
+    addLocalized(1, localizedMap(baseSourceNode, "localisedfamilyname"));
+    addLocalized(2, localizedMap(baseSourceNode, "localisedstylename"));
+  }
+  for (const node of listOf(root, "instances", "instance")) {
+    addLocalized(1, localizedMap(node, "localisedfamilyname"));
+  }
   // A layer has no line heights, so they lie between those of the masters around it
   const whole: FontProject = { ...base.project, axes, glyphs: {}, kerning: [], masters: fullSources.map((source) => ({ id: source.id, name: source.styleName, location: source.location, metrics: source.project!.metrics })), activeMasterId: base.id };
   const metricsAt = (location: Location) => (fullSources.length > 1 ? instantiateProject(whole, location).metrics : base.project!.metrics);
@@ -447,6 +505,7 @@ export function parseDesignspace(designspaceXml: string, ufos: ReadonlyMap<strin
     familyName: base.familyName,
     styleName: base.styleName,
     features: featuresSource.project!.features,
+    ...(mergedLocalizedNames.length > 0 && { localizedNames: mergedLocalizedNames }),
     ...(featuresSource.project!.rawFeaHeader !== undefined && { rawFeaHeader: featuresSource.project!.rawFeaHeader }),
     kerningClasses,
     kerning: pairsOf(base),

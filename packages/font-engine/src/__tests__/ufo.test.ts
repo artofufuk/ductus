@@ -755,4 +755,25 @@ describe("vertical text in sources", () => {
     const back = parseUfo(files);
     assert.deepEqual(back.localizedNames, project.localizedNames);
   });
+
+  it("round-trips localized axis, family, and style names in designspace", () => {
+    const project = twoMasters();
+    project.localizedNames = [
+      { nameID: 1, language: "ja", value: "IPAゴシック" },
+      { nameID: 2, language: "ja", value: "レギュラー" },
+    ];
+    project.axes = [{ ...project.axes[0], localizedNames: { ja: "ウェイト", tr: "Ağırlık" } }];
+    project.instances = [
+      { name: "Medium", localizedNames: { ja: "ミディアム" }, location: { wght: 300 } },
+    ];
+    const files = serializeUfoSources(project);
+    const dsXml = [...files.entries()].find(([name]) => name.endsWith(".designspace"))![1];
+    assert.ok(dsXml.includes('<labelname xml:lang="ja">ウェイト</labelname>'));
+    assert.ok(dsXml.includes('<localisedfamilyname xml:lang="ja">IPAゴシック</localisedfamilyname>'));
+    assert.ok(dsXml.includes('<localisedstylename xml:lang="ja">ミディアム</localisedstylename>'));
+    const back = roundTrip(project);
+    assert.deepEqual(back.axes[0].localizedNames, { ja: "ウェイト", tr: "Ağırlık" });
+    assert.deepEqual(back.instances?.[0].localizedNames, { ja: "ミディアム" });
+    assert.deepEqual(back.localizedNames, project.localizedNames);
+  });
 });
