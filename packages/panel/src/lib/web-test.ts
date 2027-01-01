@@ -3,6 +3,7 @@ import { compileTTF, compileVariableTTF, encodeWoff2 } from "@ductus/compiler";
 import { generateFeatures, isColorFont } from "@ductus/font-engine";
 import { buildWebTest } from "@ductus/font-engine/web-test";
 import type { FontProject } from "@ductus/shared";
+import { safeFileBase } from "./file-names";
 import { nodeModule } from "./node";
 import { removeOldPrivateFiles, writePrivately } from "./private-files";
 import { nodeSystem } from "./system";
@@ -43,7 +44,8 @@ export function openWebTest(project: FontProject): void {
   const { os, zlib } = system;
   const page = webTestPage(project, zlib ? (data) => new Uint8Array(zlib.brotliCompressSync(data, FAST)) : undefined);
   removeOldPrivateFiles();
-  const file = writePrivately(system, `${project.postscriptName.replace(/[^A-Za-z0-9-]/g, "") || "font"}.html`, [page]);
+  const base = safeFileBase(project.postscriptName.replace(/[^A-Za-z0-9-]/g, ""));
+  const file = writePrivately(system, `${base}.html`, [page]);
   if (os.platform() === "darwin") processes.execFile("open", [file], () => {});
   else processes.execFile("explorer.exe", [file], () => {});
 }

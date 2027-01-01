@@ -1,5 +1,12 @@
 # changes
 
+## unreleased
+
+### panels
+
+- Exporting several styles keeps separate files and PostScript names even when removing characters would give two styles the same name. Export and Web Test avoid Windows device names such as `CON` and `NUL`.
+- Illustrator loads the right Ductus script when a folder in the installation path contains a literal `%20` or another percent escape.
+
 ## 0.4.0
 
 This is the largest change to Ductus so far. A font can be saved as a project file, every letter of a large font can be reached, and documents with hundreds of artboards are read to their end. Fonts are smaller and more complete: Arabic letters join, overlapping parts are joined, and Chinese and Japanese variants stay.

@@ -234,16 +234,9 @@ function escapeExtendScript(text: string): string {
 export function reloadHost(): Promise<void> {
   const cep = window.__adobe_cep__ as { getSystemPath?: (type: string) => string } | undefined;
   const raw = cep?.getSystemPath?.("extension") ?? "";
-  let folder = raw;
-  if (raw.startsWith("file://")) {
-    const stripped = raw.replace(/^file:\/\//, "").replace(/^\/(?=[A-Za-z]:)/, "");
-    try {
-      folder = decodeURIComponent(stripped);
-    } catch {
-      folder = stripped;
-    }
-  }
-  folder = folder.replace(/^\/(?=[A-Za-z]:)/, "");
+  // ExtendScript decodes the path once. A literal "%20" in a folder must stay "%20".
+  const path = raw.startsWith("file://") ? raw.replace(/^file:\/\/(?=\/|[A-Za-z]:)/, "") : raw.replace(/%/g, "%25");
+  const folder = path.replace(/^\/(?=[A-Za-z]:)/, "");
   return new Promise((resolve) => {
     if (!folder) resolve();
     else window.__adobe_cep__!.evalScript(`$.evalFile(${escapeExtendScript(JSON.stringify(`${folder}/host/index.jsx`))});"loaded"`, () => resolve());

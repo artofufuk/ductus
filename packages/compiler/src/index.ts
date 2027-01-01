@@ -12,6 +12,7 @@ export type { SubsetOptions, SubsetReport, SubsetResult } from "./subset.js";
 export { buildGsubFromFea, compileFeaLayout, glyphRange } from "./fea/index.js";
 export type { FeaLayout, FeaLayoutOptions, GsubBuildResult } from "./fea/index.js";
 export { standardPlace, verticalFields, verticalPlace, type VerticalPlace } from "./tables/vertical.js";
+export { sanitizePostScriptName } from "./tables/name.js";
 export { colorLayers } from "./color.js";
 export { moveGradient, paintKey, plainColor } from "./gradient.js";
 export { automaticHinting, resolveHinting, type Hinting } from "./hinting/zones.js";

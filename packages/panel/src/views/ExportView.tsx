@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { MenuSelect, type MenuOption } from "../components/MenuSelect";
 import { askUser, showAlert } from "../lib/alert";
 import { exportChecks } from "../lib/export-checks";
+import { safeFileBase } from "../lib/file-names";
 import { nodeModule } from "../lib/node";
 import { useAudit } from "../lib/outlines";
 import { tellPanels } from "../lib/panel-messages";
@@ -106,7 +107,7 @@ export function ExportView({ standalone = false, onShowGlyph }: { standalone?: b
   /** The name of the font, or of what all styles share, without that of a style. */
   const baseName = (snapshot: FontProject): string => {
     const own = isSingle || isAll ? snapshot.postscriptName : fontOf({ ...snapshot, glyphs: {} }, style, styles).postscriptName;
-    return isAll ? `${(own || "MyFont").replace(/-[^-]*$/, "")}-Styles` : own || "MyFont-Regular";
+    return safeFileBase(isAll ? `${(own || "MyFont").replace(/-[^-]*$/, "")}-Styles` : own || "MyFont-Regular");
   };
   const wantedExport = (snapshot: FontProject, name: string): Export => {
     const fonts = isSingle ? [snapshot] : isAll ? fontsOfStyles(snapshot, styles) : [fontOf(snapshot, style, styles)];
