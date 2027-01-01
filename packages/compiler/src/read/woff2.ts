@@ -1,8 +1,11 @@
-/** WOFF2 back to tables: the reverse of ../woff2, with the glyf and hmtx transforms. */
+/** WOFF2 back to tables: the reverse of ../woff2, with collections and the glyf and hmtx transforms. */
 import { BinaryWriter } from "../binary.js";
 import { KNOWN_TAGS } from "../woff2/tags.js";
 import { MAX_UNPACKED, tooLargeError, unpackLimited } from "./decompress.js";
 import { at, present } from "./present.js";
+
+const COLLECTION_SIGNATURE = 0x74746366;
+export const MAX_COLLECTION_FONTS = 256;
 
 /** Reads one of the streams that WOFF2 takes tables apart into. */
 class Stream {
@@ -177,20 +180,31 @@ function rebuildHmtx(data: Uint8Array, longCount: number, xMins: number[]): Uint
   return w.toUint8Array();
 }
 
-export function rebuildWoff2(
-  bytes: Uint8Array,
-  decompress: ((data: Uint8Array, maxOutputLength?: number) => Uint8Array) | undefined
-): Map<string, Uint8Array> {
-  if (!decompress) throw new Error("WOFF2 files need a Brotli decompressor");
+interface Woff2Entry {
+  tag: string;
+  transformed: boolean;
+  stored: number;
+  data?: Uint8Array;
+}
+
+interface Woff2Parsed {
+  directory: Woff2Entry[];
+  /** Null for a single font; array of table index lists for a collection. */
+  fonts: number[][] | null;
+  compressed: Uint8Array;
+  totalStored: number;
+}
+
+function parseWoff2Header(bytes: Uint8Array): Woff2Parsed {
   const file = new Stream(bytes);
   file.bytes(4);
-  if (file.u32() === 0x74746366) throw new Error("WOFF2 files with several fonts are not supported");
+  const flavor = file.u32();
   file.bytes(4);
   const count = file.u16();
   file.bytes(6);
   const compressedLength = file.u32();
   file.bytes(24);
-  const directory = Array.from({ length: count }, () => {
+  const directory: Woff2Entry[] = Array.from({ length: count }, () => {
     const flags = file.u8();
     const tag = (flags & 0x3f) === 63 ? String.fromCharCode(...file.bytes(4)) : at(KNOWN_TAGS, flags & 0x3f);
     const version = flags >> 6;
@@ -200,15 +214,61 @@ export function rebuildWoff2(
     return { tag, transformed, stored: transformed ? file.base128() : length };
   });
 
+  let fonts: number[][] | null = null;
+  if (flavor === COLLECTION_SIGNATURE) {
+    const version = file.u32();
+    if (version !== 0x00010000 && version !== 0x00020000) throw new Error("woff2: unsupported collection version");
+    const numFonts = file.u255();
+    if (numFonts === 0) throw new Error("The font collection is empty");
+    if (numFonts > MAX_COLLECTION_FONTS) throw new Error(`The font collection lists too many fonts (${numFonts})`);
+    fonts = [];
+    for (let i = 0; i < numFonts; i++) {
+      const tableCount = file.u255();
+      const fontFlavor = file.u32();
+      if (fontFlavor === COLLECTION_SIGNATURE) throw new Error(`The font collection contains a nested collection [font #${i}]`);
+      const indices: number[] = [];
+      for (let t = 0; t < tableCount; t++) {
+        const index = file.u255();
+        if (index >= directory.length) throw new Error(`woff2: table index ${index} out of bounds [font #${i}]`);
+        indices.push(index);
+      }
+      fonts.push(indices);
+    }
+  }
+
   const compressed = file.bytes(compressedLength);
   const totalStored = directory.reduce((sum, entry) => sum + entry.stored, 0);
   if (totalStored > MAX_UNPACKED) throw tooLargeError();
-  const data = new Stream(unpackLimited(decompress, compressed, totalStored));
+  return { directory, fonts, compressed, totalStored };
+}
+
+function decompressEntries(
+  parsed: Woff2Parsed,
+  decompress: ((data: Uint8Array, maxOutputLength?: number) => Uint8Array) | undefined
+): void {
+  if (!decompress) throw new Error("WOFF2 files need a Brotli decompressor");
+  const data = new Stream(unpackLimited(decompress, parsed.compressed, parsed.totalStored));
+  for (const entry of parsed.directory) {
+    entry.data = data.bytes(entry.stored);
+  }
+}
+
+function buildFontTables(
+  entries: Woff2Entry[],
+  onlyTags: ReadonlySet<string> | undefined,
+  fontIndex: number | null
+): Map<string, Uint8Array> {
+  const prefix = fontIndex !== null ? ` [font #${fontIndex}]` : "";
   const tables = new Map<string, Uint8Array>();
   const transformed = new Set<string>();
-  for (const entry of directory) {
-    tables.set(entry.tag, data.bytes(entry.stored));
+  for (const entry of entries) {
+    if (onlyTags && !onlyTags.has(entry.tag)) continue;
+    tables.set(entry.tag, entry.data!);
     if (entry.transformed) transformed.add(entry.tag);
+  }
+  if (onlyTags) return tables;
+  if (transformed.has("glyf") !== transformed.has("loca")) {
+    throw new Error(`woff2: transformed glyf and loca must be paired${prefix}`);
   }
   if (transformed.has("glyf")) {
     const { glyf, loca, xMins } = rebuildGlyf(tables.get("glyf")!);
@@ -225,4 +285,48 @@ export function rebuildWoff2(
     }
   }
   return tables;
+}
+
+export function woff2Directory(
+  bytes: Uint8Array,
+  decompress: ((data: Uint8Array, maxOutputLength?: number) => Uint8Array) | undefined,
+  fontIndex?: number,
+  onlyTags?: ReadonlySet<string>
+): { tables: Map<string, Uint8Array>; fontCount: number; fontIndex: number } {
+  const parsed = parseWoff2Header(bytes);
+  const fontCount = parsed.fonts ? parsed.fonts.length : 1;
+  const resolved = fontIndex ?? 0;
+  if (!Number.isInteger(resolved) || resolved < 0 || resolved >= fontCount) {
+    throw new Error(`Font index ${resolved} is out of range for collection of ${fontCount} fonts`);
+  }
+  decompressEntries(parsed, decompress);
+  const entries = parsed.fonts ? parsed.fonts[resolved].map((idx) => parsed.directory[idx]) : parsed.directory;
+  const tables = buildFontTables(entries, onlyTags, parsed.fonts ? resolved : null);
+  return { tables, fontCount, fontIndex: resolved };
+}
+
+/** Reads only the requested table tags for every font in a WOFF2 file in a single Brotli decompression. */
+export function woff2AllMetadata(
+  bytes: Uint8Array,
+  decompress: ((data: Uint8Array, maxOutputLength?: number) => Uint8Array) | undefined,
+  onlyTags: ReadonlySet<string>
+): Map<string, Uint8Array>[] {
+  const parsed = parseWoff2Header(bytes);
+  decompressEntries(parsed, decompress);
+  if (!parsed.fonts) return [buildFontTables(parsed.directory, onlyTags, null)];
+  return parsed.fonts.map((indices, idx) =>
+    buildFontTables(
+      indices.map((entryIdx) => parsed.directory[entryIdx]),
+      onlyTags,
+      idx
+    )
+  );
+}
+
+export function rebuildWoff2(
+  bytes: Uint8Array,
+  decompress: ((data: Uint8Array, maxOutputLength?: number) => Uint8Array) | undefined,
+  fontIndex?: number
+): Map<string, Uint8Array> {
+  return woff2Directory(bytes, decompress, fontIndex).tables;
 }

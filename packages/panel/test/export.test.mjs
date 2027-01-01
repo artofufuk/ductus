@@ -8,7 +8,7 @@ import { after, afterEach, describe, it } from "node:test";
 import { dialogs, loadViews, show } from "./dom.mjs";
 import { smallFont, withMasters } from "./letters-for-tests.mjs";
 
-const [{ createBlankProject }, engine, { ExportView }, { StudioShell }, { takeOver }, { FeaturesView }, saveMod] = await loadViews("@ductus/font-engine", "/src/views/ExportView.tsx", "/src/components/StudioShell.tsx", "/src/lib/handover.ts", "/src/views/FeaturesView.tsx", "/src/views/export/save.ts");
+const [{ createBlankProject }, engine, { ExportView }, { StudioShell }, { takeOver }, { FeaturesView }, saveMod, { CollectionPickerDialog }, { pickFontFromPath }, compiler] = await loadViews("@ductus/font-engine", "/src/views/ExportView.tsx", "/src/components/StudioShell.tsx", "/src/lib/handover.ts", "/src/views/FeaturesView.tsx", "/src/views/export/save.ts", "/src/components/CollectionPickerDialog.tsx", "/src/lib/open-font.ts", "@ductus/compiler");
 const one = smallFont(createBlankProject());
 const three = withMasters(engine, one);
 
@@ -765,5 +765,66 @@ describe("sliced and cancellable exports", () => {
     );
     assert.deepEqual(readFileSync(existingInFolder), sentinel);
     assert.deepEqual(readdirSync(join(existingFolder, "fonts")), ["old.otf"]);
+  });
+});
+
+describe("font collection picker", () => {
+  it("reads a TTC file only once and opens the font chosen by the user", async () => {
+    const f0 = new Map(compiler.readSfntTables(compiler.compileTTF({ ...one, familyName: "MenuFam", styleName: "Regular" }).bytes).tables.map(({ tag, data }) => [tag, data]));
+    const f1 = new Map(compiler.readSfntTables(compiler.compileTTF({ ...one, familyName: "MenuFam", styleName: "Bold" }).bytes).tables.map(({ tag, data }) => [tag, data]));
+    const fonts = [f0, f1];
+    let cursor = 12 + fonts.length * 4;
+    const dirs = fonts.map((f) => { const d = cursor; cursor += 12 + f.size * 16; return d; });
+    const offs = new Map();
+    for (const f of fonts) for (const d of f.values()) if (!offs.has(d)) { offs.set(d, cursor); cursor += (d.length + 3) & ~3; }
+    const ttc = new Uint8Array(cursor);
+    const dv = new DataView(ttc.buffer);
+    ttc.set([0x74, 0x74, 0x63, 0x66], 0);
+    dv.setUint32(4, 0x00010000);
+    dv.setUint32(8, 2);
+    fonts.forEach((f, i) => {
+      dv.setUint32(12 + i * 4, dirs[i]);
+      dv.setUint32(dirs[i], 0x00010000);
+      dv.setUint16(dirs[i] + 4, f.size);
+      let e = dirs[i] + 12;
+      for (const [tag, d] of [...f.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+        ttc.set([tag.charCodeAt(0), tag.charCodeAt(1), tag.charCodeAt(2), tag.charCodeAt(3)], e);
+        dv.setUint32(e + 8, offs.get(d));
+        dv.setUint32(e + 12, d.length);
+        e += 16;
+      }
+    });
+    for (const [d, o] of offs) ttc.set(d, o);
+    const ttcPath = join(folder, "menu.ttc");
+    writeFileSync(ttcPath, ttc);
+
+    let readCount = 0;
+    let chosenFaces = null;
+    const opened = await pickFontFromPath(
+      ttcPath,
+      {
+        readText: () => "",
+        readBytes: (p) => { readCount++; return new Uint8Array(readFileSync(p)); },
+        list: () => [],
+      },
+      () => true,
+      async (_name, faces) => {
+        chosenFaces = faces;
+        return 1;
+      }
+    );
+    assert.equal(readCount, 1);
+    assert.equal(chosenFaces.length, 2);
+    assert.equal(opened.project.styleName, "Bold");
+
+    let pickedIndex = undefined;
+    const dialogView = await show(CollectionPickerDialog, one, {
+      props: { fileName: "menu.ttc", faces: chosenFaces, onChoose: (idx) => { pickedIndex = idx; } },
+    });
+    assert.match(dialogView.text(), /MenuFam Bold/);
+    await dialogView.press("Open");
+    assert.equal(pickedIndex, 0);
+    await dialogView.close();
+    shown = null;
   });
 });

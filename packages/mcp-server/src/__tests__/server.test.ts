@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { packProject, unpackProject } from "@ductus/font-engine";
+import { compileStaticFont } from "@ductus/font-engine/node";
 import { bridgeProtocols, FontTransfer, type FontProject, type IllustratorDrawing, type IllustratorPathPoint } from "@ductus/shared";
 import { WebSocket, type ClientOptions } from "ws";
 import { IllustratorBridge } from "../bridge.js";
@@ -569,5 +570,97 @@ describe("MCP server", () => {
       await bigBridge.close();
       await bigClient.close();
     }
+  });
+
+  it("lists fonts and opens a selected fontIndex from a TTC collection via studio_open_font", async () => {
+    const baseProject = (familyName: string, styleName: string, width: number): FontProject => ({
+      schemaVersion: "1.0",
+      id: `${familyName}-${styleName}`,
+      familyName,
+      styleName,
+      postscriptName: `${familyName}-${styleName}`,
+      versionMajor: 1,
+      versionMinor: 0,
+      metrics: { unitsPerEm: 1000, ascender: 800, descender: -200, capHeight: 700, xHeight: 500, baseline: 0, italicAngle: 0, lineGap: 0 },
+      axes: [],
+      masters: [],
+      activeMasterId: "default",
+      instances: [],
+      glyphs: {
+        A: {
+          name: "A",
+          unicode: 0x41,
+          status: "draft",
+          advanceWidth: width,
+          contours: [{ closed: true, nodes: [[0, 0], [0, 700], [400, 700], [400, 0]].map(([x, y]) => ({ x, y, inX: x, inY: y, outX: x, outY: y, degree: 1 as const })) }],
+          anchors: [],
+          components: [],
+        },
+      },
+      kerning: [],
+      kerningClasses: { left: {}, right: {} },
+      features: [],
+    });
+    const sfntTables = (bytes: Uint8Array): Map<string, Uint8Array> => {
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const count = dv.getUint16(4);
+      const map = new Map<string, Uint8Array>();
+      for (let i = 0; i < count; i++) {
+        const at = 12 + i * 16;
+        const tag = String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
+        const offset = dv.getUint32(at + 8);
+        const length = dv.getUint32(at + 12);
+        map.set(tag, bytes.subarray(offset, offset + length));
+      }
+      return map;
+    };
+    const t0 = sfntTables(compileStaticFont(baseProject("CollFam", "Regular", 500), { format: "ttf" }).bytes);
+    const t1 = sfntTables(compileStaticFont(baseProject("CollFam", "Bold", 620), { format: "ttf" }).bytes);
+    const fonts = [t0, t1];
+    let cursor = 12 + fonts.length * 4;
+    const dirOffsets: number[] = [];
+    for (const f of fonts) { dirOffsets.push(cursor); cursor += 12 + f.size * 16; }
+    const tableOffsets = new Map<Uint8Array, number>();
+    for (const f of fonts) {
+      for (const data of f.values()) {
+        if (tableOffsets.has(data)) continue;
+        tableOffsets.set(data, cursor);
+        cursor += (data.length + 3) & ~3;
+      }
+    }
+    const ttc = new Uint8Array(cursor);
+    const view = new DataView(ttc.buffer);
+    ttc.set([0x74, 0x74, 0x63, 0x66], 0);
+    view.setUint32(4, 0x00010000);
+    view.setUint32(8, fonts.length);
+    fonts.forEach((f, i) => {
+      view.setUint32(12 + i * 4, dirOffsets[i]);
+      const d = dirOffsets[i];
+      view.setUint32(d, 0x00010000);
+      view.setUint16(d + 4, f.size);
+      let entry = d + 12;
+      for (const [tag, data] of [...f.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+        ttc.set([tag.charCodeAt(0), tag.charCodeAt(1), tag.charCodeAt(2), tag.charCodeAt(3)], entry);
+        view.setUint32(entry + 8, tableOffsets.get(data)!);
+        view.setUint32(entry + 12, data.length);
+        entry += 16;
+      }
+    });
+    for (const [data, off] of tableOffsets) ttc.set(data, off);
+    const ttcPath = path.join(directory, "family.ttc");
+    await fs.writeFile(ttcPath, ttc);
+
+    const first = await callJson("studio_open_font", { path: ttcPath });
+    assert.equal(first.familyName, "CollFam");
+    assert.equal(first.styleName, "Regular");
+    assert.equal(first.fontIndex, 0);
+    assert.equal(first.fonts.length, 2);
+    assert.equal(first.fonts[1].style, "Bold");
+    assert.ok(first.warnings.some((w: string) => w.includes("collection of 2 fonts")));
+
+    const second = await callJson("studio_open_font", { path: ttcPath, fontIndex: 1 });
+    assert.equal(second.familyName, "CollFam");
+    assert.equal(second.styleName, "Bold");
+    assert.equal(second.fontIndex, 1);
   });
 });

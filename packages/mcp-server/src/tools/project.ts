@@ -1,4 +1,5 @@
 /** Tools that open, inspect, check and change the project. */
+import fs from "node:fs";
 import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -15,12 +16,14 @@ import {
   instantiateProject,
   interpolateGlyph,
   kerningOfMaster,
+  listFonts,
   masterLayer,
   setGlyphClass,
   setKerningPair,
   setSidebearings,
 } from "@ductus/font-engine";
 import { openFontFile, readUfoDirectory } from "@ductus/font-engine/node";
+import zlib from "node:zlib";
 import type { Workspace } from "../project.js";
 import { json, text } from "./result.js";
 
@@ -29,11 +32,28 @@ export function registerProjectTools(server: McpServer, workspace: Workspace): v
     "studio_open_font",
     {
       description:
-        "Open a font or font source from disk as the active Ductus project: .otf, .ttf, .woff, .woff2 (variable fonts with their masters), .glyphs and .glyphspackage, .ufo, or .designspace with its UFOs. Kerning, anchors and OpenType features are read too; `warnings` lists what the file has and the project cannot hold.",
-      inputSchema: { path: z.string().min(1) },
+        "Open a font or font source from disk as the active Ductus project: .otf, .ttf, .ttc, .otc, .woff, .woff2 (including variable fonts and font collections), .glyphs and .glyphspackage, .ufo, or .designspace with its UFOs. For collections, pass `fontIndex` (0-based, default 0) to pick a font; the answer includes `fonts` listing every face in the collection. Kerning, anchors and OpenType features are read too; `warnings` lists what the file has and the project cannot hold.",
+      inputSchema: {
+        path: z.string().min(1),
+        fontIndex: z.number().int().min(0).optional(),
+      },
     },
-    async ({ path: file }) => {
-      const { project, warnings } = openFontFile(file);
+    async ({ path: file, fontIndex }) => {
+      const resolved = path.resolve(file);
+      const isBinary = /\.(otf|ttf|ttc|otc|woff2?)$/i.test(resolved);
+      let bytes: Uint8Array | undefined;
+      let fonts: ReturnType<typeof listFonts> | undefined;
+      if (isBinary) {
+        bytes = new Uint8Array(fs.readFileSync(resolved));
+        fonts = listFonts(bytes, {
+          inflate: (data, maxOutputLength) => new Uint8Array(zlib.inflateSync(data, maxOutputLength !== undefined ? { maxOutputLength } : undefined)),
+          brotliDecompress: (data, maxOutputLength) => new Uint8Array(zlib.brotliDecompressSync(data, maxOutputLength !== undefined ? { maxOutputLength } : undefined)),
+        });
+      }
+      const { project, warnings } = openFontFile(resolved, {
+        ...(fontIndex !== undefined && { fontIndex }),
+        ...(bytes && { bytes }),
+      });
       workspace.project = project;
       const { familyName, styleName, glyphs, masters, axes, kerning, features } = project;
       return json({
@@ -44,6 +64,7 @@ export function registerProjectTools(server: McpServer, workspace: Workspace): v
         axes: axes.map(({ tag, min, default: def, max }) => ({ tag, min, default: def, max })),
         kerningCount: kerning.length,
         features: features.filter(({ enabled }) => enabled).map(({ tag }) => tag),
+        ...(fonts && fonts.length > 1 && { fontIndex: fontIndex ?? 0, fonts }),
         warnings,
       });
     }

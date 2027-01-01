@@ -12,10 +12,10 @@ import { decomposedContours, transformContour } from "../glyphs/components.js";
 import { readBaseTable } from "./base.js";
 import { cffOutlines } from "./cff.js";
 import { readColorLayers } from "./color.js";
-import { fontTables, type FontDecoders } from "./container.js";
+import { allFontMetadata, fontDirectory, type FontDecoders, type FontTables } from "./container.js";
 import { trueTypeOutlines, type OutlineReader } from "./glyf.js";
 import { list16, membersOf, readClasses, readCoverage, readLayout } from "./layout.js";
-import { nameFields, readAllNames, readCmap, readPostNames, readVariationSequences } from "./names.js";
+import { nameFields, readAllNames, readCmap, readNames, readPostNames, readVariationSequences } from "./names.js";
 import { at as itemAt } from "./present.js";
 import { anchorAt, flatMarkLookups, kerningVaries, readAnchors, readKerning, readVerticalKerning, verticalKerningVaries, type ReadAnchor } from "./positioning.js";
 import { GLYPH_CLASS } from "../otl/gdef.js";
@@ -27,11 +27,44 @@ import { advanceDeltas, metricDeltas, readAxes, VariationStore, type FontAxes, t
 
 export type { FontDecoders } from "./container.js";
 
+export interface FontFaceSummary {
+  index: number;
+  family: string;
+  style: string;
+  weight: number;
+  glyphCount: number;
+  isVariable: boolean;
+}
+
 export interface ReadFontOptions extends FontDecoders {
+  /** Which font in a TTC/OTC/WOFF2 collection to open (0-based, default 0). */
+  fontIndex?: number;
   /** A name for a glyph that the font gives none, by its character. */
   glyphNameFor?: (codepoint: number) => string;
   /** Takes each glyph as it was read, and gives back the one for the project. */
   keep?: (glyph: GlyphData, count: number) => GlyphData;
+}
+
+const SUMMARY_TAGS = new Set(["name", "OS/2", "maxp", "fvar"]);
+
+function summaryFromTables(tables: FontTables, index: number): FontFaceSummary {
+  const table = (tag: string) => viewOf(tables.get(tag));
+  const names = readNames(table("name"));
+  const os2 = table("OS/2");
+  const maxp = table("maxp");
+  return {
+    index,
+    family: names.get(16) ?? names.get(1) ?? "Untitled",
+    style: names.get(17) ?? names.get(2) ?? "Regular",
+    weight: os2 && os2.has(4, 2) ? os2.u16(4) : 400,
+    glyphCount: maxp && maxp.has(4, 2) ? maxp.u16(4) : 0,
+    isVariable: tables.has("fvar"),
+  };
+}
+
+/** Lists every font inside a single font or collection (TTC, OTC, WOFF, WOFF2) reading only name, OS/2, maxp, and fvar. */
+export function listFonts(bytes: Uint8Array, decoders: FontDecoders = {}): FontFaceSummary[] {
+  return allFontMetadata(bytes, decoders, SUMMARY_TAGS).map((tables, index) => summaryFromTables(tables, index));
 }
 
 export interface ReadFontResult {
@@ -71,16 +104,23 @@ export function readFont(bytes: Uint8Array, options: ReadFontOptions = {}): Read
 
 /** Like readFont(), with a pause now and then for whoever has something else to do; each gives how much is done, from 0 to 1. */
 export function* readFontInSteps(bytes: Uint8Array, options: ReadFontOptions = {}): Generator<number, ReadFontResult> {
+  const collectionLabel = { value: "" };
   try {
-    return yield* read(bytes, options);
+    return yield* read(bytes, options, collectionLabel);
   } catch (error) {
-    if (error instanceof OutOfBounds || error instanceof RangeError) throw new Error("The font file is damaged");
+    if (error instanceof OutOfBounds || error instanceof RangeError) {
+      throw new Error(`The font file is damaged${collectionLabel.value}`);
+    }
+    if (collectionLabel.value && error instanceof Error && !error.message.includes("[font #")) {
+      throw new Error(`${error.message}${collectionLabel.value}`);
+    }
     throw error;
   }
 }
 
-function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, ReadFontResult> {
-  const tables = fontTables(bytes, options);
+function* read(bytes: Uint8Array, options: ReadFontOptions, collectionLabel: { value: string }): Generator<number, ReadFontResult> {
+  const { tables, fontCount, fontIndex } = fontDirectory(bytes, options);
+  if (fontCount > 1) collectionLabel.value = ` [font #${fontIndex}]`;
   const table = (tag: string) => viewOf(tables.get(tag));
   const needed = (tag: string): View => {
     const t = table(tag);
@@ -88,6 +128,16 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
     return t;
   };
   const warnings: string[] = [];
+  if (fontCount > 1 && options.fontIndex === undefined) {
+    try {
+      const faces = listFonts(bytes, options);
+      const list = faces.map((f) => `${f.family} ${f.style}`.trim()).join(", ");
+      const first = `${faces[0].family} ${faces[0].style}`.trim();
+      warnings.push(`The file is a collection of ${fontCount} fonts (${list}); opened font #0 (${first})`);
+    } catch {
+      warnings.push(`The file is a collection of ${fontCount} fonts; opened font #0`);
+    }
+  }
   const head = needed("head");
   const [cff, cff2, glyf] = [table("CFF "), table("CFF2"), table("glyf")];
   if (!cff && !cff2 && !glyf) throw new Error("The font has no outlines, only bitmaps");

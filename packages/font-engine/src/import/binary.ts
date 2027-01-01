@@ -13,11 +13,11 @@ const keep: NonNullable<ReadFontOptions["keep"]> = (glyph, count) => {
   return packed(glyph);
 };
 
-export function openBinaryFont(bytes: Uint8Array, decoders: FontDecoders = {}): OpenedFont {
-  return drained(openBinaryFontInSteps(bytes, decoders));
+export function openBinaryFont(bytes: Uint8Array, options: FontDecoders & { fontIndex?: number } = {}): OpenedFont {
+  return drained(openBinaryFontInSteps(bytes, options));
 }
 
-export function* openBinaryFontInSteps(bytes: Uint8Array, decoders: FontDecoders): Generator<number, OpenedFont> {
-  const { project, warnings } = yield* readFontInSteps(bytes, { ...decoders, glyphNameFor: glyphNameForCodepoint, keep });
+export function* openBinaryFontInSteps(bytes: Uint8Array, options: FontDecoders & { fontIndex?: number }): Generator<number, OpenedFont> {
+  const { project, warnings } = yield* readFontInSteps(bytes, { ...options, glyphNameFor: glyphNameForCodepoint, keep });
   return { project: asOpened(project), warnings };
 }
