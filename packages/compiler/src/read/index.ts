@@ -16,7 +16,7 @@ import { trueTypeOutlines, type OutlineReader } from "./glyf.js";
 import { list16, membersOf, readClasses, readCoverage, readLayout } from "./layout.js";
 import { nameFields, readAllNames, readCmap, readPostNames, readVariationSequences } from "./names.js";
 import { at as itemAt } from "./present.js";
-import { anchorAt, kerningVaries, readAnchors, readKerning, readVerticalKerning, verticalKerningVaries, type ReadAnchor } from "./positioning.js";
+import { anchorAt, flatMarkLookups, kerningVaries, readAnchors, readKerning, readVerticalKerning, verticalKerningVaries, type ReadAnchor } from "./positioning.js";
 import { GLYPH_CLASS } from "../otl/gdef.js";
 import { CLASS_GLYPH_CATEGORY, isMarkCharacter } from "../positioning/kerning-parts.js";
 import { readPositionRules } from "./position-rules.js";
@@ -161,10 +161,13 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
   } catch {
     warnings.push("The font's positioning table (GPOS) is damaged and was skipped");
   }
+  let flatMarks = new Set<number>();
   let anchors = new Map<number, ReadAnchor[]>();
   try {
-    anchors = readAnchors(gpos, (gid) => codepoints.get(gid)?.[0]);
+    flatMarks = flatMarkLookups(gpos);
+    anchors = readAnchors(gpos, (gid) => codepoints.get(gid)?.[0], flatMarks);
   } catch {
+    flatMarks = new Set();
     warnings.push("The font's anchors are damaged and were skipped");
   }
   const markClasses = gdef ? membersOf(readClasses(gdef, gdef.u16(10))) : new Map<number, number[]>();
@@ -198,7 +201,7 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
             },
           }
         : undefined;
-    positions = readPositionRules(gpos, ruleNames, classNames, positionVariation);
+    positions = readPositionRules(gpos, ruleNames, classNames, positionVariation, flatMarks);
   } catch {
     warnings.push("The font's positioning rules are damaged and were skipped");
   }
@@ -216,6 +219,11 @@ function* read(bytes: Uint8Array, options: ReadFontOptions): Generator<number, R
     return more ? { ...feature, code: `${feature.code}\n${more.code}` } : feature;
   });
   features.push(...positions.features.filter(({ tag }) => !features.some((feature) => feature.tag === tag)));
+  // If the font has no flat mkmk lookup, disable auto-generated mkmk so opening+exporting never invents cross-script stacking.
+  const hasFlatMkmk = [...flatMarks].some((idx) => gpos.lookups[idx]?.type === 6);
+  if (!hasFlatMkmk && !features.some((f) => f.tag === "mkmk")) {
+    features.push({ tag: "mkmk", title: "mkmk", enabled: false, autoGenerate: false, code: "" });
+  }
 
   const familyName = names.get(16) ?? names.get(1) ?? "Untitled";
   const styleName = names.get(17) ?? names.get(2) ?? "Regular";

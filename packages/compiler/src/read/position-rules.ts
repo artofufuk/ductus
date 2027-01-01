@@ -21,21 +21,27 @@ export interface PositionVariation {
 
 const TYPE = { single: 1, pair: 2, cursive: 3, markToBase: 4, markToLigature: 5, markToMark: 6, context: 7, chainedContext: 8 } as const;
 /** What ./positioning reads as kerning and anchors, by feature. */
-const AS_DATA: Readonly<Record<string, (lookup: Lookup) => boolean>> = {
+const AS_DATA: Readonly<Record<string, (lookup: Lookup, index: number, flatMarks: ReadonlySet<number>) => boolean>> = {
   kern: isKerning,
   dist: isKerning,
   vkrn: isVerticalKerning,
-  mark: ({ type }) => type === TYPE.markToBase || type === TYPE.markToLigature,
-  mkmk: ({ type }) => type === TYPE.markToMark,
+  mark: ({ type }, index, flat) => (type === TYPE.markToBase || type === TYPE.markToLigature) && flat.has(index),
+  mkmk: ({ type }, index, flat) => type === TYPE.markToMark && flat.has(index),
 };
 /** Features that are built from the kerning and the anchors when a font is compiled. */
 const GENERATED = new Set(["kern", "vkrn", "mark", "mkmk"]);
 /** Only says for which sizes a font is made. */
 const isRead = (tag: string) => tag !== "size";
 
-export function readPositionRules(table: LayoutTable, names: GlyphNames, classes: ClassNames, variation?: PositionVariation): FeatureSource {
+export function readPositionRules(
+  table: LayoutTable,
+  names: GlyphNames,
+  classes: ClassNames,
+  variation?: PositionVariation,
+  flatMarks: ReadonlySet<number> = new Set()
+): FeatureSource {
   const { lookups } = table;
-  const uses = table.uses.filter(({ tag }) => isRead(tag)).map((use) => ({ ...use, lookups: use.lookups.filter((index) => lookups[index] && !AS_DATA[use.tag]?.(lookups[index])) }));
+  const uses = table.uses.filter(({ tag }) => isRead(tag)).map((use) => ({ ...use, lookups: use.lookups.filter((index) => lookups[index] && !AS_DATA[use.tag]?.(lookups[index], index, flatMarks)) }));
   const writer = new LookupWriter(lookups, names, classes, (lookup, index, w) => rulesOf(lookup, index, w, variation), { prefix: "pos", title: "Positioning" });
   for (const index of [...new Set(uses.flatMap((use) => use.lookups))].sort((a, b) => a - b)) writer.write(index);
 

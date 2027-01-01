@@ -176,7 +176,8 @@ table GDEF { GlyphClassDef [A o], [f_i], [acutecomb V],; } GDEF;`;
     assert.equal(first.project.glyphs.V.category, "mark");
     assert.equal(first.project.glyphs.acutecomb.category, "mark");
     assert.deepEqual(first.project.glyphs.f_i.anchors.map((a) => [a.name, a.x, a.y]), [["top_1", 90, 700]]);
-    assert.deepEqual(features.map(({ tag }) => tag).sort(), ["abvm", "curs", "dist"]);
+    assert.deepEqual(features.filter((f) => f.enabled).map(({ tag }) => tag).sort(), ["abvm", "curs", "dist"]);
+    assert.equal(features.find((f) => f.tag === "mkmk")?.enabled, false);
     const again = (source: FontProject) => {
       const own = source.features.map(({ tag, code: rules }) => `feature ${tag} { ${rules} } ${tag};`).join("\n");
       const all = `languagesystem DFLT dflt;\nlanguagesystem deva dflt;\n${source.rawFeaHeader}\n${own}`;
@@ -765,5 +766,33 @@ describe("license fields", () => {
     assert.ok(hasName("tok", "sitelen pona"));
     assert.equal(back.axes[0].localizedNames?.ja, "太さ");
     assert.equal(back.instances?.[0].localizedNames?.ja, "ボールド");
+  });
+
+  it("keeps script-scoped and conflicting mkmk lookups as FEA instead of flattening into anchors", () => {
+    const font = project([
+      glyph("A", 0x41, [rect(50, 0, 550, 700)]),
+      glyph("circumflexcomb", 0x0302, [rect(100, 720, 300, 820)], { advanceWidth: 0, category: "mark" }),
+      glyph("gravecomb", 0x0300, [rect(100, 840, 300, 940)], { advanceWidth: 0, category: "mark" }),
+    ]);
+    const fea = [
+      "languagesystem DFLT dflt;",
+      "languagesystem latn dflt;",
+      "markClass gravecomb <anchor 0 840> @TOP;",
+      "feature mkmk {",
+      "  script DFLT;",
+      "  pos mark circumflexcomb <anchor -403 306> mark @TOP;",
+      "  script latn;",
+      "  language dflt exclude_dflt;",
+      "  pos mark circumflexcomb <anchor -162 424> mark @TOP;",
+      "} mkmk;",
+    ].join("\n");
+    const compiled = compileTTF(font, { features: fea, includeKerning: false, includeMarks: false });
+    assert.deepEqual(compiled.report.unsupportedFeatures, []);
+    const { project: back } = readFont(compiled.bytes);
+    const header = back.rawFeaHeader ?? "";
+    assert.match(header, /feature mkmk/);
+    assert.match(header, /-403 306/);
+    assert.match(header, /-162 424/);
+    assert.equal(back.features.find((f) => f.tag === "mkmk")?.enabled, false);
   });
 });
