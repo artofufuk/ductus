@@ -18,7 +18,7 @@ import {
 import type { FontProject, FontVerticalMetrics, GlyphData } from "@ductus/shared";
 import { askUser, messageOf, reasonOf, showAlert } from "../lib/alert";
 import { readBackup } from "../lib/backup";
-import { IllustratorBusy, isRunningInIllustrator, readAutoFitSetting, reloadHost } from "../lib/cep";
+import { IllustratorBusy, isRunningInIllustrator, readAutoFitSetting, reloadHost, showSheetIfHidden } from "../lib/cep";
 import {
   arrangeArtboardsInIllustrator,
   autoFitArtboardsInIllustrator,
@@ -102,6 +102,7 @@ export class ArtboardSession {
   private isLoading = false;
   private isSwitching = false;
   private lastSignature = "";
+  private firstDocument = "";
   /** What all open documents are known by, as of the last look. */
   openDocuments: string[] = [];
   /** What the artboard of a glyph looked like when the glyph was read from it; a changed glyph has none. */
@@ -327,7 +328,7 @@ export class ArtboardSession {
       // Follow the new document without loading a blank font over the first letter.
       this.keeper.document = opened.newDocument;
       this.keeper.hasNothing();
-      window.__adobe_cep__?.requestOpenExtension?.("com.artofufuk.ductus.panel", "");
+      this.firstDocument = opened.newDocument;
     }
     while (opened.action === "full" && putAway.length < MOST_FOR_ONE) {
       await this.settle();
@@ -768,6 +769,11 @@ export class ArtboardSession {
   private async follow({ sig, document, open = [] }: DocumentSignature): Promise<void> {
     if (!sig || sig === this.lastSignature || isWritingBack()) return;
     this.lastSignature = sig;
+    // Wait for Illustrator to report the document in front. Earlier it can still be on Home.
+    if (this.firstDocument) {
+      if (document === this.firstDocument) showSheetIfHidden();
+      this.firstDocument = "";
+    }
     let isSame = document === this.keeper.document;
     if (document && !isSame) {
       // Saved under a (new) name, and not another document

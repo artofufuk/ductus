@@ -19,6 +19,7 @@ interface AdobeCepGlobal {
   dispatchEvent?: (event: AdobeCepEvent) => void;
   /** JSON of the keys that the panel wants, or an empty text for none. */
   registerKeyEventsInterest?: (keys: string) => void;
+  invokeSync?: (name: "isWindowVisible", params: string) => boolean | string;
   requestOpenExtension?: (extensionId: string, params?: string) => void;
   closeExtension?: () => void;
   resizeContent?: (width: number, height: number) => void;
@@ -32,6 +33,16 @@ declare global {
 
 export function isRunningInIllustrator(): boolean {
   return typeof window !== "undefined" && Boolean(window.__adobe_cep__);
+}
+
+/** The first document has its own workspace, which can hide the panel used on Home. */
+export function showSheetIfHidden(): void {
+  const cep = window.__adobe_cep__;
+  try {
+    if (String(cep?.invokeSync?.("isWindowVisible", "")) !== "true") cep?.requestOpenExtension?.("com.artofufuk.ductus.panel", "");
+  } catch {
+    // An unavailable panel must not interrupt reading the document.
+  }
 }
 
 export function openExportExtension(): boolean {
