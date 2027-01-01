@@ -32,7 +32,7 @@ export function KerningView(props: KerningViewProps) {
         <button
           type="button"
           className={`ai-flat-icon-btn ${vertical ? "is-active" : ""}`}
-          title={vertical ? "Vertical Kerning (vkrn) — click for Horizontal" : "Horizontal Kerning (kern) — click for Vertical"}
+          title={vertical ? "Vertical Kerning (vkrn). Click for Horizontal" : "Horizontal Kerning (kern). Click for Vertical"}
           aria-label="Toggle Vertical Kerning"
           style={{ width: 22, fontSize: 10, fontWeight: 600 }}
           onClick={() => setVertical((v) => !v)}
@@ -119,6 +119,8 @@ function Pairs({ selectedSequence = NOBODY, onSelectPair, onShowClasses, vertica
     } else setHidden((keys) => new Set([...keys, active.key]));
   };
   const autoKern = () => {
+    // It measures the room beside letters, and would change the pairs that are not shown
+    if (vertical) return report("Automatic kerning is for horizontal text");
     const { project: next, pairsAdded } = autoKernProject(project, { masterId });
     if (pairsAdded > 0) commit(next);
   };
@@ -126,6 +128,7 @@ function Pairs({ selectedSequence = NOBODY, onSelectPair, onShowClasses, vertica
     if (active && kerned) commit(setKerningException(project, active.left, active.right, !kerned.isException, masterId), kerned.isException ? "With their classes" : "Apart from their classes");
   };
   const copyCode = () => {
+    if (vertical) return report("The code of vertical kerning is in the OpenType panel");
     const code = kerningCode(view);
     if (code === "") report("There is no kerning yet");
     else void copyText(code, "Copied kerning FEA").then(report);
@@ -146,7 +149,7 @@ function Pairs({ selectedSequence = NOBODY, onSelectPair, onShowClasses, vertica
         isSearching={search !== null}
         isAdding={isAdding}
         hasPair={active !== null}
-        kerned={kerned}
+        kerned={vertical ? null : kerned}
         onToggleSearch={() => setSearch((own) => (own === null ? "" : null))}
         onToggleAdding={() => setAdding((v) => !v)}
         onAutoKern={autoKern}
