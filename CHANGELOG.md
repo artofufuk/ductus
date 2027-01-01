@@ -4,7 +4,7 @@
 
 ### panels
 
-- Ligatures leaves out parts, letters that are not exported and names with a missing letter between underscores. With the tag cleared, a rule for `A` opens `A.ss01` and its switch is on. A rule for several letters still gets `liga` ([#62](https://github.com/artofufuk/ductus/issues/62)).
+- Ligatures leaves out parts, letters that are not exported and names with a missing letter between underscores. With the tag cleared, a rule for `A` opens `A.ss01` and its switch is on. A rule for several letters still gets `liga`. Adding a rule and its new letter takes one step to undo ([#62](https://github.com/artofufuk/ductus/issues/62)).
 
 ## 0.4.0
 

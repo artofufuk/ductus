@@ -1256,6 +1256,28 @@ describe("the main panel", () => {
     assert.equal(trigger.getAttribute("aria-expanded"), "false");
   });
 
+  it("keeps the new rule when the main panel makes its target for the first time", async () => {
+    shown = await show(StudioShell, one);
+    await shown.press("Ligatures & Alternates");
+    await shown.settle(300);
+    for (const [input, tag, target] of [["A", "ss01", "A.ss01"], ["A V", "liga", "A_V"]]) {
+      assert.ok(!shown.font().glyphs[target]);
+      await shown.press("Add Rule");
+      await shown.fill("Feature Tag", "", null);
+      await shown.fill("Input Glyphs", input, "Enter");
+      assert.ok(shown.font().glyphs[target]);
+      assert.equal(shown.state().selectedGlyphName, target);
+      assert.ok(engine.hasFeatureRule(shown.font(), tag, `sub ${input} by ${target};`));
+      assert.equal(shown.button(`Toggle ${tag} rule for ${target}`).getAttribute("aria-checked"), "true");
+      await shown.run({ type: "UNDO" });
+      assert.ok(!shown.font().glyphs[target]);
+      assert.ok(!engine.hasFeatureRule(shown.font(), tag, `sub ${input} by ${target};`));
+      await shown.run({ type: "REDO" });
+      assert.ok(shown.font().glyphs[target]);
+      assert.ok(engine.hasFeatureRule(shown.font(), tag, `sub ${input} by ${target};`));
+    }
+  });
+
   it("opens ligatures without changing feature code and toggles only valid tags via the switch", async () => {
     const withAlts = {
       ...one,

@@ -7,10 +7,12 @@ import { ToolbarFooter } from "../components/ToolbarFooter";
 import { codepointForGlyphName, glyphNameForCharacter, hasFeatureRule, isPart, setFeatureRule } from "@ductus/font-engine";
 import type { FontProject } from "@ductus/shared";
 import { copyText } from "../lib/clipboard";
+import { withGlyphFor } from "../lib/new-glyph";
+import type { PanelActions } from "../panels";
 import { useStudio } from "../state/project-store";
 
 interface AlternatesViewProps {
-  onOpenGlyph: (name: string, char: string, unicode: number | null) => void;
+  onOpenGlyph: PanelActions["openGlyph"];
 }
 
 interface FeatureRow {
@@ -139,7 +141,8 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
   };
 
   const tokens = newInput.trim().split(/\s+/).filter(Boolean);
-  const tag = newTag.trim() || (tokens.length > 1 ? "liga" : "ss01");
+  const defaultTag = tokens.length > 1 ? "liga" : "ss01";
+  const tag = newTag.trim() || defaultTag;
   const derivedTarget = tokens.length === 1 ? `${tokens[0]}.${tag}` : tokens.join("_");
 
   const handleAddRule = () => {
@@ -160,8 +163,12 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
       dispatch({ type: "SET_STATUS", message: `'${invalid}' cannot be used in a substitution. Choose an exported glyph with a complete name.` });
       return;
     }
-    if (!isRuleActive(row)) toggleRule(row);
-    onOpenGlyph(row.target, previewOf(row), row.unicode);
+    // One edit, so undo never leaves a rule pointing at a glyph that is gone.
+    const char = previewOf(row);
+    const font = project.glyphs[row.target] ? project : withGlyphFor({ name: row.target, char, unicode: row.unicode, drawn: false }, project);
+    const next = setFeatureRule(font, tag, ruleOf(row), true);
+    if (next !== project) dispatch({ type: "COMMIT_PROJECT", project: next });
+    onOpenGlyph(row.target, char, row.unicode, next);
     setNewInput("");
     setShowAddRow(false);
   };
@@ -222,7 +229,7 @@ export function AlternatesView({ onOpenGlyph }: AlternatesViewProps) {
         >
           <input
             className="ai-kern-val"
-            placeholder="liga"
+            placeholder={defaultTag}
             aria-label="Feature Tag"
             title="Feature tag (liga, dlig, ss01...)"
             value={newTag}

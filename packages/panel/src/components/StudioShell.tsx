@@ -103,14 +103,14 @@ export function StudioShell() {
   });
 
   /** Goes to the artboard of a letter, and makes one if there is none. */
-  const activateSlot = async (slot: GlyphSlot) => {
+  const activateSlot = async (slot: GlyphSlot, font = project) => {
     if (chosenNames.length > 0) setChosenNames([]);
     setSelectedSlot(slot);
-    if (!project.glyphs[slot.name]) dispatch({ type: "COMMIT_PROJECT", project: withGlyphFor(slot, project) });
+    if (!font.glyphs[slot.name]) dispatch({ type: "COMMIT_PROJECT", project: withGlyphFor(slot, font) });
     dispatch({ type: "SELECT_GLYPH", name: slot.name });
     if (!isRunningInIllustrator()) return report(`Selected '${slot.name}'`);
     try {
-      const { action, putAway, reason } = await session.openArtboard(slot, project);
+      const { action, putAway, reason } = await session.openArtboard(slot, font);
       if (action === "full") return void showAlert(`'${slot.name}' Has No Artboard`, `${reason}. The glyph is in the font, and can be spaced and kerned without one.`, false);
       openPanel("spacing");
       report(action !== "created" ? `Artboard '${slot.name}'` : putAway.length > 0 ? `Artboard '${slot.name}' created. ${putAway.join(", ")} made room and stays in the font` : `Artboard '${slot.name}' created`);
@@ -201,7 +201,7 @@ export function StudioShell() {
   );
 
   const actions: PanelActions = {
-    openGlyph: (name, char, unicode) => void activateSlot({ name, unicode, char, drawn: Boolean(project.glyphs[name] && hasOutline(project.glyphs[name])) }),
+    openGlyph: (name, char, unicode, font = project) => void activateSlot({ name, unicode, char, drawn: Boolean(font.glyphs[name] && hasOutline(font.glyphs[name])) }, font),
     showGlyph: (name) => {
       const glyph = project.glyphs[name];
       setExporting(false);

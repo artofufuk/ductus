@@ -1,5 +1,6 @@
 /** The panels beside the letters. Each can stand in a drawer of the main panel, or be a panel of its own in Illustrator. */
 import React, { lazy, Suspense } from "react";
+import type { FontProject } from "@ductus/shared";
 import type { MasterAction } from "./lib/panel-messages";
 
 const loaders: (() => Promise<unknown>)[] = [];
@@ -24,8 +25,8 @@ const AnchorsView = lazyView(() => import("./views/AnchorsView"), "AnchorsView")
 const DiagnosticsView = lazyView(() => import("./views/DiagnosticsView"), "DiagnosticsView");
 
 export interface PanelActions {
-  /** Goes to the artboard of a glyph, and makes one if there is none. */
-  openGlyph: (name: string, character: string, unicode: number | null) => void;
+  /** Goes to an artboard or makes one. A panel that just added the glyph can pass the font before the next render. */
+  openGlyph: (name: string, character: string, unicode: number | null, font?: FontProject) => void;
   showGlyph: (name: string) => void;
   selectPair: (left: string, right: string) => void;
   /** Puts the letters of a master on the artboards, draws them again, or deletes it. */

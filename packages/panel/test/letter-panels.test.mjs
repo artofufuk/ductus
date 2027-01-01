@@ -212,6 +212,7 @@ describe("the ligatures panel", () => {
       await view.press("Add Rule");
       await view.fill("Feature Tag", "", null);
       await view.fill("Input Glyphs", input, null);
+      assert.equal(view.field("Feature Tag").getAttribute("placeholder"), tag);
       assert.equal(view.button("Click or press Enter to create artboard & rule").textContent, target);
       await view.key("Enter");
       assert.equal(opened.at(-1)[0], target);
@@ -254,7 +255,10 @@ describe("the ligatures panel", () => {
     await view.press("Add Rule");
     await view.typeIn(view.field("Input Glyphs"), "f b");
     await view.key("Enter");
-    assert.deepEqual(opened, [["T_h", "Th", null], ["f_b", "fb", null]]);
+    assert.deepEqual(opened[0], ["T_h", "Th", null]);
+    assert.deepEqual(opened[1].slice(0, 3), ["f_b", "fb", null]);
+    assert.equal(opened[1][3], view.font());
+    assert.equal(view.font().glyphs.f_b.unicode, null);
     assert.equal(codepointForGlyphName("f_b"), null);
   });
 });
