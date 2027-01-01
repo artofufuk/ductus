@@ -8,7 +8,7 @@ import { smallFont, withMasters } from "./letters-for-tests.mjs";
 
 const NAMES = ["Accents", "Alternates", "Anchors", "Diagnostics", "Features", "Kerning", "Languages", "Masters", "Metrics", "OpenType", "Outline", "Proof", "Spacing", "Unicode"];
 const { act } = createRequire(import.meta.url)("react");
-const [{ createBlankProject }, engine, { StudioShell }, ...modules] = await loadViews("@ductus/font-engine", "/src/components/StudioShell.tsx", ...NAMES.map((name) => `/src/views/${name}View.tsx`));
+const [{ createBlankProject }, engine, { StudioShell }, { settlePanel }, ...modules] = await loadViews("@ductus/font-engine", "/src/components/StudioShell.tsx", "/src/lib/panel-window.ts", ...NAMES.map((name) => `/src/views/${name}View.tsx`));
 const one = smallFont(createBlankProject());
 const three = withMasters(engine, one);
 
@@ -16,6 +16,45 @@ let shown = null;
 afterEach(async () => {
   await shown?.close();
   shown = null;
+});
+
+it("gives Spacing time to appear and reports a panel that stays hidden just once", (t) => {
+  const width = window.innerWidth;
+  const sized = window.localStorage.getItem("ductus.sized.v1");
+  const messages = [];
+  let receive;
+  let closed = 0;
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  window.__adobe_cep__ = {
+    addEventListener: (_, listener) => { receive = listener; },
+    closeExtension: () => closed++,
+    dispatchEvent: ({ data }) => messages.push(JSON.parse(data))
+  };
+  t.after(() => {
+    delete window.__adobe_cep__;
+    window.innerWidth = width;
+    if (sized === null) window.localStorage.removeItem("ductus.sized.v1");
+  });
+  window.innerWidth = 0;
+  const stop = settlePanel("spacing");
+  t.mock.timers.tick(1400);
+  assert.deepEqual(messages, []);
+  window.innerWidth = 340;
+  t.mock.timers.tick(200);
+  stop();
+  assert.deepEqual(messages, [{ type: "opened", view: "spacing", width: 340 }]);
+  window.innerWidth = 0;
+  const close = settlePanel("spacing");
+  t.mock.timers.tick(4000);
+  assert.deepEqual(messages.slice(1), [{ type: "opened", view: "spacing", width: 0 }]);
+  const request = { data: JSON.stringify({ type: "close", view: "spacing" }) };
+  window.innerWidth = 340;
+  receive(request);
+  assert.equal(closed, 0);
+  window.innerWidth = 0;
+  receive(request);
+  assert.equal(closed, 1);
+  close();
 });
 
 describe("every button and field", () => {
